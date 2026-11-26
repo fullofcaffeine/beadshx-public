@@ -690,10 +690,11 @@ class Main {
 		switch result {
 			case Failure(message):
 				final expectedText = switch scenario {
-					case ScalarScanFailure: 'scan scalar issue "neighbor": sql: expected 1 destination arguments in Scan, not ';
-					case ScalarCloseFailure: 'close scalar issue "neighbor": competing close failure';
-					case ScalarRowsFailure: 'finish scalar issue "neighbor": iteration failure';
-					case ScalarNoRowCloseFailure: 'finish scalar issue "neighbor": competing close failure';
+					// Upstream getIssueFromTableInTx words each with "get issue: " (internal/storage/issueops/get_issue.go:45-47).
+					case ScalarScanFailure: 'get issue: sql: expected 1 destination arguments in Scan, not ';
+					case ScalarCloseFailure: 'get issue: competing close failure';
+					case ScalarRowsFailure: 'get issue: iteration failure';
+					case ScalarNoRowCloseFailure: 'get issue: competing close failure';
 				};
 				final expected = scenario == ScalarScanFailure ? StringTools.startsWith(message, expectedText) : message == expectedText;
 				if (!expected) {

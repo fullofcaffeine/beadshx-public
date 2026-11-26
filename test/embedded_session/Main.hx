@@ -258,6 +258,7 @@ class Main {
 			"tree:tree",
 			"assigned:assigned-issue",
 			"id-search:issue-ID",
+			"wisp-id-search:issue-ID",
 			"dependencies:dependency",
 			"summary:issue",
 			"details:detail",
@@ -290,6 +291,7 @@ class Main {
 			'tree: error: get issue: $missingDatabase',
 			'assigned: error: read assigned issue: $missingDatabase',
 			'id-search: error: search issues: search issues: $missingDatabase',
+			'wisp-id-search: error: search wisps (ephemeral filter): search wisps: $missingDatabase',
 			'dependencies: error: check issue existence in issues: $missingDatabase',
 			'summary: error: get issue: $missingDatabase'
 		];

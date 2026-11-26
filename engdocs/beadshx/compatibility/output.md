@@ -69,6 +69,10 @@ the error where upstream does:
   bad date or priority fails before the search reads.
 - `dep list` with several IDs, and the search of a partial issue ID, read
   with upstream's queries, so a failed read has upstream's words.
+- The lookup of an issue ID ignores a failed read of the exact ID and of the
+  ID with the prefix, as upstream's `ResolvePartialID` does. A failed ID
+  search then prints `failed to search issues: ` and the error, and an ID
+  that the search does not find is not found, so routing comes next.
 
 A store that does not open fails before the command reads, also under
 `--global` outside shared-server mode: `bdhx` then prints `Error: ` and the

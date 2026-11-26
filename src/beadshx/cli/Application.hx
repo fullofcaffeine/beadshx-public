@@ -2375,10 +2375,11 @@ final class Application {
 			}
 			return 1;
 		}
-		// Upstream reports every resolution failure, an ambiguous ID included, as not found.
-		final rootId = switch lookupIssueSummary(location, request.ids[0], invocation.global, query) {
-			case Success(IssueFound(summary)): summary.id;
-			case Success(IssueMissing) | Failure(_):
+		// Upstream reports every failure of ResolvePartialID, an ambiguous ID included, as not found (cmd/bd/graph.go:133-136).
+		final rootId = switch resolvePartialId(location, request.ids[0], invocation.global, query) {
+			case Success(PartialIdRead(summary)): summary.id;
+			case Success(PartialIdSearched(resolved)): resolved;
+			case Success(PartialIdMissing) | Failure(_):
 				return runModeAwareFailure(invocation.output, 'issue \'${request.ids[0]}\' not found');
 		};
 		final load = switch query.graphSubgraph(location.path, location.databaseName, rootId, invocation.global) {
@@ -3071,10 +3072,13 @@ final class Application {
 			return runModeAwareFailure(invocation.output, HISTORY_ROUTE_UNAVAILABLE);
 		// Only an ambiguous ID is fatal; every other miss keeps the typed ID, which then has no history (GH#3502).
 		var issueId = request.issueId;
-		switch lookupIssueSummary(location, request.issueId, invocation.global, query) {
-			case Success(IssueFound(summary)):
+		// Upstream resolves with ResolvePartialID alone (cmd/bd/history.go:52-56).
+		switch resolvePartialId(location, request.issueId, invocation.global, query) {
+			case Success(PartialIdRead(summary)):
 				issueId = summary.id;
-			case Success(IssueMissing):
+			case Success(PartialIdSearched(resolved)):
+				issueId = resolved;
+			case Success(PartialIdMissing):
 			case Failure(message):
 				if (StringTools.startsWith(message, AMBIGUOUS_ISSUE_ID))
 					return runModeAwareFailure(invocation.output, message);
@@ -3644,18 +3648,30 @@ final class Application {
 		};
 	}
 
-	/** Upstream runLabelList: resolve the argument on this route, then print the labels of the issue's detail read. */
+	/**
+		Upstream runLabelList: resolve the argument on this route (ResolvePartialID
+		on the direct one, cmd/bd/label.go:55-60), then print the labels of the
+		issue's detail read.
+	**/
 	function runLabelList(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final input = invocation.showIds[0];
 		// The proxied route resolves an exact issue or wisp ID only, and calls anything else "not found".
-		final resolved = location.proxiedServer ? query.issueSummary(location.path, location.databaseName, input,
-			invocation.global) : lookupIssueSummary(location, input, invocation.global, query);
+		final resolved:StoreResult<Null<String>> = if (location.proxiedServer) {
+			switch query.issueSummary(location.path, location.databaseName, input, invocation.global) {
+				case Failure(message): Failure(message);
+				case Success(IssueMissing): Success(null);
+				case Success(IssueFound(summary)): Success(summary.id);
+			}
+		} else switch resolvePartialId(location, input, invocation.global, query) {
+			case Failure(message): Failure(message);
+			case Success(lookup): Success(partialIdOf(lookup));
+		};
 		final issueId = switch resolved {
 			case Failure(message): return runModeAwareFailure(invocation.output, 'resolving ${input}: ${message}');
-			case Success(IssueMissing):
+			case Success(null):
 				final reason = location.proxiedServer ? "not found" : 'no issue found matching "${input}"';
 				return runModeAwareFailure(invocation.output, 'resolving ${input}: ${reason}');
-			case Success(IssueFound(summary)): summary.id;
+			case Success(id): id;
 		};
 		final request:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
 		final labels = switch query.issueDetails(location.path, issueId, request, invocation.global) {
@@ -4115,23 +4131,10 @@ final class Application {
 		is "failed to get template: ".
 	**/
 	function resolveMoleculeRoot(location:WorkspaceLocation, id:String, global:Bool, query:IssueQueryPort):MoleculeRootLookup {
-		final exact = query.issueSummary(location.path, location.databaseName, id, global);
-		switch exact {
-			case Success(IssueFound(summary)):
-				return MoleculeRootFound(summary);
-			case Success(IssueMissing) | Failure(_):
-		}
-		final issuePrefix = partialIdPrefix(location);
-		final prefixed = configuredPrefixCandidate(id, issuePrefix);
-		if (prefixed != id)
-			switch query.issueSummary(location.path, location.databaseName, prefixed, global) {
-				case Success(IssueFound(summary)):
-					return MoleculeRootFound(summary);
-				case Success(IssueMissing) | Failure(_):
-			}
-		final resolved = switch resolveAbbreviatedId(location, id, issuePrefix, prefixed, global, query) {
-			case Failure(_) | Success(null): return MoleculeRootUnresolved;
-			case Success(value): value;
+		final resolved = switch resolvePartialId(location, id, global, query) {
+			case Failure(_) | Success(PartialIdMissing): return MoleculeRootUnresolved;
+			case Success(PartialIdRead(summary)): return MoleculeRootFound(summary);
+			case Success(PartialIdSearched(value)): value;
 		};
 		return switch query.issueSummary(location.path, location.databaseName, resolved, global) {
 			case Failure(message): MoleculeRootUnreadable(message);
@@ -6376,19 +6379,54 @@ final class Application {
 		return result;
 	}
 
-	/** Upstream utils.ResolvePartialID: the exact ID first, and the issue prefix only after a miss. */
+	/**
+		Upstream resolveAndGetFromStore (cmd/bd/routed.go:99-118): ResolvePartialID
+		(see resolvePartialId), then GetIssue of the ID it resolved. An exact or
+		prefixed read that found the issue already holds what GetIssue reads.
+	**/
 	function lookupIssueSummary(location:WorkspaceLocation, id:String, global:Bool, query:IssueQueryPort):StoreResult<IssueLookup> {
-		final exact = query.issueSummary(location.path, location.databaseName, id, global);
-		return switch exact {
-			case Success(IssueMissing):
-				final issuePrefix = partialIdPrefix(location);
-				final prefixed = configuredPrefixCandidate(id, issuePrefix);
-				final normalized = prefixed == id ? exact : query.issueSummary(location.path, location.databaseName, prefixed, global);
-				switch normalized {
-					case Success(IssueMissing): resolveAbbreviatedIssue(location, id, issuePrefix, prefixed, global, query);
-					case Success(IssueFound(_)) | Failure(_): normalized;
-				}
-			case Success(IssueFound(_)) | Failure(_): exact;
+		return switch resolvePartialId(location, id, global, query) {
+			case Failure(message): Failure(message);
+			case Success(PartialIdMissing): Success(IssueMissing);
+			case Success(PartialIdRead(summary)): Success(IssueFound(summary));
+			case Success(PartialIdSearched(resolved)): query.issueSummary(location.path, location.databaseName, resolved, global);
+		};
+	}
+
+	/**
+		Upstream utils.ResolvePartialID (internal/utils/id_parser.go:52-226): the
+		exact ID, then the ID with the issue prefix, then the ID search (see
+		resolveAbbreviatedId). Upstream reads the first two with SearchIssues and
+		ignores a failure of each, so a failed read here is a miss too, and the
+		ID search decides.
+	**/
+	function resolvePartialId(location:WorkspaceLocation, id:String, global:Bool, query:IssueQueryPort):StoreResult<PartialIdLookup> {
+		switch query.issueSummary(location.path, location.databaseName, id, global) {
+			case Success(IssueFound(summary)):
+				return Success(PartialIdRead(summary));
+			case Success(IssueMissing) | Failure(_):
+		}
+		final issuePrefix = partialIdPrefix(location);
+		final prefixed = configuredPrefixCandidate(id, issuePrefix);
+		if (prefixed != id)
+			switch query.issueSummary(location.path, location.databaseName, prefixed, global) {
+				case Success(IssueFound(summary)):
+					return Success(PartialIdRead(summary));
+				case Success(IssueMissing) | Failure(_):
+			}
+		return switch resolveAbbreviatedId(location, id, issuePrefix, prefixed, global, query) {
+			case Failure(message): Failure(message);
+			case Success(null): Success(PartialIdMissing);
+			case Success(resolved): Success(PartialIdSearched(resolved));
+		};
+	}
+
+	/** The resolved ID of a lookup, or null after a miss. */
+	static function partialIdOf(lookup:PartialIdLookup):Null<String> {
+		return switch lookup {
+			case PartialIdMissing: null;
+			case PartialIdRead(summary): summary.id;
+			case PartialIdSearched(resolved): resolved;
 		};
 	}
 
@@ -6446,21 +6484,15 @@ final class Application {
 		return stored != "" ? stored : location.yamlPrefix;
 	}
 
-	function resolveAbbreviatedIssue(location:WorkspaceLocation, input:String, issuePrefix:String, normalized:String, global:Bool,
-			query:IssueQueryPort):StoreResult<IssueLookup> {
-		return switch resolveAbbreviatedId(location, input, issuePrefix, normalized, global, query) {
-			case Failure(message): Failure(message);
-			case Success(null): Success(IssueMissing);
-			case Success(id): query.issueSummary(location.path, location.databaseName, id, global);
-		};
-	}
-
 	/**
 		The substring step of upstream ResolvePartialID (internal/utils/id_parser.go:121-226):
 		SearchIssueIDs with the search part of the hash (see partialIdSearchPart),
 		then the candidate whose full ID is the input, or else the last whose hash
-		is the hash, or else the one whose hash starts with it. Null when nothing
-		matches; a failed search and an ambiguous hash fail.
+		is the hash, or else those whose hash starts with it. When none starts
+		with it, the wisp fallback searches the wisps alone and compares each
+		wisp's hash also without its `wisp-` infix; a failure of that search
+		changes nothing. Null when nothing matches; a failed ID search and an
+		ambiguous hash fail.
 	**/
 	function resolveAbbreviatedId(location:WorkspaceLocation, input:String, issuePrefix:String, normalized:String, global:Bool,
 			query:IssueQueryPort):StoreResult<Null<String>> {
@@ -6468,34 +6500,49 @@ final class Application {
 		final hashPart = StringTools.startsWith(normalized, prefix) ? normalized.substr(prefix.length) : normalized;
 		if (!isPartialIdHash(hashPart))
 			return Success(null);
-		return switch query.searchIssueIds(location.path, location.databaseName, partialIdSearchPart(hashPart), global) {
-			case Failure(message): Failure('failed to search issues: ${message}');
-			case Success(ids):
-				final matches = new Array<String>();
-				var exactMatch = "";
-				for (candidate in ids) {
-					if (candidate == input) {
-						exactMatch = candidate;
-						break;
-					}
-					final candidateHash = StringTools.startsWith(candidate, prefix) ? candidate.substr(prefix.length) : candidate;
-					if (candidateHash == hashPart)
-						exactMatch = candidate;
-					else if (StringTools.startsWith(candidateHash, hashPart))
-						matches.push(candidate);
-				}
-				if (exactMatch != "") {
-					Success(exactMatch);
-				} else if (matches.length == 0) {
-					Success(null);
-				} else {
-					matches.sort(compareIssueIds);
-					if (matches.length > 1)
-						Failure('${AMBIGUOUS_ISSUE_ID}"${input}" matches ${matches.length} issues: [${matches.join(" ")}]\nUse more characters to disambiguate');
-					else
-						Success(matches[0]);
-				}
+		final searchPart = partialIdSearchPart(hashPart);
+		final ids = switch query.searchIssueIds(location.path, location.databaseName, searchPart, global) {
+			case Failure(message): return Failure('failed to search issues: ${message}');
+			case Success(value): value;
 		};
+		final matches = new Array<String>();
+		var exactMatch = "";
+		for (candidate in ids) {
+			if (candidate == input) {
+				exactMatch = candidate;
+				break;
+			}
+			final candidateHash = StringTools.startsWith(candidate, prefix) ? candidate.substr(prefix.length) : candidate;
+			if (candidateHash == hashPart)
+				exactMatch = candidate;
+			else if (StringTools.startsWith(candidateHash, hashPart))
+				matches.push(candidate);
+		}
+		if (exactMatch != "")
+			return Success(exactMatch);
+		if (matches.length == 0)
+			switch query.wispIssueIds(location.path, location.databaseName, searchPart, global) {
+				case Failure(_):
+				case Success(wispIds):
+					for (candidate in wispIds) {
+						if (candidate == input)
+							return Success(candidate);
+						final wispHash = StringTools.startsWith(candidate, prefix) ? candidate.substr(prefix.length) : candidate;
+						final bareHash = StringTools.startsWith(wispHash, "wisp-") ? wispHash.substr("wisp-".length) : wispHash;
+						if (wispHash == hashPart || bareHash == hashPart)
+							exactMatch = candidate;
+						else if (StringTools.startsWith(bareHash, hashPart))
+							matches.push(candidate);
+					}
+					if (exactMatch != "")
+						return Success(exactMatch);
+			}
+		if (matches.length == 0)
+			return Success(null);
+		matches.sort(compareIssueIds);
+		if (matches.length > 1)
+			return Failure('${AMBIGUOUS_ISSUE_ID}"${input}" matches ${matches.length} issues: [${matches.join(" ")}]\nUse more characters to disambiguate');
+		return Success(matches[0]);
 	}
 
 	/**
@@ -9312,6 +9359,18 @@ final class Application {
 			+ "      --sandbox        Disable remote publication\n"
 			+ "  -v, --verbose        Enable verbose/debug output\n";
 	}
+}
+
+/** What upstream ResolvePartialID resolved, and how. */
+private enum PartialIdLookup {
+	/** Nothing matched: upstream's "no issue found matching". */
+	PartialIdMissing;
+
+	/** The exact or the prefixed read found this issue. */
+	PartialIdRead(summary:IssueSummary);
+
+	/** The ID search found this ID; nothing has read its issue yet. */
+	PartialIdSearched(id:String);
 }
 
 /** How ready --mol found its root: upstream ResolvePartialID, then loadTemplateSubgraph's GetIssue. */

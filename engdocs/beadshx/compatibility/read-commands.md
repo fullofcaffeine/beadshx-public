@@ -63,6 +63,15 @@ discovery reads only `config.yaml`. So commands that do not need the stored
 prefix, such as `version` and `count`, do not open the database to read it,
 and an exact issue ID does not read it either.
 
+When neither the exact ID nor the ID with the prefix finds an issue, these
+commands search the issue IDs, as upstream's `ResolvePartialID` does. A
+unique abbreviation of the hash then finds the issue. When no hash starts
+with the input, they search the wisps alone and also compare each wisp's
+hash without its `wisp-` part, so `q7z` finds `test-wisp-q7z`. Like
+upstream, a failed read of the exact ID or of the ID with the prefix counts
+as a miss, and the ID search decides. `graph`, `history`, `label list` and
+`ready --mol` then read the issue that the search found as upstream does.
+
 ## list
 
 - Like upstream, the flat and long views print `📌 ` before the ID of a

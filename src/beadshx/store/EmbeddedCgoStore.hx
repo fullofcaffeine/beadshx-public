@@ -182,6 +182,13 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		};
 	}
 
+	public function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
+		return switch new EmbeddedIssueIdSearch(beadsDir, databaseName).readWisps(query) {
+			case EmbeddedIssueIdSearchFailure(message): Failure(message);
+			case EmbeddedIssueIds(ids): Success(ids);
+		};
+	}
+
 	public function typedIssueIds(beadsDir:String, databaseName:String, issueType:String, status:String):Null<StoreResult<Array<String>>> {
 		return EmbeddedIssueListReader.typedIssueIds(beadsDir, databaseName, issueType, status);
 	}

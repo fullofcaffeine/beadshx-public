@@ -265,7 +265,7 @@ final class SqlGraphReader {
 		final found = new Array<SqlIssueRow.SqlIssueFields>();
 		final seen = new Map<String, Bool>();
 		while (rows.next())
-			switch scanSqlIssueFields(rows, "", RelationHydration) {
+			switch scanSqlIssueFields(rows, "") {
 				case Failure(message):
 					rows.closeNative();
 					return Failure('search $table: scan: $message');

@@ -159,6 +159,10 @@ final class EmbeddedStoreAccess {
 		return implementation.searchIssueIds(beadsDir, databaseName, query);
 	}
 
+	public static function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
+		return implementation.wispIssueIds(beadsDir, databaseName, query);
+	}
+
 	public static function typedIssueIds(beadsDir:String, databaseName:String, issueType:String, status:String):Null<StoreResult<Array<String>>> {
 		return implementation.typedIssueIds(beadsDir, databaseName, issueType, status);
 	}
@@ -305,6 +309,10 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function searchIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
+		return null;
+	}
+
+	public function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
 		return null;
 	}
 

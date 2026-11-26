@@ -4,6 +4,7 @@ import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.EmbeddedSession.EmbeddedReadWording;
+import beadshx.store.SqlIssueFilter.IssueFilterFlag;
 import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 import beadshx.store.SqlIssueListReader.IssueSearchFailure;
 import beadshx.store.SqlIssueSearch.SearchedIssueIds;
@@ -42,16 +43,31 @@ final class EmbeddedIssueIdSearch {
 	}
 
 	public function read(query:String):EmbeddedIssueIdSearchResult {
-		final read = EmbeddedSession.withRead(beadsDir, databaseName, (context, transaction) -> readIds(context, transaction, query));
+		return search(query, false);
+	}
+
+	/**
+		The wisp fallback's search, `SearchIssueIDs(ctx, searchPart,
+		IssueFilter{Ephemeral: &true})` (internal/utils/id_parser.go:175-177):
+		the wisps first, and the ephemeral issues only when no wisp matches.
+	**/
+	public function readWisps(query:String):EmbeddedIssueIdSearchResult {
+		return search(query, true);
+	}
+
+	function search(query:String, wispsOnly:Bool):EmbeddedIssueIdSearchResult {
+		final read = EmbeddedSession.withRead(beadsDir, databaseName, (context, transaction) -> readIds(context, transaction, query, wispsOnly));
 		return switch WORDING.joinedResult(read) {
 			case Failure(message): EmbeddedIssueIdSearchFailure(message);
 			case Success(ids): EmbeddedIssueIds(ids);
 		};
 	}
 
-	static function readIds(context:Context, transaction:Tx, query:String):StoreResult<Array<String>> {
+	static function readIds(context:Context, transaction:Tx, query:String, wispsOnly:Bool):StoreResult<Array<String>> {
 		final filter = new IssueSearchFilter();
 		filter.queryText = query;
+		if (wispsOnly)
+			filter.ephemeral = IssueFilterFlag.FlagTrue;
 		return switch SqlIssueSearch.searchIssueIds(context, transaction, filter) {
 			case IssueIdsFound(ids): Success(ids);
 			case IssueIdsNotSearched(SearchFailed(message, _)): Failure(message);

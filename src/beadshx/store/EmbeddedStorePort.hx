@@ -22,6 +22,9 @@ interface EmbeddedStorePort {
 	function assignedIssueId(beadsDir:String, databaseName:String, actor:String, status:String):Null<StoreResult<String>>;
 	function searchIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>>;
 
+	/** The wisp IDs of partial-ID lookup's wisp fallback: upstream `SearchIssueIDs` with `Ephemeral: true`. */
+	function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>>;
+
 	/** Upstream `SearchIssues` with an issue type and a status: the IDs it finds. */
 	function typedIssueIds(beadsDir:String, databaseName:String, issueType:String, status:String):Null<StoreResult<Array<String>>>;
 

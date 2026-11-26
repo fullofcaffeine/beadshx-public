@@ -145,6 +145,10 @@ class ReaderMessages {
 			case EmbeddedIssueIdSearchFailure(message): Failure(message);
 			case EmbeddedIssueIds(_): Success(true);
 		});
+		add("wisp-id-search", switch new EmbeddedIssueIdSearch(beadsDir, databaseName).readWisps(issueId.substr(0, 4)) {
+			case EmbeddedIssueIdSearchFailure(message): Failure(message);
+			case EmbeddedIssueIds(_): Success(true);
+		});
 		add("dependencies", switch new EmbeddedDependencyReader(beadsDir, databaseName).read([issueId]) {
 			case EmbeddedDependencyFailure(message): Failure(message);
 			case EmbeddedDependencySnapshot(_): Success(true);

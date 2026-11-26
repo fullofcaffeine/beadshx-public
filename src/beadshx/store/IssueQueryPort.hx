@@ -73,6 +73,15 @@ interface IssueQueryPort extends QueryTimePort {
 	function searchIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>>;
 
 	/**
+		Upstream `SearchIssueIDs` with `Ephemeral: true`, the wisp fallback of
+		ResolvePartialID (internal/utils/id_parser.go:171-201). An embedded
+		workspace searches with Haxe-owned SQL. The native facade has no such
+		search, so the other routes fail, and the lookup ignores the failure as
+		upstream ignores a failed wisp search.
+	**/
+	function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>>;
+
+	/**
 		Upstream `SearchIssues` with an issue type and a status and no other
 		filter, such as the closed gates of `ready --gated`: the IDs it finds.
 	**/

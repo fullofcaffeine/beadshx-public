@@ -22232,20 +22232,15 @@
     },
     {
       "id": "diff:read-failure-words",
-      "summary": "After a failed read, search, label list-all, ready --explain, ready --mol, the exact-ID lookup and server-mode ping stop at another read or print other words than upstream's store calls.",
+      "summary": "After a failed read, search, label list-all, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls.",
       "category": "error",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-h98f",
       "affects": [
-        "cmd:bd/comments",
-        "cmd:bd/dep/list",
-        "cmd:bd/dep/tree",
-        "cmd:bd/graph",
         "cmd:bd/label/list-all",
         "cmd:bd/ping",
         "cmd:bd/ready",
-        "cmd:bd/search",
-        "cmd:bd/show"
+        "cmd:bd/search"
       ],
       "profiles": [
         "prof:portable-nocgo",
@@ -22306,7 +22301,6 @@
         "cmd:bd/list",
         "cmd:bd/ready",
         "cmd:bd/search",
-        "cmd:bd/show",
         "cmd:bd/statuses",
         "cmd:bd/types"
       ],
@@ -22450,6 +22444,33 @@
         "evidence": "ev:limits",
         "section": "Server-mode, proxied and shared-server workspaces",
         "quote": "read embedded workspaces only. In a server-mode or proxied workspace they report that they are not available yet."
+      }
+    },
+    {
+      "id": "diff:server-partial-id-wisp",
+      "summary": "In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-h98f",
+      "affects": [
+        "cmd:bd/comments",
+        "cmd:bd/comments/list",
+        "cmd:bd/dep/list",
+        "cmd:bd/dep/tree",
+        "cmd:bd/graph",
+        "cmd:bd/history",
+        "cmd:bd/label/list",
+        "cmd:bd/ready",
+        "cmd:bd/show"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Server-mode, proxied and shared-server workspaces",
+        "quote": "a partial issue ID does not find a wisp by the hash after the `wisp-` part"
       }
     },
     {

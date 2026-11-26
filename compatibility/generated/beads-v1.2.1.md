@@ -180,7 +180,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 18 |
+| fix_planned | 19 |
 | decision_pending | 2 |
 | waived | 2 |
 | untriaged | 27 |
@@ -220,14 +220,15 @@ visibly non-green.
 | `diff:no-tips` | untriaged | none | output | 3 | bdhx prints no tips and records no tip time in the database. |
 | `diff:no-worktree-jj-fallback` | untriaged | none | behavior | 37 | Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks. |
 | `diff:prefix-fallback` | untriaged | none | behavior | 10 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
-| `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 9 | After a failed read, search, label list-all, ready --explain, ready --mol, the exact-ID lookup and server-mode ping stop at another read or print other words than upstream's store calls. |
+| `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 4 | After a failed read, search, label list-all, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls. |
 | `diff:ready-claim-refused` | untriaged | none | behavior | 1 | bdhx refuses ready --claim. |
 | `diff:ready-explain-server` | untriaged | none | output | 1 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
-| `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 9 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
+| `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
 | `diff:remote-migrate-gate-stop` | fix_planned | beadshx-m12 | persistent-state | 33 | Where the remote-migrate gate lets upstream migrate or fast-forward, bdhx stops with a not-available error. |
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
 | `diff:server-auto-routing-config` | fix_planned | beadshx-m08.60 | behavior | 3 | In a server-mode workspace, contributor auto-routing takes its settings only from config.yaml and the environment. |
 | `diff:server-mode-embedded-only-reads` | untriaged | none | behavior | 17 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
+| `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
 | `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | In a server-mode or proxied workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
 | `diff:shared-server-refusal` | untriaged | none | behavior | 33 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |
@@ -325,7 +326,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (26 scenarios) | 24 |
 | `cmd:bd/comments/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
-| `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (3 scenarios) | 23 |
+| `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (3 scenarios) | 24 |
 | `cmd:bd/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/completion` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/completion/bash` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -432,7 +433,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/graph/check` | no | haxe | partial | D2 | unknown | pass, sampled (17 scenarios) | 24 |
 | `cmd:bd/heartbeat` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/help` | no | haxe | partial | D2 | unknown | pass, sampled (44 scenarios) | 8 |
-| `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (35 scenarios) | 23 |
+| `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (35 scenarios) | 24 |
 | `cmd:bd/hooks` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/hooks/install` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/hooks/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -459,7 +460,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/kv/set` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/label` | no | haxe | implemented | D2 | unknown | pass, sampled (6 scenarios) | 0 |
 | `cmd:bd/label/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
-| `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (18 scenarios) | 22 |
+| `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (18 scenarios) | 23 |
 | `cmd:bd/label/list-all` | no | haxe | partial | D2 | unknown | pass, sampled (21 scenarios) | 24 |
 | `cmd:bd/label/propagate` | no | haxe | not_started | D2 | unknown | unknown | 1 |
 | `cmd:bd/label/remove` | no | haxe | not_started | D0 | unknown | unknown | 1 |
@@ -536,7 +537,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/q` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (77 scenarios) | 21 |
 | `cmd:bd/quickstart` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (264 scenarios) | 32 |
+| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (264 scenarios) | 33 |
 | `cmd:bd/recall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/reclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/recompute-blocked` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -560,7 +561,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (88 scenarios) | 27 |
+| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (88 scenarios) | 26 |
 | `cmd:bd/sql` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (45 scenarios) | 23 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |

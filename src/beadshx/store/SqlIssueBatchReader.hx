@@ -73,7 +73,7 @@ final class SqlIssueBatchReader {
 		final order = new Array<String>();
 		final fields = new Map<String, SqlIssueRow.SqlIssueFields>();
 		while (rows.next())
-			switch scanSqlIssueFields(rows, "", RelationHydration) {
+			switch scanSqlIssueFields(rows, "") {
 				case Failure(message):
 					rows.close();
 					return Failure('get issues by IDs: scan: $message');

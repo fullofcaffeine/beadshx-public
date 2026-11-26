@@ -6430,6 +6430,22 @@ compare_real_database show-short-child exact show "$real_database_child_id" --sh
 compare_real_database show-short-child-prefixless exact show "${real_database_child_id#test-}" --short
 compare_real_database show-short-abbreviated exact show abcd1 --short
 compare_real_database show-short-ambiguous exact show abcd --short
+# When the ID search finds no issue whose hash starts with the input, ResolvePartialID searches the wisps
+# alone and compares each wisp's hash also without its "wisp-" infix (internal/utils/id_parser.go:171-201).
+partial_id_wisp_records='{"id":"test-wisp-q7za","title":"First lookup wisp","status":"open","priority":2,"issue_type":"task","created_at":"2026-08-20T12:00:00Z","updated_at":"2026-08-21T13:00:00Z","ephemeral":true}
+{"id":"test-wisp-q7yb","title":"Second lookup wisp","status":"open","priority":2,"issue_type":"task","created_at":"2026-08-20T12:00:00Z","updated_at":"2026-08-21T13:00:00Z","ephemeral":true}'
+compare_real_database_import partial-id-wisp-show exact "$partial_id_wisp_records" show q7za
+compare_real_database_import partial-id-wisp-show-prefixed exact "$partial_id_wisp_records" show test-q7za --short
+# Each side imports its own copy of the wisps, so their JSON revisions differ; the short view has none.
+compare_real_database_import partial-id-wisp-show-abbreviated exact "$partial_id_wisp_records" show q7z --short
+compare_real_database_import partial-id-wisp-show-ambiguous exact "$partial_id_wisp_records" show q7 --short
+compare_real_database_import partial-id-wisp-comments exact "$partial_id_wisp_records" comments q7yb
+compare_real_database_import partial-id-wisp-dep-list exact "$partial_id_wisp_records" dep list q7y
+compare_real_database_import partial-id-wisp-dep-tree exact "$partial_id_wisp_records" dep tree q7za
+compare_real_database_import partial-id-wisp-label-list-json exact "$partial_id_wisp_records" label list q7za --json
+compare_real_database_import partial-id-wisp-graph-json exact "$partial_id_wisp_records" graph q7za --json
+compare_real_database_import partial-id-wisp-history exact "$partial_id_wisp_records" history q7za
+compare_real_database_import partial-id-wisp-ready-mol-json exact "$partial_id_wisp_records" ready --mol q7za --json
 compare_real_database show-short-current-assigned exact show --current --short
 compare_real_database show-short-current-last-touched exact --actor unmatched show --current --short
 compare_real_database show-short-current-explicit exact show "$real_database_issue_id" --current --short
@@ -8492,7 +8508,28 @@ compare_real_database_sql read-failure-dep-list-batch exact "$read_failure_threa
 	dep list "$real_database_issue_id" "$real_database_bug_id"
 compare_real_database_sql read-failure-dep-list-batch-json exact "$read_failure_thread_id_sql" \
 	dep list "$real_database_issue_id" "$real_database_bug_id" --json
+# ResolvePartialID reads the exact and the prefixed ID with SearchIssues and ignores a failure of each; its
+# ID search decides, and wraps a failure in "failed to search issues: " (internal/utils/id_parser.go:61-140).
+# Without the id column every read fails. Without the assignee column only the issue reads fail: the ID
+# search finds an issue that GetIssue then cannot read, and a missing ID is not found.
+read_failure_issue_id_sql="ALTER TABLE issues RENAME COLUMN id TO id_x"
+compare_real_database_sql read-failure-resolve-show-json exact "$read_failure_issue_id_sql" show "$real_database_issue_id" --json
+compare_real_database_sql read-failure-resolve-comments exact "$read_failure_issue_id_sql" comments "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-dep-list exact "$read_failure_issue_id_sql" dep list "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-dep-tree exact "$read_failure_issue_id_sql" dep tree "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-label-list exact "$read_failure_issue_id_sql" label list "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-graph exact "$read_failure_issue_id_sql" graph "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-missing-comments exact "$read_failure_assignee_sql" comments test-missing
+compare_real_database_sql read-failure-resolve-missing-dep-tree-json exact "$read_failure_assignee_sql" dep tree test-missing --json
+# graph and label list resolve with ResolvePartialID alone, so the read after it fails: graph's
+# loadGraphSubgraph and label list's detail read (cmd/bd/graph.go:133-141, label.go:523-538).
+compare_real_database_sql read-failure-resolve-graph-unreadable exact "$read_failure_assignee_sql" graph "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-label-list-unreadable exact "$read_failure_assignee_sql" \
+	label list "$real_database_issue_id"
 real_database_read_only=""
+# show's text view writes its last-touched file also after a failed lookup, so these two are not read-only.
+compare_real_database_sql read-failure-resolve-show exact "$read_failure_issue_id_sql" show "$real_database_issue_id"
+compare_real_database_sql read-failure-resolve-missing-show exact "$read_failure_assignee_sql" show test-missing
 # Upstream's text views of show read the labels, the dependencies, the dependents and the comments with
 # store calls of their own and ignore a failure of each (cmd/bd/show.go:200-235, show_thread.go:136-162);
 # IssueReader.Get behind show --json stops the command at its first failure (show.go:159-168). Without

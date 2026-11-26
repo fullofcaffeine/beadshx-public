@@ -119,6 +119,10 @@ exists. Each item has a difference record in the
   then holds each issue that has an open blocker. This list is different from
   upstream's only when a stored flag does not agree with the dependencies.
   Its cycles then leave out a cycle through an ID that has no issue record.
+- In a server-mode or proxied workspace, a partial issue ID does not find a
+  wisp by the hash after the `wisp-` part, such as `q7z` for
+  `test-wisp-q7z`. Upstream searches the wisps alone when its ID search
+  finds no match, and the native facade has no such search (beadshx-h98f).
 - In a server-mode or proxied workspace, the records of `stale --json` have
   no `labels` field, because `bdhx` does not read the labels there yet
   (beadshx-m08.46).
@@ -249,10 +253,7 @@ exists. Each item has a difference record in the
   - When only a step after the read fails, upstream can stop at an earlier
     store call, with the words of that call: for example
     `load custom types: ` for `list`, `count --include-infra` and
-    `search --status` when `types.custom` is not set, or
-    `failed to search issues: ` when it finds an issue from its ID. A
-    missing issue then stops `show`, `comments` and `dep` with the error,
-    where upstream tries its routes first.
+    `search --status` when `types.custom` is not set.
   - `dep tree` prints the error where upstream prints its row limit, and
     `graph --all` prints the row limit of its `in_progress` or `blocked`
     search where upstream prints `failed to search issues: ` and the error.
@@ -270,9 +271,6 @@ exists. Each item has a difference record in the
     `ready --mol` reads the issues of the molecule as one list, where
     upstream prints `failed to get dependents of <id>: ` or
     `failed to get dependencies for <id>: `.
-  - A failed read of an exact issue ID stops `show`, `comments`,
-    `dep list`, `dep tree` and `graph` with that error. Upstream ignores it
-    and resolves the ID with its ID search, so it can print another error.
   - In a server-mode workspace, `ping` counts the issues through the native
     facade, where upstream searches for one issue.
 

@@ -7,6 +7,7 @@ import beadshx.nativeextern.database.sql.NullTime;
 import beadshx.nativeextern.database.sql.Rows;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.DatabaseErrors.isTableNotExist;
 
 /** Typed scalar row shared by detail and relation reads within their owning SQL snapshot. */
 typedef SqlIssueFields = {
@@ -66,12 +67,6 @@ typedef SqlIssueFields = {
 	final revision:JsonInteger;
 }
 
-/** The same SQL row scanner serves scalar detail and batched relation hydration. */
-enum SqlIssueScanOrigin {
-	ScalarDetail;
-	RelationHydration;
-}
-
 /** Keep driver identity through Scan; each caller owns its contextual error text. */
 enum SqlIssueNativeScanResult {
 	SqlIssueScanned(fields:SqlIssueFields);
@@ -90,42 +85,43 @@ final class SqlIssueRow {
 	public static final SQL_READ_ISSUE = "SELECT " + SQL_ISSUE_COLUMNS + " FROM issues LEFT JOIN leases ON leases.issue_id = issues.id WHERE issues.id = ?";
 	public static final SQL_READ_WISP = "SELECT " + SQL_ISSUE_COLUMNS + " FROM wisps LEFT JOIN leases ON leases.issue_id = wisps.id WHERE wisps.id = ?";
 
-	/** Read one scalar issue without owning or changing the caller's transaction. */
+	/**
+		Read one issue row as upstream getIssueFromTableInTx does
+		(internal/storage/issueops/get_issue.go:37-47), without owning or
+		changing the caller's transaction: `QueryRowContext` and `Scan`, so a
+		missing row or table is no issue and any other error is `get issue: `.
+	**/
 	public static function readSqlIssueFields(context:Context, transaction:Tx, query:String, id:String):StoreResult<Null<SqlIssueFields>> {
-		final queried = transaction.queryContext(context, query, id);
-		if (queried.value2 != null)
-			return Failure('read scalar issue "$id": ${queried.value2.toString()}');
-		final rows = queried.value1;
+		final queried = transaction.queryNativeContext(context, query, id);
+		if (queried.error != null)
+			return isTableNotExist(queried.error) ? Success(null) : Failure('get issue: ${queried.error.text()}');
+		final rows = queried.rows;
 		if (!rows.next()) {
-			final rowError = rows.err();
-			final closeError = rows.close();
-			if (rowError != null)
-				return Failure('finish scalar issue "$id": ${rowError.toString()}');
-			if (closeError != null)
-				return Failure('close scalar issue "$id": ${closeError.toString()}');
+			final rowError = rows.errNative();
+			rows.closeNative();
+			if (rowError != null && !isTableNotExist(rowError))
+				return Failure('get issue: ${rowError.text()}');
 			return Success(null);
 		}
-		final result = scanSqlIssueFields(rows, id, ScalarDetail);
-		final rowError = rows.err();
-		final closeError = rows.close();
-		return switch result {
-			case Failure(message): Failure(message);
-			case Success(fields):
-				if (rowError != null) Failure('finish scalar issue "$id": ${rowError.toString()}'); else if (closeError != null)
-					Failure('close scalar issue "$id": ${closeError.toString()}'); else Success(fields);
+		return switch scanSqlIssueFieldsNative(rows, id) {
+			case SqlIssueScanFailure(error):
+				rows.closeNative();
+				isTableNotExist(error) ? Success(null) : Failure('get issue: ${error.text()}');
+			case SqlIssueDecodeFailure(message):
+				rows.closeNative();
+				Failure('get issue: $message');
+			case SqlIssueScanned(fields):
+				// QueryRow's Scan returns the error of closing the rows after a successful scan.
+				final closeError = rows.closeNative();
+				if (closeError == null) Success(fields); else isTableNotExist(closeError) ? Success(null) : Failure('get issue: ${closeError.text()}');
 		};
 	}
 
 	/** Decode the current row; the transaction owner retains cursor lifetime. */
-	public static function scanSqlIssueFields(rows:Rows, id:String, origin:SqlIssueScanOrigin):StoreResult<SqlIssueFields> {
+	public static function scanSqlIssueFields(rows:Rows, id:String):StoreResult<SqlIssueFields> {
 		return switch scanSqlIssueFieldsNative(rows, id) {
 			case SqlIssueScanned(fields): Success(fields);
-			case SqlIssueScanFailure(error):
-				final cause = error.text();
-				Failure(switch origin {
-					case ScalarDetail: 'scan scalar issue "$id": $cause';
-					case RelationHydration: cause;
-				});
+			case SqlIssueScanFailure(error): Failure(error.text());
 			case SqlIssueDecodeFailure(message): Failure(message);
 		};
 	}

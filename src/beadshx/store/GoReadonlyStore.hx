@@ -86,6 +86,9 @@ final ISSUE_TOTAL_ROUTE_UNAVAILABLE = "issue statistics are not available yet fo
 **/
 @:goNative
 final class GoReadonlyStore implements ReadonlyStorePort {
+	/** The failure of the wisp ID search on a route without one; partial-ID lookup ignores it. */
+	public static inline final WISP_ID_SEARCH_UNAVAILABLE = "the wisp ID search is not available for this workspace yet";
+
 	static inline final GLOBAL_MODE_ERROR = "--global requires shared-server mode (set BEADS_DOLT_SHARED_SERVER=1 or dolt.shared-server: true in config.yaml)";
 
 	static inline final GO_RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
@@ -1619,6 +1622,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return Success(ids);
 	}
 
+	/** An embedded workspace searches the wisps (EmbeddedIssueIdSearch.readWisps); the native facade has no such search. */
+	public function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
+		if (embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.wispIssueIds(beadsDir, databaseName, query);
+			if (embedded != null)
+				return embedded;
+		}
+		return Failure(WISP_ID_SEARCH_UNAVAILABLE);
+	}
+
 	public static function issueStatusWireValue(status:IssueStatus):String {
 		return switch status {
 			case Open: "open";
@@ -1892,6 +1905,10 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		for (index in 0...nativeIds.count())
 			ids.push(nativeIds.id(index));
 		return Success(ids);
+	}
+
+	public function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
+		return Failure(GoReadonlyStore.WISP_ID_SEARCH_UNAVAILABLE);
 	}
 
 	public function close():StoreResult<Bool> {

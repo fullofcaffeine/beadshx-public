@@ -7,7 +7,6 @@ import beadshx.relation.RelatedIssue;
 import beadshx.relation.RelatedIssue.relatedIssue;
 import beadshx.relation.RelationRead.RelationReadPlan;
 import beadshx.store.SqlIssueRow.SqlIssueFields;
-import beadshx.store.SqlIssueRow.SqlIssueScanOrigin;
 import beadshx.store.SqlIssueRow.SQL_ISSUE_COLUMNS;
 import beadshx.store.SqlIssueRow.scanSqlIssueFields;
 
@@ -156,7 +155,7 @@ final class SqlRelationReader {
 			final rows = queried.value1;
 			final planeIds = new Map<String, Bool>();
 			while (rows.next())
-				switch scanSqlIssueFields(rows, plan.anchor, RelationHydration) {
+				switch scanSqlIssueFields(rows, plan.anchor) {
 					case Failure(message):
 						rows.close();
 						return Failure('get ${selection.role}: fetch issues: get issues by IDs: scan: $message');

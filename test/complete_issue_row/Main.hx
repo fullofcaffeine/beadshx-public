@@ -22,7 +22,7 @@ class DecodedRow {
 @:goNative
 class Main {
 	public static function decode(rows:Rows):DecodedRow {
-		return switch SqlIssueRow.scanSqlIssueFields(rows, "row-contract", beadshx.store.SqlIssueRow.SqlIssueScanOrigin.ScalarDetail) {
+		return switch SqlIssueRow.scanSqlIssueFields(rows, "row-contract") {
 			case Failure(message): new DecodedRow(null, message);
 			case Success(fields): new DecodedRow(fields, "");
 		};
