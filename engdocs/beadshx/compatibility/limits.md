@@ -262,10 +262,6 @@ exists. Each item has a difference record in the
 - When a read fails after the store opened, some commands still stop at
   another read than upstream's, or print other words, because one `bdhx`
   read does the work of several upstream store calls (beadshx-h98f):
-  - `search` and `label list-all` read the issues with their counts in one
-    query. Upstream runs `SearchIssues` and then reads the labels and the
-    counts, so it prints `search issues: ` where `bdhx` prints
-    `search count issues: `.
   - `ready --explain` reads the ready issues with their counts first;
     upstream reads them without counts and then the blocked issues.
     `ready --mol` reads the issues of the molecule as one list, where

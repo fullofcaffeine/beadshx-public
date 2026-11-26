@@ -117,10 +117,10 @@ final class SqlIssueListReader {
 	}
 
 	/**
-		The read of `bd search` and of `label list-all`, as the native facade
-		ran it on upstream's store: SearchIssuesWithCountsInTx with the query
-		text and the filter that the facade built from the request, then the
-		display order (workapi.SortIssuesWithCounts).
+		The filter of `bd search`, and of `label list-all` with no query text and
+		no limit, as upstream's command builds it for `SearchIssues`
+		(cmd/bd/search.go:109-249). Upstream refuses a bad status selector, date
+		or metadata key before its store call, so a failure here is a refusal.
 
 		What the filter takes: the limit, 50 when the request has none; the
 		status selector, checked against `customStatusNames` (upstream
@@ -130,8 +130,7 @@ final class SqlIssueListReader {
 		checks; the created, updated and closed bounds; the priority range;
 		and the metadata filters. The issues and the wisps are both searched.
 	**/
-	public static function readSqlIssueSearch(context:Context, transaction:Tx, query:String, request:IssueListRequest,
-			customStatusNames:Array<String>):IssueListResult {
+	public static function searchFilter(query:String, request:IssueListRequest, customStatusNames:Array<String>):StoreResult<IssueSearchFilter> {
 		final filter = new IssueSearchFilter();
 		filter.queryText = query;
 		filter.limit = switch request.limit {
@@ -141,7 +140,7 @@ final class SqlIssueListReader {
 		if (request.status != "" && request.status != "all") {
 			final refused = SqlIssueFilter.applyStatusSelector(filter, request.status, customStatusNames);
 			if (refused != null)
-				return ListFailure(refused);
+				return Failure(refused);
 		}
 		if (request.assignee != "")
 			filter.assignee = request.assignee;
@@ -161,7 +160,7 @@ final class SqlIssueListReader {
 		];
 		switch SqlIssueFilter.filterTimes(searchTimes) {
 			case Failure(message):
-				return ListFailure(message);
+				return Failure(message);
 			case Success(times):
 				filter.times = times;
 		}
@@ -169,17 +168,15 @@ final class SqlIssueListReader {
 		filter.priorityMax = request.priorityMax;
 		filter.metadataFields = request.metadataFields;
 		filter.hasMetadataKey = request.hasMetadataKey;
-		// BuildIssueFilterClauses refuses an invalid metadata key before it builds the query.
 		final metadataError = SqlIssueFilter.metadataClauseError(filter.metadataFields, filter.hasMetadataKey);
 		if (metadataError != null)
-			return ListFailure(metadataError);
-		final items = switch searchWithCounts(context, transaction, filter) {
-			case SearchRows(value): value;
-			case SearchStopped(SearchFailed(message, _)): return ListFailure(message);
-			case SearchStopped(SearchRowCap(found, source, cap)): return ListRowLimitExceeded(found, source, cap);
-		};
+			return Failure(metadataError);
+		return Success(filter);
+	}
+
+	/** Upstream workapi.SortIssues of `bd search`: the display order of `--sort` and `--reverse`. */
+	public static function sortSearchItems(items:Array<IssueListItem>, request:IssueListRequest):Void {
 		sortForDisplay(items, request.sortBy, request.reverse);
-		return ListSuccess({items: items, hasMore: false, formatted: ""});
 	}
 
 	/**
@@ -429,8 +426,18 @@ final class SqlIssueListReader {
 						});
 					}
 			}
+		return Success(countedItem(fields, labels, lite, dependencies, dependencyCount, dependentCount, commentCount, parentId.valid ? parentId.string : ""));
+	}
+
+	/**
+		One issue row as a list item, with the labels, dependencies, counts and
+		parent that the caller read for it. Under `lite` the heavy text columns
+		stay empty, as upstream's ScanIssueLiteFrom leaves them.
+	**/
+	public static function countedItem(fields:SqlIssueFields, labels:Array<String>, lite:Bool, dependencies:Array<IssueListDependency>, dependencyCount:Int,
+			dependentCount:Int, commentCount:Int, parent:String):IssueListItem {
 		final related = relatedIssueFromSql(fields, labels, "");
-		return Success({
+		return {
 			id: related.id,
 			title: related.title,
 			// ScanIssueLiteFrom leaves the heavy text columns empty.
@@ -465,11 +472,11 @@ final class SqlIssueListReader {
 			dependencyCount: dependencyCount,
 			dependentCount: dependentCount,
 			commentCount: commentCount,
-			parent: parentId.valid ? parentId.string : "",
+			parent: parent,
 			blockedBy: [],
 			blocks: [],
 			blockingParent: ""
-		});
+		};
 	}
 
 	static function liteLongFields(fields:IssueLongFields):IssueLongFields {

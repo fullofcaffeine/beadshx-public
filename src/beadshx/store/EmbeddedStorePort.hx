@@ -48,9 +48,9 @@ interface EmbeddedStorePort {
 	function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup,
 		layers:SqlIssueFilter.IssueListConfigLayers):Null<StoreResult<CountResult>>;
 
-	/** The issues that `bd search` and `label list-all` read, in display order. */
-	function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest,
-		layers:SqlIssueFilter.IssueListConfigLayers):Null<IssueListResult>;
+	/** The issues that `bd search` and `label list-all` read, in display order, after the follow-up store calls that `followUps` names. */
+	function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, layers:SqlIssueFilter.IssueListConfigLayers,
+		followUps:IssueSearchResult.SearchFollowUps):Null<IssueSearchResult>;
 
 	/** Every issue and wisp, the candidates that `bd query` filters and pages. */
 	function queryCandidates(beadsDir:String, databaseName:String):Null<StoreResult<Array<IssueListItem>>>;

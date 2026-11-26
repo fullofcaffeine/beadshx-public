@@ -951,15 +951,29 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		};
 	}
 
-	/** An embedded workspace searches with Haxe-owned SQL (EmbeddedIssueListReader.search); the native facade serves the other routes. */
-	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, global:Bool):IssueListResult {
+	/**
+		An embedded workspace searches with Haxe-owned SQL (EmbeddedIssueListReader.search);
+		the native facade serves the other routes, whose counted read has no follow-up calls.
+	**/
+	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, followUps:IssueSearchResult.SearchFollowUps,
+			global:Bool):IssueSearchResult {
 		if (embeddedRoute(beadsDir, global)) {
-			final embedded = EmbeddedStoreAccess.issueSearch(beadsDir, databaseName, query, request, listConfigLayers(beadsDir));
+			final embedded = EmbeddedStoreAccess.issueSearch(beadsDir, databaseName, query, request, listConfigLayers(beadsDir), followUps);
 			if (embedded != null)
 				return embedded;
 		}
 		final options = searchOptions(request);
-		return projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readSearchOutcome(beadsDir, query, options, global)));
+		return searchResult(projectIssueListOutcome(facadeOpened(beadsDir, global,
+			() -> NativeReadonlyFacade.readSearchOutcome(beadsDir, query, options, global))));
+	}
+
+	/** A counted search of the native facade, which makes no follow-up calls. */
+	public static function searchResult(result:IssueListResult):IssueSearchResult {
+		return switch result {
+			case ListSuccess(page): SearchPage(page, []);
+			case ListFailure(message): SearchError(message);
+			case ListRowLimitExceeded(found, source, cap): SearchRowLimit(found, source, cap);
+		};
 	}
 
 	/**
@@ -1600,9 +1614,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 					case Success(_): null;
 				};
 		}
-		return switch issueSearch(beadsDir, databaseName, query, request, global) {
-			case ListFailure(message): message;
-			case ListRowLimitExceeded(_, _, _) | ListSuccess(_): null;
+		return switch issueSearch(beadsDir, databaseName, query, request, NoFollowUps, global) {
+			case SearchError(message): message;
+			case SearchRowLimit(_, _, _) | SearchPage(_, _): null;
 		};
 	}
 
@@ -1856,8 +1870,9 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		return GoReadonlyStore.normalizeQueryTimes(inputs);
 	}
 
-	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, global:Bool):IssueListResult {
-		return GoReadonlyStore.projectIssueListOutcome(native.readSearchOutcome(query, GoReadonlyStore.searchOptions(request)));
+	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, followUps:IssueSearchResult.SearchFollowUps,
+			global:Bool):IssueSearchResult {
+		return GoReadonlyStore.searchResult(GoReadonlyStore.projectIssueListOutcome(native.readSearchOutcome(query, GoReadonlyStore.searchOptions(request))));
 	}
 
 	public function issueStale(beadsDir:String, databaseName:String, request:StaleRequest, global:Bool):StoreResult<Array<StaleIssue>> {
@@ -1890,9 +1905,9 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 	}
 
 	public function searchStatusRefusal(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, global:Bool):Null<String> {
-		return switch issueSearch(beadsDir, databaseName, query, request, global) {
-			case ListFailure(message): message;
-			case ListRowLimitExceeded(_, _, _) | ListSuccess(_): null;
+		return switch issueSearch(beadsDir, databaseName, query, request, NoFollowUps, global) {
+			case SearchError(message): message;
+			case SearchRowLimit(_, _, _) | SearchPage(_, _): null;
 		};
 	}
 

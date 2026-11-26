@@ -22232,15 +22232,13 @@
     },
     {
       "id": "diff:read-failure-words",
-      "summary": "After a failed read, search, label list-all, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls.",
+      "summary": "After a failed read, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls.",
       "category": "error",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-h98f",
       "affects": [
-        "cmd:bd/label/list-all",
         "cmd:bd/ping",
-        "cmd:bd/ready",
-        "cmd:bd/search"
+        "cmd:bd/ready"
       ],
       "profiles": [
         "prof:portable-nocgo",

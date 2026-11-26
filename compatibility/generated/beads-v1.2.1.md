@@ -220,7 +220,7 @@ visibly non-green.
 | `diff:no-tips` | untriaged | none | output | 3 | bdhx prints no tips and records no tip time in the database. |
 | `diff:no-worktree-jj-fallback` | untriaged | none | behavior | 37 | Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks. |
 | `diff:prefix-fallback` | untriaged | none | behavior | 10 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
-| `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 4 | After a failed read, search, label list-all, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls. |
+| `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 2 | After a failed read, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls. |
 | `diff:ready-claim-refused` | untriaged | none | behavior | 1 | bdhx refuses ready --claim. |
 | `diff:ready-explain-server` | untriaged | none | output | 1 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
@@ -461,7 +461,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/label` | no | haxe | implemented | D2 | unknown | pass, sampled (6 scenarios) | 0 |
 | `cmd:bd/label/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
 | `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (18 scenarios) | 23 |
-| `cmd:bd/label/list-all` | no | haxe | partial | D2 | unknown | pass, sampled (21 scenarios) | 24 |
+| `cmd:bd/label/list-all` | no | haxe | partial | D2 | unknown | pass, sampled (21 scenarios) | 23 |
 | `cmd:bd/label/propagate` | no | haxe | not_started | D2 | unknown | unknown | 1 |
 | `cmd:bd/label/remove` | no | haxe | not_started | D0 | unknown | unknown | 1 |
 | `cmd:bd/linear` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -555,7 +555,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/rules/audit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/rules/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/schema` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (59 scenarios) | 23 |
+| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (59 scenarios) | 22 |
 | `cmd:bd/send-metrics` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/serve` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |

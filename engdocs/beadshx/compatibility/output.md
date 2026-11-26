@@ -67,6 +67,13 @@ the error where upstream does:
   molecule, also when only its exact ID cannot be read.
 - `search` checks `--status` before its other flags, as upstream does, so a
   bad date or priority fails before the search reads.
+- `search` and `label list-all` find the issues with upstream's
+  `SearchIssues`, so a failed search has upstream's words. Then `search`
+  reads the labels and, under `--json`, the dependency and comment counts,
+  one read each, as upstream does. When one of these reads fails, the issues
+  are printed without its values, and under `--json` upstream's
+  `Warning: failed to get labels: `, `dependency counts: ` or
+  `comment counts: ` line comes first on stderr.
 - `dep list` with several IDs, and the search of a partial issue ID, read
   with upstream's queries, so a failed read has upstream's words.
 - The lookup of an issue ID ignores a failed read of the exact ID and of the

@@ -190,6 +190,7 @@ import beadshx.store.IssueDetailsLookup;
 import beadshx.store.IssueDetailsRequest;
 import beadshx.store.IssueLookup;
 import beadshx.store.IssueQueryPort;
+import beadshx.store.IssueSearchResult.SearchFollowUps;
 import beadshx.store.CountResult;
 import beadshx.store.ReadyLoadResult;
 import beadshx.store.ReadyQuery;
@@ -3700,11 +3701,11 @@ final class Application {
 			return runModeAwareFailure(invocation.output, LABEL_LIST_ALL_ROUTE_UNAVAILABLE);
 		if (readsWorkspaceIdentity(invocation, location))
 			query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
-		final issues = switch query.issueSearch(location.path, location.databaseName, "", IssueListRequests.everyIssue(), invocation.global) {
-			case ListFailure(message): return runModeAwareFailure(invocation.output, message);
+		final issues = switch query.issueSearch(location.path, location.databaseName, "", IssueListRequests.everyIssue(), NoFollowUps, invocation.global) {
+			case SearchError(message): return runModeAwareFailure(invocation.output, message);
 			// The request sets no row cap, so this branch only completes the switch.
-			case ListRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
-			case ListSuccess(page): page.items;
+			case SearchRowLimit(found, source, cap): return runListRowLimitExceeded(found, source, cap);
+			case SearchPage(page, _): page.items;
 		};
 		final counts = countLabels(issues);
 		if (invocation.output == Json)
@@ -4223,14 +4224,21 @@ final class Application {
 				if (checkExit != null)
 					return checkExit;
 		}
-		return switch query.issueSearch(location.path, location.databaseName, invocation.searchQuery, invocation.listRequest, invocation.global) {
-			case ListFailure(message): runStoreFailure(message);
-			case ListRowLimitExceeded(found, source, cap): runListRowLimitExceeded(found, source, cap);
-			case ListSuccess(page):
-				// Upstream's SearchIssues returns rows without counts, so search then reads the labels
-				// (GetLabelsForIssues) and, for --json, the dependency and comment counts, one store call
-				// each. The counted search already carries them, so this build only opens the store as often.
-				query.openForStoreCalls(location.path, location.databaseName, invocation.output == Json ? 3 : 1, invocation.global);
+		// After SearchIssues upstream reads the labels and, for --json, the dependency and comment counts, one
+		// store call each; under --json it warns at each that fails, and the text view ignores a failed label
+		// read (cmd/bd/search.go:256-300).
+		final followUps:SearchFollowUps = invocation.output == Json ? SearchLabelsAndCounts : SearchLabels;
+		return switch query.issueSearch(location.path, location.databaseName, invocation.searchQuery, invocation.listRequest, followUps, invocation.global) {
+			case SearchError(message): runStoreFailure(message);
+			case SearchRowLimit(found, source, cap): runListRowLimitExceeded(found, source, cap);
+			case SearchPage(page, failures):
+				if (invocation.output == Json)
+					for (failure in failures)
+						output.writeStderr(switch failure {
+							case SearchLabelsUnread(message): 'Warning: failed to get labels: ${message}\n';
+							case SearchDependencyCountsUnread(message): 'Warning: failed to get dependency counts: ${message}\n';
+							case SearchCommentCountsUnread(message): 'Warning: failed to get comment counts: ${message}\n';
+						});
 				renderSearch(invocation, page);
 		};
 	}

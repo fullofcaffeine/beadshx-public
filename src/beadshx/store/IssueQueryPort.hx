@@ -43,10 +43,13 @@ interface IssueQueryPort extends QueryTimePort {
 
 	/**
 		The issues of `bd search`, and of `label list-all` with no query text,
-		in display order. An embedded workspace searches with Haxe-owned SQL; a
-		server-mode or proxied workspace through the native facade.
+		in display order. An embedded workspace runs upstream's SearchIssues and
+		the follow-up store calls that `followUps` names with Haxe-owned SQL; a
+		server-mode or proxied workspace reads the counted issues through the
+		native facade, with no follow-up calls.
 	**/
-	function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, global:Bool):IssueListResult;
+	function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, followUps:IssueSearchResult.SearchFollowUps,
+		global:Bool):IssueSearchResult;
 
 	/** The stale issues, as `bd stale` lists them, stalest first. */
 	function issueStale(beadsDir:String, databaseName:String, request:StaleRequest, global:Bool):StoreResult<Array<StaleIssue>>;

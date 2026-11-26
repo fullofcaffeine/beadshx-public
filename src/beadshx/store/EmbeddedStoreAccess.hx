@@ -82,8 +82,8 @@ final class EmbeddedStoreAccess {
 	}
 
 	public static function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest,
-			layers:SqlIssueFilter.IssueListConfigLayers):Null<IssueListResult> {
-		return implementation.issueSearch(beadsDir, databaseName, query, request, layers);
+			layers:SqlIssueFilter.IssueListConfigLayers, followUps:IssueSearchResult.SearchFollowUps):Null<IssueSearchResult> {
+		return implementation.issueSearch(beadsDir, databaseName, query, request, layers, followUps);
 	}
 
 	public static function queryCandidates(beadsDir:String, databaseName:String):Null<StoreResult<Array<IssueListItem>>> {
@@ -234,8 +234,8 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 		return null;
 	}
 
-	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest,
-			layers:SqlIssueFilter.IssueListConfigLayers):Null<IssueListResult> {
+	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, layers:SqlIssueFilter.IssueListConfigLayers,
+			followUps:IssueSearchResult.SearchFollowUps):Null<IssueSearchResult> {
 		return null;
 	}
 

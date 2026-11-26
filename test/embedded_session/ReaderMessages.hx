@@ -21,6 +21,7 @@ import beadshx.store.EmbeddedStaleReader;
 import beadshx.store.EmbeddedTreeReader;
 import beadshx.store.IssueListRequests;
 import beadshx.store.IssueListResult;
+import beadshx.store.IssueSearchResult;
 import beadshx.store.PingOutcome;
 import beadshx.store.ReadyQuery;
 import beadshx.store.StoreResult;
@@ -106,10 +107,11 @@ class ReaderMessages {
 		}, ByStatus, {customTypes: [], customStatuses: [], infraTypes: []})));
 		add("search",
 			switch EmbeddedIssueListReader.search(beadsDir, databaseName, "issue", IssueListRequests.everyIssue(),
-				{customTypes: [], customStatuses: [], infraTypes: []}) {
-				case ListSuccess(_): Success(true);
-				case ListFailure(message): Failure(message);
-				case ListRowLimitExceeded(found, _, cap): Failure('row cap: $found over $cap');
+				{customTypes: [], customStatuses: [], infraTypes: []}, SearchLabelsAndCounts) {
+				case SearchPage(_, []): Success(true);
+				case SearchPage(_, failures): Failure('follow-up failures: $failures');
+				case SearchError(message): Failure(message);
+				case SearchRowLimit(found, _, cap): Failure('row cap: $found over $cap');
 			});
 		add("query", done(EmbeddedIssueListReader.queryCandidates(beadsDir, databaseName)));
 		// Upstream pingFail's reason for a failed search; a store that does not open fails as before.

@@ -1,5 +1,7 @@
 package beadshx.store;
 
+import beadshx.nativeextern.context.Context;
+import beadshx.nativeextern.database.sql.Tx;
 import beadshx.store.EmbeddedSession.EmbeddedRead;
 import beadshx.store.EmbeddedSession.EmbeddedReadWording;
 import beadshx.store.SqlBlockingAnnotation.IssueBlocking;
@@ -7,8 +9,10 @@ import beadshx.store.SqlIssueFilter.IssueListConfigLayers;
 import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 import beadshx.store.SqlIssueListReader.readQueryCandidates;
 import beadshx.store.SqlIssueListReader.readSqlIssueList;
-import beadshx.store.SqlIssueListReader.readSqlIssueSearch;
 import beadshx.store.SqlIssueListReader.IssueSearchFailure;
+import beadshx.store.IssueSearchResult.SearchFollowUpFailure;
+import beadshx.store.IssueSearchResult.SearchFollowUps;
+import beadshx.store.SqlExportReader.DependencyCounts;
 import beadshx.store.SqlIssueSearch.SearchedIssues;
 import beadshx.store.StoreResult;
 
@@ -45,27 +49,89 @@ final class EmbeddedIssueListReader {
 	}
 
 	/**
-		`bd search` and `label list-all`: the store open of upstream's pre-run,
-		then for a status selector other than `all` upstream's
+		`bd search` and `label list-all` as upstream runs them
+		(cmd/bd/search.go:114-300, label.go:309-319): the store open of
+		upstream's pre-run; for a status selector other than `all` upstream's
 		LoadStoreListConfig (EmbeddedListConfig, three sessions), whose custom
-		statuses check the selector before the search opens the store again,
-		then the search in one read (readSqlIssueSearch), which carries the
-		counted rows that the native facade read on upstream's store. The
-		command opens the store for search's follow-up store calls itself.
+		statuses check the selector; the search's other refusals; then
+		SearchIssues in one store call (SqlIssueSearch), whose failure stops
+		the command. Then each store call that `followUps` names, in upstream's
+		order: the labels, the dependency counts and the comment counts
+		(SqlExportReader). A failed one leaves its values empty and is
+		reported with the page. Without follow-ups, the labels that
+		SearchIssues read stay.
 	**/
-	public static function search(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, layers:IssueListConfigLayers):IssueListResult {
+	public static function search(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, layers:IssueListConfigLayers,
+			followUps:SearchFollowUps):IssueSearchResult {
 		EmbeddedSession.openForCommand(beadsDir, databaseName);
 		var customStatusNames = new Array<String>();
-		if (request.status != "" && request.status != "all") {
+		if (request.status != "" && request.status != "all")
 			customStatusNames = searchStatusNames(beadsDir, databaseName, layers);
-			// Upstream's ApplyStatusFilter refuses a bad selector before SearchIssues opens the store.
-			final refused = SqlIssueFilter.applyStatusSelector(new IssueSearchFilter(), request.status, customStatusNames);
-			if (refused != null)
-				return ListFailure(refused);
+		final filter = switch SqlIssueListReader.searchFilter(query, request, customStatusNames) {
+			case Failure(message): return SearchError(message);
+			case Success(value): value;
+		};
+		final issues = switch EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlIssueSearch.searchIssues(context, transaction, filter)) {
+			case EmbeddedReadNotStarted(stage, error, _):
+				return SearchError(SEARCH_WORDING.stageMessage(stage, error));
+			// handleMaxRowsError finds the cap through withConn's join, so the release errors go.
+			case EmbeddedReadFinished(IssuesNotSearched(SearchRowCap(found, source, cap)), _):
+				return SearchRowLimit(found, source, cap);
+			case EmbeddedReadFinished(IssuesNotSearched(SearchFailed(message, _)), cleanup):
+				return SearchError(EmbeddedReadWording.joinReadErrors(message, cleanup));
+			case EmbeddedReadFinished(IssuesFound(value), cleanup):
+				final released = EmbeddedReadWording.joinReadErrors(null, cleanup);
+				if (released != null)
+					return SearchError(released);
+				value;
+		};
+		final ids = [for (issue in issues) issue.fields.id];
+		final failures = new Array<SearchFollowUpFailure>();
+		var labels = new Map<String, Array<String>>();
+		var dependencyCounts = new Map<String, DependencyCounts>();
+		var commentCounts = new Map<String, Int>();
+		switch followUps {
+			case NoFollowUps:
+				for (issue in issues)
+					labels.set(issue.fields.id, issue.labels);
+			case SearchLabels | SearchLabelsAndCounts:
+				switch followUp(beadsDir, databaseName, (context, transaction) -> SqlExportReader.labelsForIssues(context, transaction, ids)) {
+					case Failure(message): failures.push(SearchLabelsUnread(message));
+					case Success(value): labels = value;
+				}
 		}
-		return finishListRead(SEARCH_WORDING,
-			EmbeddedSession.withRead(beadsDir, databaseName,
-				(context, transaction) -> readSqlIssueSearch(context, transaction, query, request, customStatusNames)));
+		if (followUps.match(SearchLabelsAndCounts)) {
+			switch followUp(beadsDir, databaseName, (context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, ids)) {
+				case Failure(message):
+					failures.push(SearchDependencyCountsUnread(message));
+				case Success(value):
+					dependencyCounts = value;
+			}
+			switch followUp(beadsDir, databaseName, (context, transaction) -> SqlExportReader.commentCounts(context, transaction, ids)) {
+				case Failure(message):
+					failures.push(SearchCommentCountsUnread(message));
+				case Success(value):
+					commentCounts = value;
+			}
+		}
+		final items = [
+			for (issue in issues) {
+				final id = issue.fields.id;
+				final issueLabels = labels.get(id);
+				final counts = dependencyCounts.get(id);
+				final comments = commentCounts.get(id);
+				SqlIssueListReader.countedItem(issue.fields, issueLabels == null ? [] : issueLabels, false, [], counts == null ? 0 : counts.dependencies,
+					counts == null ? 0 : counts.dependents, comments == null ? 0 : comments, "");
+			}
+		];
+		SqlIssueListReader.sortSearchItems(items, request);
+		return SearchPage({items: items, hasMore: false, formatted: ""}, failures);
+	}
+
+	/** One follow-up store call of search: its own session, and withConn's join of a failed read and failed release steps. */
+	static function followUp<T>(beadsDir:String, databaseName:String, body:(Context, Tx) -> StoreResult<T>):StoreResult<T> {
+		return SEARCH_WORDING.joinedResult(EmbeddedSession.withRead(beadsDir, databaseName, body));
 	}
 
 	/**

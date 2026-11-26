@@ -78,9 +78,9 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		return EmbeddedCountReader.read(beadsDir, databaseName, request, group, layers);
 	}
 
-	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest,
-			layers:SqlIssueFilter.IssueListConfigLayers):Null<IssueListResult> {
-		return EmbeddedIssueListReader.search(beadsDir, databaseName, query, request, layers);
+	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, layers:SqlIssueFilter.IssueListConfigLayers,
+			followUps:IssueSearchResult.SearchFollowUps):Null<IssueSearchResult> {
+		return EmbeddedIssueListReader.search(beadsDir, databaseName, query, request, layers, followUps);
 	}
 
 	public function queryCandidates(beadsDir:String, databaseName:String):Null<StoreResult<Array<IssueListItem>>> {

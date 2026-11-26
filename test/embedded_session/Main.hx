@@ -276,7 +276,7 @@ class Main {
 			'ready: error: get ready work with counts: wisp dependency probe: $missingDatabase',
 			'ready-human: error: get ready work: compute deferred parent children: deferred parents: check future-deferred parents from issues: $missingDatabase',
 			'count: error: count by column status: $missingDatabase',
-			'search: error: search issues with counts: wisp dependency probe: $missingDatabase',
+			'search: error: search issues: search issues: $missingDatabase',
 			'query: error: search issues with counts: wisp dependency probe: $missingDatabase',
 			'ping: error: query failed: search issues: search issues: $missingDatabase',
 			'comments: error: get issue comments from comments: $missingDatabase',

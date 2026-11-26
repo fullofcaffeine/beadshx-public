@@ -8526,6 +8526,23 @@ compare_real_database_sql read-failure-resolve-missing-dep-tree-json exact "$rea
 compare_real_database_sql read-failure-resolve-graph-unreadable exact "$read_failure_assignee_sql" graph "$real_database_issue_id"
 compare_real_database_sql read-failure-resolve-label-list-unreadable exact "$read_failure_assignee_sql" \
 	label list "$real_database_issue_id"
+# search runs SearchIssues: under its limit an ID scan, then the rows of those IDs ("search issues
+# (hydrate)"); label list-all runs it without a limit (cmd/bd/search.go:252, label.go:309). search then reads
+# the labels and, under --json, the dependency and the comment counts, one store call each, and warns at
+# each that fails under --json (search.go:256-300). Without dependencies.type only the dependency counts
+# fail, and without comments.issue_id only the comment counts.
+read_failure_search_dependency_type_sql="ALTER TABLE dependencies DROP COLUMN type"
+read_failure_comment_issue_sql="ALTER TABLE comments RENAME COLUMN issue_id TO issue_x"
+compare_real_database_sql read-failure-search exact "$read_failure_assignee_sql" search parity
+compare_real_database_sql read-failure-search-json exact "$read_failure_assignee_sql" search parity --json
+compare_real_database_sql read-failure-label-list-all exact "$read_failure_assignee_sql" label list-all
+compare_real_database_sql read-failure-label-list-all-json exact "$read_failure_assignee_sql" label list-all --json
+compare_real_database_sql read-failure-search-dependency-counts exact "$read_failure_search_dependency_type_sql" search parity
+compare_real_database_sql read-failure-search-dependency-counts-json exact "$read_failure_search_dependency_type_sql" \
+	search parity --json
+compare_real_database_sql read-failure-search-comment-counts-json exact "$read_failure_comment_issue_sql" search parity --json
+compare_real_database_sql read-failure-search-comment-counts-long exact "$read_failure_comment_issue_sql" search parity --long
+compare_real_database_sql read-failure-label-list-all-counts exact "$read_failure_search_dependency_type_sql" label list-all
 real_database_read_only=""
 # show's text view writes its last-touched file also after a failed lookup, so these two are not read-only.
 compare_real_database_sql read-failure-resolve-show exact "$read_failure_issue_id_sql" show "$real_database_issue_id"

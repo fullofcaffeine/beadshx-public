@@ -82,6 +82,9 @@ private typedef ExportPlane = {
 	`GetDependencyCountsInTx`, and `WispPlaneIDs`
 	(`PartitionWispIDsInTx`). Every relation query keeps upstream's SQL,
 	including its `ORDER BY`, so each issue's lists keep upstream's order.
+	`bd search` runs the label, comment-count and dependency-count reads as
+	store calls of their own (`labelsForIssues`, `commentCounts`,
+	`readDependencyCounts`), and the dependency read runs the wisp partition.
 
 	How, and where this differs from upstream on purpose:
 	- The record set is every issue. `--all` adds no type, template or wisp
@@ -283,6 +286,53 @@ final class SqlExportReader {
 		return Success(wisps);
 	}
 
+	/**
+		Upstream `GetLabelsForIssuesInTx`, the store call of search's label read
+		(cmd/bd/search.go:265, :295): the wisp partition, then the labels of the
+		wisps and of the other issues, each issue's labels in label order.
+	**/
+	public static function labelsForIssues(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, Array<String>>> {
+		final labels = new Map<String, Array<String>>();
+		if (ids.length == 0)
+			return Success(labels);
+		final wisps = switch partitionWispIds(context, transaction, ids) {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		// The wisps first, then the other issues.
+		for (wisp in [true, false])
+			switch loadLabels(context, transaction, wisp ? WISP : DURABLE, [for (id in ids) if (wisps.exists(id) == wisp) id], labels) {
+				case LoadFailed(message):
+					return Failure(message);
+				case Loaded:
+			}
+		return Success(labels);
+	}
+
+	/**
+		Upstream `GetCommentCountsInTx`, the store call of search's comment
+		counts (cmd/bd/search.go:275): the wisp partition, whose failure is
+		`partition comment issue IDs: `, then the counts of the wisps and of the
+		other issues. An issue without comments has no entry.
+	**/
+	public static function commentCounts(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, Int>> {
+		final counts = new Map<String, Int>();
+		if (ids.length == 0)
+			return Success(counts);
+		final wisps = switch partitionWispIds(context, transaction, ids) {
+			case Failure(message): return Failure('partition comment issue IDs: $message');
+			case Success(value): value;
+		};
+		// The wisps first, then the other issues.
+		for (wisp in [true, false])
+			switch loadCommentCounts(context, transaction, wisp ? WISP : DURABLE, [for (id in ids) if (wisps.exists(id) == wisp) id], counts) {
+				case LoadFailed(message):
+					return Failure(message);
+				case Loaded:
+			}
+		return Success(counts);
+	}
+
 	/** Upstream `getLabelsIntoFromTable`. */
 	static function loadLabels(context:Context, transaction:Tx, plane:ExportPlane, ids:Array<String>, into:Map<String, Array<String>>):RelationLoad {
 		final table = plane.labels;
@@ -421,7 +471,7 @@ final class SqlExportReader {
 		`dependencies`, and in `wisp_dependencies` unless the wisps table is
 		empty or missing. A missing `wisp_dependencies` table counts nothing.
 	**/
-	static function readDependencyCounts(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, DependencyCounts>> {
+	public static function readDependencyCounts(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, DependencyCounts>> {
 		final counts = new Map<String, DependencyCounts>();
 		for (id in ids)
 			counts.set(id, {dependencies: 0, dependents: 0});
@@ -514,7 +564,8 @@ final class SqlExportReader {
 	}
 }
 
-private typedef DependencyCounts = {
+/** The `blocks` edges from an issue (`dependencies`) and to it (`dependents`), as upstream's DependencyCounts. */
+typedef DependencyCounts = {
 	final dependencies:Int;
 	final dependents:Int;
 }
