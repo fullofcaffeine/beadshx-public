@@ -1,0 +1,7 @@
+{
+  "description": "Drop a parity scenario that the suite runs for a command from that command's citations.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/list\") | .verification[] | select(.profile == \"prof:release-cgo\") | .scenarios) |= (. - [\"database/list-json\"])",
+  "expect": [
+    "uncited parity scenario: database/list-json runs cmd:bd/list, but cmd:bd/list@release-cgo does not cite it"
+  ]
+}

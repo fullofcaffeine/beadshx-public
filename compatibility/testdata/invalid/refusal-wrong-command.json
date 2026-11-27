@@ -1,0 +1,7 @@
+{
+  "description": "Link a refusal scenario to a difference that does not affect the command it runs.",
+  "filter": "(.differences[] | select(.id == \"diff:events-follow-and-prune\") | .scenarios) |= (. - [\"candidate-only/events-tail-follow-unported\"]) | (.differences[] | select(.id == \"diff:no-did-you-mean\")) += {\"scenarios\": [\"candidate-only/events-tail-follow-unported\"]}",
+  "expect": [
+    "difference diff:no-did-you-mean lists candidate-only/events-tail-follow-unported, which runs cmd:bd/events/tail, a command the difference does not affect"
+  ]
+}

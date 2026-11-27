@@ -122,8 +122,11 @@ difference from upstream.
   It compares `bdhx` with the upstream oracle; the cases are in
   [scripts/beadshx/test-parity-smoke.sh](scripts/beadshx/test-parity-smoke.sh).
 - `scripts/beadshx/check-compatibility-manifest.sh` checks the compatibility
-  manifest. When you change a known limit, the name of a parity case that the
-  manifest cites, or an M02 inventory, update the manifest in the same commit.
+  manifest. When you change a known limit or an M02 inventory, update the
+  manifest in the same commit. When you add, rename or remove a parity case,
+  run the script with `--write-attribution` and commit the manifest and the
+  report. A new candidate-only case also needs a link from the difference
+  that it demonstrates.
 - The handwritten Go islands under `internal/beadshx/` may only shrink.
   `make beadshx-test-native-pressure` fails when their non-test lines or
   imports grow above

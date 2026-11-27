@@ -1,0 +1,7 @@
+{
+  "description": "Pin a loop variable to a value that the loop never assigns.",
+  "filter": "(.evidence[] | select(.id == \"ev:parity-smoke\") | .loopBindings[0].values.schema_case) = [\"ahead\", \"sideways\"]",
+  "expect": [
+    "never assigns schema_case=sideways"
+  ]
+}

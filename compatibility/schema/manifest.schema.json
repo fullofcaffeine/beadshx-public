@@ -25,7 +25,7 @@
     "waivers"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "identity": { "$ref": "#/$defs/identity" },
     "sourceInventories": {
       "type": "array",
@@ -422,14 +422,36 @@
         }
       ]
     },
-    "scenarioFamilies": {
+    "familyName": { "type": "string", "pattern": "^[a-z][a-z-]*$" },
+    "helper": {
+      "description": "How one suite helper names its scenario: family/<first names arguments, joined by />. argv counts the arguments before the bd arguments, and the gate confirms it against the helper's shift. A helper without argv takes no arguments: its scenario is family/<helper> and it runs command.",
       "type": "object",
-      "minProperties": 1,
-      "propertyNames": { "pattern": "^[a-z][a-z-]*$" },
-      "additionalProperties": {
-        "type": "array",
-        "minItems": 1,
-        "items": { "type": "string", "pattern": "^[a-z_]+$" }
+      "additionalProperties": false,
+      "required": ["family"],
+      "properties": {
+        "family": { "$ref": "#/$defs/familyName" },
+        "names": { "type": "integer", "minimum": 2 },
+        "argv": { "type": "integer", "minimum": 1 },
+        "command": { "$ref": "#/$defs/commandId" }
+      },
+      "oneOf": [
+        { "required": ["argv"], "not": { "required": ["command"] } },
+        { "required": ["command"], "not": { "anyOf": [{ "required": ["argv"] }, { "required": ["names"] }] } }
+      ]
+    },
+    "loopBinding": {
+      "description": "Pins variables of the top-level for loops with this header to one value per iteration, for a value that the loop body assigns conditionally. Each value must be a literal assignment in the loop body.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["loop", "values"],
+      "properties": {
+        "loop": { "$ref": "#/$defs/text" },
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
       }
     },
     "evidence": {
@@ -457,14 +479,20 @@
           }
         },
         "profile": { "$ref": "#/$defs/profileId" },
-        "families": {
-          "description": "Scenario families that compare BeadsHX with the pinned upstream binary: family -> helper functions. A scenario ID is family/<first argument>[/<second argument>], or family/<helper> for a helper called without arguments.",
-          "$ref": "#/$defs/scenarioFamilies"
+        "helpers": {
+          "description": "Every suite helper that runs one scenario: helper function -> how it names the scenario. The gate reads the suite, expands its loops, and attributes each scenario run to the command that cobra would run.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z_]+$" },
+          "additionalProperties": { "$ref": "#/$defs/helper" }
         },
         "refusalFamilies": {
-          "description": "Scenario families that check BeadsHX-only behavior, such as an exact refusal. They can reproduce a difference but never verify parity.",
-          "$ref": "#/$defs/scenarioFamilies"
+          "description": "Families whose scenarios check BeadsHX-only behavior, such as an exact refusal. Each one demonstrates a difference and never verifies parity.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/familyName" }
         },
+        "loopBindings": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/loopBinding" } },
         "covers": {
           "type": "array",
           "minItems": 1,
@@ -482,21 +510,21 @@
       "oneOf": [
         {
           "properties": { "kind": { "const": "differential-suite" } },
-          "required": ["lane", "profile", "families"],
+          "required": ["lane", "profile", "helpers"],
           "not": { "anyOf": [{ "required": ["sha256"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
         },
         {
           "properties": { "kind": { "const": "negative" } },
           "required": ["sha256", "covers"],
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["families"] }, { "required": ["refusalFamilies"] }, { "required": ["listsDifferences"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["listsDifferences"] }] }
         },
         {
           "properties": { "kind": { "const": "document" } },
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["families"] }, { "required": ["refusalFamilies"] }, { "required": ["covers"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["covers"] }] }
         },
         {
           "properties": { "kind": { "enum": ["test", "dogfood"] } },
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["families"] }, { "required": ["refusalFamilies"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
         }
       ]
     },
@@ -526,6 +554,12 @@
         "waiver": { "$ref": "#/$defs/waiverId" },
         "affects": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/commandId" } },
         "profiles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/profileId" } },
+        "scenarios": {
+          "description": "The refusal scenarios that demonstrate this difference. Each refusal scenario of a differential suite demonstrates exactly one difference.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scenarioId" }
+        },
         "source": {
           "type": "object",
           "additionalProperties": false,

@@ -1,0 +1,7 @@
+{
+  "description": "Cite a parity scenario under a command that the scenario does not run.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/ready\") | .verification[] | select(.profile == \"prof:release-cgo\") | .scenarios) |= (. + [\"database/list-json\"] | sort)",
+  "expect": [
+    "misattributed scenario: cmd:bd/ready@release-cgo cites database/list-json, which runs cmd:bd/list"
+  ]
+}

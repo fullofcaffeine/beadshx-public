@@ -194,59 +194,98 @@ func loadCommandInventory(content []byte) (inventoryView, error) {
 	return view, nil
 }
 
-// Scenario kinds of a differential suite.
-const (
-	scenarioDifferential = "differential"
-	scenarioRefusal      = "refusal"
-)
-
-// suiteIndex holds the literal scenario invocations of a differential suite.
-type suiteIndex struct {
-	defined   map[string]bool
-	scenarios map[string]string // scenario ID -> scenario kind
-}
-
-var helperDefinition = regexp.MustCompile(`^([a-z_]+)\(\) \{`)
-
-// indexSuite records family/<first argument> and family/<first>/<second> for
-// each literal helper call, and family/<helper> for a call without arguments.
-func indexSuite(content []byte, families, refusalFamilies map[string][]string) suiteIndex {
-	type helperInfo struct{ family, kind string }
-	helpers := map[string]helperInfo{}
-	for family, names := range families {
-		for _, helper := range names {
-			helpers[helper] = helperInfo{family, scenarioDifferential}
+// commandTrees builds the command tree of each inventory profile from the
+// union of its activations. A flag has a no-option default when cobra lets
+// it stand without a value.
+func commandTrees(content []byte) (map[string]*commandTree, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(content))
+	if err != nil {
+		return nil, err
+	}
+	inflated, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	var inventory struct {
+		Snapshots []struct {
+			Profile  string `json:"profile"`
+			Commands []struct {
+				ID                string   `json:"id"`
+				Name              string   `json:"name"`
+				Path              string   `json:"path"`
+				Aliases           []string `json:"aliases"`
+				Runnable          bool     `json:"runnable"`
+				EffectiveFlagRefs []string `json:"effectiveFlagRefs"`
+			} `json:"commands"`
+			FlagDeclarations []struct {
+				ID              string  `json:"id"`
+				Name            string  `json:"name"`
+				Shorthand       *string `json:"shorthand"`
+				NoOptionDefault *string `json:"noOptionDefault"`
+			} `json:"flagDeclarations"`
+		} `json:"snapshots"`
+	}
+	if err := json.Unmarshal(inflated, &inventory); err != nil {
+		return nil, err
+	}
+	type flagInfo struct {
+		name, short string
+		noValue     bool
+	}
+	trees := map[string]*commandTree{}
+	byPath := map[string]map[string]*commandNode{}
+	for _, snapshot := range inventory.Snapshots {
+		flags := map[string]flagInfo{}
+		for _, declaration := range snapshot.FlagDeclarations {
+			info := flagInfo{name: declaration.Name}
+			if declaration.Shorthand != nil {
+				info.short = *declaration.Shorthand
+			}
+			info.noValue = declaration.NoOptionDefault != nil && *declaration.NoOptionDefault != ""
+			flags[declaration.ID] = info
+		}
+		if byPath[snapshot.Profile] == nil {
+			byPath[snapshot.Profile] = map[string]*commandNode{}
+			trees[snapshot.Profile] = &commandTree{}
+		}
+		nodes := byPath[snapshot.Profile]
+		for _, command := range snapshot.Commands {
+			node, ok := nodes[command.Path]
+			if !ok {
+				node = &commandNode{id: command.ID, name: command.Name, aliases: command.Aliases,
+					runnable: command.Runnable, long: map[string]bool{}, short: map[string]bool{}}
+				nodes[command.Path] = node
+			}
+			for _, ref := range command.EffectiveFlagRefs {
+				flag, ok := flags[ref]
+				if !ok {
+					return nil, fmt.Errorf("command %s names undeclared flag %s", command.ID, ref)
+				}
+				node.long[flag.name] = flag.noValue
+				if flag.short != "" {
+					node.short[flag.short] = flag.noValue
+				}
+			}
 		}
 	}
-	for family, names := range refusalFamilies {
-		for _, helper := range names {
-			helpers[helper] = helperInfo{family, scenarioRefusal}
+	for profile, nodes := range byPath {
+		for _, path := range sortedKeys(nodes) {
+			index := strings.LastIndex(path, " ")
+			if index < 0 {
+				trees[profile].root = nodes[path]
+				continue
+			}
+			owner, ok := nodes[path[:index]]
+			if !ok {
+				return nil, fmt.Errorf("command path %s has no parent in profile %s", path, profile)
+			}
+			owner.children = append(owner.children, nodes[path])
+		}
+		if trees[profile].root == nil {
+			return nil, fmt.Errorf("profile %s has no root command", profile)
 		}
 	}
-	index := suiteIndex{defined: map[string]bool{}, scenarios: map[string]string{}}
-	for _, line := range strings.Split(string(content), "\n") {
-		if match := helperDefinition.FindStringSubmatch(line); match != nil {
-			index.defined[match[1]] = true
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		info, ok := helpers[fields[0]]
-		if !ok {
-			continue
-		}
-		if len(fields) == 1 {
-			index.scenarios[info.family+"/"+fields[0]] = info.kind
-			continue
-		}
-		index.scenarios[info.family+"/"+fields[1]] = info.kind
-		if len(fields) > 2 {
-			index.scenarios[info.family+"/"+fields[1]+"/"+fields[2]] = info.kind
-		}
-	}
-	return index
+	return trees, nil
 }
 
 var whitespaceRun = regexp.MustCompile(`\s+`)

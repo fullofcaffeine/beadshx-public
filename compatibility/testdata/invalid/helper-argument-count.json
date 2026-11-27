@@ -1,0 +1,7 @@
+{
+  "description": "Declare a helper argument count that its shift contradicts.",
+  "filter": "(.evidence[] | select(.id == \"ev:parity-smoke\") | .helpers.compare_real_database_colors.argv) = 2",
+  "expect": [
+    "helper compare_real_database_colors declares 2 arguments before the bd arguments, but its body shifts 3"
+  ]
+}

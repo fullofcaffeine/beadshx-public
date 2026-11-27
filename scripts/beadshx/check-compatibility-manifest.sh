@@ -3,10 +3,13 @@
 # semantic and drift rules, and the freshness of the generated report. Then
 # prove that the gate rejects every negative fixture in compatibility/testdata.
 #
-#   check-compatibility-manifest.sh                 check the manifest and run the fixtures
-#   check-compatibility-manifest.sh --write-report  regenerate the report, then check
-#   check-compatibility-manifest.sh -- <flags>      run the gate once with its own flags,
-#                                                   for example -command-inventory <file>
+#   check-compatibility-manifest.sh                      check the manifest and run the fixtures
+#   check-compatibility-manifest.sh --write-report       regenerate the report, then check
+#   check-compatibility-manifest.sh --write-attribution  rewrite the parity scenarios that each
+#                                                        command cites from the differential
+#                                                        suites, regenerate the report, then check
+#   check-compatibility-manifest.sh -- <flags>           run the gate once with its own flags,
+#                                                        for example -command-inventory <file>
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -29,6 +32,12 @@ gate="$work_root/compatibility-manifest"
 (
 	cd "$repository_root"
 	GOWORK=off GOTOOLCHAIN="$go_toolchain" GOFLAGS=-mod=readonly CGO_ENABLED=0 \
+		go test -tags=gms_pure_go ./scripts/beadshx/compatibility-manifest >"$work_root/go-test.log" 2>&1 ||
+		{
+			cat "$work_root/go-test.log" >&2
+			exit 1
+		}
+	GOWORK=off GOTOOLCHAIN="$go_toolchain" GOFLAGS=-mod=readonly CGO_ENABLED=0 \
 		go build -tags=gms_pure_go -o "$gate" ./scripts/beadshx/compatibility-manifest
 )
 run_gate() {
@@ -44,9 +53,32 @@ case "${1:-}" in
 --write-report)
 	run_gate -write-report
 	;;
+--write-attribution)
+	# A command cites exactly the parity scenarios that the suite runs for it. A command that gains
+	# its first scenario becomes a sampled pass; one that loses its last becomes unknown. The gate
+	# still rejects a pass of a command that is not started, so that decision stays with a person.
+	attribution="$work_root/attribution.json"
+	run_gate -print-attribution >"$attribution"
+	jq --slurpfile attribution "$attribution" '
+		($attribution[0] | to_entries) as $suites
+		| .commands |= map(. as $command | .verification |= map(. as $result
+			| [$suites[] | select(.value.profile == $result.profile)] as $profile_suites
+			| ([$profile_suites[] | (.value.scenarios[$command.id] // [])[]] | unique) as $scenarios
+			| ([$profile_suites[] | select((.value.scenarios[$command.id] // []) != []) | .key]) as $evidence
+			| if $profile_suites == [] then $result
+			elif $scenarios != [] and $result.state == "pass" then
+				$result + {evidence: (($result.evidence + $evidence) | unique), scenarios: $scenarios}
+			elif $scenarios != [] then
+				{profile: $result.profile, state: "pass", coverage: "sampled", evidence: $evidence, scenarios: $scenarios}
+			elif $result.state == "pass" and ($result.evidence - [$profile_suites[].key]) == [] then
+				{profile: $result.profile, state: "unknown"}
+			else $result end))' "$repository_root/$manifest" >"$work_root/attributed.json"
+	/bin/cp -f "$work_root/attributed.json" "$repository_root/$manifest"
+	run_gate -write-report
+	;;
 "") ;;
 *)
-	printf 'usage: %s [--write-report | -- <gate flags>]\n' "$0" >&2
+	printf 'usage: %s [--write-report | --write-attribution | -- <gate flags>]\n' "$0" >&2
 	exit 2
 	;;
 esac

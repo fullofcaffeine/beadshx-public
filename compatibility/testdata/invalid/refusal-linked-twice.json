@@ -1,0 +1,7 @@
+{
+  "description": "Link one refusal scenario to two differences.",
+  "filter": "(.differences[] | select(.id == \"diff:bd-debug-lines\") | .scenarios) |= (. + [\"candidate-only/count-shared-server-unported\"] | sort)",
+  "expect": [
+    "refusal scenario candidate-only/count-shared-server-unported is listed by 2 differences (diff:bd-debug-lines, diff:shared-server-refusal); it must demonstrate one"
+  ]
+}

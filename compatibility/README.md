@@ -65,7 +65,39 @@ It validates the schema with the `santhosh-tekuri/jsonschema` module that
 IDs, references to the right record kinds, the exact command-profile set of
 the inventory, the source-inventory digests, the parity scenarios that each
 pass cites, and the waiver and coverage rules. Last, it compares the report
-bytes. It prints every offending ID and runs every fixture.
+bytes. It prints every offending ID and runs every fixture. The script also
+runs the unit tests of the gate.
+
+### Parity scenario attribution
+
+The gate reads the differential suite (`scripts/beadshx/test-parity-smoke.sh`)
+without running it. The suite evidence declares each helper that runs one
+scenario: its family, how many leading arguments name the scenario, and how
+many arguments come before the `bd` arguments. The gate confirms that count
+against the `shift` in the helper's body. It walks the suite in source order
+and expands quoting, line continuations, `for` loops over literal words or
+arrays, plain assignments, `${v#pattern}`-style trims, `$((v + n))` and
+`read -a`. Then it finds the command of each scenario as cobra's
+`Command.Find` does, with the flags of the pinned command inventory.
+
+The gate never guesses. A scenario whose name or command depends on a value
+that it cannot prove is unattributed, and the gate fails. A loop binding can
+pin a variable for each iteration of a loop, but only to values that the
+loop body assigns literally. An unknown word in the arguments is data: an
+argument of a runnable command, never a flag. At the root or under a command
+group, where it would choose the command, the command is unknown.
+
+The gate then requires that each command cites exactly the parity scenarios
+that the suite runs for it, and that each refusal scenario (the
+`candidate-only` and `extension` families) is listed by exactly one
+difference that affects its command. A refusal never counts as a pass.
+
+When a parity case changes, run the gate with `--write-attribution`. It
+rewrites the scenarios that each command cites, makes a command with its
+first scenario a sampled pass and a command without scenarios unknown, and
+regenerates the report. A sampled pass of a command that is not started
+still fails, so a person decides its implementation state. A new refusal
+case needs a link from the difference that it demonstrates.
 
 Some rules keep the totals honest:
 

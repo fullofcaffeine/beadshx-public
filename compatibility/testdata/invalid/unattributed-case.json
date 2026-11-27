@@ -1,0 +1,8 @@
+{
+  "description": "Remove the loop binding, so the suite runs scenarios whose names the gate cannot prove.",
+  "filter": "del(.evidence[] | select(.id == \"ev:parity-smoke\") | .loopBindings)",
+  "expect": [
+    "unattributed parity case: scripts/beadshx/test-parity-smoke.sh line ",
+    "compare_real_database_sql \"schema-$schema_case-where\" exact \"$schema_sql\" where: its scenario name depends on \"schema-$schema_case-where\""
+  ]
+}

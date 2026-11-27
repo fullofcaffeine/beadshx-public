@@ -125,6 +125,26 @@ func renderReport(m Manifest, manifestPath string) string {
 			counts["pass-complete"], counts["pass-sampled"], counts["fail"], counts["blocked"], counts["unknown"])
 	}
 	line("")
+	cited := map[string]bool{}
+	for _, command := range m.Commands {
+		for _, result := range command.Verification {
+			for _, scenario := range result.Scenarios {
+				cited[scenario] = true
+			}
+		}
+	}
+	refusals, demonstrated := 0, 0
+	for _, difference := range m.Differences {
+		refusals += len(difference.Scenarios)
+		if len(difference.Scenarios) > 0 {
+			demonstrated++
+		}
+	}
+	line("Pass results cite %d parity scenarios. Each one is a scenario that the", len(cited))
+	line("gate reads from the suite and attributes to the command that it runs. The")
+	line("%d refusal scenarios never count as a pass: each one demonstrates one of", refusals)
+	line("%d differences below.", demonstrated)
+	line("")
 
 	line("### Reference axes")
 	line("")
@@ -228,8 +248,8 @@ func renderReport(m Manifest, manifestPath string) string {
 		line("| %s | %d |", disposition, dispositions[disposition])
 	}
 	line("")
-	line("| Difference | Disposition | Task or waiver | Category | Commands | Summary |")
-	line("| --- | --- | --- | --- | ---: | --- |")
+	line("| Difference | Disposition | Task or waiver | Category | Commands | Refusal scenarios | Summary |")
+	line("| --- | --- | --- | --- | ---: | ---: | --- |")
 	for _, difference := range m.Differences {
 		link := difference.TrackingTask
 		if difference.Waiver != "" {
@@ -238,8 +258,8 @@ func renderReport(m Manifest, manifestPath string) string {
 		if link == "" {
 			link = "none"
 		}
-		line("| `%s` | %s | %s | %s | %d | %s |", difference.ID, difference.Disposition, link, difference.Category,
-			len(difference.Affects), cell(difference.Summary))
+		line("| `%s` | %s | %s | %s | %d | %d | %s |", difference.ID, difference.Disposition, link, difference.Category,
+			len(difference.Affects), len(difference.Scenarios), cell(difference.Summary))
 	}
 	line("")
 

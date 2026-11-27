@@ -67,6 +67,7 @@ type checker struct {
 	byKind      map[string]string // inventory kind -> inventory ID
 	commandView inventoryView
 	haveView    bool
+	trees       map[string]*commandTree
 	suites      map[string]suiteIndex
 	documents   map[string]string
 	evidence    map[string]Evidence
@@ -303,6 +304,12 @@ func (c *checker) checkSourceInventories() {
 			}
 			c.commandView = view
 			c.haveView = true
+			trees, err := commandTrees(content)
+			if err != nil {
+				c.fail("undecodable command inventory %s: %v", inventory.Path, err)
+				continue
+			}
+			c.trees = trees
 		}
 	}
 	for _, kind := range []string{"command-inventory", "command-policy", "storage-contracts", "effect-contracts", "daily-workflow"} {
@@ -365,6 +372,15 @@ func (c *checker) checkProfiles() {
 			c.fail("profile %s does not carry the inventory profile ID of %s", profile.ID, profile.Source)
 		}
 	}
+}
+
+func contains(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *checker) checkRegistries() {
@@ -545,18 +561,24 @@ func (c *checker) checkEvidence() {
 	}
 }
 
+// suiteIndex is what the gate read from one differential suite: each
+// scenario ID with its kind and command, and the runs of each family.
+type suiteIndex struct {
+	scenarios map[string]suiteScenario
+	byCommand map[string][]string // command -> its parity scenario IDs
+	refusals  []string
+	counts    map[string]int
+	complete  bool // every scenario run is attributed
+}
+
+type suiteScenario struct {
+	refusal bool
+	command string
+}
+
 func (c *checker) checkSuite(evidence Evidence, content []byte) {
-	index := indexSuite(content, evidence.Families, evidence.RefusalFamilies)
-	c.suites[evidence.ID] = index
-	for _, families := range []map[string][]string{evidence.Families, evidence.RefusalFamilies} {
-		for _, family := range sortedKeys(families) {
-			for _, helper := range families[family] {
-				if !index.defined[helper] {
-					c.fail("stale evidence: %s family %s names helper %s, which %s does not define", evidence.ID, family, helper, evidence.Path)
-				}
-			}
-		}
-	}
+	index := suiteIndex{scenarios: map[string]suiteScenario{}, byCommand: map[string][]string{}}
+	defer func() { c.suites[evidence.ID] = index }()
 	c.resolve(evidence.ID, "profile", evidence.Profile, kindProfile)
 	lane := evidence.Lane
 	workflow, err := c.repo.read(lane.Workflow)
@@ -567,6 +589,124 @@ func (c *checker) checkSuite(evidence Evidence, content []byte) {
 	if err != nil || !strings.Contains(string(runner), evidence.Path[strings.LastIndex(evidence.Path, "/")+1:]) {
 		c.fail("stale evidence: %s lane runner %s does not run %s", evidence.ID, lane.Runner, evidence.Path)
 	}
+	helpers, _ := c.helperSpecs(evidence)
+	var bindings []loopBinding
+	for _, binding := range evidence.LoopBindings {
+		bindings = append(bindings, loopBinding{Loop: binding.Loop, Values: binding.Values})
+	}
+	tree := c.trees[strings.TrimPrefix(evidence.Profile, "prof:")]
+	if tree == nil {
+		if c.haveView {
+			c.fail("stale evidence: %s verifies %s, which the command inventory does not have", evidence.ID, evidence.Profile)
+		}
+		return
+	}
+	reading, err := readSuite(string(content), helpers, bindings, tree)
+	if err != nil {
+		c.fail("stale evidence: %s cannot be read: %s: %v", evidence.ID, evidence.Path, err)
+		return
+	}
+	for _, helper := range sortedKeys(helpers) {
+		if !reading.defined[helper] {
+			c.fail("stale evidence: %s declares helper %s, which %s does not define", evidence.ID, helper, evidence.Path)
+		}
+	}
+	for _, problem := range reading.problems {
+		c.fail("%s: %s", evidence.ID, problem)
+	}
+	firstLine := map[string]int{}
+	index.complete = true
+	for _, run := range reading.cases {
+		if run.Problem != "" {
+			index.complete = false
+			c.fail("unattributed parity case: %s line %d: %s: %s", evidence.Path, run.Line, run.Site, run.Problem)
+			continue
+		}
+		if previous, ok := index.scenarios[run.ID]; ok {
+			if previous.command != run.Command {
+				index.complete = false
+				c.fail("scenario %s runs %s at line %d and %s at line %d; one scenario must run one command",
+					run.ID, previous.command, firstLine[run.ID], run.Command, run.Line)
+			}
+			continue
+		}
+		firstLine[run.ID] = run.Line
+		index.scenarios[run.ID] = suiteScenario{refusal: run.Refusal, command: run.Command}
+	}
+	for _, id := range sortedKeys(index.scenarios) {
+		scenario := index.scenarios[id]
+		if scenario.refusal {
+			index.refusals = append(index.refusals, id)
+		} else {
+			index.byCommand[scenario.command] = append(index.byCommand[scenario.command], id)
+		}
+	}
+	index.counts = reading.counts
+}
+
+// helperSpecs turns the declared helpers into reader specs and lists the
+// families they declare.
+func (c *checker) helperSpecs(evidence Evidence) (map[string]helperSpec, map[string]bool) {
+	refusal := map[string]bool{}
+	for _, family := range evidence.RefusalFamilies {
+		refusal[family] = true
+	}
+	families := map[string]bool{}
+	helpers := map[string]helperSpec{}
+	for _, name := range sortedKeys(evidence.Helpers) {
+		declared := evidence.Helpers[name]
+		families[declared.Family] = true
+		spec := helperSpec{Family: declared.Family, Refusal: refusal[declared.Family], Names: max(declared.Names, 1), Argv: -1}
+		if declared.Argv != nil {
+			spec.Argv = *declared.Argv
+		} else {
+			spec.Names = 0
+			spec.Command = declared.Command
+			c.resolve(evidence.ID, "helpers "+name+" command", declared.Command, kindCommand)
+		}
+		helpers[name] = spec
+	}
+	c.requireSorted(evidence.ID+" refusalFamilies", evidence.RefusalFamilies)
+	for _, family := range evidence.RefusalFamilies {
+		if !families[family] {
+			c.fail("stale evidence: %s names refusal family %s, which no helper declares", evidence.ID, family)
+		}
+	}
+	return helpers, families
+}
+
+// suiteAttribution is the parity scenarios that one differential suite runs
+// for each command.
+type suiteAttribution struct {
+	Profile   string              `json:"profile"`
+	Scenarios map[string][]string `json:"scenarios"`
+}
+
+// attribution returns the attribution of every differential suite, or false
+// when a suite has a scenario run that the gate cannot attribute.
+func (c *checker) attribution() (map[string]suiteAttribution, bool) {
+	result := map[string]suiteAttribution{}
+	for _, evidence := range c.manifest.Evidence {
+		if evidence.Kind != "differential-suite" {
+			continue
+		}
+		index := c.suites[evidence.ID]
+		if !index.complete {
+			return nil, false
+		}
+		result[evidence.ID] = suiteAttribution{Profile: evidence.Profile, Scenarios: index.byCommand}
+	}
+	return result, true
+}
+
+// suiteScenario finds a scenario in any differential suite.
+func (c *checker) suiteScenario(id string) (suiteScenario, bool) {
+	for _, suite := range sortedKeys(c.suites) {
+		if scenario, ok := c.suites[suite].scenarios[id]; ok {
+			return scenario, true
+		}
+	}
+	return suiteScenario{}, false
 }
 
 // operationRoots maps an M02-04 command root to its storage profile.
@@ -768,17 +908,20 @@ func (c *checker) checkVerification(command Command) {
 			}
 		}
 		for _, scenario := range result.Scenarios {
-			kind := ""
+			found := false
+			var info suiteScenario
 			for _, suite := range suites {
-				if found := c.suites[suite].scenarios[scenario]; found != "" {
-					kind = found
+				if candidate, ok := c.suites[suite].scenarios[scenario]; ok {
+					info, found = candidate, true
 				}
 			}
-			switch kind {
-			case "":
+			switch {
+			case !found:
 				c.fail("stale evidence: %s cites scenario %s, which no cited differential suite defines", owner, scenario)
-			case scenarioRefusal:
+			case info.refusal:
 				c.fail("refusal scenario counted as parity: %s cites %s, which checks BeadsHX-only behavior", owner, scenario)
+			case info.command != command.ID:
+				c.fail("misattributed scenario: %s cites %s, which runs %s", owner, scenario, info.command)
 			}
 		}
 		if result.State == verificationPass {
@@ -793,6 +936,31 @@ func (c *checker) checkVerification(command Command) {
 	for _, profile := range command.Profiles {
 		if !seen[profile] {
 			c.fail("missing verification: %s@%s", command.ID, strings.TrimPrefix(profile, "prof:"))
+		}
+	}
+	c.checkAttribution(command)
+}
+
+// checkAttribution requires that a command cites every parity scenario that
+// a differential suite of its profiles runs for it.
+func (c *checker) checkAttribution(command Command) {
+	for _, evidence := range c.manifest.Evidence {
+		if evidence.Kind != "differential-suite" || !contains(command.Profiles, evidence.Profile) {
+			continue
+		}
+		cited := map[string]bool{}
+		for _, result := range command.Verification {
+			if result.Profile == evidence.Profile && contains(result.Evidence, evidence.ID) {
+				for _, scenario := range result.Scenarios {
+					cited[scenario] = true
+				}
+			}
+		}
+		for _, scenario := range c.suites[evidence.ID].byCommand[command.ID] {
+			if !cited[scenario] {
+				c.fail("uncited parity scenario: %s runs %s, but %s@%s does not cite it (scripts/beadshx/check-compatibility-manifest.sh --write-attribution)",
+					scenario, command.ID, command.ID, strings.TrimPrefix(evidence.Profile, "prof:"))
+			}
 		}
 	}
 }
@@ -888,6 +1056,7 @@ func (c *checker) checkDifferences() {
 			c.checkWaivedDifference(difference)
 		}
 	}
+	c.checkRefusalLinks()
 	for _, evidence := range c.manifest.Evidence {
 		if !evidence.ListsDifferences {
 			continue
@@ -895,6 +1064,40 @@ func (c *checker) checkDifferences() {
 		for _, task := range taskReferences(c.documents[evidence.ID]) {
 			if !tracked[evidence.ID][task] {
 				c.fail("untracked difference: %s names %s, but no difference from it tracks that task", evidence.Path, task)
+			}
+		}
+	}
+}
+
+// checkRefusalLinks requires that each refusal scenario demonstrates exactly
+// one difference that affects its command, and that a difference lists
+// only refusal scenarios.
+func (c *checker) checkRefusalLinks() {
+	links := map[string][]string{}
+	for _, difference := range c.manifest.Differences {
+		c.requireSorted(difference.ID+" scenarios", difference.Scenarios)
+		for _, scenario := range difference.Scenarios {
+			info, ok := c.suiteScenario(scenario)
+			switch {
+			case !ok:
+				c.fail("stale evidence: %s lists scenario %s, which no differential suite defines", difference.ID, scenario)
+			case !info.refusal:
+				c.fail("parity scenario listed as a difference: %s lists %s, which compares with upstream; only a refusal scenario demonstrates a difference", difference.ID, scenario)
+			case !contains(difference.Affects, info.command):
+				c.fail("difference %s lists %s, which runs %s, a command the difference does not affect", difference.ID, scenario, info.command)
+			}
+			links[scenario] = append(links[scenario], difference.ID)
+		}
+	}
+	for _, suite := range sortedKeys(c.suites) {
+		for _, scenario := range c.suites[suite].refusals {
+			switch differences := links[scenario]; len(differences) {
+			case 0:
+				c.fail("unlinked refusal scenario: %s runs %s, but no difference lists it; a refusal check must demonstrate a recorded difference",
+					scenario, c.suites[suite].scenarios[scenario].command)
+			case 1:
+			default:
+				c.fail("refusal scenario %s is listed by %d differences (%s); it must demonstrate one", scenario, len(differences), strings.Join(differences, ", "))
 			}
 		}
 	}
@@ -973,11 +1176,7 @@ func (c *checker) checkWaivers() {
 			c.resolve(waiver.ID, "tests", ref, kindEvidence, kindInventory)
 		}
 		for _, scenario := range waiver.Scenarios {
-			found := false
-			for _, suite := range c.suites {
-				found = found || suite.scenarios[scenario] != ""
-			}
-			if !found {
+			if _, found := c.suiteScenario(scenario); !found {
 				c.fail("stale evidence: %s cites scenario %s, which no differential suite defines", waiver.ID, scenario)
 			}
 		}

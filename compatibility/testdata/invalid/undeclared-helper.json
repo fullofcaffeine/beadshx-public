@@ -1,0 +1,7 @@
+{
+  "description": "Leave out a suite function that runs a helper, so the gate would miss the scenarios it runs.",
+  "filter": "del(.evidence[] | select(.id == \"ev:parity-smoke\") | .helpers.compare_real_database_state)",
+  "expect": [
+    "undeclared suite helper: function compare_real_database_state runs helper compare_real_database, but the suite evidence does not declare it"
+  ]
+}

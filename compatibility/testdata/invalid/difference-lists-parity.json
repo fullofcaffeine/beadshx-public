@@ -1,0 +1,7 @@
+{
+  "description": "List a parity scenario, which matches upstream, as the demonstration of a difference.",
+  "filter": "(.differences[] | select(.id == \"diff:events-follow-and-prune\") | .scenarios) |= (. + [\"no-workspace/events_prune_invalid_before\"] | sort)",
+  "expect": [
+    "parity scenario listed as a difference: diff:events-follow-and-prune lists no-workspace/events_prune_invalid_before"
+  ]
+}

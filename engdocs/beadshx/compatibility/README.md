@@ -30,7 +30,9 @@ difference record for each item on [Known limits](limits.md). The
 the totals. `scripts/beadshx/check-compatibility-manifest.sh` fails when a
 task ID on the limits page has no difference record, or when a difference
 quotes text that the page no longer contains. So update the manifest in the
-same change as the page.
+same change as the page. A candidate-only parity case checks a refusal or
+another BeadsHX-only result, so it is linked to the difference that it
+demonstrates and never counts as parity.
 
 ## Words used on these pages
 

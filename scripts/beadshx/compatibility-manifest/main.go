@@ -37,6 +37,7 @@ func run(arguments []string) int {
 	inventoryPath := flags.String("command-inventory", "", "check against this command inventory file instead of the recorded path")
 	writeReport := flags.Bool("write-report", false, "rewrite the report from a valid manifest")
 	skipReport := flags.Bool("skip-report", false, "do not compare the report (fixture runs)")
+	printAttribution := flags.Bool("print-attribution", false, "print the parity scenarios that each differential suite runs for each command, as JSON")
 	asOf := flags.String("as-of", "", "date (YYYY-MM-DD) for waiver review dates; default: today in UTC")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
@@ -70,7 +71,22 @@ func run(arguments []string) int {
 				}
 			}
 		}
-		problems = append(problems, newChecker(manifest, repo, *asOf).run()...)
+		checker := newChecker(manifest, repo, *asOf)
+		problems = append(problems, checker.run()...)
+		if *printAttribution {
+			attribution, ok := checker.attribution()
+			if !ok {
+				problems = append(problems, "print-attribution: a differential suite has scenario runs that the gate cannot attribute")
+			} else {
+				encoded, err := json.MarshalIndent(attribution, "", "  ")
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "compatibility manifest: %v\n", err)
+					return 1
+				}
+				fmt.Printf("%s\n", encoded)
+				return 0
+			}
+		}
 	}
 
 	if len(problems) == 0 && !*skipReport {

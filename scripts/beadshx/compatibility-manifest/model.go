@@ -149,17 +149,35 @@ type Verification struct {
 
 // Evidence is a test, document, suite, or negative proof.
 type Evidence struct {
-	ID               string              `json:"id"`
-	Kind             string              `json:"kind"`
-	Path             string              `json:"path"`
-	Description      string              `json:"description"`
-	Sha256           string              `json:"sha256,omitempty"`
-	ListsDifferences bool                `json:"listsDifferences,omitempty"`
-	Lane             *Lane               `json:"lane,omitempty"`
-	Profile          string              `json:"profile,omitempty"`
-	Families         map[string][]string `json:"families,omitempty"`
-	RefusalFamilies  map[string][]string `json:"refusalFamilies,omitempty"`
-	Covers           []Cover             `json:"covers,omitempty"`
+	ID               string                `json:"id"`
+	Kind             string                `json:"kind"`
+	Path             string                `json:"path"`
+	Description      string                `json:"description"`
+	Sha256           string                `json:"sha256,omitempty"`
+	ListsDifferences bool                  `json:"listsDifferences,omitempty"`
+	Lane             *Lane                 `json:"lane,omitempty"`
+	Profile          string                `json:"profile,omitempty"`
+	Helpers          map[string]HelperDecl `json:"helpers,omitempty"`
+	RefusalFamilies  []string              `json:"refusalFamilies,omitempty"`
+	LoopBindings     []LoopBindingDecl     `json:"loopBindings,omitempty"`
+	Covers           []Cover               `json:"covers,omitempty"`
+}
+
+// HelperDecl says how a suite helper names its scenario and where its bd
+// arguments start. A helper without argv takes no arguments and runs
+// command.
+type HelperDecl struct {
+	Family  string `json:"family"`
+	Names   int    `json:"names,omitempty"`
+	Argv    *int   `json:"argv,omitempty"`
+	Command string `json:"command,omitempty"`
+}
+
+// LoopBindingDecl pins variables of the loops with this header to one value
+// per iteration.
+type LoopBindingDecl struct {
+	Loop   string              `json:"loop"`
+	Values map[string][]string `json:"values"`
 }
 
 // Lane is the CI job that runs a differential suite.
@@ -185,6 +203,7 @@ type Difference struct {
 	Waiver       string           `json:"waiver,omitempty"`
 	Affects      []string         `json:"affects"`
 	Profiles     []string         `json:"profiles"`
+	Scenarios    []string         `json:"scenarios,omitempty"`
 	Source       DifferenceSource `json:"source"`
 }
 

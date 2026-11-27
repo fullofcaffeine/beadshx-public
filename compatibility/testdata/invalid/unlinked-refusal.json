@@ -1,0 +1,7 @@
+{
+  "description": "Leave a refusal scenario without the difference it demonstrates.",
+  "filter": "(.differences[] | select(.id == \"diff:events-follow-and-prune\") | .scenarios) |= (. - [\"candidate-only/events-prune-unported\"])",
+  "expect": [
+    "unlinked refusal scenario: candidate-only/events-prune-unported runs cmd:bd/events/prune, but no difference lists it"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Keep the schema version of a manifest that names scenario families instead of helpers.",
+  "filter": ".schemaVersion = 1",
+  "expect": [
+    "schema: /schemaVersion: at '/schemaVersion': value must be 2"
+  ]
+}
