@@ -159,6 +159,14 @@ final class EmbeddedStoreAccess {
 		return implementation.searchIssueIds(beadsDir, databaseName, query);
 	}
 
+	public static function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads> {
+		return implementation.readyExplainReads(beadsDir, databaseName, readyIds, blockerIds);
+	}
+
+	public static function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad> {
+		return implementation.moleculeSubgraph(beadsDir, databaseName, rootId);
+	}
+
 	public static function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
 		return implementation.wispIssueIds(beadsDir, databaseName, query);
 	}
@@ -313,6 +321,14 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
+		return null;
+	}
+
+	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads> {
+		return null;
+	}
+
+	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad> {
 		return null;
 	}
 

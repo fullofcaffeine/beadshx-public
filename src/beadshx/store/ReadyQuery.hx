@@ -14,4 +14,7 @@ enum ReadyQuery {
 
 	/** GetReadyWork: the issue records alone, then the parent epic titles (buildParentEpicMap). */
 	ReadyWork;
+
+	/** GetReadyWork alone, without the human view's later reads, as `ready --explain` and `--gated` read it. */
+	ReadyWorkOnly;
 }

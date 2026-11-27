@@ -105,7 +105,7 @@ final class Main {
 		equal(fromEdges[0].issue.longFields.isBlocked, false);
 		// The stand-in walk keeps edge order and starts from the nodes in byte order.
 		final edgeCycles = ReadyExplain.cyclesFromEdges(candidates);
-		final explanation = ReadyExplain.build([first, ready], candidates, fromEdges, edgeCycles);
+		final explanation = ReadyExplain.build([first, ready], fromEdges, ReadyExplain.factsFromRows([first, ready], candidates, edgeCycles));
 		equal(explanation.ready.length, 2);
 		equal(explanation.ready[0].reason, "no blocking dependencies");
 		equal(explanation.ready[0].resolvedBlockers, null);
@@ -119,10 +119,11 @@ final class Main {
 
 		// Upstream's stored-flag list keeps its order and its blockers, also a closed one or
 		// one without a record, which keeps only its ID.
-		final stored = ReadyExplain.build([first], candidates, [
+		final storedBlocked = [
 			{issue: fromEdges[2].issue, blockedBy: ["ghost"]},
 			{issue: fromEdges[0].issue, blockedBy: ["first", "second"]}
-		], [["right", "left"], ["first"]]);
+		];
+		final stored = ReadyExplain.build([first], storedBlocked, ReadyExplain.factsFromRows([first], candidates, [["right", "left"], ["first"]]));
 		equal(stored.blocked.length, 2);
 		equal(stored.blocked[0].issue.id, "right");
 		equal(stored.blocked[0].blockedBy[0].id, "ghost");
@@ -134,6 +135,27 @@ final class Main {
 		equal(stored.cycles.length, 2);
 		equal(stored.cycles[0].join(","), "right,left");
 		equal(stored.cycles[1].join(","), "first");
+
+		// Upstream's own reads: each blocker once, in the blocked list's order; a part whose read failed is empty.
+		equal(ReadyExplain.blockerIds(storedBlocked).join(","), "ghost,first,second");
+		final facts = ReadyExplain.factsFromReads({
+			counts: ["ready" => {dependencies: 2, dependents: 3}],
+			dependencies: [
+				"ready" => [
+					{dependsOnId: "second", type: "waits-for"},
+					{dependsOnId: "parent", type: "parent-child"}
+				]
+			],
+			cycles: [],
+			blockers: []
+		});
+		final fromReads = ReadyExplain.build([first, ready], storedBlocked, facts);
+		equal(fromReads.ready[0].dependencyCount, 0);
+		equal(fromReads.ready[1].dependentCount, 3);
+		equal(fromReads.ready[1].resolvedBlockers.join(","), "second");
+		equal(fromReads.ready[1].parent, "parent");
+		equal(fromReads.blocked[1].blockedBy[0].title, "");
+		equal(fromReads.cycles.length, 0);
 	}
 
 	static function discoversAndFiltersGatedMolecules():Void {

@@ -436,7 +436,12 @@ final class SqlIssueListReader {
 	**/
 	public static function countedItem(fields:SqlIssueFields, labels:Array<String>, lite:Bool, dependencies:Array<IssueListDependency>, dependencyCount:Int,
 			dependentCount:Int, commentCount:Int, parent:String):IssueListItem {
-		final related = relatedIssueFromSql(fields, labels, "");
+		return relatedItem(relatedIssueFromSql(fields, labels, ""), lite, dependencies, dependencyCount, dependentCount, commentCount, parent);
+	}
+
+	/** An issue record that a relation read returned, as a list item with what the caller read for it (see countedItem). */
+	public static function relatedItem(related:beadshx.relation.RelatedIssue, lite:Bool, dependencies:Array<IssueListDependency>, dependencyCount:Int,
+			dependentCount:Int, commentCount:Int, parent:String):IssueListItem {
 		return {
 			id: related.id,
 			title: related.title,

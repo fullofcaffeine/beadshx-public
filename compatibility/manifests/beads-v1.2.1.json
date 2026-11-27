@@ -22232,13 +22232,12 @@
     },
     {
       "id": "diff:read-failure-words",
-      "summary": "After a failed read, ready --explain, ready --mol and server-mode ping stop at another read or print other words than upstream's store calls.",
+      "summary": "In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues.",
       "category": "error",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-h98f",
       "affects": [
-        "cmd:bd/ping",
-        "cmd:bd/ready"
+        "cmd:bd/ping"
       ],
       "profiles": [
         "prof:portable-nocgo",
@@ -22247,7 +22246,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Embedded store layouts",
-        "quote": "some commands still stop at another read than upstream's"
+        "quote": "`ping` counts the issues through the native facade, where upstream searches for one issue"
       }
     },
     {

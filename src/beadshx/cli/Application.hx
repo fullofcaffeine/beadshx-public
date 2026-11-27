@@ -169,6 +169,7 @@ import beadshx.store.SqlGraphReader.GraphDependency;
 import beadshx.store.SqlGraphReader.GraphSubgraph;
 import beadshx.store.SqlBlockedReader.BlockedIssue;
 import beadshx.store.GoReadonlyStore.BLOCKED_ROUTE_UNAVAILABLE;
+import beadshx.store.GoReadonlyStore.MOLECULE_ROUTE_UNAVAILABLE;
 import beadshx.identity.ActorPort;
 import beadshx.git.GitHistoryPort;
 import beadshx.cli.InfoChanges.VersionChange;
@@ -191,6 +192,7 @@ import beadshx.store.IssueDetailsRequest;
 import beadshx.store.IssueLookup;
 import beadshx.store.IssueQueryPort;
 import beadshx.store.IssueSearchResult.SearchFollowUps;
+import beadshx.store.MoleculeSubgraphLoad;
 import beadshx.store.CountResult;
 import beadshx.store.ReadyLoadResult;
 import beadshx.store.ReadyQuery;
@@ -3995,7 +3997,7 @@ final class Application {
 			case Failure(message): return runModeAwareFailure(invocation.output, 'searching closed gates: ${message}');
 			case Success(gates) if (gates.length == 0): [];
 			case Success(_):
-				switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWork, invocation.global) {
+				switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly, invocation.global) {
 					case ReadyFailure(message): return runModeAwareFailure(invocation.output, 'getting ready work: ${message}');
 					case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 					case ReadySuccess(ready):
@@ -4012,18 +4014,20 @@ final class Application {
 	}
 
 	/**
-		Upstream runReadyExplain (cmd/bd/ready.go:450-514): the ready set, then
-		GetBlockedIssues, whose failure stops the command, DetectCycles, and the
-		blockers' records (GetIssuesByIDs); upstream only logs a failure of the last
-		two. Its blocked list comes from the stored `is_blocked` flag and its cycles
-		from the blocking edges of both dependency tables, which only an embedded
-		workspace reads with Haxe-owned SQL. There the blockers' records come from a
-		follow-up read of every issue. In a server-mode or proxied workspace, also
-		one that keeps an embeddeddolt directory from before, the candidates'
-		blocking edges stand in for the blocked list and the cycles.
+		Upstream runReadyExplain (cmd/bd/ready.go:450-514): GetReadyWork, then
+		GetBlockedIssues, whose failures stop the command, then the ready
+		issues' dependency counts and records, DetectCycles and the blockers'
+		records (GetIssuesByIDs), whose failures upstream only logs. Its blocked
+		list comes from the stored `is_blocked` flag and its cycles from the
+		blocking edges of both dependency tables, which only an embedded
+		workspace reads with Haxe-owned SQL. In a server-mode or proxied
+		workspace, also one that keeps an embeddeddolt directory from before,
+		the counted ready read carries the counts and dependency rows, and the
+		candidates' blocking edges and records stand in for the blocked list,
+		the cycles and the blockers.
 	**/
 	function runReadyExplain(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
-		final ready = switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkWithCounts, invocation.global) {
+		final ready = switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly, invocation.global) {
 			case ReadyFailure(message): return runModeAwareFailure(invocation.output, message);
 			case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 			case ReadySuccess(value): value;
@@ -4034,22 +4038,16 @@ final class Application {
 					case ListFailure(message): return runModeAwareFailure(invocation.output, message);
 					case ListRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 					case ListSuccess(candidates):
-						ReadyExplain.build(ready.page.items, candidates.items, ReadyExplain.blockedFromEdges(candidates.items),
-							ReadyExplain.cyclesFromEdges(candidates.items));
+						ReadyExplain.build(ready.page.items, ReadyExplain.blockedFromEdges(candidates.items),
+							ReadyExplain.factsFromRows(ready.page.items, candidates.items, ReadyExplain.cyclesFromEdges(candidates.items)));
 				}
 			case Failure(message):
 				return runModeAwareFailure(invocation.output, message);
 			case Success(entries):
 				final blocked:Array<BlockedEntry> = [for (entry in entries) {issue: entry.issue, blockedBy: entry.blockedBy}];
-				final cycles = switch query.graphCycles(location.path, location.databaseName, invocation.global) {
-					case Success(value): value;
-					case Failure(_): [];
-				};
-				final records = switch query.issueList(location.path, location.databaseName, IssueListRequests.everyIssue(), 0, invocation.global) {
-					case ListSuccess(page): page.items;
-					case ListFailure(_) | ListRowLimitExceeded(_, _, _): [];
-				};
-				ReadyExplain.build(ready.page.items, records, blocked, cycles);
+				final reads = query.readyExplainReads(location.path, location.databaseName, [for (item in ready.page.items) item.id],
+					ReadyExplain.blockerIds(blocked), invocation.global);
+				ReadyExplain.build(ready.page.items, blocked, ReadyExplain.factsFromReads(reads));
 		};
 		if (invocation.output == Json)
 			return writeRenderedJsonStdout(renderReadyExplanationJson(explanation, output.usesJsonEnvelope()));
@@ -4090,33 +4088,44 @@ final class Application {
 			case MoleculeRootUnreadable(message): runModeAwareFailure(invocation.output, 'loading molecule: failed to get template: ${message}');
 			case MoleculeRootMissing(id): runModeAwareFailure(invocation.output, 'loading molecule: template ${id} not found');
 			case MoleculeRootFound(root):
-				switch loadMoleculeItems(location, root.id, query, invocation.global) {
-					case ListFailure(message): runModeAwareFailure(invocation.output, 'loading molecule: ${message}');
-					case ListRowLimitExceeded(found, source, cap): runListRowLimitExceeded(found, source, cap);
-					case ListSuccess(page):
-						final steps = new Array<MoleculeStep>();
-						final dependencies = new Array<MoleculeDependency>();
-						for (item in page.items) {
-							steps.push({
-								id: item.id,
-								title: item.title,
-								status: item.status,
-								priority: item.priority,
-								issueType: item.issueType
-							});
-							for (dependency in item.dependencies)
-								dependencies.push({
+				final loaded = switch query.moleculeSubgraph(location.path, location.databaseName, root.id, invocation.global) {
+					// A route without this read reads the root and the molecule's candidates as two lists.
+					case MoleculeSubgraphFailed(message) if (message == MOLECULE_ROUTE_UNAVAILABLE):
+						switch loadMoleculeItems(location, root.id, query, invocation.global) {
+							case ListFailure(listMessage): MoleculeSubgraphFailed(listMessage);
+							case ListRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
+							case ListSuccess(page): MoleculeSubgraphLoaded(page.items,
+									[for (item in page.items) for (dependency in item.dependencies) dependency]);
+						}
+					case read: read;
+				};
+				switch loaded {
+					case MoleculeSubgraphFailed(message): runModeAwareFailure(invocation.output, 'loading molecule: ${message}');
+					case MoleculeSubgraphLoaded(items, subgraphDependencies):
+						final steps:Array<MoleculeStep> = [
+							for (item in items)
+								{
+									id: item.id,
+									title: item.title,
+									status: item.status,
+									priority: item.priority,
+									issueType: item.issueType
+								}
+						];
+						final dependencies:Array<MoleculeDependency> = [
+							for (dependency in subgraphDependencies)
+								{
 									issueId: dependency.issueId,
 									dependsOnId: dependency.dependsOnId,
 									dependencyType: dependency.dependencyType,
 									metadata: dependency.metadata
-								});
-						}
+								}
+						];
 						final analysis = MoleculeReady.analyze(root.id, steps, dependencies);
 						if (invocation.output == Json) {
-							writeRenderedJsonStdout(renderMoleculeReadyJson(root.title, page.items, analysis, output.usesJsonEnvelope()));
+							writeRenderedJsonStdout(renderMoleculeReadyJson(root.title, items, analysis, output.usesJsonEnvelope()));
 						} else {
-							output.writeStdout(renderMoleculeReadyHuman(root.title, page.items, analysis, terminalStyles()));
+							output.writeStdout(renderMoleculeReadyHuman(root.title, items, analysis, terminalStyles()));
 							0;
 						}
 				}

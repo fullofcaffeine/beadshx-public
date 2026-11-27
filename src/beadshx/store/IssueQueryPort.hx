@@ -32,6 +32,23 @@ interface IssueQueryPort extends QueryTimePort {
 	function issueReady(beadsDir:String, databaseName:String, request:ReadyRequest, query:ReadyQuery, global:Bool):ReadyLoadResult;
 
 	/**
+		Upstream `ready --explain`'s four reads after GetBlockedIssues
+		(cmd/bd/ready.go:471-503): the dependency counts and records of
+		`readyIds`, the cycles, and the issues of `blockerIds`, each in a store
+		call of its own whose failure leaves its part empty. Only an embedded
+		workspace reads them; the other routes take these facts from the counted
+		ready read and the candidates, and read nothing here.
+	**/
+	function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>, global:Bool):ReadyExplainReads;
+
+	/**
+		Upstream loadTemplateSubgraph of `ready --mol` (cmd/bd/template.go:83-124),
+		one store call for each of upstream's reads. Only an embedded workspace
+		reads it; the other routes fail with MOLECULE_ROUTE_UNAVAILABLE.
+	**/
+	function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):MoleculeSubgraphLoad;
+
+	/**
 		Opens and closes the embedded store once for each of `count` upstream
 		store calls whose data the command does not read from them
 		(EmbeddedSession.openForStoreCall): Dolt warns at each store open about

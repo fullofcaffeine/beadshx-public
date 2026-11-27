@@ -333,6 +333,29 @@ final class SqlExportReader {
 		return Success(counts);
 	}
 
+	/**
+		Upstream `GetDependencyRecordsForIssuesInTx`, the store call of
+		`ready --explain`'s dependency records (cmd/bd/ready.go:478): the wisp
+		partition, then the rows of the wisps and of the other issues, each
+		issue's rows in upstream's order.
+	**/
+	public static function dependencyRecords(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, Array<ExportDependency>>> {
+		final records = new Map<String, Array<ExportDependency>>();
+		if (ids.length == 0)
+			return Success(records);
+		final wisps = switch partitionWispIds(context, transaction, ids) {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		for (wisp in [true, false])
+			switch loadDependencies(context, transaction, wisp ? WISP : DURABLE, [for (id in ids) if (wisps.exists(id) == wisp) id], records) {
+				case LoadFailed(message):
+					return Failure(message);
+				case Loaded:
+			}
+		return Success(records);
+	}
+
 	/** Upstream `getLabelsIntoFromTable`. */
 	static function loadLabels(context:Context, transaction:Tx, plane:ExportPlane, ids:Array<String>, into:Map<String, Array<String>>):RelationLoad {
 		final table = plane.labels;

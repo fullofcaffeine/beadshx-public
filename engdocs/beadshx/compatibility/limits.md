@@ -256,19 +256,11 @@ exists. Each item has a difference record in the
     `search --status` when `types.custom` is not set.
   - `dep tree` prints the error where upstream prints its row limit, and
     `graph --all` prints the row limit of its `in_progress` or `blocked`
-    search where upstream prints `failed to search issues: ` and the error.
-    `ready --explain` shows no cycles, where upstream keeps them
+    search where upstream prints `failed to search issues: ` and the error
     (beadshx-83m4).
-- When a read fails after the store opened, some commands still stop at
-  another read than upstream's, or print other words, because one `bdhx`
-  read does the work of several upstream store calls (beadshx-h98f):
-  - `ready --explain` reads the ready issues with their counts first;
-    upstream reads them without counts and then the blocked issues.
-    `ready --mol` reads the issues of the molecule as one list, where
-    upstream prints `failed to get dependents of <id>: ` or
-    `failed to get dependencies for <id>: `.
-  - In a server-mode workspace, `ping` counts the issues through the native
-    facade, where upstream searches for one issue.
+- In a server-mode workspace, `ping` counts the issues through the native
+  facade, where upstream searches for one issue, so a failed read can have
+  other words (beadshx-h98f).
 
 ## Commands and output
 

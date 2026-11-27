@@ -8543,6 +8543,30 @@ compare_real_database_sql read-failure-search-dependency-counts-json exact "$rea
 compare_real_database_sql read-failure-search-comment-counts-json exact "$read_failure_comment_issue_sql" search parity --json
 compare_real_database_sql read-failure-search-comment-counts-long exact "$read_failure_comment_issue_sql" search parity --long
 compare_real_database_sql read-failure-label-list-all-counts exact "$read_failure_search_dependency_type_sql" label list-all
+# ready --explain reads GetReadyWork, then GetBlockedIssues; a failure of either stops it. Its later reads,
+# the dependency counts and records of the ready issues, DetectCycles and the blockers' records, only log
+# a failure (cmd/bd/ready.go:450-514). Without comments.issue_id no read fails; without thread_id the
+# dependency records fail, so no ready issue lists its resolved blockers.
+compare_real_database_sql read-failure-ready-explain exact "$read_failure_assignee_sql" ready --explain
+compare_real_database_sql read-failure-ready-explain-json exact "$read_failure_assignee_sql" ready --explain --json
+compare_real_database_sql read-failure-ready-explain-flag exact "$read_failure_blocked_flag_sql" ready --explain
+compare_real_database_sql read-failure-ready-explain-blocked exact "$read_failure_dependency_metadata_sql" ready --explain
+compare_real_database_sql read-failure-ready-explain-comments exact "$read_failure_comment_issue_sql" ready --explain
+compare_real_database_sql read-failure-ready-explain-records-json exact "$read_failure_thread_id_sql" ready --explain --json
+compare_real_database_sql read-failure-ready-explain-dependency-type exact "$read_failure_search_dependency_type_sql" ready --explain
+# ready --mol loads the molecule as loadTemplateSubgraph does: GetIssue of the root, then for each parent
+# its dependents ("failed to get dependents of <id>: ") and its hierarchical children, then the dependency
+# records of each issue ("failed to get dependencies for <id>: ") (cmd/bd/template.go:83-244).
+compare_real_database_sql read-failure-ready-mol-dependents exact "$read_failure_search_dependency_type_sql" \
+	ready --mol "$real_database_molecule_id"
+compare_real_database_sql read-failure-ready-mol-dependents-json exact "$read_failure_search_dependency_type_sql" \
+	ready --mol "$real_database_molecule_id" --json
+compare_real_database_sql read-failure-ready-mol-dependencies exact "$read_failure_dependency_metadata_sql" \
+	ready --mol "$real_database_molecule_id"
+compare_real_database_sql read-failure-ready-mol-thread-json exact "$read_failure_thread_id_sql" \
+	ready --mol "$real_database_molecule_id" --json
+compare_real_database_sql read-failure-ready-mol-comments exact "$read_failure_comment_issue_sql" \
+	ready --mol "$real_database_molecule_id"
 real_database_read_only=""
 # show's text view writes its last-touched file also after a failed lookup, so these two are not read-only.
 compare_real_database_sql read-failure-resolve-show exact "$read_failure_issue_id_sql" show "$real_database_issue_id"

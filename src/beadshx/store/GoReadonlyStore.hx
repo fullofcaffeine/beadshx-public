@@ -56,6 +56,12 @@ final COMMENTS_ROUTE_UNAVAILABLE = "comments is not available yet for server-mod
 **/
 final BLOCKED_ROUTE_UNAVAILABLE = "blocked is not available yet for server-mode or proxied workspaces in this build";
 
+/**
+	`ready --mol` reads the molecule's subgraph with upstream's store calls in an
+	embedded workspace only. Elsewhere it reads the molecule's candidates as one list.
+**/
+final MOLECULE_ROUTE_UNAVAILABLE = "the molecule read is not available yet for server-mode or proxied workspaces in this build";
+
 /** `bd dep tree` has the same embedded-only Haxe SQL route as `bd dep cycles`. */
 final DEP_TREE_ROUTE_UNAVAILABLE = "dep tree is not available yet for server-mode or proxied workspaces in this build";
 
@@ -1636,6 +1642,36 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return Success(ids);
 	}
 
+	/** An embedded workspace reads them with Haxe-owned SQL (EmbeddedReadyReader.explainReads); the other routes read nothing here. */
+	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>, global:Bool):ReadyExplainReads {
+		if (embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.readyExplainReads(beadsDir, databaseName, readyIds, blockerIds);
+			if (embedded != null)
+				return embedded;
+		}
+		return noReadyExplainReads();
+	}
+
+	/** The reads of a route that has none of them: every part empty. */
+	public static function noReadyExplainReads():ReadyExplainReads {
+		return {
+			counts: new Map(),
+			dependencies: new Map(),
+			cycles: [],
+			blockers: []
+		};
+	}
+
+	/** An embedded workspace loads the molecule with Haxe-owned SQL (EmbeddedMoleculeReader); the other routes have no such read. */
+	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):MoleculeSubgraphLoad {
+		if (embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.moleculeSubgraph(beadsDir, databaseName, rootId);
+			if (embedded != null)
+				return embedded;
+		}
+		return MoleculeSubgraphFailed(MOLECULE_ROUTE_UNAVAILABLE);
+	}
+
 	/** An embedded workspace searches the wisps (EmbeddedIssueIdSearch.readWisps); the native facade has no such search. */
 	public function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
 		if (embeddedRoute(beadsDir, global)) {
@@ -1924,6 +1960,14 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 
 	public function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
 		return Failure(GoReadonlyStore.WISP_ID_SEARCH_UNAVAILABLE);
+	}
+
+	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>, global:Bool):ReadyExplainReads {
+		return GoReadonlyStore.noReadyExplainReads();
+	}
+
+	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):MoleculeSubgraphLoad {
+		return MoleculeSubgraphFailed(MOLECULE_ROUTE_UNAVAILABLE);
 	}
 
 	public function close():StoreResult<Bool> {

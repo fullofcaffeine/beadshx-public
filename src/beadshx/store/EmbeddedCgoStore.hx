@@ -182,6 +182,14 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		};
 	}
 
+	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads> {
+		return EmbeddedReadyReader.explainReads(beadsDir, databaseName, readyIds, blockerIds);
+	}
+
+	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad> {
+		return EmbeddedMoleculeReader.load(beadsDir, databaseName, rootId);
+	}
+
 	public function wispIssueIds(beadsDir:String, databaseName:String, query:String):Null<StoreResult<Array<String>>> {
 		return switch new EmbeddedIssueIdSearch(beadsDir, databaseName).readWisps(query) {
 			case EmbeddedIssueIdSearchFailure(message): Failure(message);

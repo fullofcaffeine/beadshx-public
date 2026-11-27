@@ -44,7 +44,7 @@ final class EmbeddedReadyReader {
 				case Success(filter):
 					final rows = switch query {
 						case ReadyWorkWithCounts: SqlReadyWorkReader.readReadyWork(context, transaction, filter);
-						case ReadyWork: SqlReadyWorkReader.readReadyIssues(context, transaction, filter);
+						case ReadyWork | ReadyWorkOnly: SqlReadyWorkReader.readReadyIssues(context, transaction, filter);
 					};
 					switch rows {
 						case SearchRows(items): ReadyPage(filter, items);
@@ -55,6 +55,46 @@ final class EmbeddedReadyReader {
 		return switch page {
 			case ReadyStopped(result): result;
 			case ReadyPage(filter, items): finish(beadsDir, databaseName, filter, items, query);
+		};
+	}
+
+	/**
+		Upstream `ready --explain`'s reads after GetBlockedIssues
+		(cmd/bd/ready.go:471-503), each a store call of its own:
+		GetDependencyCounts and GetDependencyRecordsForIssues of the ready IDs,
+		DetectCycles, and GetIssuesByIDs of the blockers. Upstream only logs a
+		failure of each, so a failed read leaves its part empty. When only a
+		release step fails, upstream's withConn has already set the result, and
+		the command keeps it, so this keeps it too.
+	**/
+	public static function explainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
+		final counts = new Map<String, {final dependencies:Int; final dependents:Int;}>();
+		for (id => value in kept(EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, readyIds)),
+			new Map()))
+			counts.set(id, {dependencies: value.dependencies, dependents: value.dependents});
+		final dependencies = new Map<String, Array<{final dependsOnId:String; final type:String;}>>();
+		for (id => rows in kept(EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlExportReader.dependencyRecords(context, transaction, readyIds)),
+			new Map()))
+			dependencies.set(id, [for (row in rows) {dependsOnId: row.dependsOnId, type: row.type}]);
+		final cycles = kept(EmbeddedSession.withRead(beadsDir, databaseName, SqlGraphReader.readGraphCycles), []);
+		final blockers = kept(EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlIssueBatchReader.readIssuesByIds(context, transaction, blockerIds)),
+			[]);
+		return {
+			counts: counts,
+			dependencies: dependencies,
+			cycles: cycles,
+			blockers: blockers
+		};
+	}
+
+	/** What a best-effort store call read, also when only a release step failed, or `empty` after a failed read. */
+	static function kept<T>(read:EmbeddedRead<StoreResult<T>>, empty:T):T {
+		return switch read {
+			case EmbeddedReadFinished(Success(value), _): value;
+			case EmbeddedReadFinished(Failure(_), _) | EmbeddedReadNotStarted(_, _, _): empty;
 		};
 	}
 
@@ -98,7 +138,7 @@ final class EmbeddedReadyReader {
 			}
 		final epicTitles = switch query {
 			case ReadyWork if (items.length > 0): parentEpicTitles(beadsDir, databaseName, items);
-			case ReadyWork | ReadyWorkWithCounts: null;
+			case ReadyWork | ReadyWorkWithCounts | ReadyWorkOnly: null;
 		};
 		return ReadySuccess({
 			page: {items: items, hasMore: truncated, formatted: ""},

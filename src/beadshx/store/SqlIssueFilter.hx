@@ -95,6 +95,10 @@ final class IssueSearchFilter {
 	public var externalRefContains = "";
 	public var externalRef:Null<String> = null;
 	public var ids = new Array<String>();
+
+	/** Upstream IssueFilter.IDPrefix: IDs that start with it, such as the hierarchical children of an ID and a dot. */
+	public var idPrefix = "";
+
 	public var specIdPrefix = "";
 	public var times = new Array<IssueFilterTime>();
 	public var emptyDescription = false;
@@ -455,6 +459,10 @@ final class SqlIssueFilter {
 			for (id in filter.ids)
 				arguments.push(id);
 			clauses.push('id IN (${[for (_ in filter.ids) "?"].join(", ")})');
+		}
+		if (filter.idPrefix != "") {
+			clauses.push("id LIKE ?");
+			arguments.push(filter.idPrefix + "%");
 		}
 		if (filter.specIdPrefix != "") {
 			clauses.push("spec_id LIKE ?");

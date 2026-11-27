@@ -355,7 +355,7 @@ final class SqlGraphReader {
 		One issue's dependency rows from the table its wisp status selects, like
 		GetDependencyRecordsForIssuesInTx. Like upstream's scan, a NULL created_by fails the read.
 	**/
-	static function readDependencyRows(context:Context, transaction:Tx, id:String):StoreResult<Array<GraphDependency>> {
+	public static function readDependencyRows(context:Context, transaction:Tx, id:String):StoreResult<Array<GraphDependency>> {
 		final wisps = switch readWispIdSet(context, transaction, [id]) {
 			case Failure(message): return Failure(message);
 			case Success(value): value;

@@ -64,7 +64,16 @@ the error where upstream does:
   issues, and puts upstream's `searching closed gates: ` or
   `getting ready work: ` before a failed read. `ready --mol` puts
   `loading molecule: failed to get template: ` before a failed read of the
-  molecule, also when only its exact ID cannot be read.
+  molecule, also when only its exact ID cannot be read. Then it reads the
+  molecule as upstream does, one read for each parent's dependents, its
+  hierarchical children and each issue's dependencies, and puts
+  `loading molecule: failed to get dependents of <id>: ` or
+  `failed to get dependencies for <id>: ` before a failed read.
+- `ready --explain` reads the ready issues and then the blocked issues, and
+  stops at a failure of either with upstream's words. Its later reads, of
+  the ready issues' counts and dependencies, the cycles and the blockers,
+  leave their part of the explanation empty when they fail, as upstream
+  does.
 - `search` checks `--status` before its other flags, as upstream does, so a
   bad date or priority fails before the search reads.
 - `search` and `label list-all` find the issues with upstream's

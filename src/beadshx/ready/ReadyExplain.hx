@@ -4,11 +4,38 @@ import beadshx.relation.DependencyCycle.walkBlockingCycles;
 import beadshx.relation.RelatedIssue;
 import beadshx.relation.RelatedIssue.relatedIssue;
 import beadshx.store.IssueListItem;
+import beadshx.store.IssueRecord;
+import beadshx.store.ReadyExplainReads;
 
 /** One issue on upstream's blocked list and the IDs of its blockers, in upstream's order. */
 typedef BlockedEntry = {
 	final issue:RelatedIssue;
 	final blockedBy:Array<String>;
+}
+
+/** One dependency row of a ready issue, as far as the explanation reads it. */
+typedef ReadyDependency = {
+	final dependsOnId:String;
+	final type:String;
+}
+
+/** The `blocks` edges from an issue and to it. */
+typedef ReadyDependencyCounts = {
+	final dependencies:Int;
+	final dependents:Int;
+}
+
+/**
+	What upstream's explanation reads after the ready and the blocked lists
+	(cmd/bd/ready.go:471-503): the ready issues' counts and dependency rows,
+	the blockers' records and the cycles. A part that upstream could not read
+	is empty.
+**/
+typedef ReadyExplainFacts = {
+	final counts:Map<String, ReadyDependencyCounts>;
+	final dependencies:Map<String, Array<ReadyDependency>>;
+	final blockers:Map<String, ReadyBlockerInfo>;
+	final cycles:Array<Array<String>>;
 }
 
 /**
@@ -23,23 +50,21 @@ typedef BlockedEntry = {
 final class ReadyExplain {
 	/**
 		Ports upstream types.BuildReadyExplanation (internal/types/types.go:1718-1810).
-		`blocked` is upstream's GetBlockedIssues list and `cycles` its DetectCycles
-		list, both kept in their order. The candidates, every issue and wisp, give
-		each blocker its title, status and priority; a blocker without a record
-		keeps only its ID, as upstream's.
+		`blocked` is upstream's GetBlockedIssues list, kept in its order. Each
+		ready issue takes its counts and its resolved blockers and parent from
+		its dependency rows in `facts`; each blocker its title, status and
+		priority from its record, and a blocker without a record keeps only its
+		ID, as upstream's.
 	**/
-	public static function build(readyIssues:Array<IssueListItem>, candidates:Array<IssueListItem>, blocked:Array<BlockedEntry>,
-			cycles:Array<Array<String>>):ReadyExplanation {
-		final byId = new Map<String, IssueListItem>();
-		for (issue in candidates)
-			byId.set(issue.id, issue);
-
+	public static function build(readyIssues:Array<IssueListItem>, blocked:Array<BlockedEntry>, facts:ReadyExplainFacts):ReadyExplanation {
 		final ready = new Array<ReadyExplainItem>();
 		for (issue in readyIssues) {
 			var parent:Null<String> = null;
 			final resolved = new Array<String>();
-			for (dependency in issue.dependencies) {
-				switch dependency.dependencyType {
+			final found = facts.dependencies.get(issue.id);
+			final dependencies = found == null ? [] : found;
+			for (dependency in dependencies) {
+				switch dependency.type {
 					case "blocks" | "conditional-blocks" | "waits-for":
 						resolved.push(dependency.dependsOnId);
 					case "parent-child" if (parent == null):
@@ -47,12 +72,13 @@ final class ReadyExplain {
 					case _:
 				}
 			}
+			final counts = facts.counts.get(issue.id);
 			final item:ReadyExplainItem = {
 				issue: issue,
 				reason: resolved.length == 0 ? "no blocking dependencies" : '${resolved.length} blocker(s) resolved',
 				resolvedBlockers: resolved.length == 0 ? null : resolved,
-				dependencyCount: issue.dependencyCount,
-				dependentCount: issue.dependentCount,
+				dependencyCount: counts == null ? 0 : counts.dependencies,
+				dependentCount: counts == null ? 0 : counts.dependents,
 				parent: parent
 			};
 			ready.push(item);
@@ -62,23 +88,85 @@ final class ReadyExplain {
 		for (entry in blocked) {
 			final blockers = new Array<ReadyBlockerInfo>();
 			for (id in entry.blockedBy) {
-				final blocker = byId.get(id);
+				final blocker = facts.blockers.get(id);
 				blockers.push(blocker == null ? {
 					id: id,
 					title: "",
 					status: "",
 					priority: 0
-				} : {
-					id: id,
-					title: blocker.title,
-					status: blocker.status,
-					priority: blocker.priority
-					});
+				} : blocker);
 			}
 			blockedItems.push({issue: entry.issue, blockedBy: blockers, blockedByCount: entry.blockedBy.length});
 		}
 
-		return {ready: ready, blocked: blockedItems, cycles: cycles};
+		return {ready: ready, blocked: blockedItems, cycles: facts.cycles};
+	}
+
+	/** Upstream's blocker IDs, each once, in the order of the blocked list: GetIssuesByIDs reads their records. */
+	public static function blockerIds(blocked:Array<BlockedEntry>):Array<String> {
+		final seen = new Map<String, Bool>();
+		final ids = new Array<String>();
+		for (entry in blocked)
+			for (id in entry.blockedBy)
+				if (!seen.exists(id)) {
+					seen.set(id, true);
+					ids.push(id);
+				}
+		return ids;
+	}
+
+	/** The facts of an embedded workspace, from upstream's own four reads. */
+	public static function factsFromReads(reads:ReadyExplainReads):ReadyExplainFacts {
+		final counts = new Map<String, ReadyDependencyCounts>();
+		for (id => value in reads.counts)
+			counts.set(id, {dependencies: value.dependencies, dependents: value.dependents});
+		final dependencies = new Map<String, Array<ReadyDependency>>();
+		for (id => rows in reads.dependencies)
+			dependencies.set(id, [for (row in rows) {dependsOnId: row.dependsOnId, type: row.type}]);
+		final blockers = new Map<String, ReadyBlockerInfo>();
+		for (issue in reads.blockers)
+			blockers.set(issue.id, blockerInfo(issue));
+		return {
+			counts: counts,
+			dependencies: dependencies,
+			blockers: blockers,
+			cycles: reads.cycles
+		};
+	}
+
+	/**
+		The facts where no Haxe-owned SQL makes upstream's reads (server-mode and
+		proxied workspaces): the counts and dependency rows that the counted
+		ready read carries, and the candidates' records for the blockers.
+	**/
+	public static function factsFromRows(readyIssues:Array<IssueListItem>, candidates:Array<IssueListItem>, cycles:Array<Array<String>>):ReadyExplainFacts {
+		final counts = new Map<String, ReadyDependencyCounts>();
+		final dependencies = new Map<String, Array<ReadyDependency>>();
+		for (issue in readyIssues) {
+			counts.set(issue.id, {dependencies: issue.dependencyCount, dependents: issue.dependentCount});
+			dependencies.set(issue.id, [
+				for (dependency in issue.dependencies)
+					{dependsOnId: dependency.dependsOnId, type: dependency.dependencyType}
+			]);
+		}
+		final blockers = new Map<String, ReadyBlockerInfo>();
+		for (issue in candidates)
+			blockers.set(issue.id, blockerInfo(issue));
+		return {
+			counts: counts,
+			dependencies: dependencies,
+			blockers: blockers,
+			cycles: cycles
+		};
+	}
+
+	static function blockerInfo(issue:IssueRecord):ReadyBlockerInfo {
+		return {
+			id: issue.id,
+			title: issue.title,
+			status: issue.status,
+			priority: issue.priority
+		};
 	}
 
 	/**

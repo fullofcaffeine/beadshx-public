@@ -41,6 +41,12 @@ interface EmbeddedStorePort {
 		layers:SqlIssueFilter.IssueListConfigLayers):Null<IssueListResult>;
 	function issueReady(beadsDir:String, databaseName:String, request:ReadyRequest, query:ReadyQuery):Null<ReadyLoadResult>;
 
+	/** `ready --explain`'s best-effort reads after GetBlockedIssues (EmbeddedReadyReader.explainReads). */
+	function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads>;
+
+	/** `ready --mol`'s loadTemplateSubgraph (EmbeddedMoleculeReader). */
+	function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad>;
+
 	/** Opens and closes the store `count` times (EmbeddedSession.openForStoreCall); without embedded access it does nothing. */
 	function openForStoreCalls(beadsDir:String, databaseName:String, count:Int):Void;
 
