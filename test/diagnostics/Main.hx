@@ -5,6 +5,7 @@ import beadshx.diagnostic.Diagnostic.causeText;
 import beadshx.diagnostic.Diagnostic.commandOwnedError;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
+import beadshx.diagnostic.Diagnostic.handleErrorWithHintRespectJson;
 import beadshx.diagnostic.Diagnostic.routeIds;
 import beadshx.diagnostic.DiagnosticCategory;
 import beadshx.diagnostic.DiagnosticCategory.categoryClass;
@@ -105,6 +106,13 @@ class Main {
 		final ambiguous = handleErrorRespectJson(AmbiguityIssueId, CauseWrapped("resolving bd", CauseMessage("ambiguous issue ID: bd matches 2 issues")));
 		presents(ambiguous, Json, [
 			WriteStdoutJson('{\n  "error": "resolving bd: ambiguous issue ID: bd matches 2 issues",\n  "schema_version": 1\n}\n')
+		], 1);
+
+		// Upstream HandleErrorWithHintRespectJSON, as graph without an ID prints it.
+		final hinted = handleErrorWithHintRespectJson(UsageMissingArgument, CauseMessage("issue ID required"), "Use --all for all open issues");
+		presents(hinted, Human, [WriteStderr("Error: issue ID required\nHint: Use --all for all open issues\n")], 1);
+		presents(hinted, Json, [
+			WriteStdoutJson('{\n  "error": "issue ID required",\n  "hint": "Use --all for all open issues",\n  "schema_version": 1\n}\n')
 		], 1);
 
 		final unavailable = handleErrorRespectJson(UnavailableInBuild,

@@ -76,7 +76,6 @@ import beadshx.config.DeprecatedServerPort;
 import beadshx.config.ConfigShow.WorkspaceMetadataFields;
 import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.config.ConfigShow.readLegacyConfigFields;
-import beadshx.config.ConfigShow.metadataLoadFailure;
 import beadshx.config.ConfigShow.SHARED_SERVER_EMBEDDED_NOTICE;
 import beadshx.config.ConfigShow.pinsEmbeddedMode;
 import beadshx.config.ConfigShow.metadataLoadWarning;
@@ -127,6 +126,25 @@ import beadshx.cli.EventsView.eventsTruncatedHint;
 import beadshx.cli.EventsView.renderEventsRecords;
 import beadshx.cli.EventsView.renderEventsTruncatedJson;
 import beadshx.config.WorkspaceEnvironment;
+import beadshx.diagnostic.Diagnostic;
+import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.commandOwnedError;
+import beadshx.diagnostic.Diagnostic.handleError;
+import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
+import beadshx.diagnostic.Diagnostic.handleErrorWithHintRespectJson;
+import beadshx.diagnostic.Diagnostic.respectingJson;
+import beadshx.diagnostic.Diagnostic.unavailableInBuild;
+import beadshx.diagnostic.Diagnostic.untypedError;
+import beadshx.diagnostic.Diagnostic.untypedErrorRespectJson;
+import beadshx.diagnostic.Diagnostic.withDetail;
+import beadshx.diagnostic.DiagnosticCode;
+import beadshx.diagnostic.DiagnosticPresentation.DiagnosticWrite;
+import beadshx.diagnostic.DiagnosticPresentation.diagnosticExitStatus;
+import beadshx.diagnostic.DiagnosticPresentation.presentDiagnostic;
+import beadshx.diagnostic.UpstreamDiagnostics.databaseNotFound;
+import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
+import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
+import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
 import beadshx.store.EmbeddedDatabaseLookup.DEFAULT_EMBEDDED_DATABASE;
 import beadshx.store.EmbeddedDatabaseLookup.embeddedDatabaseExists;
 import beadshx.store.DoltStoreOpen;
@@ -140,6 +158,7 @@ import beadshx.store.InvalidDatabaseName;
 import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
 import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
+import beadshx.store.RemoteMigrateGate.remoteGateError;
 import beadshx.store.RemoteMigrateGate.remoteGateJson;
 import beadshx.store.RemoteMigrateGate.remoteGateReadOnlyWarning;
 import beadshx.store.RemoteMigrateGate.remoteGateUserMessage;
@@ -305,8 +324,9 @@ private enum MetadataLoadRole {
 
 private enum DatabaseSelectionValidation {
 	Accepted;
-	PlainFailure(message:String);
-	ModeAwareFailure(message:String);
+
+	/** The pre-run stops the command before the store opens, as `diagnostic` reports. */
+	Refused(diagnostic:Diagnostic);
 }
 
 private typedef PingDocument = {
@@ -461,6 +481,15 @@ final class Application {
 	/** utils.ErrAmbiguousID, the one partial-ID resolution failure that `bd history` reports. */
 	static final AMBIGUOUS_ISSUE_ID = "ambiguous issue ID: ";
 
+	/** Upstream's refusal of --current when no issue is in progress, hooked or recently touched. */
+	static final NO_CURRENT_ISSUE = "no current issue found (no in-progress, hooked, or recently touched issues)";
+
+	/** Upstream's refusal of an issue command without an issue ID. */
+	static final ISSUE_ID_REQUIRED = "at least one issue ID is required (use positional args, --id flag, or --current)";
+
+	/** Upstream's refusal of --offset outside a proxied-server workspace. */
+	static final OFFSET_PROXIED_ONLY = "--offset is only supported under --proxied-server";
+
 	/** Upstream LoadStoreListConfig's store calls: the custom statuses, the custom types and the infra types. */
 	static inline final LIST_CONFIG_STORE_CALLS = 3;
 
@@ -579,26 +608,19 @@ final class Application {
 		switch parsed {
 			case Parsed(invocation) if (runsPreRun(invocation)):
 				lookups.release(text -> output.writeStderr(text));
-			case Parsed(_) | UsageFailure(_) | GroupUsageFailure(_, _) | OutputFailure(_, _) | ExactFailure(_, _) | UnknownCommand(_):
+			case Parsed(_) | UsageFailure(_) | GroupUsageFailure(_, _) | OutputFailure(_, _) | UnknownCommand(_):
 				lookups.discard();
 		}
 		return switch parsed {
-			case UsageFailure(message):
-				output.writeStderr('Error: ${message}\n');
-				1;
-			case GroupUsageFailure(message, group):
+			case UsageFailure(diagnostic):
+				writeDiagnostic(Human, diagnostic);
+			case GroupUsageFailure(diagnostic, group):
 				final help = commandHelp(group);
-				output.writeStderr('Error: ${message}\n${help.substr(help.indexOf("Usage:\n"))}\n');
-				1;
-			case OutputFailure(mode, message):
-				runModeAwareFailure(mode, message);
-			case ExactFailure(message, exitCode):
-				output.writeStderr(message);
-				exitCode;
+				writeDiagnostic(Human, withDetail(diagnostic, '${help.substr(help.indexOf("Usage:\n"))}\n'));
+			case OutputFailure(mode, diagnostic):
+				runFailure(mode, diagnostic);
 			case UnknownCommand(name):
-				output.writeStderr('Error: unknown command "${name}" for "bd"\n');
-				output.writeStderr("Run 'bd --help' for usage.\n");
-				1;
+				writeDiagnostic(Human, unknownCommand(name));
 			case Parsed(invocation):
 				if (invocation.cpuProfile && !invocation.showHelp && usesStore(invocation.command))
 					profiler.startCpu(commandName(invocation.command));
@@ -784,14 +806,14 @@ final class Application {
 		if (usesStore(invocation.command) && databaseSettingSelects(invocation)) {
 			// Upstream sets up the directory that the path selects once, as for `where`, before it opens the database there.
 			prepareNoStoreWorkspace(invocation, 1);
-			return runModeAwareFailure(invocation.output, databaseSettingRefusal(commandPath(invocation.command)));
+			return runFailure(invocation.output, unavailableInBuild(databaseSettingRefusal(commandPath(invocation.command))));
 		}
 		switch invocation.databaseVariable {
 			case UnsupportedPath(name) if (usesStore(invocation.command)):
 				return refuseDatabaseVariablePath(invocation, name);
 			// `where` set up its directory in checkWorkspaceMetadata; `version` and the help pages show nothing of it.
 			case UnsupportedPath(name) if (invocation.command == Where):
-				return runModeAwareFailure(invocation.output, databaseVariableRefusal(invocation.command, name));
+				return runFailure(invocation.output, unavailableInBuild(databaseVariableRefusal(invocation.command, name)));
 			case NoVariable | VariablePath(_, _, _) | UnsupportedPath(_):
 		}
 		return switch invocation.command {
@@ -996,14 +1018,12 @@ final class Application {
 				output.writeStderr(metadataLoadWarning(beadsDir, error));
 				if (!stops)
 					return null;
-				output.writeStderr(metadataLoadFailure(error));
-				return 1;
+				return writeDiagnostic(invocation.output, configUnreadable(error));
 			case MetadataFields(_) | MetadataAbsent | MetadataFieldsLegacyOnly if (stops):
 				switch LegacyUpgradeGuard.check(beadsDir, () -> LayeredConfig.forWorkspace(beadsDir).sharedServerMode()) {
 					case GuardRefused(error):
 						prepareNoStoreWorkspace(invocation, 1);
-						output.writeStderr('Error: ${error}\n');
-						return 1;
+						return writeDiagnostic(invocation.output, legacyUpgradeRefusal(error));
 					case GuardPasses | GuardLoadFailed(_) | GuardUnknown:
 				}
 			case MetadataFields(_) | MetadataAbsent | MetadataFieldsLegacyOnly | MetadataFieldsUnsupported:
@@ -1071,21 +1091,18 @@ final class Application {
 			loadStoreConfig(invocation, checked, 1, false);
 		else
 			prepareNoStoreWorkspace(invocation, 1);
-		if (upgradeRefusal != null) {
-			output.writeStderr('Error: ${upgradeRefusal}\n');
-			return 1;
-		}
+		if (upgradeRefusal != null)
+			return writeDiagnostic(invocation.output, legacyUpgradeRefusal(upgradeRefusal));
 		if (refusal != "") {
 			// `version` and help pages run without the warning they cannot match.
 			if (!stops)
 				return null;
-			return runModeAwareFailure(invocation.output, refusal);
+			return runFailure(invocation.output, unavailableInBuild(refusal));
 		}
 		output.writeStderr(metadataLoadWarning(selected, error));
 		if (!stops)
 			return null;
-		output.writeStderr(metadataLoadFailure(error));
-		return 1;
+		return writeDiagnostic(invocation.output, configUnreadable(error));
 	}
 
 	/** This build's refusal of `path` in a legacy-only workspace, whose config.json upstream rewrites as metadata.json. */
@@ -1395,14 +1412,12 @@ final class Application {
 		switch LegacyUpgradeGuard.check(beadsDir, () -> LayeredConfig.forWorkspace(beadsDir).sharedServerMode()) {
 			case GuardLoadFailed(error):
 				output.writeStderr(metadataLoadWarning(beadsDir, error));
-				output.writeStderr(metadataLoadFailure(error));
-				return 1;
+				return writeDiagnostic(invocation.output, configUnreadable(error));
 			case GuardRefused(error):
-				output.writeStderr('Error: ${error}\n');
-				return 1;
+				return writeDiagnostic(invocation.output, legacyUpgradeRefusal(error));
 			case GuardPasses | GuardUnknown:
 		}
-		return runModeAwareFailure(invocation.output, databaseVariableRefusal(invocation.command, name));
+		return runFailure(invocation.output, unavailableInBuild(databaseVariableRefusal(invocation.command, name)));
 	}
 
 	/** This build's refusal of a `command` for which the variable `name` names a path that it does not follow. */
@@ -1462,7 +1477,7 @@ final class Application {
 	/** Complete every nested issue encoding before stdout or the deprecation note. */
 	function writeRenderedJsonStdout(document:StoreResult<String>):Int {
 		return switch document {
-			case Failure(message): runStoreFailure('encoding JSON: $message');
+			case Failure(message): runFailure(Human, handleError(InternalEncodeFailed, CauseWrapped("encoding JSON", CauseMessage(message))));
 			case Success(value):
 				writeJsonStdout(value);
 				0;
@@ -1488,8 +1503,8 @@ final class Application {
 	function runRootHelp(invocation:Invocation):Int {
 		if (StringTools.trim(invocation.directory) != "") {
 			switch workspace.discover(invocation.directory, "") {
-				case InvalidSelection(message):
-					return runStoreFailure(message);
+				case InvalidSelection(diagnostic):
+					return runFailure(invocation.output, diagnostic);
 				case Found(_) | NotFound:
 			}
 		}
@@ -1500,8 +1515,8 @@ final class Application {
 	function runVersion(invocation:Invocation):Int {
 		if (StringTools.trim(invocation.directory) != "") {
 			switch workspace.discover(invocation.directory, "") {
-				case InvalidSelection(message):
-					return runStoreFailure(message);
+				case InvalidSelection(diagnostic):
+					return runFailure(invocation.output, diagnostic);
 				case Found(_) | NotFound:
 			}
 		}
@@ -1536,7 +1551,7 @@ final class Application {
 				lookups.findDatabasePath();
 				// There configfile.Load rewrites a legacy config.json as metadata.json.
 				if (legacyOnly(location.path))
-					return runModeAwareFailure(invocation.output, legacyOnlyRefusal(commandPath(invocation.command)));
+					return runFailure(invocation.output, unavailableInBuild(legacyOnlyRefusal(commandPath(invocation.command))));
 				final prefix = wherePrefix(location);
 				final bound = whereBeadsDir;
 				final redirectedFrom = RedirectSource.whereOrigin(bound != null ? bound : location.path, location.path);
@@ -1562,8 +1577,8 @@ final class Application {
 						writeJsonStdout(Json.stringify(document, null, "  ") + "\n");
 				}
 				1;
-			case InvalidSelection(message):
-				runStoreFailure(message);
+			case InvalidSelection(diagnostic):
+				runFailure(invocation.output, diagnostic);
 		};
 	}
 
@@ -1644,14 +1659,13 @@ final class Application {
 
 	function runInfo(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message):
-				runStoreFailure(message);
+			case InvalidSelection(diagnostic):
+				runFailure(invocation.output, diagnostic);
 			case NotFound:
 				runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) {
 							runWorkspaceDatabaseNotFound(location);
@@ -1663,7 +1677,7 @@ final class Application {
 							final opened = opensStore ? store.validate(location.path, invocation.global) : Success(true);
 							finishStoreOpen(opened.match(Success(_)));
 							switch opened {
-								case Failure(message): runStoreFailure(message);
+								case Failure(message): runFailure(invocation.output, untypedError(message));
 								case Success(_) if (invocation.infoThanks):
 									// Upstream checks --thanks first and prints the page in every output mode.
 									ThanksPage.print(output.writeStdout, output.textStyle, startupColors, colors, darkBackground);
@@ -1676,7 +1690,7 @@ final class Application {
 							final read = store.info(location.path, invocation.infoSchema, invocation.global);
 							finishStoreOpen(read.match(Success(_)));
 							switch read {
-								case Failure(message): runStoreFailure(message);
+								case Failure(message): runFailure(invocation.output, untypedError(message));
 								case Success(snapshot):
 									// Upstream prints the database path it took: for BEADS_DB, the one FindDatabasePath takes.
 									final databasePath = switch invocation.databaseVariable {
@@ -1720,17 +1734,16 @@ final class Application {
 
 	function runPing(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message):
-				runStoreFailure(message);
+			case InvalidSelection(diagnostic):
+				runFailure(invocation.output, diagnostic);
 			case NotFound:
 				runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch pingStore(location, invocation.global) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(PingFailed(reason, totalMs)): runPingFailure(invocation.output, reason, totalMs);
 							case Success(PingAnswered(snapshot)):
 								renderPing(invocation.output, snapshot);
@@ -1752,19 +1765,18 @@ final class Application {
 	function runStatus(invocation:Invocation):Int {
 		final assignee = invocation.statusAssigned ? actor.resolve(invocation.actor) : "";
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message):
-				runStoreFailure(message);
+			case InvalidSelection(diagnostic):
+				runFailure(invocation.output, diagnostic);
 			case NotFound:
 				runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation,
 							location)) runWorkspaceDatabaseNotFound(location); else switch readStatus(location, invocation.statusSkipBlocked, assignee,
 							invocation.global) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(snapshot):
 								renderStatus(invocation.output, snapshot);
 								0;
@@ -1781,17 +1793,16 @@ final class Application {
 
 	function runShow(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message):
-				runStoreFailure(message);
+			case InvalidSelection(diagnostic):
+				runFailure(invocation.output, diagnostic);
 			case NotFound:
 				runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query): closeIssueQuery(query, runShowQuery(invocation, location, query));
 						}
 				}
@@ -1817,19 +1828,18 @@ final class Application {
 
 	function runList(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) {
 							runWorkspaceDatabaseNotFound(location);
 						} else {
 							final effectiveLimit = resolveListLimit(invocation, location);
 							switch openIssueQuery(invocation, location) {
-								case Failure(message): runStoreFailure(message);
+								case Failure(message): runFailure(invocation.output, untypedError(message));
 								case Success(query):
 									// Upstream checks --offset in the command body, after its pre-run opened the store.
 									final positiveOffset = switch invocation.listRequest.offset {
@@ -1840,7 +1850,7 @@ final class Application {
 									final result = if (deferredExit != null) {
 										deferredExit;
 									} else if (positiveOffset && !location.proxiedServer) {
-										runStoreFailure("--offset is only supported under --proxied-server");
+										runFailure(invocation.output, handleError(UsageFlagConflict, CauseMessage(OFFSET_PROXIED_ONLY)));
 									} else {
 										// Upstream's pre-run opens the store, and list loads its configuration (LoadStoreListConfig,
 										// three store calls) for --watch and the --parent tree before it routes. This build takes
@@ -1872,15 +1882,14 @@ final class Application {
 
 	function runDepList(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runDepListQuery(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -1898,12 +1907,12 @@ final class Application {
 					return runRoutedLookupRefusal(invocation);
 				case ReadHere(Failure(message)):
 					if (!batch)
-						return runModeAwareFailure(invocation.output, 'resolving ${id}: ${message}');
+						return runFailure(invocation.output, resolutionFailure('resolving ${id}', message));
 					output.writeStderr('warning: resolving ${id}: ${message} (skipped)\n');
 				case ReadHere(Success(IssueMissing)):
 					final message = 'no issue found matching "${id}"';
 					if (!batch)
-						return runModeAwareFailure(invocation.output, 'resolving ${id}: ${message}');
+						return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseWrapped('resolving ${id}', CauseMessage(message))));
 					output.writeStderr('warning: resolving ${id}: ${message} (skipped)\n');
 				case ReadHere(Success(IssueFound(summary))):
 					resolved.push(summary.id);
@@ -1917,7 +1926,9 @@ final class Application {
 		}
 		if (invocation.depType != "" && haxe.io.Bytes.ofString(invocation.depType).length > 32) {
 			final role = invocation.depListSelection == BatchEdges ? "read edges" : "related";
-			return runModeAwareFailure(invocation.output, 'validation failed: ${role} type 0 is not a usable dependency type (non-empty, max 32 chars)');
+			return runFailure(invocation.output,
+				handleErrorRespectJson(ValidationFailed,
+					CauseWrapped("validation failed", CauseMessage('${role} type 0 is not a usable dependency type (non-empty, max 32 chars)'))));
 		}
 		final dependencyTypes = invocation.depType == "" ? [] : [invocation.depType];
 		return switch invocation.depListSelection {
@@ -1925,11 +1936,12 @@ final class Application {
 				final neighbors = new Array<RelatedIssue>();
 				for (id in resolved) {
 					final plan = switch prepareRelationRead(id, direction == Incoming ? "in" : "out", dependencyTypes) {
-						case RelationPlanInvalid(message): return runModeAwareFailure(invocation.output, message);
+						case RelationPlanInvalid(message): return runFailure(invocation.output,
+								handleErrorRespectJson(ValidationFailed, CauseMessage(message)));
 						case RelationPlanReady(value): value;
 					};
 					switch query.relatedIssues(location.path, location.databaseName, plan, invocation.global) {
-						case Failure(message): return runModeAwareFailure(invocation.output, message);
+						case Failure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 						case Success(rows):
 							for (row in rows)
 								neighbors.push(row);
@@ -1938,7 +1950,7 @@ final class Application {
 				renderRelatedDepList(invocation, resolved, neighbors, direction);
 			case BatchEdges:
 				switch query.dependencyEdges(location.path, location.databaseName, resolved, dependencyTypes, invocation.global) {
-					case DependencyEdgeFailure(message): runModeAwareFailure(invocation.output, message);
+					case DependencyEdgeFailure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 					case DependencyEdges(anchors): renderDepList(invocation, anchors);
 				}
 		};
@@ -1946,18 +1958,17 @@ final class Application {
 
 	function runDepCycles(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = switch query.dependencyCycles(location.path, location.databaseName, invocation.global) {
-									case Failure(message): runModeAwareFailure(invocation.output, message);
+									case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 									case Success(cycles): renderDepCycles(invocation, cycles);
 								};
 								closeIssueQuery(query, result);
@@ -2036,15 +2047,14 @@ final class Application {
 
 	function runDepTree(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runDepTreeQuery(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -2058,24 +2068,25 @@ final class Application {
 		final request = invocation.depTree;
 		final direction = parseTreeDirection(request.direction);
 		if (direction == null)
-			return runModeAwareFailure(invocation.output, "--direction must be 'down', 'up', or 'both'");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("--direction must be 'down', 'up', or 'both'")));
 		if (request.maxDepth < 1)
-			return runModeAwareFailure(invocation.output, "--max-depth must be >= 1");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("--max-depth must be >= 1")));
 		final maxRows = switch request.maxRows {
 			case IntPresent(value): value;
 			case IntAbsent: 0;
 		};
 		if (maxRows < 0)
-			return runModeAwareFailure(invocation.output, '--max-rows must be non-negative; got ${maxRows}');
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage('--max-rows must be non-negative; got ${maxRows}')));
 		if (request.maxRowsWarning != "")
 			output.writeStderr(request.maxRowsWarning);
 		final rootId = switch lookupIssueWithRouting(location, request.root, invocation.global, query) {
 			case ReadElsewhere:
 				return runRoutedLookupRefusal(invocation);
 			case ReadHere(Failure(message)):
-				return runModeAwareFailure(invocation.output, 'resolving issue ID ${request.root}: ${message}');
+				return runFailure(invocation.output, resolutionFailure('resolving issue ID ${request.root}', message));
 			case ReadHere(Success(IssueMissing)):
-				return runModeAwareFailure(invocation.output, 'resolving issue ID ${request.root}: no issue found matching "${request.root}"');
+				return runFailure(invocation.output, issueNotFound('resolving issue ID ${request.root}', request.root));
 			case ReadHere(Success(IssueFound(summary))): summary.id;
 		};
 		final nodes = switch query.dependencyTree(location.path, location.databaseName, {
@@ -2084,7 +2095,7 @@ final class Application {
 			maxDepth: request.maxDepth,
 			status: request.status
 		}, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, message);
+			case Failure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 			case Success(value): value;
 		};
 		// Upstream checks the cap after the walk, on the nodes it would print.
@@ -2269,18 +2280,18 @@ final class Application {
 
 	function runGraphCheck(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = switch query.graphCycles(location.path, location.databaseName, invocation.global) {
-									case Failure(message): runModeAwareFailure(invocation.output, 'cycle detection failed: ${message}');
+									case Failure(message): runFailure(invocation.output,
+											handleErrorRespectJson(StorageReadFailed, CauseWrapped("cycle detection failed", CauseMessage(message))));
 									case Success(cycles): renderGraphCheck(invocation, cycles);
 								};
 								closeIssueQuery(query, result);
@@ -2343,15 +2354,14 @@ final class Application {
 
 	function runGraph(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runGraphQuery(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -2368,30 +2378,27 @@ final class Application {
 	function runGraphQuery(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final request = invocation.graph;
 		if (request.all && request.ids.length > 0)
-			return runModeAwareFailure(invocation.output, "cannot specify issue ID with --all flag");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify issue ID with --all flag")));
 		if (request.all)
 			return runGraphAll(invocation, location, query);
-		if (request.ids.length == 0) {
-			if (invocation.output == Json) {
-				writeJsonStdout('{\n  "error": "issue ID required",\n  "hint": "Use --all for all open issues",\n  "schema_version": 1\n}\n');
-			} else {
-				output.writeStderr("Error: issue ID required\nHint: Use --all for all open issues\n");
-			}
-			return 1;
-		}
+		if (request.ids.length == 0)
+			return writeDiagnostic(invocation.output,
+				handleErrorWithHintRespectJson(UsageMissingArgument, CauseMessage("issue ID required"), "Use --all for all open issues"));
 		// Upstream reports every failure of ResolvePartialID, an ambiguous ID included, as not found (cmd/bd/graph.go:133-136).
 		final rootId = switch resolvePartialId(location, request.ids[0], invocation.global, query) {
 			case Success(PartialIdRead(summary)): summary.id;
 			case Success(PartialIdSearched(resolved)): resolved;
 			case Success(PartialIdMissing) | Failure(_):
-				return runModeAwareFailure(invocation.output, 'issue \'${request.ids[0]}\' not found');
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage('issue \'${request.ids[0]}\' not found')));
 		};
 		final load = switch query.graphSubgraph(location.path, location.databaseName, rootId, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'loading graph: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading graph", CauseMessage(message))));
 			case Success(value): value;
 		};
 		final subgraph:GraphSubgraph = switch keepGraphRows(invocation, location, query, load.issues, load.rows) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'loading graph: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading graph", CauseMessage(message))));
 			case Success(kept): {
 					root: load.root,
 					issues: kept.issues,
@@ -2407,7 +2414,8 @@ final class Application {
 			case IntAbsent: 0;
 		};
 		if (maxRows < 0)
-			return runModeAwareFailure(invocation.output, '--max-rows must be non-negative; got ${maxRows}');
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage('--max-rows must be non-negative; got ${maxRows}')));
 		if (request.maxRowsWarning != "")
 			output.writeStderr(request.maxRowsWarning);
 		if (maxRows > 0 && subgraph.issues.length > maxRows)
@@ -2453,15 +2461,18 @@ final class Application {
 			case IntAbsent: 0;
 		};
 		if (maxRows < 0)
-			return runModeAwareFailure(invocation.output, '--max-rows must be non-negative; got ${maxRows}');
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage('--max-rows must be non-negative; got ${maxRows}')));
 		if (request.maxRowsWarning != "")
 			output.writeStderr(request.maxRowsWarning);
 		final graphs = switch query.graphAll(location.path, location.databaseName, maxRows, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'loading all issues: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading all issues", CauseMessage(message))));
 			case Success(AllGraphRowLimitExceeded(found, cap)): return runListRowLimitExceeded(found, request.maxRowsSource, cap);
 			case Success(AllGraphRows(issues, rows)):
 				switch keepGraphRows(invocation, location, query, issues, rows) {
-					case Failure(message): return runModeAwareFailure(invocation.output, 'loading all issues: ${message}');
+					case Failure(message): return runFailure(invocation.output,
+							handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading all issues", CauseMessage(message))));
 					case Success(kept): assembleAllGraphs(kept.issues, kept.rows, request.view == "--open");
 				}
 		};
@@ -2620,9 +2631,9 @@ final class Application {
 			case NoAutoRoute:
 				null;
 			case AutoRouteElsewhere:
-				runModeAwareFailure(invocation.output, routedListUnavailable(command));
+				runFailure(invocation.output, unavailableInBuild(routedListUnavailable(command)));
 			case AutoRouteToCurrent(_) if (opensServerStore(location)):
-				runModeAwareFailure(invocation.output, routedListServerUnavailable(command));
+				runFailure(invocation.output, unavailableInBuild(routedListServerUnavailable(command)));
 			case AutoRouteToCurrent(rule):
 				if (!invocation.quiet) {
 					final total:Null<Int> = switch query.issueTotal(location.path, location.databaseName, invocation.global) {
@@ -2872,15 +2883,14 @@ final class Application {
 	/** Opens the selected workspace's query like `bd blocked`, runs `action` with it, then closes it. */
 	function runWithIssueQuery(invocation:Invocation, action:(IssueQueryPort, WorkspaceLocation) -> Int):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query): closeIssueQuery(query, action(query, location));
 						}
 				}
@@ -2896,7 +2906,7 @@ final class Application {
 			if (invocation.typesSections)
 				return runTypeSections(invocation, location);
 			return switch query.customTypes(location.path, location.databaseName, invocation.global) {
-				case Failure(message): runModeAwareFailure(invocation.output, message);
+				case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 				case Success(stored):
 					final customTypes = effectiveCustomTypes(stored, config.list("types.custom"));
 					if (invocation.output == Json)
@@ -2915,7 +2925,7 @@ final class Application {
 	function runStatuses(invocation:Invocation):Int {
 		return runWithLayeredConfig(invocation, false, true,
 			(config, location, query) -> switch query.customStatuses(location.path, location.databaseName, invocation.global) {
-				case Failure(message): runModeAwareFailure(invocation.output, message);
+				case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 				case Success(stored):
 					final customStatuses = effectiveCustomStatuses(stored, config.list("status.custom"));
 					if (invocation.output == Json)
@@ -2934,7 +2944,7 @@ final class Application {
 		if (!location.proxiedServer)
 			switch store.validate(location.path, invocation.global) {
 				case Failure(message):
-					return runStoreFailure(message);
+					return runFailure(invocation.output, untypedError(message));
 				case Success(_):
 			}
 		if (invocation.output == Json)
@@ -2946,19 +2956,18 @@ final class Application {
 
 	function runBlocked(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = switch query.blockedIssues(location.path, location.databaseName, invocation.listRequest.parentId,
 									invocation.global) {
-									case Failure(message): runModeAwareFailure(invocation.output, message);
+									case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 									case Success(blocked): renderBlocked(invocation, blocked);
 								};
 								closeIssueQuery(query, result);
@@ -3013,15 +3022,14 @@ final class Application {
 
 	function runComments(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runCommentsQuery(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -3034,16 +3042,17 @@ final class Application {
 	function runCommentsQuery(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final request = invocation.comments;
 		if (request.misplacedList)
-			return runModeAwareFailure(invocation.output, MISPLACED_COMMENTS_LIST);
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(MISPLACED_COMMENTS_LIST)));
 		final issueId = switch lookupIssueWithRouting(location, request.issueId, invocation.global, query) {
 			case ReadElsewhere: return runRoutedLookupRefusal(invocation);
-			case ReadHere(Failure(message)): return runModeAwareFailure(invocation.output, 'resolving ${request.issueId}: ${message}');
+			case ReadHere(Failure(message)): return runFailure(invocation.output, resolutionFailure('resolving ${request.issueId}', message));
 			case ReadHere(Success(IssueMissing)):
-				return runModeAwareFailure(invocation.output, 'resolving ${request.issueId}: no issue found matching "${request.issueId}"');
+				return runFailure(invocation.output, issueNotFound('resolving ${request.issueId}', request.issueId));
 			case ReadHere(Success(IssueFound(summary))): summary.id;
 		};
 		final comments = switch query.issueComments(location.path, location.databaseName, issueId, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'getting comments: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("getting comments", CauseMessage(message))));
 			case Success(value): value;
 		};
 		if (invocation.output == Json) {
@@ -3073,7 +3082,7 @@ final class Application {
 	function runHistoryQuery(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final request = invocation.history;
 		if (location.proxiedServer || invocation.global)
-			return runModeAwareFailure(invocation.output, HISTORY_ROUTE_UNAVAILABLE);
+			return runFailure(invocation.output, unavailableInBuild(HISTORY_ROUTE_UNAVAILABLE));
 		// Only an ambiguous ID is fatal; every other miss keeps the typed ID, which then has no history (GH#3502).
 		var issueId = request.issueId;
 		// Upstream resolves with ResolvePartialID alone (cmd/bd/history.go:52-56).
@@ -3085,11 +3094,12 @@ final class Application {
 			case Success(PartialIdMissing):
 			case Failure(message):
 				if (StringTools.startsWith(message, AMBIGUOUS_ISSUE_ID))
-					return runModeAwareFailure(invocation.output, message);
+					return runFailure(invocation.output, handleErrorRespectJson(AmbiguityIssueId, CauseMessage(message)));
 		}
 		if (request.events) {
 			final events = switch query.issueEvents(location.path, location.databaseName, issueId, request.limit, invocation.global) {
-				case Failure(message): return runModeAwareFailure(invocation.output, 'failed to get history events: ${message}');
+				case Failure(message): return runFailure(invocation.output,
+						handleErrorRespectJson(StorageReadFailed, CauseWrapped("failed to get history events", CauseMessage(message))));
 				case Success(value): value;
 			};
 			if (invocation.output == Json)
@@ -3099,7 +3109,8 @@ final class Application {
 			return 0;
 		}
 		final history = switch query.issueHistory(location.path, location.databaseName, issueId, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'failed to get history: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("failed to get history", CauseMessage(message))));
 			case Success(value): value;
 		};
 		// Upstream applies --limit after the read.
@@ -3118,17 +3129,18 @@ final class Application {
 	function runEventsRead(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final unavailable = '${invocation.command == EventsTail ? "events tail" : "events export"} is not available yet for server-mode or proxied workspaces in this build';
 		if (location.proxiedServer || invocation.global)
-			return runModeAwareFailure(invocation.output, unavailable);
+			return runFailure(invocation.output, unavailableInBuild(unavailable));
 		final since = invocation.events.since;
 		// A negative checkpoint would serve the whole journal as if it were a resume.
 		if (since < 0)
-			return runModeAwareFailure(invocation.output,
-				'--since must be zero or a positive sequence number (got ${haxe.Int64.toStr(since)}); use 0 to read from the beginning');
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue,
+					CauseMessage('--since must be zero or a positive sequence number (got ${haxe.Int64.toStr(since)}); use 0 to read from the beginning')));
 		return switch query.eventsJournal(location.path, location.databaseName, since, invocation.events.limit, invocation.global) {
 			case Failure(message):
-				runModeAwareFailure(invocation.output, 'reading events journal: ${message}');
+				runFailure(invocation.output, handleErrorRespectJson(StorageReadFailed, CauseWrapped("reading events journal", CauseMessage(message))));
 			case Success(JournalRouteUnavailable):
-				runModeAwareFailure(invocation.output, unavailable);
+				runFailure(invocation.output, unavailableInBuild(unavailable));
 			case Success(JournalTruncated(window)):
 				if (invocation.output == Json)
 					writeJsonStdout(renderEventsTruncatedJson(window, output.usesJsonEnvelope()));
@@ -3139,7 +3151,8 @@ final class Application {
 				// Records are JSON lines in every mode, outside the JSON envelope.
 				final lines = renderEventsRecords(rows);
 				output.writeStdout(lines.text);
-				lines.error == null ? 0 : runModeAwareFailure(invocation.output, 'reading events journal: ${lines.error}');
+				lines.error == null ? 0 : runFailure(invocation.output,
+					handleErrorRespectJson(InternalEncodeFailed, CauseWrapped("reading events journal", CauseMessage(lines.error))));
 		};
 	}
 
@@ -3156,20 +3169,19 @@ final class Application {
 	**/
 	function runSnapshot(invocation:Invocation):Int {
 		if (invocation.global)
-			return runModeAwareFailure(OutputMode.Human, TaskSnapshot.ROUTE_UNAVAILABLE);
+			return runFailure(Human, unavailableInBuild(TaskSnapshot.ROUTE_UNAVAILABLE));
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(OutputMode.Human, message);
+					case Refused(diagnostic): runFailure(Human, diagnostic);
 					case Accepted:
-						if (location.proxiedServer || opensServerStore(location)) runModeAwareFailure(OutputMode.Human,
-							TaskSnapshot.ROUTE_UNAVAILABLE); else if (!findsDatabase(invocation,
+						if (location.proxiedServer || opensServerStore(location)) runFailure(Human,
+							unavailableInBuild(TaskSnapshot.ROUTE_UNAVAILABLE)); else if (!findsDatabase(invocation,
 							location)) runWorkspaceDatabaseNotFound(location); else switch store.taskSnapshot(location.path,
 							selectedDatabaseName(invocation, location)) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(artifact):
 								output.writeStdout(artifact);
 								0;
@@ -3195,7 +3207,8 @@ final class Application {
 				if (isUserGlobalKey(key)) {
 					// Upstream reads these from the user config.yaml alone, with its own YAML rules.
 					if (userConfigYamlPresent())
-						return runModeAwareFailure(invocation.output, 'config get ${key} is not available yet when a user config.yaml exists in this build');
+						return runFailure(invocation.output,
+							unavailableInBuild('config get ${key} is not available yet when a user config.yaml exists in this build'));
 					return showConfigValue(invocation, key, "", userConfigYamlDisplayPath());
 				}
 				return showConfigValue(invocation, key, config.getString(key), "config.yaml");
@@ -3203,7 +3216,9 @@ final class Application {
 			if (key == "beads.role")
 				return showConfigValue(invocation, key, gitBeadsRole(), "git config");
 			if (goTrimSpace(key) == "")
-				return runStoreFailure("getting config: validation failed: config key must not be empty");
+				return runFailure(invocation.output,
+					handleError(ValidationFailed,
+						CauseWrapped("getting config", CauseWrapped("validation failed", CauseMessage("config key must not be empty")))));
 			// The kv. plane shares the table; upstream answers it as absent without a read.
 			if (isKvPlaneKey(key))
 				return showConfigValue(invocation, key, "", null);
@@ -3274,7 +3289,7 @@ final class Application {
 			if (query != null) {
 				switch query.configSettings(location.path, selectedDatabaseName(invocation, location), invocation.global) {
 					case Failure(message) if (message == CONFIG_ROUTE_UNAVAILABLE):
-						return runModeAwareFailure(invocation.output, message);
+						return runFailure(invocation.output, unavailableInBuild(message));
 					// Upstream lists no database rows when the table read fails.
 					case Failure(_):
 					case Success(rows):
@@ -3283,9 +3298,9 @@ final class Application {
 								databaseEntries.push({key: row.key, value: row.value, source: "database"});
 				}
 			} else if (location != null)
-				return runModeAwareFailure(invocation.output, "config show is not available yet for a workspace without a database in this build");
+				return runFailure(invocation.output, unavailableInBuild("config show is not available yet for a workspace without a database in this build"));
 			if (userConfigYamlPresent())
-				return runModeAwareFailure(invocation.output, "config show is not available yet when a user config.yaml exists in this build");
+				return runFailure(invocation.output, unavailableInBuild("config show is not available yet when a user config.yaml exists in this build"));
 			// Upstream's collectMetadataEntries finds the workspace for its metadata.json rows (cmd/bd/config_show.go:237).
 			lookups.findBeadsDir();
 			final metadataEntries = location == null ? [] : readWorkspaceMetadata(location.path);
@@ -3314,20 +3329,16 @@ final class Application {
 	**/
 	function runConfigValidate(invocation:Invocation):Int {
 		if (invocation.global)
-			return runModeAwareFailure(invocation.output, CONFIG_ROUTE_UNAVAILABLE);
+			return runFailure(invocation.output, unavailableInBuild(CONFIG_ROUTE_UNAVAILABLE));
 		return runWithLayeredConfig(invocation, true, false, (config, location, _) -> {
 			// Upstream finds the workspace (resolvedConfigRepoRoot, cmd/bd/config.go:787), then doctor's findConfigPath resolves its repository's .beads (doctor/config_values.go:96).
 			final found = lookups.findBeadsDir();
 			if (found != "")
 				lookups.resolveBeadsDirForRepo(Path.directory(found));
 			if (location == null) {
-				final message = "no active beads workspace found";
-				final hint = workspaceDiagHint(true, config.sharedServerMode());
-				if (invocation.output == Json)
-					writeJsonStdout('{\n  "error": ${Json.stringify(message)},\n  "hint": ${Json.stringify(hint)},\n  "schema_version": 1\n}\n');
-				else
-					output.writeStderr('Error: ${message}\nHint: ${hint}\n');
-				return 1;
+				return writeDiagnostic(invocation.output,
+					handleErrorWithHintRespectJson(NotFoundWorkspace, CauseMessage("no active beads workspace found"),
+						workspaceDiagHint(true, config.sharedServerMode())));
 			}
 			final beadsDir = location.path;
 			final metadata = workspaceMetadataFields(beadsDir);
@@ -3346,10 +3357,11 @@ final class Application {
 			if (!ConfigProbes.statMissing(doltDirectory))
 				switch ConfigProbes.probeServerStore(beadsDir, doltDirectory, metadata == null ? new Map<String, String>() : metadata, config) {
 					case ProbeEndpointConfigured:
-						return runModeAwareFailure(invocation.output,
-							"config validate is not available yet when a Dolt server endpoint is configured in this build");
+						return runFailure(invocation.output,
+							unavailableInBuild("config validate is not available yet when a Dolt server endpoint is configured in this build"));
 					case ProbeAnswered:
-						return runModeAwareFailure(invocation.output, "config validate is not available yet when a Dolt server answers in this build");
+						return runFailure(invocation.output,
+							unavailableInBuild("config validate is not available yet when a Dolt server answers in this build"));
 					case ProbeFailed(message):
 						doctorIssues.push('database: failed to open Dolt store: ${message}');
 				}
@@ -3375,7 +3387,7 @@ final class Application {
 	**/
 	function runConfigDrift(invocation:Invocation):Int {
 		if (invocation.global)
-			return runModeAwareFailure(invocation.output, CONFIG_ROUTE_UNAVAILABLE);
+			return runFailure(invocation.output, unavailableInBuild(CONFIG_ROUTE_UNAVAILABLE));
 		return runWithLayeredConfig(invocation, true, false, (config, location, _) -> {
 			final items = gitHooksDrift();
 			// Upstream's remote and server checks each find the workspace (cmd/bd/config_drift.go:159, :255).
@@ -3389,10 +3401,10 @@ final class Application {
 				switch ConfigProbes.probeServerStore(location.path, ConfigProbes.doltDirectory(location.path, metadata),
 					metadata == null ? new Map<String, String>() : metadata, config) {
 					case ProbeEndpointConfigured:
-						return runModeAwareFailure(invocation.output,
-							"config drift is not available yet when a Dolt server endpoint is configured in this build");
+						return runFailure(invocation.output,
+							unavailableInBuild("config drift is not available yet when a Dolt server endpoint is configured in this build"));
 					case ProbeAnswered:
-						return runModeAwareFailure(invocation.output, "config drift is not available yet when a Dolt server answers in this build");
+						return runFailure(invocation.output, unavailableInBuild("config drift is not available yet when a Dolt server answers in this build"));
 					case ProbeFailed(message):
 						items.push(remoteOpenFailureItem(message));
 				}
@@ -3519,7 +3531,8 @@ final class Application {
 
 	/** A config table read failure; a route this build does not read is refused like other unported routes. */
 	function runConfigReadFailure(invocation:Invocation, operation:String, message:String):Int {
-		return message == CONFIG_ROUTE_UNAVAILABLE ? runModeAwareFailure(invocation.output, message) : runStoreFailure('${operation}: ${message}');
+		return message == CONFIG_ROUTE_UNAVAILABLE ? runFailure(invocation.output,
+			unavailableInBuild(message)) : runFailure(invocation.output, handleError(StorageReadFailed, CauseWrapped(operation, CauseMessage(message))));
 	}
 
 	/**
@@ -3541,7 +3554,7 @@ final class Application {
 		// run printed this load's failure before the command started.
 		final startup = LayeredConfig.atStartup();
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound:
 				final stop = storeLookupsWithoutWorkspace(invocation);
 				if (stop != null)
@@ -3554,68 +3567,55 @@ final class Application {
 				// Without a database upstream stops before those checks.
 				final selection = findsDatabase(invocation, location) ? validateDatabaseSelection(invocation, location) : Accepted;
 				switch selection {
-					case PlainFailure(message):
+					case Refused(diagnostic):
 						final initializations = storeInitializations(invocation, location);
 						final config = loadStoreConfig(invocation, location, initializations, true);
 						final targetRefusal = guardBoundTarget(location, initializations, config);
 						if (targetRefusal != null)
-							return runStoreFailure(targetRefusal);
+							return runFailure(invocation.output, targetRefusal);
 						final gateRefusal = holdWorkspaceGates(invocation, location, config);
 						if (gateRefusal != null)
-							return runModeAwareFailure(invocation.output, gateRefusal);
+							return runFailure(invocation.output, gateRefusal);
 						trackVersionLookup(invocation, location, config);
 						warnStoreConfiguration(location, defaultDirectory, invocation.global);
-						runStoreFailure(message);
-					case ModeAwareFailure(message):
-						final initializations = storeInitializations(invocation, location);
-						final config = loadStoreConfig(invocation, location, initializations, true);
-						final targetRefusal = guardBoundTarget(location, initializations, config);
-						if (targetRefusal != null)
-							return runStoreFailure(targetRefusal);
-						final gateRefusal = holdWorkspaceGates(invocation, location, config);
-						if (gateRefusal != null)
-							return runModeAwareFailure(invocation.output, gateRefusal);
-						trackVersionLookup(invocation, location, config);
-						warnStoreConfiguration(location, defaultDirectory, invocation.global);
-						runModeAwareFailure(invocation.output, message);
+						runFailure(invocation.output, diagnostic);
 					case Accepted:
 						final reachesServer = reachesSharedServer(invocation, location);
 						if (!findsDatabase(invocation, location) || (runsWithoutDatabase != null && runsWithoutDatabase(location))) {
 							final config = loadStoreConfig(invocation, location, 1, true);
 							final gateRefusal = holdWorkspaceGates(invocation, location, config);
 							if (gateRefusal != null)
-								return runModeAwareFailure(invocation.output, gateRefusal);
+								return runFailure(invocation.output, gateRefusal);
 							final refusal = preflight({config: config, location: location, reachesSharedServer: reachesServer});
 							if (refusal != null)
-								return runModeAwareFailure(invocation.output, refusal);
+								return runFailure(invocation.output, unavailableInBuild(refusal));
 							storeFree ? action(config, location, null) : runDatabaseNotFound(config.sharedServerMode());
 						} else {
 							final initializations = storeInitializations(invocation, location);
 							final config = loadStoreConfig(invocation, location, initializations, true);
 							final targetRefusal = guardBoundTarget(location, initializations, config);
 							if (targetRefusal != null)
-								return runStoreFailure(targetRefusal);
+								return runFailure(invocation.output, targetRefusal);
 							final gateRefusal = holdWorkspaceGates(invocation, location, config);
 							if (gateRefusal != null)
-								return runModeAwareFailure(invocation.output, gateRefusal);
+								return runFailure(invocation.output, gateRefusal);
 							final strictRefusal = proxiedStrictReadonlyRefusal(invocation, location, config);
 							if (strictRefusal != null)
-								return runStoreFailure(strictRefusal);
+								return runFailure(invocation.output, strictRefusal);
 							trackVersionLookup(invocation, location, config);
 							// Upstream warns about a missing metadata.json before the store open that a refusal stands for.
 							warnMissingMetadata(defaultDirectory);
 							final refusal = preflight({config: config, location: location, reachesSharedServer: reachesServer});
 							if (refusal != null)
-								return runModeAwareFailure(invocation.output, refusal);
+								return runFailure(invocation.output, unavailableInBuild(refusal));
 							if (defaultDirectory == null)
 								warnStoreConfiguration(location, null, invocation.global);
 							switch validateOpenedDatabase(invocation, location, defaultDirectory) {
-								case PlainFailure(message): return runStoreFailure(message);
-								case ModeAwareFailure(message): return runModeAwareFailure(invocation.output, message);
+								case Refused(diagnostic): return runFailure(invocation.output, diagnostic);
 								case Accepted:
 							}
 							switch openIssueQuery(invocation, location) {
-								case Failure(message): runStoreFailure(message);
+								case Failure(message): runFailure(invocation.output, untypedError(message));
 								case Success(query):
 									// Upstream's warnMultipleDatabases follows the store open (cmd/bd/main.go:1688).
 									if (looksUpDatabasesAfterOpen(invocation, location))
@@ -3623,7 +3623,8 @@ final class Application {
 									final probe = readsTable ? Success("") : query.configValue(location.path, selectedDatabaseName(invocation, location), "",
 										invocation.global);
 									closeIssueQuery(query, switch probe {
-										case Failure(message) if (message == CONFIG_ROUTE_UNAVAILABLE): runModeAwareFailure(invocation.output, message);
+										case Failure(message) if (message == CONFIG_ROUTE_UNAVAILABLE): runFailure(invocation.output,
+												unavailableInBuild(message));
 										case Failure(_) | Success(_): action(config, location, query);
 									});
 							}
@@ -3634,15 +3635,14 @@ final class Application {
 
 	function runLabel(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = invocation.command == LabelListAll ? runLabelListAll(invocation, location,
 									query) : runLabelList(invocation, location, query);
@@ -3671,17 +3671,18 @@ final class Application {
 			case Success(lookup): Success(partialIdOf(lookup));
 		};
 		final issueId = switch resolved {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'resolving ${input}: ${message}');
+			case Failure(message): return runFailure(invocation.output, resolutionFailure('resolving ${input}', message));
 			case Success(null):
 				final reason = location.proxiedServer ? "not found" : 'no issue found matching "${input}"';
-				return runModeAwareFailure(invocation.output, 'resolving ${input}: ${reason}');
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseWrapped('resolving ${input}', CauseMessage(reason))));
 			case Success(id): id;
 		};
 		final request:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
 		final labels = switch query.issueDetails(location.path, issueId, request, invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, message);
+			case Failure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 			// Upstream's detail read reports a vanished row as workapi's not-found error.
-			case Success(DetailsMissing): return runModeAwareFailure(invocation.output, 'not found: issue ${issueId}');
+			case Success(DetailsMissing): return runFailure(invocation.output,
+					handleErrorRespectJson(NotFoundIssue, CauseWrapped("not found", CauseMessage('issue ${issueId}'))));
 			case Success(DetailsFound(details)): details.labels;
 		};
 		if (invocation.output == Json)
@@ -3701,11 +3702,11 @@ final class Application {
 	**/
 	function runLabelListAll(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (location.proxiedServer)
-			return runModeAwareFailure(invocation.output, LABEL_LIST_ALL_ROUTE_UNAVAILABLE);
+			return runFailure(invocation.output, unavailableInBuild(LABEL_LIST_ALL_ROUTE_UNAVAILABLE));
 		if (readsWorkspaceIdentity(invocation, location))
 			query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
 		final issues = switch query.issueSearch(location.path, location.databaseName, "", IssueListRequests.everyIssue(), NoFollowUps, invocation.global) {
-			case SearchError(message): return runModeAwareFailure(invocation.output, message);
+			case SearchError(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 			// The request sets no row cap, so this branch only completes the switch.
 			case SearchRowLimit(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 			case SearchPage(page, _): page.items;
@@ -3840,15 +3841,14 @@ final class Application {
 
 	function runCount(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								// Upstream parseCountRequest checks its flags first in the command body.
 								final deferredExit = runDeferredChecks(invocation);
@@ -3857,7 +3857,7 @@ final class Application {
 								} else switch query.issueCount(location.path, location.databaseName, invocation.countRequest, invocation.countGroup,
 									invocation.global) {
 									// Upstream executeCount: HandleErrorRespectJSON (cmd/bd/count.go:179, :192).
-									case Failure(message): runModeAwareFailure(invocation.output, message);
+									case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 									case Success(count): renderCount(invocation, count);
 								};
 								closeIssueQuery(query, result);
@@ -3868,15 +3868,14 @@ final class Application {
 
 	function runReady(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runReadyBody(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -3908,11 +3907,12 @@ final class Application {
 				return maxRowsExit;
 			switch invocation.readyRequest.maxRows {
 				case IntPresent(value) if (value > 0 && !invocation.readyClaim):
-					return runModeAwareFailure(invocation.output, "--max-rows / BEADS_MAX_ROWS is not supported in proxied-server mode");
+					return runFailure(invocation.output,
+						handleErrorRespectJson(UsageFlagConflict, CauseMessage("--max-rows / BEADS_MAX_ROWS is not supported in proxied-server mode")));
 				case IntPresent(_) | IntAbsent:
 			}
 			if (offset < 0)
-				return runStoreFailure("--offset must be >= 0");
+				return runFailure(invocation.output, handleError(UsageInvalidFlagValue, CauseMessage("--offset must be >= 0")));
 			final gatherExit = reportDeferredCheck(invocation, invocation.deferredCheck);
 			if (gatherExit != null)
 				return gatherExit;
@@ -3924,20 +3924,20 @@ final class Application {
 			return runReadyView(invocation, location, query);
 		}
 		if (offset > 0)
-			return runModeAwareFailure(invocation.output, "--offset is only supported under --proxied-server");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage(OFFSET_PROXIED_ONLY)));
 		if (invocation.readyGated) {
 			if (invocation.readyClaim)
-				return runModeAwareFailure(invocation.output, "--claim cannot be combined with --gated");
+				return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--claim cannot be combined with --gated")));
 			return runReadyGated(invocation, location, query);
 		}
 		if (invocation.readyMolecule != "") {
 			if (invocation.readyClaim)
-				return runModeAwareFailure(invocation.output, "--claim cannot be combined with --mol");
+				return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--claim cannot be combined with --mol")));
 			return runReadyMolecule(invocation, location, query);
 		}
 		if (invocation.readyExplain) {
 			if (invocation.readyClaim)
-				return runModeAwareFailure(invocation.output, "--claim cannot be combined with --explain");
+				return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--claim cannot be combined with --explain")));
 			return runReadyExplain(invocation, location, query);
 		}
 		final deferredExit = runDeferredChecks(invocation);
@@ -3960,7 +3960,8 @@ final class Application {
 		with this message.
 	**/
 	function runReadyClaimRefusal():Int {
-		return runStoreFailure("operation 'ready --claim' is not allowed in read-only mode");
+		// CheckReadonly prints text in every output mode.
+		return runFailure(Human, readOnlyRefusal("ready --claim", true));
 	}
 
 	/** The proxied route's view, after it gathered its input. */
@@ -3978,7 +3979,7 @@ final class Application {
 		final read = invocation.output == Json ? ReadyQuery.ReadyWorkWithCounts : ReadyQuery.ReadyWork;
 		return switch query.issueReady(location.path, location.databaseName, invocation.readyRequest, read, invocation.global) {
 			// Upstream: HandleErrorRespectJSON (cmd/bd/ready.go:186, :225).
-			case ReadyFailure(message): runModeAwareFailure(invocation.output, message);
+			case ReadyFailure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 			case ReadyRowLimitExceeded(found, source, cap): runListRowLimitExceeded(found, source, cap);
 			case ReadySuccess(ready): renderReady(invocation, location.proxiedServer, ready, query, location);
 		};
@@ -4000,11 +4001,13 @@ final class Application {
 		if (reads != null)
 			return runReadyGatedReads(invocation, location, query, reads);
 		final molecules = switch query.typedIssueIds(location.path, location.databaseName, "gate", "closed", invocation.global) {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'searching closed gates: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("searching closed gates", CauseMessage(message))));
 			case Success(gates) if (gates.length == 0): [];
 			case Success(_):
 				switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly, invocation.global) {
-					case ReadyFailure(message): return runModeAwareFailure(invocation.output, 'getting ready work: ${message}');
+					case ReadyFailure(message): return runFailure(invocation.output,
+							handleErrorRespectJson(StorageReadFailed, CauseWrapped("getting ready work", CauseMessage(message))));
 					case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 					case ReadySuccess(ready):
 						switch query.issueList(location.path, location.databaseName, IssueListRequests.moleculeCandidates(), 0, invocation.global) {
@@ -4019,12 +4022,14 @@ final class Application {
 	/** The embedded route of ready --gated: each of upstream's store calls on its own (see runReadyGated). */
 	function runReadyGatedReads(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort, reads:GatedMoleculeReads):Int {
 		final gates = switch reads.closedGates() {
-			case Failure(message): return runModeAwareFailure(invocation.output, 'searching closed gates: ${message}');
+			case Failure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("searching closed gates", CauseMessage(message))));
 			case Success(value): value;
 		};
 		final molecules = if (gates.length == 0) [] else switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly,
 			invocation.global) {
-			case ReadyFailure(message): return runModeAwareFailure(invocation.output, 'getting ready work: ${message}');
+			case ReadyFailure(message): return runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("getting ready work", CauseMessage(message))));
 			case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 			case ReadySuccess(ready): GatedReady.discoverFromReads(gates, ready.page.items, reads);
 		};
@@ -4053,21 +4058,21 @@ final class Application {
 	**/
 	function runReadyExplain(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final ready = switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly, invocation.global) {
-			case ReadyFailure(message): return runModeAwareFailure(invocation.output, message);
+			case ReadyFailure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 			case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 			case ReadySuccess(value): value;
 		};
 		final explanation = switch query.blockedIssues(location.path, location.databaseName, "", invocation.global) {
 			case Failure(message) if (message == BLOCKED_ROUTE_UNAVAILABLE):
 				switch query.issueList(location.path, location.databaseName, IssueListRequests.readyExplainCandidates(), 0, invocation.global) {
-					case ListFailure(message): return runModeAwareFailure(invocation.output, message);
+					case ListFailure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 					case ListRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
 					case ListSuccess(candidates):
 						ReadyExplain.build(ready.page.items, ReadyExplain.blockedFromEdges(candidates.items),
 							ReadyExplain.factsFromRows(ready.page.items, candidates.items, ReadyExplain.cyclesFromEdges(candidates.items)));
 				}
 			case Failure(message):
-				return runModeAwareFailure(invocation.output, message);
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
 			case Success(entries):
 				final blocked:Array<BlockedEntry> = [for (entry in entries) {issue: entry.issue, blockedBy: entry.blockedBy}];
 				final reads = query.readyExplainReads(location.path, location.databaseName, [for (item in ready.page.items) item.id],
@@ -4109,9 +4114,14 @@ final class Application {
 
 	function runReadyMolecule(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		return switch resolveMoleculeRoot(location, invocation.readyMolecule, invocation.global, query) {
-			case MoleculeRootUnresolved: runModeAwareFailure(invocation.output, 'molecule \'${invocation.readyMolecule}\' not found');
-			case MoleculeRootUnreadable(message): runModeAwareFailure(invocation.output, 'loading molecule: failed to get template: ${message}');
-			case MoleculeRootMissing(id): runModeAwareFailure(invocation.output, 'loading molecule: template ${id} not found');
+			case MoleculeRootUnresolved:
+				runFailure(invocation.output, handleErrorRespectJson(NotFoundMolecule, CauseMessage('molecule \'${invocation.readyMolecule}\' not found')));
+			case MoleculeRootUnreadable(message):
+				runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading molecule", CauseWrapped("failed to get template", CauseMessage(message)))));
+			case MoleculeRootMissing(id):
+				runFailure(invocation.output,
+					handleErrorRespectJson(NotFoundMolecule, CauseWrapped("loading molecule", CauseMessage('template ${id} not found'))));
 			case MoleculeRootFound(root):
 				final loaded = switch query.moleculeSubgraph(location.path, location.databaseName, root.id, invocation.global) {
 					// A route without this read reads the root and the molecule's candidates as two lists.
@@ -4125,7 +4135,8 @@ final class Application {
 					case read: read;
 				};
 				switch loaded {
-					case MoleculeSubgraphFailed(message): runModeAwareFailure(invocation.output, 'loading molecule: ${message}');
+					case MoleculeSubgraphFailed(message):
+						runFailure(invocation.output, handleErrorRespectJson(StorageReadFailed, CauseWrapped("loading molecule", CauseMessage(message))));
 					case MoleculeSubgraphLoaded(items, subgraphDependencies):
 						final steps:Array<MoleculeStep> = [
 							for (item in items)
@@ -4213,15 +4224,14 @@ final class Application {
 
 	function runSearch(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = runSearchBody(invocation, location, query);
 								closeIssueQuery(query, result);
@@ -4240,19 +4250,21 @@ final class Application {
 	function runSearchBody(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.searchQuery == "") {
 			output.writeStdout(searchHelp());
-			return location.proxiedServer ? runModeAwareFailure(invocation.output, "search query is required") : runStoreFailure("search query is required");
+			final missing = CauseMessage("search query is required");
+			return runFailure(invocation.output,
+				location.proxiedServer ? handleErrorRespectJson(UsageMissingArgument, missing) : handleError(UsageMissingArgument, missing));
 		}
 		switch invocation.deferredCheck {
 			case ChecksPassed:
-			case PlainCheckFailure(message) if (location.proxiedServer):
-				return runModeAwareFailure(invocation.output, message);
-			case PlainCheckFailure(_) | OutputCheckFailure(_) | ExactCheckFailure(_, _):
+			case CheckFailed(diagnostic) if (location.proxiedServer && diagnostic.route.match(StderrText)):
+				return runFailure(invocation.output, respectingJson(diagnostic));
+			case CheckFailed(_):
 				// Upstream checks --status, which reads the custom statuses, before the other flags (cmd/bd/search.go:114-122).
 				if (invocation.listRequest.status != "") {
 					final refused = query.searchStatusRefusal(location.path, location.databaseName, invocation.searchQuery, invocation.listRequest,
 						invocation.global);
 					if (refused != null)
-						return runStoreFailure(refused);
+						return runFailure(invocation.output, untypedError(refused));
 				}
 				final checkExit = reportDeferredCheck(invocation, invocation.deferredCheck);
 				if (checkExit != null)
@@ -4263,7 +4275,7 @@ final class Application {
 		// read (cmd/bd/search.go:256-300).
 		final followUps:SearchFollowUps = invocation.output == Json ? SearchLabelsAndCounts : SearchLabels;
 		return switch query.issueSearch(location.path, location.databaseName, invocation.searchQuery, invocation.listRequest, followUps, invocation.global) {
-			case SearchError(message): runStoreFailure(message);
+			case SearchError(message): runFailure(invocation.output, untypedError(message));
 			case SearchRowLimit(found, source, cap): runListRowLimitExceeded(found, source, cap);
 			case SearchPage(page, failures):
 				if (invocation.output == Json)
@@ -4279,15 +4291,14 @@ final class Application {
 
 	function runQuery(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query): closeIssueQuery(query, runQueryBody(invocation, location, query));
 						}
 				}
@@ -4297,10 +4308,10 @@ final class Application {
 	/** Checks the arguments as upstream's command body does, after its pre-run opened the store, then queries. */
 	function runQueryBody(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (!invocation.queryRequest.provided) {
-			output.writeStderr("Error: query expression is required\n\n");
+			final exit = writeDiagnostic(invocation.output, handleError(UsageMissingArgument, CauseMessage("query expression is required"), "\n"));
 			// Cobra's Help writes to stdout.
 			output.writeStdout(queryHelp());
-			return 1;
+			return exit;
 		}
 		final deferredExit = runDeferredChecks(invocation);
 		if (deferredExit != null)
@@ -4310,19 +4321,21 @@ final class Application {
 				case Parsed(expression):
 					output.writeStdout('Parsed query: ${QuerySyntax.render(expression)}\n');
 					0;
-				case Invalid(message): runModeAwareFailure(invocation.output, 'invalid query expression: ${message}');
+				case Invalid(message): runFailure(invocation.output,
+						handleErrorRespectJson(ValidationInvalidQuery, CauseWrapped("invalid query expression", CauseMessage(message))));
 			};
 		if (!location.proxiedServer && invocation.queryRequest.offset > 0)
-			return runModeAwareFailure(invocation.output, "--offset is only supported under --proxied-server");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage(OFFSET_PROXIED_ONLY)));
 		return executeQuery(invocation, location, query);
 	}
 
 	function executeQuery(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		return switch QuerySyntax.parse(invocation.queryRequest.expression) {
-			case Invalid(message): runModeAwareFailure(invocation.output, 'invalid query expression: ${message}');
+			case Invalid(message): runFailure(invocation.output,
+					handleErrorRespectJson(ValidationInvalidQuery, CauseWrapped("invalid query expression", CauseMessage(message))));
 			case Parsed(expression):
 				switch QueryPlanner.plan(expression, invocation.queryRequest, query) {
-					case PlanInvalid(message): runModeAwareFailure(invocation.output, message);
+					case PlanInvalid(message): runFailure(invocation.output, handleErrorRespectJson(ValidationInvalidQuery, CauseMessage(message)));
 					case Planned(plan): executeQueryPlan(invocation, location, query, plan);
 				}
 		};
@@ -4336,10 +4349,10 @@ final class Application {
 		};
 		return switch query.issueQuery(location.path, location.databaseName, storageRequest, invocation.global) {
 			// Upstream runQuery: HandleErrorRespectJSON (cmd/bd/query.go:195).
-			case QueryRowsFailure(message): runModeAwareFailure(invocation.output, message);
+			case QueryRowsFailure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 			case QueryRows(source):
 				switch finishQueryPage(plan, source) {
-					case Failure(message): runStoreFailure(message);
+					case Failure(message): runFailure(invocation.output, untypedError(message));
 					case Success(page): renderQuery(invocation, page.rows, page.hasMore);
 				}
 		};
@@ -4449,25 +4462,25 @@ final class Application {
 
 	function runStale(invocation:Invocation):Int {
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								// Upstream checks --days and --status in the command body, after its pre-run opened the store.
 								final result = if (invocation.staleRequest.days < 1) {
-									runModeAwareFailure(invocation.output, "--days must be at least 1");
+									runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("--days must be at least 1")));
 								} else if (!validStaleStatus(invocation.staleRequest.status)) {
-									runModeAwareFailure(invocation.output,
-										'invalid status \'${invocation.staleRequest.status}\'. Valid values: open, in_progress, blocked, deferred');
+									runFailure(invocation.output,
+										handleErrorRespectJson(UsageInvalidFlagValue,
+											CauseMessage('invalid status \'${invocation.staleRequest.status}\'. Valid values: open, in_progress, blocked, deferred')));
 								} else switch query.issueStale(location.path, location.databaseName, invocation.staleRequest, invocation.global) {
 									// Upstream: HandleErrorRespectJSON (cmd/bd/stale.go:53).
-									case Failure(message): runModeAwareFailure(invocation.output, message);
+									case Failure(message): runFailure(invocation.output, untypedErrorRespectJson(message));
 									case Success(issues): renderStale(invocation, issues);
 								};
 								closeIssueQuery(query, result);
@@ -4510,22 +4523,22 @@ final class Application {
 
 	function runOrphans(invocation:Invocation):Int {
 		if (invocation.orphansFix)
-			return runModeAwareFailure(invocation.output, "operation 'orphans --fix' is not allowed in read-only mode");
+			return runFailure(invocation.output, readOnlyRefusal("orphans --fix", false));
 		return switch discoverStoreWorkspace(invocation) {
-			case InvalidSelection(message): runStoreFailure(message);
+			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
 				switch validateStoreSelection(invocation, location) {
-					case PlainFailure(message): runStoreFailure(message);
-					case ModeAwareFailure(message): runModeAwareFailure(invocation.output, message);
+					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation, location)) {
 							runWorkspaceDatabaseNotFound(location);
 						} else switch openIssueQuery(invocation, location) {
-							case Failure(message): runStoreFailure(message);
+							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
 								final result = switch query.issueOrphanCandidates(location.path, invocation.listRequest, invocation.global) {
-									case Failure(message): runModeAwareFailure(invocation.output, 'unable to find orphaned issues: ${message}');
+									case Failure(message): runFailure(invocation.output,
+											handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
 									case Success(scan): loadAndRenderOrphans(invocation, location, scan);
 								};
 								closeIssueQuery(query, result);
@@ -4545,7 +4558,8 @@ final class Application {
 			return renderOrphans(invocation, []);
 		final gitDirectory = invocation.directory == "" ? "." : invocation.directory;
 		return switch gitHistory.log(gitDirectory) {
-			case Failure(message): runModeAwareFailure(invocation.output, 'unable to find orphaned issues: ${message}');
+			case Failure(message): runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
 			case Success(log):
 				final configuredPrefix = LayeredConfig.forWorkspace(location.path).getString("issue-prefix");
 				final storedPrefix = scan.prefix == "" ? "bd" : scan.prefix;
@@ -4915,7 +4929,7 @@ final class Application {
 	function renderReady(invocation:Invocation, proxied:Bool, result:ReadyResult, query:IssueQueryPort, location:WorkspaceLocation):Int {
 		if (invocation.output == Json) {
 			final legacy = switch renderListJsonArray(result.page, false, false) {
-				case Failure(message): return runStoreFailure('encoding JSON: $message');
+				case Failure(message): return runFailure(Human, handleError(InternalEncodeFailed, CauseWrapped("encoding JSON", CauseMessage(message))));
 				case Success(value): value;
 			};
 			if (result.truncated && output.usesJsonEnvelope()) {
@@ -5212,7 +5226,7 @@ final class Application {
 		var current:Null<IssueListPage> = null;
 		switch loadListResult(invocation, location, effectiveLimit, query) {
 			case ListFailure(message):
-				return runStoreFailure('querying issues: ${message}');
+				return runFailure(invocation.output, handleError(StorageReadFailed, CauseWrapped("querying issues", CauseMessage(message))));
 			case ListRowLimitExceeded(found, source, cap):
 				return runListRowLimitExceeded(found, source, cap);
 			case ListSuccess(page):
@@ -5282,7 +5296,7 @@ final class Application {
 	**/
 	function renderListResult(invocation:Invocation, result:IssueListResult, effectiveLimit:Int):Int {
 		return switch result {
-			case ListFailure(message): runStoreFailure(message);
+			case ListFailure(message): runFailure(invocation.output, untypedError(message));
 			case ListRowLimitExceeded(found, source, cap): runListRowLimitExceeded(found, source, cap);
 			case ListSuccess(page):
 				final skipLabels = invocation.listRequest.skipLabels;
@@ -5297,7 +5311,7 @@ final class Application {
 						case PageTemplate(source):
 							final rendered = renderListTemplate(page.items, source);
 							output.writeStdout(rendered.text);
-							if (rendered.error != null) return runStoreFailure(rendered.error);
+							if (rendered.error != null) return runFailure(invocation.output, untypedError(rendered.error));
 						case NativeTemplate(_) | NoListFormat:
 							output.writeStdout(page.formatted);
 					}
@@ -5337,11 +5351,7 @@ final class Application {
 	}
 
 	function runListRowLimitExceeded(found:Int, source:String, cap:Int):Int {
-		final attributedSource = source == "" ? "BEADS_MAX_ROWS" : source;
-		output.writeStderr('Error: too many rows: ${found} found, ${attributedSource}=${cap} exceeded.\n');
-		output.writeStderr("       Refine the query (add filters, set --limit), or raise the cap with\n");
-		output.writeStderr("       --max-rows N or BEADS_MAX_ROWS=N.\n");
-		return 2;
+		return writeDiagnostic(Human, rowCapExceeded(found, source, cap));
 	}
 
 	/**
@@ -5826,16 +5836,17 @@ final class Application {
 
 	function runShowWatch(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length != 1)
-			return runModeAwareFailure(invocation.output, "watch mode requires exactly one issue ID");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage("watch mode requires exactly one issue ID")));
 
 		final requestedId = ids[0];
 		var canonicalId = requestedId;
@@ -5859,7 +5870,7 @@ final class Application {
 		final localNode = () -> localNodeId(location);
 		switch renderIssueHuman(current, invocation.agentMode, false, localNode, WatchedShow) {
 			case Failure(message):
-				return runStoreFailure(message);
+				return runFailure(invocation.output, untypedError(message));
 			case Success(rendered):
 				output.writeStdout(rendered);
 		}
@@ -5882,7 +5893,7 @@ final class Application {
 						switch renderIssueHuman(issue, invocation.agentMode, false, localNode, WatchedShow) {
 							case Failure(message):
 								watch.close();
-								return runStoreFailure(message);
+								return runFailure(invocation.output, untypedError(message));
 							case Success(rendered):
 								snapshot = nextSnapshot;
 								output.writeStdout(rendered);
@@ -5924,16 +5935,17 @@ final class Application {
 
 	function runShowThread(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 
 		final requestedId = ids[0];
 		var canonicalId = "";
@@ -5957,14 +5969,14 @@ final class Application {
 		var root:Null<IssueDetails> = null;
 		switch query.issueDetails(location.path, canonicalId, detailRequest, invocation.global) {
 			case Failure(message):
-				return runStoreFailure('fetching message ${canonicalId}: ${message}');
+				return runFailure(invocation.output, handleError(StorageReadFailed, CauseWrapped('fetching message ${canonicalId}', CauseMessage(message))));
 			case Success(DetailsMissing):
-				return runStoreFailure('message ${canonicalId} not found');
+				return runFailure(invocation.output, handleError(NotFoundIssue, CauseMessage('message ${canonicalId} not found')));
 			case Success(DetailsFound(issue)):
 				root = issue;
 		}
 		if (root == null)
-			return runStoreFailure('message ${canonicalId} not found');
+			return runFailure(invocation.output, handleError(NotFoundIssue, CauseMessage('message ${canonicalId} not found')));
 		final ancestors = new Map<String, Bool>();
 		ancestors.set(root.id, true);
 		while (true) {
@@ -6049,16 +6061,17 @@ final class Application {
 
 	function runShowRefs(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 		final groups = new Array<ShowDependencyGroup>();
 		for (id in ids) {
 			switch lookupIssueWithRouting(location, id, invocation.global, query) {
@@ -6154,16 +6167,17 @@ final class Application {
 
 	function runShowChildren(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 		final groups = new Array<ShowDependencyGroup>();
 		for (id in ids) {
 			switch lookupIssueWithRouting(location, id, invocation.global, query) {
@@ -6270,16 +6284,17 @@ final class Application {
 
 	function runShowHuman(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 		// Upstream's text view reads the labels, dependencies, dependents and comments with store calls of their own and
 		// ignores a failure of each (cmd/bd/show.go:200-235).
 		final request:IssueDetailsRequest = {
@@ -6308,7 +6323,7 @@ final class Application {
 		final localNode = () -> localNodeId(location);
 		for (index in 0...found.length) {
 			final rendered = switch renderIssueHuman(found[index], invocation.agentMode, invocation.showLong, localNode) {
-				case Failure(message): return runStoreFailure(message);
+				case Failure(message): return runFailure(invocation.output, untypedError(message));
 				case Success(value): value;
 			};
 			if (index > 0)
@@ -6331,16 +6346,17 @@ final class Application {
 
 	function runShowShort(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 		final found = new Array<IssueSummary>();
 		for (id in ids) {
 			switch lookupIssueWithRouting(location, id, invocation.global, query) {
@@ -6359,7 +6375,7 @@ final class Application {
 				case Human:
 					recordLastTouched();
 					1;
-				case Json: runModeAwareFailure(invocation.output, "no issues found matching the provided IDs");
+				case Json: runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage("no issues found matching the provided IDs")));
 			};
 		}
 		return switch invocation.output {
@@ -6373,22 +6389,23 @@ final class Application {
 				// resulting mixed output: compact rows, then the normal JSON error.
 				for (summary in found)
 					output.writeStdout(renderIssueShort(summary, terminalStyles()) + "\n");
-				runModeAwareFailure(invocation.output, "no issues found matching the provided IDs");
+				runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage("no issues found matching the provided IDs")));
 		};
 	}
 
 	function runShowJson(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (invocation.showCurrent && invocation.showIds.length > 0)
-			return runModeAwareFailure(invocation.output, "--current cannot be combined with explicit issue IDs");
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("--current cannot be combined with explicit issue IDs")));
 		final ids = invocation.showIds.copy();
 		if (invocation.showCurrent) {
 			final currentId = resolveCurrentIssueId(invocation, location, query);
 			if (currentId == "")
-				return runModeAwareFailure(invocation.output, "no current issue found (no in-progress, hooked, or recently touched issues)");
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage(NO_CURRENT_ISSUE)));
 			ids.push(currentId);
 		}
 		if (ids.length == 0)
-			return runModeAwareFailure(invocation.output, "at least one issue ID is required (use positional args, --id flag, or --current)");
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(ISSUE_ID_REQUIRED)));
 
 		final found = new Array<IssueDetails>();
 		final request:IssueDetailsRequest = {
@@ -6407,14 +6424,14 @@ final class Application {
 				case ReadHere(Success(IssueFound(summary))):
 					switch query.issueDetails(location.path, summary.id, request, invocation.global) {
 						// Upstream's IssueReader.Get stops the command (cmd/bd/show.go:164-168).
-						case Failure(message): return runModeAwareFailure(invocation.output, message);
+						case Failure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 						case Success(DetailsMissing): output.writeStderr('Error fetching ${id}: no issue found matching "${id}"\n');
 						case Success(DetailsFound(details)): found.push(details);
 					}
 			}
 		}
 		if (found.length == 0)
-			return runModeAwareFailure(invocation.output, "no issues found matching the provided IDs");
+			return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage("no issues found matching the provided IDs")));
 		final result = writeRenderedJsonStdout(renderShowJson(found));
 		if (result == 0)
 			recordLastTouched();
@@ -6504,7 +6521,7 @@ final class Application {
 		in a batch whose other IDs this store holds.
 	**/
 	function runRoutedLookupRefusal(invocation:Invocation):Int {
-		return runModeAwareFailure(invocation.output, routedLookupUnavailable(commandPath(invocation.command)));
+		return runFailure(invocation.output, unavailableInBuild(routedLookupUnavailable(commandPath(invocation.command))));
 	}
 
 	/** Upstream routing.DetectUserRole's warning on stderr, when Git sets no beads.role. It only reads Git's config. */
@@ -7424,7 +7441,8 @@ final class Application {
 		return switch query.close() {
 			case Success(_): operationResult;
 			case Failure(message):
-				if (operationResult == 0) runStoreFailure('closing query session: ${message}'); else {
+				if (operationResult == 0) runFailure(Human,
+					handleError(StorageReadFailed, CauseWrapped("closing query session", CauseMessage(message)))); else {
 					output.writeStderr('Error: closing query session: ${message}\n');
 					operationResult;
 				}
@@ -7529,10 +7547,7 @@ final class Application {
 		when the command uses a SQL server (`sqlServer`).
 	**/
 	function runDatabaseNotFound(sqlServer:Bool):Int {
-		output.writeStderr("Error: no beads database found\n");
-		output.writeStderr('Hint: ${workspaceDiagHint(true, sqlServer)}\n');
-		output.writeStderr("      or set BEADS_DIR to point to your .beads directory\n");
-		return 1;
+		return writeDiagnostic(Human, databaseNotFound(workspaceDiagHint(true, sqlServer)));
 	}
 
 	/**
@@ -7565,7 +7580,7 @@ final class Application {
 		--quiet. Returns upstream's refusal while a maintenance operation
 		holds a gate, which comes before every later pre-run warning.
 	**/
-	function holdWorkspaceGates(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<String> {
+	function holdWorkspaceGates(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<Diagnostic> {
 		if (!reachesSharedServer(invocation, location))
 			return null;
 		return switch WorkspaceGate.takeShared(gateBeadsDir(invocation, location), config) {
@@ -7576,7 +7591,7 @@ final class Application {
 					output.writeStderr(warning);
 				null;
 			case GatesBusy(message):
-				message;
+				handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
 		};
 	}
 
@@ -7589,11 +7604,11 @@ final class Application {
 		A metadata.json there that does not load makes FindDatabasePath find
 		no database, so upstream never sets that target up.
 	**/
-	static function guardBoundTarget(location:WorkspaceLocation, initializations:Int, config:LayeredConfig):Null<String> {
+	static function guardBoundTarget(location:WorkspaceLocation, initializations:Int, config:LayeredConfig):Null<Diagnostic> {
 		if (initializations < 2 || location.foundPath == null)
 			return null;
 		return switch LegacyUpgradeGuard.check(location.path, () -> config.sharedServerMode()) {
-			case GuardRefused(error): error;
+			case GuardRefused(error): legacyUpgradeRefusal(error);
 			case GuardPasses | GuardLoadFailed(_) | GuardUnknown: null;
 		};
 	}
@@ -7705,14 +7720,12 @@ final class Application {
 	function reportGuardStop(invocation:Invocation, outcome:LegacyGuardOutcome):Int {
 		return switch outcome {
 			case GuardLoadFailed(error):
-				output.writeStderr(metadataLoadFailure(error));
-				1;
+				writeDiagnostic(invocation.output, configUnreadable(error));
 			case GuardRefused(error):
-				output.writeStderr('Error: ${error}\n');
-				1;
+				writeDiagnostic(invocation.output, legacyUpgradeRefusal(error));
 			case GuardUnknown:
-				runModeAwareFailure(invocation.output,
-					'${commandPath(invocation.command)} is not available yet when .beads/metadata.json does not decode in this build');
+				runFailure(invocation.output,
+					unavailableInBuild('${commandPath(invocation.command)} is not available yet when .beads/metadata.json does not decode in this build'));
 			case GuardPasses:
 				0;
 		};
@@ -7732,10 +7745,56 @@ final class Application {
 			+ "or run 'bd init' to create a new database";
 	}
 
-	function runStoreFailure(message:String):Int {
+	/**
+		Reports a failure that the command found where upstream's pre-run had
+		opened the store already: the pending schema check first (see
+		checkSchemaBeforeFailure), then `diagnostic` as upstream presents it in
+		output `mode`. Returns its exit status.
+	**/
+	function runFailure(mode:OutputMode, diagnostic:Diagnostic):Int {
 		checkSchemaBeforeFailure();
-		output.writeStderr('Error: ${message}\n');
-		return 1;
+		return writeDiagnostic(mode, diagnostic);
+	}
+
+	/**
+		Writes `diagnostic` as upstream presents it in output `mode`, without the
+		schema check of `runFailure`: for a stop before upstream's store open, or
+		at the schema check itself. Returns its exit status.
+	**/
+	function writeDiagnostic(mode:OutputMode, diagnostic:Diagnostic):Int {
+		for (write in presentDiagnostic(diagnostic, mode))
+			switch write {
+				case WriteStderr(text):
+					output.writeStderr(text);
+				case WriteStdoutJson(document):
+					writeJsonStdout(document);
+			}
+		return diagnosticExitStatus(diagnostic);
+	}
+
+	/** Upstream's error for a metadata.json or config that does not load: `loading config: <error>`, as text in every mode. */
+	static function configUnreadable(error:String):Diagnostic {
+		return handleError(StorageConfigUnreadable, CauseWrapped("loading config", CauseMessage(error)));
+	}
+
+	/** Upstream's legacy-workspace guard refusal (LegacyUpgradeGuard), as text in every mode. */
+	static function legacyUpgradeRefusal(error:String):Diagnostic {
+		return handleError(SchemaLegacyUpgradeRequired, CauseMessage(error));
+	}
+
+	/**
+		A failed partial-ID resolution in `context`: upstream's ambiguity error
+		(utils.ErrAmbiguousID, see resolveAbbreviatedId), or the read that
+		stopped it. Both arrive as the lookup's message, respecting --json.
+	**/
+	static function resolutionFailure(context:String, message:String):Diagnostic {
+		final code = StringTools.startsWith(message, AMBIGUOUS_ISSUE_ID) ? AmbiguityIssueId : StorageReadFailed;
+		return handleErrorRespectJson(code, CauseWrapped(context, CauseMessage(message)));
+	}
+
+	/** Upstream's `<context>: no issue found matching "<id>"`, respecting --json. */
+	static function issueNotFound(context:String, id:String):Diagnostic {
+		return handleErrorRespectJson(NotFoundIssue, CauseWrapped(context, CauseMessage('no issue found matching "${id}"')));
 	}
 
 	/**
@@ -7747,14 +7806,11 @@ final class Application {
 	**/
 	function runSchemaSkewRefusal(invocation:Invocation, refusal:SchemaSkewRefusal):Int {
 		final location = boundWorkspace;
-		switch refusal {
+		return switch refusal {
 			case DatabaseAhead(database, binary):
-				switch invocation.output {
-					case Human:
-						output.writeStderr(schemaSkewUserMessage(database, binary));
-					case Json:
-						output.writeStderr(renderSchemaSkewJson(refusal, database, binary, output.usesJsonEnvelope()));
-				}
+				writeDiagnostic(invocation.output,
+					commandOwnedError(SchemaDatabaseAhead, CauseMessage(schemaSkewRefusalError(refusal)), schemaSkewUserMessage(database, binary),
+						renderSchemaSkewJson(refusal, database, binary, output.usesJsonEnvelope())));
 			case RemoteGateStopped(stop):
 				writeRemoteGateStop(invocation, stop);
 			case RemoteGateWouldWrite(write):
@@ -7763,25 +7819,29 @@ final class Application {
 			case DatabaseBehind(version, _) if (location != null && opensWithGate(embeddedOpenIntent(invocation))):
 				switch store.remoteMigrateGate(location.path, selectedDatabaseName(invocation, location), version) {
 					case MigratesWithoutGate:
-						output.writeStderr('Error: failed to open database: ${schemaSkewOpenError(refusal, false)}\n');
+						writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, false)));
 					case GateStops(stop) if (isReadOnlyCommand(invocation.command)):
 						// Upstream warns and reads; the native facade cannot read a database behind the binary. Of the
 						// embedded reads, only a list --format template that needs upstream's Go types still reaches it.
 						SchemaSkewWarning.holdGateWarning(remoteGateReadOnlyWarning(stop));
-						writeCandidateRefusal(invocation,
-							'${commandPath(invocation.command)} is not available yet on a database behind the binary in this build');
+						writeDiagnostic(invocation.output,
+							unavailableInBuild('${commandPath(invocation.command)} is not available yet on a database behind the binary in this build'));
 					case GateStops(stop):
 						writeRemoteGateStop(invocation, stop);
 					case GateWrites(write):
 						writeRemoteGateWrite(invocation, write);
 					case GateReadFailed(error):
-						output.writeStderr('Error: failed to open database: ${schemaSkewOpenError(RemoteGateFailed(error), false)}\n');
+						writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(RemoteGateFailed(error), false)));
 				}
 			case DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateFailed(_):
 				final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
-				output.writeStderr('Error: failed to open database: ${schemaSkewOpenError(refusal, strictReadonly(invocation, config))}\n');
-		}
-		return 1;
+				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, strictReadonly(invocation, config))));
+		};
+	}
+
+	/** The schema check's plain open error: `failed to open database: <error>` on stderr in every mode. */
+	static function schemaOpenRefusal(error:String):Diagnostic {
+		return handleError(SchemaOpenRefused, CauseWrapped("failed to open database", CauseMessage(error)));
 	}
 
 	/**
@@ -7789,13 +7849,10 @@ final class Application {
 		full gate message on stderr, or `handleRemoteMigrateGateJSON`'s error on
 		stderr under JSON output.
 	**/
-	function writeRemoteGateStop(invocation:Invocation, stop:RemoteGateStop):Void {
-		switch invocation.output {
-			case Human:
-				output.writeStderr(remoteGateUserMessage(stop));
-			case Json:
-				output.writeStderr(escapeJsonHtml(remoteGateJson(stop, output.usesJsonEnvelope())));
-		}
+	function writeRemoteGateStop(invocation:Invocation, stop:RemoteGateStop):Int {
+		return writeDiagnostic(invocation.output,
+			commandOwnedError(SchemaRemoteGateStopped, CauseMessage(remoteGateError(stop)), remoteGateUserMessage(stop),
+				escapeJsonHtml(remoteGateJson(stop, output.usesJsonEnvelope()))));
 	}
 
 	/** Whether upstream's open runs the remote-migrate gate: an embedded open without strict read-only mode. */
@@ -7806,24 +7863,18 @@ final class Application {
 		};
 	}
 
-	/** Where upstream's gate lets it migrate or fast-forward, this build, which never writes, refuses. */
-	function writeRemoteGateWrite(invocation:Invocation, write:RemoteGateWrite):Void {
+	/**
+		Where upstream's gate lets it migrate or fast-forward, this build, which
+		never writes, refuses, without the schema check of `runFailure`: the
+		refusal comes from the schema check itself.
+	**/
+	function writeRemoteGateWrite(invocation:Invocation, write:RemoteGateWrite):Int {
 		final action = switch write {
 			case EscapeHatchMigration | FirstMoverMigration: "migrate";
 			case FastForward: "fast-forward";
 		};
-		writeCandidateRefusal(invocation,
-			'${commandPath(invocation.command)} is not available yet where upstream would ${action} a database with a Dolt remote in this build');
-	}
-
-	/** `runModeAwareFailure` without its schema check, for a refusal at the schema check itself. */
-	function writeCandidateRefusal(invocation:Invocation, message:String):Void {
-		switch invocation.output {
-			case Human:
-				output.writeStderr('Error: ${message}\n');
-			case Json:
-				writeJsonStdout('{\n  "error": ${Json.stringify(message)},\n  "schema_version": 1\n}\n');
-		}
+		return writeDiagnostic(invocation.output,
+			unavailableInBuild('${commandPath(invocation.command)} is not available yet where upstream would ${action} a database with a Dolt remote in this build'));
 	}
 
 	/**
@@ -7868,12 +7919,7 @@ final class Application {
 	function reportDeferredCheck(invocation:Invocation, check:DeferredCheck):Null<Int> {
 		return switch check {
 			case ChecksPassed: null;
-			case PlainCheckFailure(message): runStoreFailure(message);
-			case OutputCheckFailure(message): runModeAwareFailure(invocation.output, message);
-			case ExactCheckFailure(message, exitCode):
-				checkSchemaBeforeFailure();
-				output.writeStderr(message);
-				exitCode;
+			case CheckFailed(diagnostic): runFailure(invocation.output, diagnostic);
 		};
 	}
 
@@ -7968,13 +8014,13 @@ final class Application {
 		final config = loadStoreConfig(invocation, location, initializations, true);
 		final targetRefusal = guardBoundTarget(location, initializations, config);
 		if (targetRefusal != null)
-			return PlainFailure(targetRefusal);
+			return Refused(targetRefusal);
 		final gateRefusal = holdWorkspaceGates(invocation, location, config);
 		if (gateRefusal != null)
-			return ModeAwareFailure(gateRefusal);
+			return Refused(gateRefusal);
 		final strictRefusal = proxiedStrictReadonlyRefusal(invocation, location, config);
 		if (strictRefusal != null)
-			return PlainFailure(strictRefusal);
+			return Refused(strictRefusal);
 		trackVersionLookup(invocation, location, config);
 		final selection = validateSelectedStore(invocation, location, config);
 		// Upstream's warnMultipleDatabases looks for the workspaces above the current directory once the store is open (:1688).
@@ -8016,10 +8062,11 @@ final class Application {
 		that the proxy starts cannot guarantee that it writes nothing. Null
 		without strict read-only mode or outside a proxied-server workspace.
 	**/
-	static function proxiedStrictReadonlyRefusal(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<String> {
+	static function proxiedStrictReadonlyRefusal(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<Diagnostic> {
 		if (!location.proxiedServer || !strictReadonly(invocation, config))
 			return null;
-		return "strict readonly is unavailable for dolt proxied-server backend; refusing to open a store that cannot guarantee mutation-free access";
+		return handleError(PermissionReadOnly,
+			CauseMessage("strict readonly is unavailable for dolt proxied-server backend; refusing to open a store that cannot guarantee mutation-free access"));
 	}
 
 	/**
@@ -8038,7 +8085,7 @@ final class Application {
 		final defaultDirectory = missingMetadataDirectory(invocation, location);
 		if (config.sharedServerMode() && reachesSharedServer(invocation, location)) {
 			warnMissingMetadata(defaultDirectory);
-			return ModeAwareFailure(sharedServerRefusal(commandPath(invocation.command)));
+			return Refused(unavailableInBuild(sharedServerRefusal(commandPath(invocation.command))));
 		}
 		if (!findsDatabase(invocation, location))
 			return Accepted;
@@ -8157,15 +8204,18 @@ final class Application {
 			return Accepted;
 		final path = commandPath(invocation.command);
 		if (defaultDirectory != location.path)
-			return ModeAwareFailure('${path} is not available yet when --db names this path in a workspace without .beads/metadata.json in this build');
+			return
+				Refused(unavailableInBuild('${path} is not available yet when --db names this path in a workspace without .beads/metadata.json in this build'));
 		final config = LayeredConfig.forWorkspace(location.path);
 		lookups.dropPreservedServerDatabase();
 		final variable = environmentValue("BEADS_DOLT_SERVER_DATABASE");
 		if (variable != "" && variable.toLowerCase() != DEFAULT_EMBEDDED_DATABASE)
-			return ModeAwareFailure('${path} is not available yet when BEADS_DOLT_SERVER_DATABASE names a database other than "${DEFAULT_EMBEDDED_DATABASE}"'
-				+ " and the workspace has no .beads/metadata.json in this build");
+			return
+				Refused(unavailableInBuild('${path} is not available yet when BEADS_DOLT_SERVER_DATABASE names a database other than "${DEFAULT_EMBEDDED_DATABASE}"'
+				+ " and the workspace has no .beads/metadata.json in this build"));
 		if (config.doltServerMode("", ""))
-			return ModeAwareFailure('${path} is not available yet when server mode is configured and the workspace has no .beads/metadata.json in this build');
+			return
+				Refused(unavailableInBuild('${path} is not available yet when server mode is configured and the workspace has no .beads/metadata.json in this build'));
 		if (embeddedDatabaseExists(location.path, DEFAULT_EMBEDDED_DATABASE))
 			return Accepted;
 		final storeDirectory = switch ConfigProbes.statPath(Path.join([location.path, "embeddeddolt"])) {
@@ -8174,11 +8224,11 @@ final class Application {
 		};
 		final strict = strictReadonly(invocation, config);
 		if (storeDirectory && strict)
-			return storeOpenFailure(location.path, 'embeddeddolt: open db: Error 1049: database not found: ${DEFAULT_EMBEDDED_DATABASE}');
+			return storeOpenFailure(location.path, openFailure('embeddeddolt: open db: Error 1049: database not found: ${DEFAULT_EMBEDDED_DATABASE}'));
 		// Without the store directory the strict open stops before Dolt starts.
 		final storeError = strict ? ConfigProbes.embeddedStoreOpenError(RedirectSource.canonicalizePath(location.path)) : null;
 		if (storeError != null && ConfigProbes.statPath(Path.join([location.path, "embeddeddolt"])).match(StatMissing))
-			return PlainFailure('failed to open database: ${storeError}');
+			return Refused(openFailure(storeError));
 		return missingDatabaseOpen(path, location.path, DEFAULT_EMBEDDED_DATABASE);
 	}
 
@@ -8252,17 +8302,17 @@ final class Application {
 			// A plain open that cannot create the directory, as for a file of that name, fails before it writes.
 			final createError = ConfigProbes.embeddedStoreCreateError(location.path);
 			if (createError != null)
-				return PlainFailure('failed to open database: ${createError}');
-			return ModeAwareFailure('${path} is not available yet for an embedded workspace without .beads/embeddeddolt in this build');
+				return Refused(openFailure(createError));
+			return Refused(unavailableInBuild('${path} is not available yet for an embedded workspace without .beads/embeddeddolt in this build'));
 		}
 		if (!isEmbeddedDatabaseIdentifier(selected))
-			return PlainFailure('failed to open database: ${InvalidDatabaseName.error(selected, strict ? ReadOnlyOpenName : InitSchemaName)}');
+			return Refused(openFailure(InvalidDatabaseName.error(selected, strict ? ReadOnlyOpenName : InitSchemaName)));
 		if (storeError != null)
-			return PlainFailure('failed to open database: ${storeError}');
+			return Refused(openFailure(storeError));
 		if (embeddedDatabaseExists(location.path, selected))
 			return Accepted;
 		if (strict)
-			return storeOpenFailure(location.path, 'embeddeddolt: open db: Error 1049: database not found: ${selected}');
+			return storeOpenFailure(location.path, openFailure('embeddeddolt: open db: Error 1049: database not found: ${selected}'));
 		return missingDatabaseOpen(path, location.path, selected);
 	}
 
@@ -8273,22 +8323,27 @@ final class Application {
 	**/
 	function missingDatabaseOpen(path:String, beadsDir:String, name:String):DatabaseSelectionValidation {
 		return switch missingDatabaseRefusal(path, beadsDir, name) {
-			case PlainFailure(message): storeOpenFailure(beadsDir, message);
+			case Refused(diagnostic) if (diagnostic.code.match(StorageOpenFailed)): storeOpenFailure(beadsDir, diagnostic);
 			case refusal: refusal;
 		};
 	}
 
 	/**
-		Upstream's failed open of the embedded store in `beadsDir`, with the
-		error `message` after `failed to open database: `. Dolt first warns on
-		stderr for each in-progress database directory that it skips, through
-		logrus's text format with the time of the open.
+		Upstream's failed open of the embedded store in `beadsDir`, which
+		`failure` reports (see openFailure). Dolt first warns on stderr for
+		each in-progress database directory that it skips, through logrus's
+		text format with the time of the open.
 	**/
-	function storeOpenFailure(beadsDir:String, message:String):DatabaseSelectionValidation {
+	function storeOpenFailure(beadsDir:String, failure:Diagnostic):DatabaseSelectionValidation {
 		final warnings = DoltStoreOpen.inProgressWarnings(beadsDir);
 		if (warnings != "")
 			output.writeStderr(warnings);
-		return PlainFailure(StringTools.startsWith(message, "failed to open database: ") ? message : 'failed to open database: ${message}');
+		return Refused(failure);
+	}
+
+	/** Upstream's pre-run error for a store that does not open: `failed to open database: <error>` on stderr in every mode. */
+	static function openFailure(error:String):Diagnostic {
+		return handleError(StorageOpenFailed, CauseWrapped("failed to open database", CauseMessage(error)));
 	}
 
 	/**
@@ -8303,14 +8358,14 @@ final class Application {
 	static function missingDatabaseRefusal(path:String, beadsDir:String, name:String):DatabaseSelectionValidation {
 		return switch missingDatabaseEntry(beadsDir, name) {
 			case EntryDirectory:
-				PlainFailure('failed to open database: embeddeddolt: init schema: embeddeddolt: switching to database: Error 1049: database not found: ${name}');
+				Refused(openFailure('embeddeddolt: init schema: embeddeddolt: switching to database: Error 1049: database not found: ${name}'));
 			case EntryFile:
-				PlainFailure('failed to open database: embeddeddolt: init schema: embeddeddolt: creating database: Error 1105: cannot create DB, file exists at ${name}');
+				Refused(openFailure('embeddeddolt: init schema: embeddeddolt: creating database: Error 1105: cannot create DB, file exists at ${name}'));
 			case EntryIncomplete:
-				PlainFailure('failed to open database: embeddeddolt: init schema: embeddeddolt: creating database: Error 1105: cannot create database ${name}: '
-					+ "incomplete database directory from an interrupted create already exists; remove the directory and try again");
+				Refused(openFailure('embeddeddolt: init schema: embeddeddolt: creating database: Error 1105: cannot create database ${name}: '
+					+ "incomplete database directory from an interrupted create already exists; remove the directory and try again"));
 			case EntryAbsent:
-				ModeAwareFailure('${path} is not available yet when the embedded store has no database named "${name}" in this build');
+				Refused(unavailableInBuild('${path} is not available yet when the embedded store has no database named "${name}" in this build'));
 		};
 	}
 
@@ -8326,25 +8381,16 @@ final class Application {
 		var selectedName = location.databaseName;
 		if (invocation.databaseName != "") {
 			if (selectedName != "" && selectedName != invocation.databaseName)
-				return PlainFailure('conflicting database selection: --db="${selectedName}" vs --database="${invocation.databaseName}"');
+				return Refused(handleError(UsageFlagConflict,
+					CauseMessage('conflicting database selection: --db="${selectedName}" vs --database="${invocation.databaseName}"')));
 			selectedName = invocation.databaseName;
 		}
 		if (selectedName == "")
 			return Accepted;
 		if (location.proxiedServer)
 			return Accepted;
-		return ModeAwareFailure("--database (or a --db value naming a database) is only supported in proxied-server mode");
-	}
-
-	function runModeAwareFailure(mode:OutputMode, message:String):Int {
-		checkSchemaBeforeFailure();
-		switch mode {
-			case Human:
-				output.writeStderr('Error: ${message}\n');
-			case Json:
-				writeJsonStdout('{\n  "error": ${Json.stringify(message)},\n  "schema_version": 1\n}\n');
-		}
-		return 1;
+		return Refused(handleErrorRespectJson(UsageFlagConflict,
+			CauseMessage("--database (or a --db value naming a database) is only supported in proxied-server mode")));
 	}
 
 	function renderInfoHuman(snapshot:InfoSnapshot, databasePath:String, includeSchema:Bool):String {

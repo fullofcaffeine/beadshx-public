@@ -1,14 +1,19 @@
 package beadshx.cli;
 
+import beadshx.diagnostic.Diagnostic;
+
 /** A typed parse outcome keeps usage failures out of command handlers. */
 enum ParseResult {
 	Parsed(invocation:Invocation);
-	UsageFailure(message:String);
+
+	/** A refusal before upstream's pre-run, which prints its text on stderr in every output mode. */
+	UsageFailure(diagnostic:Diagnostic);
 
 	/** A flag error on a command group that prints its usage after the error, as cobra does without SilenceUsage. */
-	GroupUsageFailure(message:String, group:Command);
+	GroupUsageFailure(diagnostic:Diagnostic, group:Command);
 
-	OutputFailure(mode:OutputMode, message:String);
-	ExactFailure(message:String, exitCode:Int);
+	/** A refusal before upstream's pre-run that respects the output mode read so far. */
+	OutputFailure(mode:OutputMode, diagnostic:Diagnostic);
+
 	UnknownCommand(name:String);
 }

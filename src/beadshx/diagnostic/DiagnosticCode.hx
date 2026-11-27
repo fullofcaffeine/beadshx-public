@@ -78,6 +78,9 @@ enum DiagnosticCode {
 	/** A partial issue ID matches more than one issue. */
 	AmbiguityIssueId;
 
+	/** A maintenance operation holds a workspace gate that the command needs. */
+	ConflictWorkspaceGateBusy;
+
 	/** Reserved: another actor holds the claim that `bd update --claim` asks for. */
 	ConflictClaimHeld;
 
@@ -117,7 +120,7 @@ enum DiagnosticCode {
 	/** Reserved: the operator cancels an interactive prompt (exit status 130). */
 	CancellationPrompt;
 
-	/** Read-only mode refuses a write. */
+	/** Read-only mode refuses the operation, or cannot be guaranteed for the store. */
 	PermissionReadOnly;
 
 	/** The row cap refuses a result with more rows (exit status 2). */
@@ -162,6 +165,7 @@ function diagnosticCodeId(code:DiagnosticCode):String {
 		case NotFoundIssue: "not-found.issue";
 		case NotFoundMolecule: "not-found.molecule";
 		case AmbiguityIssueId: "ambiguity.issue-id";
+		case ConflictWorkspaceGateBusy: "conflict.workspace-gate-busy";
 		case ConflictClaimHeld: "conflict.claim-held";
 		case ConflictSync: "conflict.sync";
 		case ConflictSyncRetriesExhausted: "conflict.sync-retries-exhausted";
@@ -205,6 +209,7 @@ function diagnosticContract(code:DiagnosticCode):DiagnosticContract {
 		case NotFoundIssue: contract(NotFound, textOrJson, GeneralFailure);
 		case NotFoundMolecule: contract(NotFound, [JsonRespectingStdoutRoute], GeneralFailure);
 		case AmbiguityIssueId: contract(Ambiguity, textOrJson, GeneralFailure);
+		case ConflictWorkspaceGateBusy: contract(Conflict, [JsonRespectingStdoutRoute], GeneralFailure);
 		case ConflictClaimHeld: reserved(Conflict, [CommandOwnedRoute], GeneralFailure);
 		case ConflictSync: reserved(Conflict, [CommandOwnedRoute], SyncConflict);
 		case ConflictSyncRetriesExhausted: reserved(Conflict, [CommandOwnedRoute], SyncRetriesExhausted);

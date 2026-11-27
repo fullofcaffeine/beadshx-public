@@ -1,5 +1,9 @@
 package beadshx.workspace;
 
+import beadshx.diagnostic.Diagnostic;
+import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.handleError;
+import beadshx.diagnostic.DiagnosticCode;
 import beadshx.nativeextern.os.OsPkg;
 import go.Result;
 
@@ -27,7 +31,7 @@ final class GoWorkspace implements WorkspacePort {
 		OsPkg.stderr = stderr;
 		if (result.isErr()) {
 			final message = result.error();
-			return InvalidSelection(message == null ? "workspace selection failed" : message);
+			return InvalidSelection(selectionFailure(message == null ? "workspace selection failed" : message));
 		}
 		final native = result.unwrap();
 		final path = native.path();
@@ -44,6 +48,18 @@ final class GoWorkspace implements WorkspacePort {
 			listLimit: native.listLimit()
 		});
 	}
+}
+
+/**
+	The facade's error for a -C directory or --db path, which upstream's
+	pre-run prints as `Error: <error>` on stderr in every mode. The facade
+	returns Go's wrapped text, so its words decide the code here, at the
+	boundary: a -C directory without a beads project is a missing workspace,
+	and every other error refuses the selection itself.
+**/
+private function selectionFailure(message:String):Diagnostic {
+	final code = StringTools.endsWith(message, ": no beads project found") ? NotFoundWorkspace : UsageInvalidSelection;
+	return handleError(code, CauseMessage(message));
 }
 
 @:go.import("github.com/steveyegge/beads/internal/beadshx/workspacefacade")

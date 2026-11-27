@@ -20,6 +20,11 @@ import beadshx.store.IssueListTimeFilter;
 import beadshx.store.ReadySort;
 import beadshx.store.StaleRequest;
 import beadshx.query.QueryCommandRequest;
+import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.handleError;
+import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
+import beadshx.diagnostic.DiagnosticCode;
+import beadshx.diagnostic.UpstreamDiagnostics.listSkipLabelsConflict;
 import haxe.Int64;
 
 private enum ListTimeField {
@@ -168,11 +173,11 @@ final class Parser {
 		final positional = new Array<String>();
 		return switch parseCommand(args, positional) {
 			// `bd events` has no SilenceUsage, unlike its subcommands; every usage failure there is a flag error.
-			case UsageFailure(message)
+			case UsageFailure(diagnostic)
 				if (positional.length > 0
 					&& positional[0] == "events"
 					&& !(positional.length > 1 && (positional[1] == "tail" || positional[1] == "export" || positional[1] == "prune"))):
-				GroupUsageFailure(message, Command.Events);
+				GroupUsageFailure(diagnostic, Command.Events);
 			case result: result;
 		};
 	}
@@ -1445,10 +1450,11 @@ final class Parser {
 		switch firstFlagFailure() {
 			case null:
 			case failure:
-				return positional.length == 0 ? GroupUsageFailure(failure, Command.RootHelp) : UsageFailure(failure);
+				final diagnostic = handleError(UsageInvalidArguments, CauseMessage(failure));
+				return positional.length == 0 ? GroupUsageFailure(diagnostic, Command.RootHelp) : UsageFailure(diagnostic);
 		}
 		if (preRunFailure != null)
-			return UsageFailure(preRunFailure);
+			return usageFailure(preRunFailure);
 		// The root runs with a true --version and prints the version, unless it shows its help.
 		if (positional.length == 0 && versionFlag && !showHelp)
 			positional.push("version");
@@ -1789,18 +1795,18 @@ final class Parser {
 		if (name == "dep" && !depCycles && !depTree) {
 			if (positional.length < 2) {
 				if (!showHelp)
-					return UsageFailure("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
+					return unavailableUsage("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
 			} else if (positional[1] != "list") {
-				return UsageFailure("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
+				return unavailableUsage("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
 			} else if (!showHelp && positional.length < 3) {
-				return UsageFailure("requires at least 1 arg(s), only received 0");
+				return usageFailure("requires at least 1 arg(s), only received 0");
 			}
 			showIds = positional.length > 2 ? positional.slice(2) : [];
 		}
 		if (name == "children" && !showHelp) {
 			final received = positional.length - 1;
 			if (received != 1)
-				return UsageFailure('accepts 1 arg(s), received ${received}');
+				return usageFailure('accepts 1 arg(s), received ${received}');
 			listParent = positional[1];
 			listAll = true;
 		}
@@ -1896,7 +1902,7 @@ final class Parser {
 		function resolveMaxRows():Void {
 			switch listMaxRows {
 				case IntPresent(value) if (value < 0):
-					maxRowsCheck = OutputCheckFailure('--max-rows must be non-negative; got ${value}');
+					maxRowsCheck = outputCheck(UsageInvalidFlagValue, '--max-rows must be non-negative; got ${value}');
 				case IntPresent(_):
 				case IntAbsent:
 					final warning = readMaxRowsVariable();
@@ -1906,9 +1912,9 @@ final class Parser {
 		}
 		final eventsSubcommand = name == "events" && positional.length > 1 ? positional[1] : "";
 		if (depTree && !showHelp && positional.length != 3)
-			return UsageFailure('accepts 1 arg(s), received ${positional.length - 2}');
+			return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
 		if (graphView && !showHelp && positional.length > 2)
-			return UsageFailure('accepts between 0 and 1 arg(s), received ${positional.length - 1}');
+			return usageFailure('accepts between 0 and 1 arg(s), received ${positional.length - 1}');
 		if ((depTree || graphView) && !showHelp) {
 			switch listMaxRows {
 				case IntPresent(_):
@@ -1923,33 +1929,33 @@ final class Parser {
 			if (listSkipLabels) {
 				final conflicts = skipLabelsConflicts(listLabels, listLabelsAny, listLabelPattern, listLabelRegex, listExcludeLabels, listNoLabels);
 				if (conflicts.length > 0)
-					deferCheck(ExactCheckFailure(formatSkipLabelsConflict(conflicts), 2));
+					deferCheck(CheckFailed(listSkipLabelsConflict(conflicts)));
 			}
 			if (listPriorityRaw != null) {
 				final priority = goPriority(listPriorityRaw);
 				if (priority < 0)
-					deferCheck(PlainCheckFailure(invalidPriority(listPriorityRaw)));
+					deferCheck(plainCheck(UsageInvalidFlagValue, invalidPriority(listPriorityRaw)));
 				else
 					listPriority = IntPresent(priority);
 			}
 			if (priorityMinFailure != "")
-				deferCheck(PlainCheckFailure(priorityMinFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, priorityMinFailure));
 			if (priorityMaxFailure != "")
-				deferCheck(PlainCheckFailure(priorityMaxFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, priorityMaxFailure));
 			if (listPinned && listNoPinned)
-				deferCheck(PlainCheckFailure("--pinned and --no-pinned are mutually exclusive"));
+				deferCheck(plainCheck(UsageFlagConflict, "--pinned and --no-pinned are mutually exclusive"));
 			if (listParent != "" && listNoParent)
-				deferCheck(PlainCheckFailure("--parent and --no-parent are mutually exclusive"));
+				deferCheck(plainCheck(UsageFlagConflict, "--parent and --no-parent are mutually exclusive"));
 			if (moleculeTypeFailure != "")
-				deferCheck(PlainCheckFailure(moleculeTypeFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, moleculeTypeFailure));
 			if (wispTypeFailure != "")
-				deferCheck(PlainCheckFailure(wispTypeFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, wispTypeFailure));
 			if (timeFailure != "")
-				deferCheck(PlainCheckFailure(timeFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, timeFailure));
 			if (metadataFieldFailure != "")
-				deferCheck(OutputCheckFailure(metadataFieldFailure));
+				deferCheck(outputCheck(UsageInvalidFlagValue, metadataFieldFailure));
 			if (hasMetadataKeyFailure != "")
-				deferCheck(OutputCheckFailure(hasMetadataKeyFailure));
+				deferCheck(outputCheck(UsageInvalidFlagValue, hasMetadataKeyFailure));
 			if (listBrief) {
 				// Upstream's pretty view: the tree unless --flat, outside --json and --format, and always with --watch.
 				final pretty = ((listPretty || (listTree && !listFlat))
@@ -1957,31 +1963,33 @@ final class Parser {
 					&& listFormat == "")
 					|| watchMode;
 				if (watchMode)
-					deferCheck(PlainCheckFailure("--watch cannot be combined with --brief"));
+					deferCheck(plainCheck(UsageFlagConflict, "--watch cannot be combined with --brief"));
 				else if (listFormat != "")
-					deferCheck(PlainCheckFailure("--format cannot be combined with --brief; a template can print a field --brief omits, with nothing to mark it"));
+					deferCheck(plainCheck(UsageFlagConflict,
+						"--format cannot be combined with --brief; a template can print a field --brief omits, with nothing to mark it"));
 				else if (listParent != "" && pretty)
-					deferCheck(PlainCheckFailure("--parent with --pretty cannot be combined with --brief; the hierarchical walk is a different query"));
+					deferCheck(plainCheck(UsageFlagConflict,
+						"--parent with --pretty cannot be combined with --brief; the hierarchical walk is a different query"));
 			}
 			if (listDepsMode != "") {
 				if (listDepsMode != "scheduling" && listDepsMode != "all")
-					deferCheck(OutputCheckFailure('invalid --deps value "${listDepsMode}" (valid: scheduling, all)'));
+					deferCheck(outputCheck(UsageInvalidFlagValue, 'invalid --deps value "${listDepsMode}" (valid: scheduling, all)'));
 				if (outputMode() == OutputMode.Json)
-					deferCheck(OutputCheckFailure("--deps is not supported with --json output"));
+					deferCheck(outputCheck(UsageFlagConflict, "--deps is not supported with --json output"));
 				if (listFormat != "")
-					deferCheck(OutputCheckFailure("--deps is not supported with --format output"));
+					deferCheck(outputCheck(UsageFlagConflict, "--deps is not supported with --format output"));
 				if (listFlat)
-					deferCheck(OutputCheckFailure("--deps requires the tree view and cannot be combined with --flat"));
+					deferCheck(outputCheck(UsageFlagConflict, "--deps requires the tree view and cannot be combined with --flat"));
 				if (watchMode)
-					deferCheck(OutputCheckFailure("--deps is not supported with --watch"));
+					deferCheck(outputCheck(UsageFlagConflict, "--deps is not supported with --watch"));
 			}
 			if (listSort != "" && !isListSort(listSort))
-				deferCheck(PlainCheckFailure(invalidListSort(listSort)));
+				deferCheck(plainCheck(UsageInvalidFlagValue, invalidListSort(listSort)));
 			switch listOffset {
 				case IntPresent(value) if (value < 0):
-					deferCheck(PlainCheckFailure("--offset must be >= 0"));
+					deferCheck(plainCheck(UsageInvalidFlagValue, "--offset must be >= 0"));
 				case IntPresent(value) if (value > 0 && listSort == "id"):
-					deferCheck(PlainCheckFailure("--offset is not supported with --sort id (sort requires fetching the full result set)"));
+					deferCheck(plainCheck(UsageFlagConflict, "--offset is not supported with --sort id (sort requires fetching the full result set)"));
 				case IntAbsent | IntPresent(_):
 			}
 			// Then upstream reads --max-rows and BEADS_MAX_ROWS (the command reports them after the checks above).
@@ -2005,59 +2013,59 @@ final class Parser {
 					"";
 				}
 				if (conflict != "")
-					readyModeCheck = OutputCheckFailure(conflict);
+					readyModeCheck = outputCheck(UsageFlagConflict, conflict);
 			}
 			// Upstream gatherReadyInput, in its order, up to where it reads --max-rows and BEADS_MAX_ROWS.
 			if (moleculeTypeFailure != "")
-				deferCheck(OutputCheckFailure(moleculeTypeFailure));
+				deferCheck(outputCheck(UsageInvalidFlagValue, moleculeTypeFailure));
 			if (readyClaim && listAssignee != "")
-				deferCheck(OutputCheckFailure("--claim cannot be combined with --assignee"));
+				deferCheck(outputCheck(UsageFlagConflict, "--claim cannot be combined with --assignee"));
 			if (readyClaim && readyGated)
-				deferCheck(OutputCheckFailure("--claim cannot be combined with --gated"));
+				deferCheck(outputCheck(UsageFlagConflict, "--claim cannot be combined with --gated"));
 			if (readyClaim && readyMolecule != "")
-				deferCheck(OutputCheckFailure("--claim cannot be combined with --mol"));
+				deferCheck(outputCheck(UsageFlagConflict, "--claim cannot be combined with --mol"));
 			if (readyClaim && readyExplain)
-				deferCheck(OutputCheckFailure("--claim cannot be combined with --explain"));
+				deferCheck(outputCheck(UsageFlagConflict, "--claim cannot be combined with --explain"));
 			final positiveOffset = switch listOffset {
 				case IntPresent(value): value > 0;
 				case IntAbsent: false;
 			};
 			if (positiveOffset && readyClaim)
-				deferCheck(OutputCheckFailure("--offset cannot be combined with --claim"));
+				deferCheck(outputCheck(UsageFlagConflict, "--offset cannot be combined with --claim"));
 			if (positiveOffset && readyGated)
-				deferCheck(OutputCheckFailure("--offset cannot be combined with --gated"));
+				deferCheck(outputCheck(UsageFlagConflict, "--offset cannot be combined with --gated"));
 			if (positiveOffset && readyMolecule != "")
-				deferCheck(OutputCheckFailure("--offset cannot be combined with --mol"));
+				deferCheck(outputCheck(UsageFlagConflict, "--offset cannot be combined with --mol"));
 			if (positiveOffset && readyExplain)
-				deferCheck(OutputCheckFailure("--offset cannot be combined with --explain"));
+				deferCheck(outputCheck(UsageFlagConflict, "--offset cannot be combined with --explain"));
 			if (!showHelp)
 				resolveMaxRows();
 			if (metadataFieldFailure != "")
-				deferFilterCheck(OutputCheckFailure(metadataFieldFailure));
+				deferFilterCheck(outputCheck(UsageInvalidFlagValue, metadataFieldFailure));
 			if (hasMetadataKeyFailure != "")
-				deferFilterCheck(OutputCheckFailure(hasMetadataKeyFailure));
+				deferFilterCheck(outputCheck(UsageInvalidFlagValue, hasMetadataKeyFailure));
 			if (listSort != "" && !isReadySort(listSort))
-				deferFilterCheck(OutputCheckFailure('invalid sort policy \'${listSort}\'. Valid values: hybrid, priority, oldest'));
+				deferFilterCheck(outputCheck(UsageInvalidFlagValue, 'invalid sort policy \'${listSort}\'. Valid values: hybrid, priority, oldest'));
 		}
 		if (name == "count") {
 			// Upstream parseCountRequest, in its order.
 			if (countGroupsSelected > 1)
-				deferCheck(OutputCheckFailure("only one --by-* flag can be specified"));
+				deferCheck(outputCheck(UsageFlagConflict, "only one --by-* flag can be specified"));
 			if (timeFailure != "")
-				deferCheck(OutputCheckFailure(timeFailure));
+				deferCheck(outputCheck(UsageInvalidFlagValue, timeFailure));
 		}
 		if (name == "search") {
 			// Upstream search's command body, in its order, after it checks --status. It takes any --sort value.
 			if (timeFailure != "")
-				deferCheck(PlainCheckFailure(timeFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, timeFailure));
 			if (priorityMinFailure != "")
-				deferCheck(PlainCheckFailure(priorityMinFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, priorityMinFailure));
 			if (priorityMaxFailure != "")
-				deferCheck(PlainCheckFailure(priorityMaxFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, priorityMaxFailure));
 			if (metadataFieldFailure != "")
-				deferCheck(PlainCheckFailure(metadataFieldFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, metadataFieldFailure));
 			if (hasMetadataKeyFailure != "")
-				deferCheck(PlainCheckFailure(hasMetadataKeyFailure));
+				deferCheck(plainCheck(UsageInvalidFlagValue, hasMetadataKeyFailure));
 			switch listLimit {
 				case IntAbsent:
 					listLimit = IntPresent(50);
@@ -2073,7 +2081,7 @@ final class Parser {
 			// Upstream gatherQueryInput asks for the expression first; the command checks that.
 			switch listOffset {
 				case IntPresent(value) if (value < 0):
-					deferCheck(OutputCheckFailure("--offset must be non-negative"));
+					deferCheck(outputCheck(UsageInvalidFlagValue, "--offset must be non-negative"));
 				case IntAbsent | IntPresent(_):
 			}
 		}
@@ -2228,12 +2236,14 @@ final class Parser {
 		if (name == "comments") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			if (subcommand == "add")
-				return UsageFailure("comments add is not available yet in this build");
+				return unavailableUsage("comments add is not available yet in this build");
 			// Upstream checks the arguments before it opens the store; `list` is a subcommand.
 			if (!showHelp && subcommand != "list" && positional.length != 2) {
 				if (positional.length < 2)
-					return UsageFailure("requires at least 1 arg(s), only received 0");
-				return OutputFailure(argumentCheckOutput, positional[2] == "add" ? misplacedCommentsAdd(subcommand) : COMMENTS_TAKES_ONE_ID);
+					return usageFailure("requires at least 1 arg(s), only received 0");
+				return OutputFailure(argumentCheckOutput,
+					handleErrorRespectJson(UsageInvalidArguments,
+						CauseMessage(positional[2] == "add" ? misplacedCommentsAdd(subcommand) : COMMENTS_TAKES_ONE_ID)));
 			}
 			return parsedCommand(Command.Comments);
 		}
@@ -2241,10 +2251,10 @@ final class Parser {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
 				case "add" | "remove" | "propagate":
-					return UsageFailure('label ${subcommand} is not available yet in this build');
+					return unavailableUsage('label ${subcommand} is not available yet in this build');
 				case "list":
 					if (!showHelp && positional.length != 3)
-						return UsageFailure('accepts 1 arg(s), received ${positional.length - 2}');
+						return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
 					showIds = positional.slice(2);
 					return parsedCommand(Command.LabelList);
 				// Upstream list-all accepts and ignores extra arguments.
@@ -2258,10 +2268,10 @@ final class Parser {
 		if (name == "events") {
 			switch eventsSubcommand {
 				case "prune":
-					return UsageFailure("events prune is not available yet in this build");
+					return unavailableUsage("events prune is not available yet in this build");
 				case "tail":
 					if (eventsFollow && !showHelp)
-						return UsageFailure("events tail --follow is not available yet in this build");
+						return unavailableUsage("events tail --follow is not available yet in this build");
 					return parsedCommand(Command.EventsTail);
 				// Upstream tail and export accept and ignore extra arguments.
 				case "export":
@@ -2276,7 +2286,7 @@ final class Parser {
 			switch subcommand {
 				case "get":
 					if (!showHelp && positional.length != 3)
-						return UsageFailure('accepts 1 arg(s), received ${positional.length - 2}');
+						return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
 					return parsedCommand(Command.ConfigGet);
 				// Upstream list accepts and ignores extra arguments.
 				case "list":
@@ -2290,7 +2300,7 @@ final class Parser {
 				case "drift":
 					return parsedCommand(Command.ConfigDrift);
 				case "set" | "set-many" | "unset" | "apply":
-					return UsageFailure('config ${subcommand} is not available yet in this build');
+					return unavailableUsage('config ${subcommand} is not available yet in this build');
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Config);
@@ -2298,13 +2308,13 @@ final class Parser {
 		}
 		if (name == "history") {
 			if (!showHelp && positional.length != 2)
-				return UsageFailure('accepts 1 arg(s), received ${positional.length - 1}');
+				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
 			return parsedCommand(Command.History);
 		}
 		if (name == "list") {
 			// Upstream listCmd's cobra Args, which run after flag parsing and --help but before the pre-run.
 			if (!showHelp && positional.length > 1)
-				return UsageFailure(listArgumentsRefusal(positional.slice(1)));
+				return usageFailure(listArgumentsRefusal(positional.slice(1)));
 			return parsedCommand(Command.List);
 		}
 		if (name == "show" || name == "view")
@@ -2312,10 +2322,10 @@ final class Parser {
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).
 		if (name == "snapshot") {
 			if (!showHelp && positional.length > 1)
-				return UsageFailure('unknown command "${positional[1]}" for "bd snapshot"');
+				return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command "${positional[1]}" for "bd snapshot"')));
 			return parsedCommand(Command.Snapshot);
 		}
-		return helpCommand ? UsageFailure('unknown command "${name}"') : UnknownCommand(name);
+		return helpCommand ? UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command "${name}"'))) : UnknownCommand(name);
 	}
 
 	/**
@@ -2702,17 +2712,6 @@ final class Parser {
 		return conflicts;
 	}
 
-	static function formatSkipLabelsConflict(conflicts:Array<String>):String {
-		return "error: --skip-labels cannot be combined with --label,\n"
-			+ "       --label-any, --label-pattern, --label-regex,\n"
-			+ "       --exclude-label, or --no-labels (the filter).\n"
-			+ '       (got: --skip-labels ${conflicts.join(" ")})\n'
-			+ "reason: --skip-labels suppresses the labels JOIN that those\n"
-			+ "        filters depend on.\n\n"
-			+ "To filter by labels: drop --skip-labels.\n"
-			+ "To get a label-free result fast: drop --label flags.\n";
-	}
-
 	static function listTimeField(flag:String):Null<ListTimeField> {
 		return switch flag {
 			case "--created-after": TimeCreatedAfter;
@@ -2875,10 +2874,30 @@ final class Parser {
 		return 'invalid priority ${goQuote(value)} (expected 0-4 or P0-P4, not words like high/medium/low)';
 	}
 
+	/** A body check that upstream reports with HandleError: `Error: <message>` on stderr, also under --json. */
+	static function plainCheck(code:DiagnosticCode, message:String):DeferredCheck {
+		return CheckFailed(handleError(code, CauseMessage(message)));
+	}
+
+	/** A body check that upstream reports with HandleErrorRespectJSON. */
+	static function outputCheck(code:DiagnosticCode, message:String):DeferredCheck {
+		return CheckFailed(handleErrorRespectJson(code, CauseMessage(message)));
+	}
+
+	/** Cobra's or pflag's refusal of the invocation before the pre-run: `Error: <message>` on stderr. */
+	static function usageFailure(message:String):ParseResult {
+		return UsageFailure(handleError(UsageInvalidArguments, CauseMessage(message)));
+	}
+
+	/** This build's refusal, before the pre-run, of a subcommand that upstream runs. */
+	static function unavailableUsage(message:String):ParseResult {
+		return UsageFailure(handleError(UnavailableInBuild, CauseMessage(message)));
+	}
+
 	static function checkPassed(check:DeferredCheck):Bool {
 		return switch check {
 			case ChecksPassed: true;
-			case PlainCheckFailure(_) | OutputCheckFailure(_) | ExactCheckFailure(_, _): false;
+			case CheckFailed(_): false;
 		};
 	}
 

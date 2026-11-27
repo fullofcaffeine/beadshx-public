@@ -21,25 +21,28 @@ enum DiagnosticWrite {
 /**
 	The writes that upstream makes for `diagnostic` in output `mode`.
 
-	`StderrText` prints `Error: <message>` and then the detail as a second
-	write, as upstream's two writes do. Under --json, `JsonRespectingStdout`
-	prints upstream's `jsonStdoutError` object without a hint: Go's encoder
-	with two-space indent and `error` before `schema_version`.
+	`StderrText` prints `Error: <message>` and any `Hint: <hint>` line, then
+	the detail as a second write. Under --json, `JsonRespectingStdout` prints
+	upstream's `jsonStdoutError` object: Go's encoder with two-space indent and
+	the keys in byte order, `error`, `hint` when there is one, then
+	`schema_version`.
 **/
 function presentDiagnostic(diagnostic:Diagnostic, mode:OutputMode):Array<DiagnosticWrite> {
 	return switch diagnostic.route {
 		case CommandOwnedStderr(human, json): [WriteStderr(mode == Json ? json : human)];
-		case JsonRespectingStdout if (mode == Json):
-			[
-				WriteStdoutJson('{\n  "error": ${haxe.Json.stringify(diagnosticMessage(diagnostic))},\n  "schema_version": 1\n}\n')
-			];
-		case StderrText | JsonRespectingStdout:
-			stderrText(diagnostic);
+		case JsonRespectingStdout if (mode == Json): [WriteStdoutJson(jsonError(diagnostic))];
+		case StderrText | JsonRespectingStdout: stderrText(diagnostic);
 	};
 }
 
+private function jsonError(diagnostic:Diagnostic):String {
+	final hint = diagnostic.hint == null ? "" : '\n  "hint": ${haxe.Json.stringify(diagnostic.hint)},';
+	return '{\n  "error": ${haxe.Json.stringify(diagnosticMessage(diagnostic))},${hint}\n  "schema_version": 1\n}\n';
+}
+
 private function stderrText(diagnostic:Diagnostic):Array<DiagnosticWrite> {
-	final error = WriteStderr('Error: ${diagnosticMessage(diagnostic)}\n');
+	final hint = diagnostic.hint == null ? "" : 'Hint: ${diagnostic.hint}\n';
+	final error = WriteStderr('Error: ${diagnosticMessage(diagnostic)}\n${hint}');
 	return diagnostic.detail == "" ? [error] : [error, WriteStderr(diagnostic.detail)];
 }
 

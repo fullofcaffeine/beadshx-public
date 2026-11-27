@@ -36,24 +36,29 @@ enum DiagnosticRoute {
 	Why: a bare message could not say which failure it was or how to present
 	it, so each reporting helper chose a stream and an exit status by itself.
 	What: a stable code (and through it the category and exit status), the
-	error chain, the upstream route, and any text that follows the error line
-	on stderr, such as a hint or a usage block.
-	How: build one with `handleError`, `handleErrorRespectJson` or
-	`commandOwnedError`, named after the upstream helpers whose output they
-	reproduce. DiagnosticPresentation renders it.
+	error chain, the upstream route, upstream's hint, and any text that
+	follows on stderr, such as a usage block.
+	How: build one with `handleError`, `handleErrorRespectJson`,
+	`handleErrorWithHintRespectJson` or `commandOwnedError`, named after the
+	upstream helpers whose output they reproduce. DiagnosticPresentation
+	renders it.
 **/
 final class Diagnostic {
 	public final code:DiagnosticCode;
 	public final cause:DiagnosticCause;
 	public final route:DiagnosticRoute;
 
-	/** Text that a stderr presentation prints after the error line, such as a hint; empty for none. */
+	/** Upstream's hint: a `Hint: ` line after the error line, or the `hint` field of the JSON error object; null for none. */
+	public final hint:Null<String>;
+
+	/** Text that a stderr presentation prints after the error and hint lines, such as a usage block; empty for none. */
 	public final detail:String;
 
-	public function new(code:DiagnosticCode, cause:DiagnosticCause, route:DiagnosticRoute, detail:String) {
+	public function new(code:DiagnosticCode, cause:DiagnosticCause, route:DiagnosticRoute, hint:Null<String>, detail:String) {
 		this.code = code;
 		this.cause = cause;
 		this.route = route;
+		this.hint = hint;
 		this.detail = detail;
 	}
 }
@@ -74,17 +79,37 @@ function diagnosticMessage(diagnostic:Diagnostic):String {
 
 /** Upstream HandleError: `Error: <message>` on stderr in every output mode, then `detail`. */
 function handleError(code:DiagnosticCode, cause:DiagnosticCause, detail:String = ""):Diagnostic {
-	return new Diagnostic(code, cause, StderrText, detail);
+	return new Diagnostic(code, cause, StderrText, null, detail);
 }
 
 /** Upstream HandleErrorRespectJSON: a JSON error object on stdout under --json, else `Error: <message>` on stderr. */
 function handleErrorRespectJson(code:DiagnosticCode, cause:DiagnosticCause):Diagnostic {
-	return new Diagnostic(code, cause, JsonRespectingStdout, "");
+	return new Diagnostic(code, cause, JsonRespectingStdout, null, "");
+}
+
+/** Upstream HandleErrorWithHintRespectJSON: `handleErrorRespectJson` with a `Hint: ` line, or a `hint` field under --json. */
+function handleErrorWithHintRespectJson(code:DiagnosticCode, cause:DiagnosticCause, hint:String):Diagnostic {
+	return new Diagnostic(code, cause, JsonRespectingStdout, hint, "");
 }
 
 /** A command's own stderr text, `human`, or `json` under --json when that differs. */
 function commandOwnedError(code:DiagnosticCode, cause:DiagnosticCause, human:String, ?json:String):Diagnostic {
-	return new Diagnostic(code, cause, CommandOwnedStderr(human, json == null ? human : json), "");
+	return new Diagnostic(code, cause, CommandOwnedStderr(human, json == null ? human : json), null, "");
+}
+
+/** `diagnostic` presented as upstream's HandleErrorRespectJSON presents it, for a route that reports a check in its own way. */
+function respectingJson(diagnostic:Diagnostic):Diagnostic {
+	return new Diagnostic(diagnostic.code, diagnostic.cause, JsonRespectingStdout, diagnostic.hint, "");
+}
+
+/** `diagnostic` with `detail` after its error line, such as the usage block that cobra prints after a flag error. */
+function withDetail(diagnostic:Diagnostic, detail:String):Diagnostic {
+	return new Diagnostic(diagnostic.code, diagnostic.cause, diagnostic.route, diagnostic.hint, detail);
+}
+
+/** This build's refusal of a request that upstream serves ("... is not available yet ... in this build"), respecting --json. */
+function unavailableInBuild(message:String):Diagnostic {
+	return handleErrorRespectJson(UnavailableInBuild, CauseMessage(message));
 }
 
 /** `handleError` with a bare message, for a failure whose source is not typed yet (UnclassifiedUntypedMessage). */

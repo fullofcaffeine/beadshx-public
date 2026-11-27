@@ -1,5 +1,7 @@
 package beadshx.cli;
 
+import beadshx.diagnostic.Diagnostic;
+
 /**
 	An argument check that upstream runs in the command body, after its root
 	pre-run loaded metadata.json, printed its warnings and opened the store.
@@ -11,12 +13,10 @@ package beadshx.cli;
 enum DeferredCheck {
 	ChecksPassed;
 
-	/** Upstream HandleError: `Error: <message>` on stderr, also under --json. */
-	PlainCheckFailure(message:String);
-
-	/** Upstream HandleErrorRespectJSON: a JSON error object on stdout under --json. */
-	OutputCheckFailure(message:String);
-
-	/** A complete stderr text with its own exit code, such as the --skip-labels conflict. */
-	ExactCheckFailure(message:String, exitCode:Int);
+	/**
+		The first check that failed. Its route is upstream's: HandleError (text
+		on stderr, also under --json), HandleErrorRespectJSON, or the command's
+		own text, such as the --skip-labels conflict with its exit status 2.
+	**/
+	CheckFailed(diagnostic:Diagnostic);
 }
