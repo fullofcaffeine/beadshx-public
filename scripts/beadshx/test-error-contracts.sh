@@ -9,10 +9,14 @@ target_commit="$(jq -er '.compatibilityTarget.commit' "$plan")"
 inventory_path="$(jq -er '.authorities.commandTree' "$plan")"
 
 jq -e '
+    (.semanticClasses | keys) as $semantic |
+    ([.diagnosticRoutes[].id]) as $routes |
+    (.diagnosticCategories | map({(.id): .}) | add) as $categories |
+    (.exitObservations | map({(.id): .}) | add) as $exits |
     .schemaVersion == 1 and
     .compatibilityTarget.project == "Beads" and
     .compatibilityTarget.version == "v1.2.1" and
-    .status == "planned" and
+    .status == "implemented" and
     (.classificationRule | test("Never classify by exit number alone")) and
     (.goTypePolicy | test("implementation evidence only")) and
     (.semanticClasses | keys | sort) == [
@@ -40,7 +44,29 @@ jq -e '
          .persistentState == "changed-before-cancel")) and
     all(.gaps[]; .status == "pending") and
     (([.exitObservations[].classes[], .representativeCases[].class, .gaps[].class] | unique | sort) ==
-     (.semanticClasses | keys | sort))
+     (.semanticClasses | keys | sort)) and
+    .implementation.task == "beadshx-m07-06" and
+    (.implementation.taxonomy | length) > 0 and
+    (.implementation.presentation | length) > 0 and
+    ([.diagnosticCategories[].id] | length) == ([.diagnosticCategories[].id] | unique | length) and
+    all(.diagnosticCategories[];
+        (.semanticClass == null and .id == "unclassified") or
+        (.semanticClass as $class | $semantic | index($class) != null)) and
+    ([.diagnosticCodes[].id] | length) == ([.diagnosticCodes[].id] | unique | length) and
+    ([.diagnosticCodes[] | select(.emitted)] | length) > 0 and
+    ([.diagnosticCategories[].id] - [.diagnosticCodes[].category]) == [] and
+    all(.diagnosticCodes[];
+        . as $code |
+        ($code.id | test("^[a-z]+(-[a-z]+)*\\.[a-z0-9]+(-[a-z0-9]+)*$")) and
+        ($code.id | split(".")[0]) == $code.category and
+        ($code.routes | length) > 0 and
+        ($code.routes | length) == ($code.routes | unique | length) and
+        all($code.routes[]; . as $route | $routes | index($route) != null) and
+        ($categories[$code.category] as $category |
+         $category != null and
+         ($exits[$code.exitObservation] as $exit |
+          $exit != null and
+          ($category.semanticClass == null or ($exit.classes | index($category.semanticClass)) != null))))
 ' "$plan" >/dev/null
 
 git cat-file -e "$target_commit^{commit}"
@@ -68,4 +94,10 @@ done < <(jq -r '
      .representativeCases[].sourceEvidence[]] | unique[]
 ' "$plan")
 
-printf 'error compatibility plan: PASS (11 fixed exit codes; 3 passthrough policies; 6 representative cases; 5 explicit gaps)\n'
+# The candidate taxonomy that implements the plan lives in this tree.
+while IFS= read -r implementation_path; do
+    [[ -f "$implementation_path" ]]
+done < <(jq -r '[.implementation.taxonomy[], .implementation.presentation[], .implementation.contractTest] | unique[]' "$plan")
+
+printf 'error compatibility plan: PASS (11 fixed exit codes; 3 passthrough policies; 6 representative cases; 5 explicit gaps; %s diagnostic codes)\n' \
+    "$(jq -r '.diagnosticCodes | length' "$plan")"

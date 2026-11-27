@@ -27,7 +27,7 @@ returns that same exit code to the caller.
 | `npm run inventory:commands` | Regenerate the complete pinned v1.2.1 command, flag, and source-obligation inventory. |
 | `npm run test:inventory` | Rebuild the inventory in clean Linux profiles and reject drift or incomplete coverage. |
 | `npm run test:output-contracts` | Validate the pinned command inventory, inherited upstream JSON corpus, and explicit compatibility gaps. |
-| `npm run test:error-contracts` | Validate the profile-scoped exit observations, external error classes, diagnostic routes, and explicit execution gaps. |
+| `npm run test:error-contracts` | Validate the profile-scoped exit observations, external error classes, diagnostic routes, explicit execution gaps, and the typed diagnostic codes of the candidate. |
 | `npm run test:storage-contracts` | Validate command capability ownership, backend transaction boundaries, and the source-derived direct-SQL census. |
 | `npm run test:schema-migrations` | Validate the two migration lanes, repair graph, semantic reversibility, and generated test-pair closure. |
 | `npm run schema:migration-pairs` | Generate the 128 pinned migration test pairs as JSON without changing a database. |

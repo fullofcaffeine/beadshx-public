@@ -5,7 +5,7 @@
     "version": "v1.2.1",
     "commit": "634cbbc4bc580fa5124f63fdf65d137a46d5b4ff"
   },
-  "status": "planned",
+  "status": "implemented",
   "classificationRule": "Classify by command profile, scenario, exit status, stdout, stderr, and persistent-state result. Never classify by exit number alone.",
   "goTypePolicy": "Go error types are implementation evidence only. The compatibility class is external and remains independent of Go type names.",
   "authorities": {
@@ -176,6 +176,77 @@
     {"id": "structured-stderr", "jsonMode": "json", "stdout": "none", "stderr": "json", "sourceEvidence": ["cmd/bd/output.go"]},
     {"id": "silent-exit", "jsonMode": "none", "stdout": "none", "stderr": "none", "sourceEvidence": ["cmd/bd/errors.go"]},
     {"id": "command-owned", "jsonMode": "command-owned", "stdout": "command-owned", "stderr": "command-owned", "sourceEvidence": ["cmd/bd/protocol/errors_contract_test.go"]}
+  ],
+  "implementation": {
+    "task": "beadshx-m07-06",
+    "rule": "Each BeadsHX diagnostic has one stable code. A code names one category, whose semantic class it inherits, one exit observation, and the routes of its presentations. An unclassified code has no class until its source is typed. A code that is not emitted reserves an upstream failure that the port has not reached.",
+    "taxonomy": [
+      "src/beadshx/diagnostic/DiagnosticCategory.hx",
+      "src/beadshx/diagnostic/DiagnosticCode.hx",
+      "src/beadshx/diagnostic/ExitObservation.hx",
+      "src/beadshx/diagnostic/RouteId.hx"
+    ],
+    "presentation": [
+      "src/beadshx/diagnostic/Diagnostic.hx",
+      "src/beadshx/diagnostic/DiagnosticPresentation.hx",
+      "src/beadshx/diagnostic/UpstreamDiagnostics.hx"
+    ],
+    "contractTest": "test/diagnostics/compile.hxml"
+  },
+  "diagnosticCategories": [
+    {"id": "usage", "semanticClass": "usage"},
+    {"id": "validation", "semanticClass": "semantic"},
+    {"id": "not-found", "semanticClass": "semantic"},
+    {"id": "ambiguity", "semanticClass": "semantic"},
+    {"id": "conflict", "semanticClass": "conflict"},
+    {"id": "stale-revision", "semanticClass": "conflict"},
+    {"id": "storage", "semanticClass": "storage"},
+    {"id": "network", "semanticClass": "storage"},
+    {"id": "cancellation", "semanticClass": "cancellation"},
+    {"id": "permission", "semanticClass": "semantic"},
+    {"id": "schema", "semanticClass": "storage"},
+    {"id": "internal", "semanticClass": "internalDefect"},
+    {"id": "unavailable", "semanticClass": "semantic"},
+    {"id": "unclassified", "semanticClass": null}
+  ],
+  "diagnosticCodes": [
+    {"id": "usage.invalid-arguments", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "usage.invalid-flag-value", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "usage.flag-conflict", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "usage.missing-argument", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "usage.unknown-command", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "usage.invalid-selection", "category": "usage", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "usage.list-flag-conflict", "category": "usage", "exitObservation": "list-flag-conflict", "routes": ["command-owned"], "emitted": true},
+    {"id": "validation.invalid-query", "category": "validation", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "validation.failed", "category": "validation", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "validation.init-destroy-token", "category": "validation", "exitObservation": "init-destroy-token-missing", "routes": ["command-owned"], "emitted": false},
+    {"id": "not-found.workspace", "category": "not-found", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "not-found.issue", "category": "not-found", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "not-found.molecule", "category": "not-found", "exitObservation": "general-failure", "routes": ["json-respecting-stdout"], "emitted": true},
+    {"id": "ambiguity.issue-id", "category": "ambiguity", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "conflict.workspace-gate-busy", "category": "conflict", "exitObservation": "general-failure", "routes": ["json-respecting-stdout"], "emitted": true},
+    {"id": "conflict.claim-held", "category": "conflict", "exitObservation": "general-failure", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.sync", "category": "conflict", "exitObservation": "sync-conflict", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.sync-retries-exhausted", "category": "conflict", "exitObservation": "sync-retries-exhausted", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.sync-dirty-stuck", "category": "conflict", "exitObservation": "sync-dirty-stuck", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.init-remote-divergence", "category": "conflict", "exitObservation": "init-remote-divergence", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.init-local-exists", "category": "conflict", "exitObservation": "init-local-exists", "routes": ["command-owned"], "emitted": false},
+    {"id": "conflict.proxy-child-lock-held", "category": "conflict", "exitObservation": "proxy-child-lock-held", "routes": ["silent-exit"], "emitted": false},
+    {"id": "stale-revision.update-guard", "category": "stale-revision", "exitObservation": "update-stale-guard", "routes": ["command-owned"], "emitted": false},
+    {"id": "storage.open-failed", "category": "storage", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "storage.read-failed", "category": "storage", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "storage.config-unreadable", "category": "storage", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "network.server-unreachable", "category": "network", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": false},
+    {"id": "cancellation.prompt", "category": "cancellation", "exitObservation": "prompt-canceled", "routes": ["command-owned"], "emitted": false},
+    {"id": "permission.read-only", "category": "permission", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "permission.row-cap", "category": "permission", "exitObservation": "row-cap-refusal", "routes": ["stderr-text"], "emitted": true},
+    {"id": "schema.database-ahead", "category": "schema", "exitObservation": "general-failure", "routes": ["command-owned", "structured-stderr"], "emitted": true},
+    {"id": "schema.remote-gate-stopped", "category": "schema", "exitObservation": "general-failure", "routes": ["command-owned", "structured-stderr"], "emitted": true},
+    {"id": "schema.open-refused", "category": "schema", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "schema.legacy-upgrade-required", "category": "schema", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "internal.encode-failed", "category": "internal", "exitObservation": "general-failure", "routes": ["stderr-text"], "emitted": true},
+    {"id": "unavailable.in-build", "category": "unavailable", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
+    {"id": "unclassified.untyped-message", "category": "unclassified", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true}
   ],
   "signalFamilies": [
     {

@@ -64,7 +64,7 @@
       "path": "compatibility/error-contracts/plan.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "29b6a652a0355cf119bcf461131204fe8603b9917e21c963f851bfadf78f0075",
+      "sha256": "04f4d6a1311a544b3186daea685076b0f9e7eff80d0bda62dd61bc4aed9503bf",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
@@ -441,6 +441,62 @@
         ]
       },
       {
+        "id": "err:category/ambiguity",
+        "source": "inv:error-contracts#diagnosticCategories/ambiguity"
+      },
+      {
+        "id": "err:category/cancellation",
+        "source": "inv:error-contracts#diagnosticCategories/cancellation"
+      },
+      {
+        "id": "err:category/conflict",
+        "source": "inv:error-contracts#diagnosticCategories/conflict"
+      },
+      {
+        "id": "err:category/internal",
+        "source": "inv:error-contracts#diagnosticCategories/internal"
+      },
+      {
+        "id": "err:category/network",
+        "source": "inv:error-contracts#diagnosticCategories/network"
+      },
+      {
+        "id": "err:category/not-found",
+        "source": "inv:error-contracts#diagnosticCategories/not-found"
+      },
+      {
+        "id": "err:category/permission",
+        "source": "inv:error-contracts#diagnosticCategories/permission"
+      },
+      {
+        "id": "err:category/schema",
+        "source": "inv:error-contracts#diagnosticCategories/schema"
+      },
+      {
+        "id": "err:category/stale-revision",
+        "source": "inv:error-contracts#diagnosticCategories/stale-revision"
+      },
+      {
+        "id": "err:category/storage",
+        "source": "inv:error-contracts#diagnosticCategories/storage"
+      },
+      {
+        "id": "err:category/unavailable",
+        "source": "inv:error-contracts#diagnosticCategories/unavailable"
+      },
+      {
+        "id": "err:category/unclassified",
+        "source": "inv:error-contracts#diagnosticCategories/unclassified"
+      },
+      {
+        "id": "err:category/usage",
+        "source": "inv:error-contracts#diagnosticCategories/usage"
+      },
+      {
+        "id": "err:category/validation",
+        "source": "inv:error-contracts#diagnosticCategories/validation"
+      },
+      {
         "id": "err:class/cancellation",
         "source": "inv:error-contracts#semanticClasses/cancellation"
       },
@@ -475,6 +531,154 @@
       {
         "id": "err:class/usage",
         "source": "inv:error-contracts#semanticClasses/usage"
+      },
+      {
+        "id": "err:code/ambiguity.issue-id",
+        "source": "inv:error-contracts#diagnosticCodes/ambiguity.issue-id"
+      },
+      {
+        "id": "err:code/cancellation.prompt",
+        "source": "inv:error-contracts#diagnosticCodes/cancellation.prompt"
+      },
+      {
+        "id": "err:code/conflict.claim-held",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.claim-held"
+      },
+      {
+        "id": "err:code/conflict.init-local-exists",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.init-local-exists"
+      },
+      {
+        "id": "err:code/conflict.init-remote-divergence",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.init-remote-divergence"
+      },
+      {
+        "id": "err:code/conflict.proxy-child-lock-held",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.proxy-child-lock-held"
+      },
+      {
+        "id": "err:code/conflict.sync",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.sync"
+      },
+      {
+        "id": "err:code/conflict.sync-dirty-stuck",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.sync-dirty-stuck"
+      },
+      {
+        "id": "err:code/conflict.sync-retries-exhausted",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.sync-retries-exhausted"
+      },
+      {
+        "id": "err:code/conflict.workspace-gate-busy",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.workspace-gate-busy"
+      },
+      {
+        "id": "err:code/internal.encode-failed",
+        "source": "inv:error-contracts#diagnosticCodes/internal.encode-failed"
+      },
+      {
+        "id": "err:code/network.server-unreachable",
+        "source": "inv:error-contracts#diagnosticCodes/network.server-unreachable"
+      },
+      {
+        "id": "err:code/not-found.issue",
+        "source": "inv:error-contracts#diagnosticCodes/not-found.issue"
+      },
+      {
+        "id": "err:code/not-found.molecule",
+        "source": "inv:error-contracts#diagnosticCodes/not-found.molecule"
+      },
+      {
+        "id": "err:code/not-found.workspace",
+        "source": "inv:error-contracts#diagnosticCodes/not-found.workspace"
+      },
+      {
+        "id": "err:code/permission.read-only",
+        "source": "inv:error-contracts#diagnosticCodes/permission.read-only"
+      },
+      {
+        "id": "err:code/permission.row-cap",
+        "source": "inv:error-contracts#diagnosticCodes/permission.row-cap"
+      },
+      {
+        "id": "err:code/schema.database-ahead",
+        "source": "inv:error-contracts#diagnosticCodes/schema.database-ahead"
+      },
+      {
+        "id": "err:code/schema.legacy-upgrade-required",
+        "source": "inv:error-contracts#diagnosticCodes/schema.legacy-upgrade-required"
+      },
+      {
+        "id": "err:code/schema.open-refused",
+        "source": "inv:error-contracts#diagnosticCodes/schema.open-refused"
+      },
+      {
+        "id": "err:code/schema.remote-gate-stopped",
+        "source": "inv:error-contracts#diagnosticCodes/schema.remote-gate-stopped"
+      },
+      {
+        "id": "err:code/stale-revision.update-guard",
+        "source": "inv:error-contracts#diagnosticCodes/stale-revision.update-guard"
+      },
+      {
+        "id": "err:code/storage.config-unreadable",
+        "source": "inv:error-contracts#diagnosticCodes/storage.config-unreadable"
+      },
+      {
+        "id": "err:code/storage.open-failed",
+        "source": "inv:error-contracts#diagnosticCodes/storage.open-failed"
+      },
+      {
+        "id": "err:code/storage.read-failed",
+        "source": "inv:error-contracts#diagnosticCodes/storage.read-failed"
+      },
+      {
+        "id": "err:code/unavailable.in-build",
+        "source": "inv:error-contracts#diagnosticCodes/unavailable.in-build"
+      },
+      {
+        "id": "err:code/unclassified.untyped-message",
+        "source": "inv:error-contracts#diagnosticCodes/unclassified.untyped-message"
+      },
+      {
+        "id": "err:code/usage.flag-conflict",
+        "source": "inv:error-contracts#diagnosticCodes/usage.flag-conflict"
+      },
+      {
+        "id": "err:code/usage.invalid-arguments",
+        "source": "inv:error-contracts#diagnosticCodes/usage.invalid-arguments"
+      },
+      {
+        "id": "err:code/usage.invalid-flag-value",
+        "source": "inv:error-contracts#diagnosticCodes/usage.invalid-flag-value"
+      },
+      {
+        "id": "err:code/usage.invalid-selection",
+        "source": "inv:error-contracts#diagnosticCodes/usage.invalid-selection"
+      },
+      {
+        "id": "err:code/usage.list-flag-conflict",
+        "source": "inv:error-contracts#diagnosticCodes/usage.list-flag-conflict"
+      },
+      {
+        "id": "err:code/usage.missing-argument",
+        "source": "inv:error-contracts#diagnosticCodes/usage.missing-argument"
+      },
+      {
+        "id": "err:code/usage.unknown-command",
+        "source": "inv:error-contracts#diagnosticCodes/usage.unknown-command"
+      },
+      {
+        "id": "err:code/validation.failed",
+        "source": "inv:error-contracts#diagnosticCodes/validation.failed"
+      },
+      {
+        "id": "err:code/validation.init-destroy-token",
+        "source": "inv:error-contracts#diagnosticCodes/validation.init-destroy-token"
+      },
+      {
+        "id": "err:code/validation.invalid-query",
+        "source": "inv:error-contracts#diagnosticCodes/validation.invalid-query"
       },
       {
         "id": "err:exit/general-failure",

@@ -24,6 +24,40 @@ import beadshx.diagnostic.UpstreamDiagnostics.listSkipLabelsConflict;
 import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
 import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
 import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
+import sys.io.File;
+
+/** One `diagnosticCodes` record of compatibility/error-contracts/plan.json. */
+private typedef PlanCode = {
+	final id:String;
+	final category:String;
+	final exitObservation:String;
+	final routes:Array<String>;
+	final emitted:Bool;
+}
+
+/** One `diagnosticCategories` record; `semanticClass` is null only for unclassified failures. */
+private typedef PlanCategory = {
+	final id:String;
+	final semanticClass:Null<String>;
+}
+
+private typedef PlanExit = {
+	final id:String;
+	final code:Int;
+	final classes:Array<String>;
+}
+
+private typedef PlanRoute = {
+	final id:String;
+}
+
+private typedef ErrorPlan = {
+	final status:String;
+	final diagnosticCategories:Array<PlanCategory>;
+	final diagnosticCodes:Array<PlanCode>;
+	final exitObservations:Array<PlanExit>;
+	final diagnosticRoutes:Array<PlanRoute>;
+}
 
 /**
 	Pins the typed diagnostic taxonomy (BHX-M07-06).
@@ -31,15 +65,18 @@ import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
 	Why: a failure used to be a bare message string, so nothing said which
 	failure it was, which exit status it maps to, or how upstream presents it.
 	What: every code has a unique stable id, a category, at least one upstream
-	presentation route and an exit observation; and a sample of presentations
-	equals the bytes that the command application printed before it rendered
-	diagnostics. Parity runs prove the real binary.
-	How: the test enumerates the closed enum with `Type.allEnums`. That stays in
-	this test; product code never enumerates the codes.
+	presentation route and an exit observation; the catalog equals the
+	`diagnosticCodes` of compatibility/error-contracts/plan.json; and a sample
+	of presentations equals the bytes that the command application printed
+	before it rendered diagnostics. Parity runs prove the real binary.
+	How: the test enumerates the closed enum with `Type.allEnums` and reads
+	plan.json with `haxe.Json.parse` into typed records. Both stay in this test;
+	product code never enumerates or parses dynamically.
 **/
 class Main {
 	static function main():Void {
 		codeContracts();
+		planContracts();
 		causeContracts();
 		presentationContracts();
 		Sys.println('diagnostic taxonomy Haxe contracts: PASS (${Type.allEnums(DiagnosticCode).length} codes)');
@@ -68,6 +105,39 @@ class Main {
 		// Every failure family that BHX-M07-06 names has a category with at least one code.
 		for (category in Type.allEnums(DiagnosticCategory))
 			check(categories.exists(categoryId(category)), 'category ${categoryId(category)} has no code');
+	}
+
+	static function planContracts():Void {
+		final plan:ErrorPlan = haxe.Json.parse(File.getContent("compatibility/error-contracts/plan.json"));
+		equal(plan.status, "implemented");
+		final codes = Type.allEnums(DiagnosticCode);
+		equal(plan.diagnosticCodes.map(record -> record.id).join(","), codes.map(diagnosticCodeId).join(","));
+		final exits = new Map<String, PlanExit>();
+		for (record in plan.exitObservations)
+			exits.set(record.id, record);
+		final categoryClasses = new Map<String, Null<String>>();
+		for (record in plan.diagnosticCategories)
+			categoryClasses.set(record.id, record.semanticClass);
+		equal(plan.diagnosticCategories.map(record -> record.id).join(","), Type.allEnums(DiagnosticCategory).map(categoryId).join(","));
+		final planRoutes = plan.diagnosticRoutes.map(route -> route.id);
+		for (index in 0...codes.length) {
+			final record = plan.diagnosticCodes[index];
+			final contract = diagnosticContract(codes[index]);
+			final id = record.id;
+			equal(record.category, categoryId(contract.category), '${id} category');
+			equal(record.exitObservation, exitObservationId(contract.exit), '${id} exit observation');
+			equal(record.routes.join(","), contract.routes.map(routeIdText).join(","), '${id} routes');
+			equal(Std.string(record.emitted), Std.string(contract.emitted), '${id} emitted');
+			final exit = exits.get(record.exitObservation);
+			check(exit != null, '${id} names the unknown exit observation ${record.exitObservation}');
+			equal(Std.string(exit.code), Std.string(exitStatus(contract.exit)), '${id} exit status');
+			final semanticClass = categoryClasses.get(record.category);
+			equal(Std.string(semanticClass), Std.string(categoryClass(contract.category)), '${id} semantic class');
+			if (semanticClass != null)
+				check(exit.classes.indexOf(semanticClass) >= 0, '${id}: ${record.exitObservation} does not allow the class ${semanticClass}');
+			for (route in record.routes)
+				check(planRoutes.indexOf(route) >= 0, '${id} names the unknown route ${route}');
+		}
 	}
 
 	/** A cause chain renders as Go's `%w` wraps and `errors.Join` print it, so upstream's joined texts survive. */
