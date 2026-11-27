@@ -58,7 +58,7 @@ func run(arguments []string) int {
 		return 1
 	}
 
-	var problems []string
+	var problems, notes []string
 	problems = append(problems, validateSchema(absolute(root, *schemaPath), content)...)
 	manifest, decodeErr := decodeManifest(content)
 	if decodeErr != nil {
@@ -73,6 +73,7 @@ func run(arguments []string) int {
 		}
 		checker := newChecker(manifest, repo, *asOf)
 		problems = append(problems, checker.run()...)
+		notes = checker.notes
 		if *printAttribution {
 			attribution, ok := checker.attribution()
 			if !ok {
@@ -122,6 +123,9 @@ func run(arguments []string) int {
 	}
 	fmt.Printf("compatibility manifest: PASS (%d commands, %d command profiles, %d differences, %d waivers)\n",
 		len(manifest.Commands), profiles, len(manifest.Differences), len(manifest.Waivers))
+	for _, note := range notes {
+		fmt.Printf("compatibility manifest: note: %s\n", note)
+	}
 	return 0
 }
 

@@ -101,8 +101,8 @@ func renderReport(m Manifest, manifestPath string) string {
 	line("")
 	line("A sampled pass covers only the listed scenarios, on that profile only.")
 	line("")
-	line("| Profile | Platform | Pass, complete | Pass, sampled | Fail | Blocked | Unknown |")
-	line("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+	line("| Profile | Platform | Lane | Pass, complete | Pass, sampled | Fail | Blocked | Unknown |")
+	line("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |")
 	for _, profile := range m.Profiles {
 		counts := map[string]int{}
 		for _, command := range m.Commands {
@@ -121,7 +121,11 @@ func renderReport(m Manifest, manifestPath string) string {
 		if profile.CgoEnabled {
 			cgo = "CGO on"
 		}
-		line("| `%s` | %s/%s, %s | %d | %d | %d | %d | %d |", profile.ID, profile.GOOS, profile.GOARCH, cgo,
+		lane := "pending (" + profile.Lane.Owner + ")"
+		if profile.Lane.State == "listed" {
+			lane = "`" + strings.Join(profile.Lane.IDs, "`, `") + "`"
+		}
+		line("| `%s` | %s/%s, %s | %s | %d | %d | %d | %d | %d |", profile.ID, profile.GOOS, profile.GOARCH, cgo, lane,
 			counts["pass-complete"], counts["pass-sampled"], counts["fail"], counts["blocked"], counts["unknown"])
 	}
 	line("")
@@ -144,6 +148,40 @@ func renderReport(m Manifest, manifestPath string) string {
 	line("gate reads from the suite and attributes to the command that it runs. The")
 	line("%d refusal scenarios never count as a pass: each one demonstrates one of", refusals)
 	line("%d differences below.", demonstrated)
+	line("")
+	line("A profile with a pending lane has no lane that verifies it, so none of")
+	line("its results can pass or fail until the owner task adds one.")
+	line("")
+
+	line("### Run evidence")
+	line("")
+	line("CI keeps the run evidence of a lane for 7 days only. So each differential")
+	line("suite records the last full run that a train gate recorded: the gate")
+	line("commit, the platform of the run, where its summary is recorded, the digest")
+	line("of the suite that ran, and the runs of each family. While the suite has")
+	line("that digest, the gate requires that it still runs these counts.")
+	line("")
+	line("| Suite | CI lane | Last gated run | Platform | Suite SHA-256 at the run | Record |")
+	line("| --- | --- | --- | --- | --- | --- |")
+	for _, evidence := range m.Evidence {
+		if evidence.GatedRun == nil || evidence.Lane == nil {
+			continue
+		}
+		run := evidence.GatedRun
+		line("| `%s` | `%s` job `%s` | train %d at `%s` | %s | `%s` | %s |", evidence.ID, evidence.Lane.Workflow, evidence.Lane.Job,
+			run.Train, run.Commit[:9], run.Platform, run.SuiteSha256, cell(run.Record))
+	}
+	line("")
+	line("| Suite | Family | Runs |")
+	line("| --- | --- | ---: |")
+	for _, evidence := range m.Evidence {
+		if evidence.GatedRun == nil {
+			continue
+		}
+		for _, family := range sortedKeys(evidence.GatedRun.Counts) {
+			line("| `%s` | %s | %d |", evidence.ID, family, evidence.GatedRun.Counts[family])
+		}
+	}
 	line("")
 
 	line("### Reference axes")

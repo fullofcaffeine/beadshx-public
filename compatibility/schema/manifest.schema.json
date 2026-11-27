@@ -166,7 +166,7 @@
     "profile": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "source", "goos", "goarch", "cgoEnabled", "buildTags", "requirementState"],
+      "required": ["id", "source", "goos", "goarch", "cgoEnabled", "buildTags", "requirementState", "lane"],
       "properties": {
         "id": { "$ref": "#/$defs/profileId" },
         "source": { "$ref": "#/$defs/sourceRef" },
@@ -174,7 +174,22 @@
         "goarch": { "type": "string", "pattern": "^[a-z0-9]+$" },
         "cgoEnabled": { "type": "boolean" },
         "buildTags": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9_]+$" } },
-        "requirementState": { "$ref": "#/$defs/requirementState" }
+        "requirementState": { "$ref": "#/$defs/requirementState" },
+        "lane": {
+          "description": "listed: the differential suites that verify this profile. pending: no lane verifies it yet; the owner task adds one, and no result of the profile can pass or fail until then.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["listed", "pending"] },
+            "owner": { "$ref": "#/$defs/taskId" },
+            "ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evidenceId" } }
+          },
+          "oneOf": [
+            { "properties": { "state": { "const": "listed" } }, "required": ["ids"], "not": { "required": ["owner"] } },
+            { "properties": { "state": { "const": "pending" } }, "required": ["owner"], "not": { "required": ["ids"] } }
+          ]
+        }
       }
     },
     "requirementState": { "enum": ["required", "not_applicable", "unsupported"] },
@@ -493,6 +508,25 @@
           "items": { "$ref": "#/$defs/familyName" }
         },
         "loopBindings": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/loopBinding" } },
+        "gatedRun": {
+          "description": "The last full run of the suite that a train gate recorded. CI keeps the lane's run evidence for 7 days, so this record keeps what lasts: the gate commit, the platform of the run, where its summary is recorded, the digest of the suite that ran (in git history), and the runs of each family that the suite printed. While the suite still has that digest, the gate requires the same counts.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["train", "commit", "platform", "record", "suiteSha256", "counts"],
+          "properties": {
+            "train": { "type": "integer", "minimum": 1 },
+            "commit": { "$ref": "#/$defs/commit" },
+            "platform": { "type": "string", "pattern": "^[a-z0-9]+/[a-z0-9]+$" },
+            "record": { "$ref": "#/$defs/text" },
+            "suiteSha256": { "$ref": "#/$defs/sha256" },
+            "counts": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^[a-z][a-z-]*$" },
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
         "covers": {
           "type": "array",
           "minItems": 1,
@@ -510,21 +544,21 @@
       "oneOf": [
         {
           "properties": { "kind": { "const": "differential-suite" } },
-          "required": ["lane", "profile", "helpers"],
+          "required": ["lane", "profile", "helpers", "gatedRun"],
           "not": { "anyOf": [{ "required": ["sha256"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
         },
         {
           "properties": { "kind": { "const": "negative" } },
           "required": ["sha256", "covers"],
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["listsDifferences"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["gatedRun"] }, { "required": ["listsDifferences"] }] }
         },
         {
           "properties": { "kind": { "const": "document" } },
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["covers"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["gatedRun"] }, { "required": ["covers"] }] }
         },
         {
           "properties": { "kind": { "enum": ["test", "dogfood"] } },
-          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
+          "not": { "anyOf": [{ "required": ["lane"] }, { "required": ["profile"] }, { "required": ["helpers"] }, { "required": ["refusalFamilies"] }, { "required": ["loopBindings"] }, { "required": ["gatedRun"] }, { "required": ["covers"] }, { "required": ["listsDifferences"] }] }
         }
       ]
     },

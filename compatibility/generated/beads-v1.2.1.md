@@ -70,15 +70,38 @@ it for a command that is not started.
 
 A sampled pass covers only the listed scenarios, on that profile only.
 
-| Profile | Platform | Pass, complete | Pass, sampled | Fail | Blocked | Unknown |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `prof:portable-nocgo` | linux/amd64, CGO off | 0 | 0 | 0 | 0 | 300 |
-| `prof:release-cgo` | linux/amd64, CGO on | 0 | 40 | 0 | 0 | 265 |
+| Profile | Platform | Lane | Pass, complete | Pass, sampled | Fail | Blocked | Unknown |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
+| `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
 Pass results cite 3353 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 255 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
+
+A profile with a pending lane has no lane that verifies it, so none of
+its results can pass or fail until the owner task adds one.
+
+### Run evidence
+
+CI keeps the run evidence of a lane for 7 days only. So each differential
+suite records the last full run that a train gate recorded: the gate
+commit, the platform of the run, where its summary is recorded, the digest
+of the suite that ran, and the runs of each family. While the suite has
+that digest, the gate requires that it still runs these counts.
+
+| Suite | CI lane | Last gated run | Platform | Suite SHA-256 at the run | Record |
+| --- | --- | --- | --- | --- | --- |
+| `ev:parity-smoke` | `.github/workflows/beadshx-bootstrap.yml` job `parity-smoke` | train 49 at `289e02225` | darwin/arm64 | `804deb33d9f02e74fb4f0141d04e8714c2c253d34f462b0c1901232eabad19c4` | The train 49 gate ran the full suite and passed; the evidence table of pull request 126 records its counts. |
+
+| Suite | Family | Runs |
+| --- | --- | ---: |
+| `ev:parity-smoke` | candidate-only | 254 |
+| `ev:parity-smoke` | database | 2775 |
+| `ev:parity-smoke` | no-workspace | 350 |
+| `ev:parity-smoke` | store-failure | 222 |
+| `ev:parity-smoke` | watch | 12 |
 
 ### Reference axes
 

@@ -62,6 +62,7 @@ type checker struct {
 	repo        repository
 	asOf        string
 	errors      []string
+	notes       []string
 	kinds       map[string]string
 	inventories map[string]any
 	byKind      map[string]string // inventory kind -> inventory ID
@@ -99,6 +100,8 @@ func newChecker(manifest Manifest, repo repository, asOf string) *checker {
 	}
 }
 
+// run checks the manifest and returns its problems. Notes, which never fail
+// the gate, stay in c.notes.
 func (c *checker) run() []string {
 	c.indexIDs()
 	c.checkIdentity()
@@ -371,6 +374,33 @@ func (c *checker) checkProfiles() {
 		if _, _, id, _ := splitSourceRef(profile.Source); "prof:"+id != profile.ID {
 			c.fail("profile %s does not carry the inventory profile ID of %s", profile.ID, profile.Source)
 		}
+		c.checkLane(profile)
+	}
+	for _, evidence := range c.manifest.Evidence {
+		if evidence.Kind != "differential-suite" {
+			continue
+		}
+		if profile, ok := c.profiles[evidence.Profile]; ok && !contains(profile.Lane.IDs, evidence.ID) {
+			c.fail("lane mismatch: %s verifies %s, whose lane does not list it", evidence.ID, evidence.Profile)
+		}
+	}
+}
+
+// checkLane requires that a listed lane names differential suites of the
+// profile. A pending lane names its owner, and checkVerification keeps such
+// a profile without pass or fail results.
+func (c *checker) checkLane(profile Profile) {
+	c.requireSorted(profile.ID+" lane", profile.Lane.IDs)
+	for _, id := range profile.Lane.IDs {
+		if !c.resolve(profile.ID, "lane", id, kindEvidence) {
+			continue
+		}
+		evidence := c.evidence[id]
+		if evidence.Kind != "differential-suite" {
+			c.fail("lane mismatch: %s lists %s, which is %s evidence, not a differential suite", profile.ID, id, evidence.Kind)
+		} else if evidence.Profile != profile.ID {
+			c.fail("lane mismatch: %s lists %s, which verifies %s", profile.ID, id, evidence.Profile)
+		}
 	}
 }
 
@@ -589,7 +619,7 @@ func (c *checker) checkSuite(evidence Evidence, content []byte) {
 	if err != nil || !strings.Contains(string(runner), evidence.Path[strings.LastIndex(evidence.Path, "/")+1:]) {
 		c.fail("stale evidence: %s lane runner %s does not run %s", evidence.ID, lane.Runner, evidence.Path)
 	}
-	helpers, _ := c.helperSpecs(evidence)
+	helpers, families := c.helperSpecs(evidence)
 	var bindings []loopBinding
 	for _, binding := range evidence.LoopBindings {
 		bindings = append(bindings, loopBinding{Loop: binding.Loop, Values: binding.Values})
@@ -642,6 +672,33 @@ func (c *checker) checkSuite(evidence Evidence, content []byte) {
 		}
 	}
 	index.counts = reading.counts
+	c.checkGatedRun(evidence, content, families, reading.counts)
+}
+
+// checkGatedRun compares the recorded run with the suite. The counts can be
+// compared only while the suite is the one that ran; after a suite change
+// the gate notes the old run until a train records a new one.
+func (c *checker) checkGatedRun(evidence Evidence, content []byte, families map[string]bool, counts map[string]int) {
+	run := evidence.GatedRun
+	if run == nil {
+		return
+	}
+	for _, family := range sortedKeys(run.Counts) {
+		if !families[family] {
+			c.fail("stale gated run: %s train %d counts family %s, which no helper declares", evidence.ID, run.Train, family)
+		}
+	}
+	if sha256Hex(content) != run.SuiteSha256 {
+		c.notes = append(c.notes, fmt.Sprintf("%s changed after its gated run (train %d at %s), so the gate cannot compare that run's counts",
+			evidence.Path, run.Train, run.Commit[:9]))
+		return
+	}
+	for _, family := range sortedKeys(run.Counts) {
+		if families[family] && run.Counts[family] != counts[family] {
+			c.fail("gated run disagrees with the suite: %s train %d counted %d %s runs at %s, but the suite runs %d",
+				evidence.ID, run.Train, run.Counts[family], family, run.Commit[:9], counts[family])
+		}
+	}
 }
 
 // helperSpecs turns the declared helpers into reader specs and lists the
@@ -923,6 +980,9 @@ func (c *checker) checkVerification(command Command) {
 			case info.command != command.ID:
 				c.fail("misattributed scenario: %s cites %s, which runs %s", owner, scenario, info.command)
 			}
+		}
+		if lane := c.profiles[result.Profile].Lane; (result.State == verificationPass || result.State == "fail") && lane.State != "listed" {
+			c.fail("verification without a lane: %s is %s, but %s has no verification lane (pending %s)", owner, result.State, result.Profile, lane.Owner)
 		}
 		if result.State == verificationPass {
 			if len(suites) == 0 {

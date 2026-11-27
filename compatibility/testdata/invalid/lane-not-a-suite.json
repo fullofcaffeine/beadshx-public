@@ -1,0 +1,8 @@
+{
+  "description": "List a document as the lane of a profile instead of its differential suite.",
+  "filter": "(.profiles[] | select(.id == \"prof:release-cgo\") | .lane.ids) = [\"ev:limits\"]",
+  "expect": [
+    "lane mismatch: prof:release-cgo lists ev:limits, which is document evidence, not a differential suite",
+    "lane mismatch: ev:parity-smoke verifies prof:release-cgo, whose lane does not list it"
+  ]
+}

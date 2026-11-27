@@ -138,7 +138,11 @@
       "buildTags": [
         "gms_pure_go"
       ],
-      "requirementState": "required"
+      "requirementState": "required",
+      "lane": {
+        "state": "pending",
+        "owner": "beadshx-m02.8"
+      }
     },
     {
       "id": "prof:release-cgo",
@@ -149,7 +153,13 @@
       "buildTags": [
         "gms_pure_go"
       ],
-      "requirementState": "required"
+      "requirementState": "required",
+      "lane": {
+        "state": "listed",
+        "ids": [
+          "ev:parity-smoke"
+        ]
+      }
     }
   ],
   "capabilities": {
@@ -21713,7 +21723,21 @@
             ]
           }
         }
-      ]
+      ],
+      "gatedRun": {
+        "train": 49,
+        "commit": "289e02225cb14eeb8ad04822b0610b0df359faca",
+        "platform": "darwin/arm64",
+        "record": "The train 49 gate ran the full suite and passed; the evidence table of pull request 126 records its counts.",
+        "suiteSha256": "804deb33d9f02e74fb4f0141d04e8714c2c253d34f462b0c1901232eabad19c4",
+        "counts": {
+          "candidate-only": 254,
+          "database": 2775,
+          "no-workspace": 350,
+          "store-failure": 222,
+          "watch": 12
+        }
+      }
     },
     {
       "id": "ev:test-export-read",

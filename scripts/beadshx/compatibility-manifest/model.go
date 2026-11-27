@@ -57,13 +57,22 @@ type SourceInventory struct {
 
 // Profile is one command profile of the M02-01 inventory.
 type Profile struct {
-	ID               string   `json:"id"`
-	Source           string   `json:"source"`
-	GOOS             string   `json:"goos"`
-	GOARCH           string   `json:"goarch"`
-	CgoEnabled       bool     `json:"cgoEnabled"`
-	BuildTags        []string `json:"buildTags"`
-	RequirementState string   `json:"requirementState"`
+	ID               string      `json:"id"`
+	Source           string      `json:"source"`
+	GOOS             string      `json:"goos"`
+	GOARCH           string      `json:"goarch"`
+	CgoEnabled       bool        `json:"cgoEnabled"`
+	BuildTags        []string    `json:"buildTags"`
+	RequirementState string      `json:"requirementState"`
+	Lane             ProfileLane `json:"lane"`
+}
+
+// ProfileLane names the differential suites that verify a profile, or the
+// task that owns the missing lane.
+type ProfileLane struct {
+	State string   `json:"state"`
+	Owner string   `json:"owner,omitempty"`
+	IDs   []string `json:"ids,omitempty"`
 }
 
 // Registry holds records that commands reference by ID.
@@ -160,6 +169,7 @@ type Evidence struct {
 	Helpers          map[string]HelperDecl `json:"helpers,omitempty"`
 	RefusalFamilies  []string              `json:"refusalFamilies,omitempty"`
 	LoopBindings     []LoopBindingDecl     `json:"loopBindings,omitempty"`
+	GatedRun         *GatedRun             `json:"gatedRun,omitempty"`
 	Covers           []Cover               `json:"covers,omitempty"`
 }
 
@@ -178,6 +188,18 @@ type HelperDecl struct {
 type LoopBindingDecl struct {
 	Loop   string              `json:"loop"`
 	Values map[string][]string `json:"values"`
+}
+
+// GatedRun is the last full run of a differential suite that a train gate
+// recorded: the gate commit, where the run happened, where its summary is
+// kept, the digest of the suite that ran, and the runs of each family.
+type GatedRun struct {
+	Train       int            `json:"train"`
+	Commit      string         `json:"commit"`
+	Platform    string         `json:"platform"`
+	Record      string         `json:"record"`
+	SuiteSha256 string         `json:"suiteSha256"`
+	Counts      map[string]int `json:"counts"`
 }
 
 // Lane is the CI job that runs a differential suite.

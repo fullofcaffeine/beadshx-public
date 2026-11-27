@@ -1,0 +1,7 @@
+{
+  "description": "Pass a portable-nocgo command profile, which no lane verifies.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/version\") | .verification[] | select(.profile == \"prof:portable-nocgo\")) = {\"profile\": \"prof:portable-nocgo\", \"state\": \"fail\", \"evidence\": [\"ev:test-snapshot\"]}",
+  "expect": [
+    "verification without a lane: cmd:bd/version@portable-nocgo is fail, but prof:portable-nocgo has no verification lane (pending beadshx-m02.8)"
+  ]
+}

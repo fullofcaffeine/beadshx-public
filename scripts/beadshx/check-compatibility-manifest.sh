@@ -92,11 +92,14 @@ for name in "${required_fixtures[@]}"; do
 	fi
 done
 
+# A fixture filter can use $suite_sha256, the digest of the differential suite as checked out.
+suite_path="$(jq -er '[.evidence[] | select(.kind == "differential-suite") | .path] | first' "$repository_root/$manifest")"
+suite_sha256="$(shasum -a 256 "$repository_root/$suite_path" | cut -d ' ' -f 1)"
 fixture_count=0
 for fixture in "$repository_root/$fixture_root"/*.json; do
 	name="$(basename "$fixture" .json)"
 	case_manifest="$work_root/$name.manifest.json"
-	jq "$(jq -er '.filter' "$fixture")" "$repository_root/$manifest" >"$case_manifest"
+	jq --arg suite_sha256 "$suite_sha256" "$(jq -er '.filter' "$fixture")" "$repository_root/$manifest" >"$case_manifest"
 	arguments=(-manifest "$case_manifest")
 	changed=0
 	if ! cmp -s "$case_manifest" <(jq . "$repository_root/$manifest"); then

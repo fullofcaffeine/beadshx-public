@@ -1,0 +1,7 @@
+{
+  "description": "Count a family in the gated run that no suite helper declares.",
+  "filter": "(.evidence[] | select(.id == \"ev:parity-smoke\") | .gatedRun.counts.terminal) = 4",
+  "expect": [
+    "stale gated run: ev:parity-smoke train 49 counts family terminal, which no helper declares"
+  ]
+}

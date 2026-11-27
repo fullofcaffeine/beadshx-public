@@ -1,0 +1,8 @@
+{
+  "description": "Mark the release-cgo lane pending while its commands still pass.",
+  "filter": "(.profiles[] | select(.id == \"prof:release-cgo\") | .lane) = {\"state\": \"pending\", \"owner\": \"beadshx-m02.8\"}",
+  "expect": [
+    "verification without a lane: cmd:bd/list@release-cgo is pass, but prof:release-cgo has no verification lane (pending beadshx-m02.8)",
+    "lane mismatch: ev:parity-smoke verifies prof:release-cgo, whose lane does not list it"
+  ]
+}

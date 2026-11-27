@@ -99,6 +99,25 @@ regenerates the report. A sampled pass of a command that is not started
 still fails, so a person decides its implementation state. A new refusal
 case needs a link from the difference that it demonstrates.
 
+### Lanes and run evidence
+
+Each profile names its verification lane: the differential suites that
+verify it, or `pending` with the task that owns the missing lane. No result
+of a profile with a pending lane can pass or fail. No lane runs the
+portable-nocgo profile yet, so its lane is pending (beadshx-m02.8) and its
+results stay unknown.
+
+The parity lane keeps its run evidence for 7 days only. So the suite
+evidence records its last gated run instead of a digest of evidence that
+CI does not keep: the train and the gate commit, the platform of the run,
+where its summary is recorded, the SHA-256 of the suite file at that commit
+(git keeps it), and the run count of each family that the suite printed.
+While the suite still has that digest, the gate requires the same counts,
+so the attribution matches a real run. After a suite change, the gate notes
+that the run is older than the suite. Update the record when a train gate
+passes. The train gate runs on macOS, which also runs the cases that need a
+case-insensitive file system; the Linux lane skips them.
+
 Some rules keep the totals honest:
 
 - `pending` means not inventoried yet. `none` needs negative evidence. An

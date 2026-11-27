@@ -1,0 +1,7 @@
+{
+  "description": "List the release-cgo suite as the lane of portable-nocgo.",
+  "filter": "(.profiles[] | select(.id == \"prof:portable-nocgo\") | .lane) = {\"state\": \"listed\", \"ids\": [\"ev:parity-smoke\"]}",
+  "expect": [
+    "lane mismatch: prof:portable-nocgo lists ev:parity-smoke, which verifies prof:release-cgo"
+  ]
+}

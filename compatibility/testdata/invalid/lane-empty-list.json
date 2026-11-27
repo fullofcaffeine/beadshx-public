@@ -1,0 +1,7 @@
+{
+  "description": "Claim a listed lane with an empty list.",
+  "filter": "(.profiles[] | select(.id == \"prof:portable-nocgo\") | .lane) = {\"state\": \"listed\", \"ids\": []}",
+  "expect": [
+    "schema: /profiles/0/lane/ids (prof:portable-nocgo): at '/profiles/0/lane/ids': minItems: got 0, want 1"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Back sampled passes with a differential suite that records no gated run.",
+  "filter": "del(.evidence[] | select(.id == \"ev:parity-smoke\") | .gatedRun)",
+  "expect": [
+    "schema: /evidence/2 (ev:parity-smoke): at '/evidence/2': missing property 'gatedRun'"
+  ]
+}

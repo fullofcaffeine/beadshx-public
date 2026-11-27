@@ -1,0 +1,7 @@
+{
+  "description": "Record gated run counts that the unchanged suite does not run. $suite_sha256 is the digest of the suite as checked out.",
+  "filter": "(.evidence[] | select(.id == \"ev:parity-smoke\") | .gatedRun) |= (.suiteSha256 = $suite_sha256 | .counts.database = 1)",
+  "expect": [
+    "gated run disagrees with the suite: ev:parity-smoke train 49 counted 1 database runs at 289e02225, but the suite runs "
+  ]
+}
