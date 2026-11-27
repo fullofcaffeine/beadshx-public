@@ -1,0 +1,199 @@
+import beadshx.cli.OutputMode;
+import beadshx.diagnostic.Diagnostic;
+import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.causeText;
+import beadshx.diagnostic.Diagnostic.commandOwnedError;
+import beadshx.diagnostic.Diagnostic.handleError;
+import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
+import beadshx.diagnostic.Diagnostic.routeIds;
+import beadshx.diagnostic.DiagnosticCategory;
+import beadshx.diagnostic.DiagnosticCategory.categoryClass;
+import beadshx.diagnostic.DiagnosticCategory.categoryId;
+import beadshx.diagnostic.DiagnosticCode;
+import beadshx.diagnostic.DiagnosticCode.diagnosticCodeId;
+import beadshx.diagnostic.DiagnosticCode.diagnosticContract;
+import beadshx.diagnostic.DiagnosticPresentation.DiagnosticWrite;
+import beadshx.diagnostic.DiagnosticPresentation.diagnosticExitStatus;
+import beadshx.diagnostic.DiagnosticPresentation.presentDiagnostic;
+import beadshx.diagnostic.ExitObservation.exitObservationId;
+import beadshx.diagnostic.ExitObservation.exitStatus;
+import beadshx.diagnostic.RouteId.routeIdText;
+import beadshx.diagnostic.UpstreamDiagnostics.databaseNotFound;
+import beadshx.diagnostic.UpstreamDiagnostics.listSkipLabelsConflict;
+import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
+import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
+import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
+
+/**
+	Pins the typed diagnostic taxonomy (BHX-M07-06).
+
+	Why: a failure used to be a bare message string, so nothing said which
+	failure it was, which exit status it maps to, or how upstream presents it.
+	What: every code has a unique stable id, a category, at least one upstream
+	presentation route and an exit observation; and a sample of presentations
+	equals the bytes that the command application printed before it rendered
+	diagnostics. Parity runs prove the real binary.
+	How: the test enumerates the closed enum with `Type.allEnums`. That stays in
+	this test; product code never enumerates the codes.
+**/
+class Main {
+	static function main():Void {
+		codeContracts();
+		causeContracts();
+		presentationContracts();
+		Sys.println('diagnostic taxonomy Haxe contracts: PASS (${Type.allEnums(DiagnosticCode).length} codes)');
+	}
+
+	static function codeContracts():Void {
+		final seen = new Map<String, Bool>();
+		final categories = new Map<String, Bool>();
+		final idPattern = ~/^[a-z]+(-[a-z]+)*\.[a-z0-9]+(-[a-z0-9]+)*$/;
+		for (code in Type.allEnums(DiagnosticCode)) {
+			final id = diagnosticCodeId(code);
+			check(idPattern.match(id), 'code id ${id} is not <category>.<name> in lower kebab case');
+			check(!seen.exists(id), 'code id ${id} is not unique');
+			seen.set(id, true);
+			final contract = diagnosticContract(code);
+			check(id.split(".")[0] == categoryId(contract.category), 'code ${id} is not in its category ${categoryId(contract.category)}');
+			categories.set(categoryId(contract.category), true);
+			check(contract.routes.length > 0, 'code ${id} has no presentation route');
+			final routes = contract.routes.map(routeIdText);
+			for (index in 0...routes.length)
+				check(routes.indexOf(routes[index]) == index, 'code ${id} lists the route ${routes[index]} twice');
+			final status = exitStatus(contract.exit);
+			check(status > 0 && status < 256, 'code ${id} maps to the exit status ${status}');
+			check(categoryClass(contract.category) != null || contract.category == Unclassified, 'code ${id} has no semantic class');
+		}
+		// Every failure family that BHX-M07-06 names has a category with at least one code.
+		for (category in Type.allEnums(DiagnosticCategory))
+			check(categories.exists(categoryId(category)), 'category ${categoryId(category)} has no code');
+	}
+
+	/** A cause chain renders as Go's `%w` wraps and `errors.Join` print it, so upstream's joined texts survive. */
+	static function causeContracts():Void {
+		equal(causeText(CauseMessage("database is locked")), "database is locked");
+		equal(causeText(CauseWrapped("failed to open database", CauseMessage("database is locked"))), "failed to open database: database is locked");
+		// beadshx-1emw and beadshx-8prp: the body error, then each failed release step, one per line.
+		final released = CauseJoined([
+			CauseMessage("get issue: boom"),
+			CauseMessage("rollback: driver: bad connection"),
+			CauseMessage("close connector: busy")
+		]);
+		equal(causeText(released), "get issue: boom\nrollback: driver: bad connection\nclose connector: busy");
+		equal(causeText(CauseWrapped("loading graph", released)), "loading graph: get issue: boom\nrollback: driver: bad connection\nclose connector: busy");
+		equal(causeText(CauseJoined([])), "");
+	}
+
+	static function presentationContracts():Void {
+		// Upstream FatalError for a store that does not open: the same stderr line in both modes.
+		final open = handleError(StorageOpenFailed,
+			CauseWrapped("failed to open database",
+				CauseMessage("embeddeddolt: init schema: embeddeddolt: switching to database: Error 1049: database not found: beads")));
+		final openLine = "Error: failed to open database: embeddeddolt: init schema: embeddeddolt: switching to database: Error 1049: database not found: beads\n";
+		presents(open, Human, [WriteStderr(openLine)], 1);
+		presents(open, Json, [WriteStderr(openLine)], 1);
+		equal(routeIds(open.route).map(routeIdText).join(","), "stderr-text");
+
+		// Upstream FatalErrorRespectJSON for a missing issue: stderr text, or a JSON object on stdout.
+		final missing = handleErrorRespectJson(NotFoundIssue, CauseMessage("issue 'bd-1' not found"));
+		presents(missing, Human, [WriteStderr("Error: issue 'bd-1' not found\n")], 1);
+		presents(missing, Json, [
+			WriteStdoutJson('{\n  "error": "issue \'bd-1\' not found",\n  "schema_version": 1\n}\n')
+		], 1);
+		equal(routeIds(missing.route).map(routeIdText).join(","), "json-respecting-stdout");
+
+		final ambiguous = handleErrorRespectJson(AmbiguityIssueId, CauseWrapped("resolving bd", CauseMessage("ambiguous issue ID: bd matches 2 issues")));
+		presents(ambiguous, Json, [
+			WriteStdoutJson('{\n  "error": "resolving bd: ambiguous issue ID: bd matches 2 issues",\n  "schema_version": 1\n}\n')
+		], 1);
+
+		final unavailable = handleErrorRespectJson(UnavailableInBuild,
+			CauseMessage("config show is not available yet when a user config.yaml exists in this build"));
+		presents(unavailable, Human, [
+			WriteStderr("Error: config show is not available yet when a user config.yaml exists in this build\n")
+		], 1);
+
+		// A joined read error keeps its lines after the one "Error: " prefix.
+		final joined = handleError(StorageReadFailed, CauseJoined([CauseMessage("get issue: boom"), CauseMessage("rollback failed")]));
+		presents(joined, Json, [WriteStderr("Error: get issue: boom\nrollback failed\n")], 1);
+
+		presents(unknownCommand("frob"), Json, [
+			WriteStderr('Error: unknown command "frob" for "bd"\n'),
+			WriteStderr("Run 'bd --help' for usage.\n")
+		], 1);
+
+		presents(rowCapExceeded(120, "", 100), Human, [
+			WriteStderr("Error: too many rows: 120 found, BEADS_MAX_ROWS=100 exceeded.\n"),
+			WriteStderr("       Refine the query (add filters, set --limit), or raise the cap with\n       --max-rows N or BEADS_MAX_ROWS=N.\n")
+		], 2);
+		presents(rowCapExceeded(7, "--max-rows", 3), Json, [
+			WriteStderr("Error: too many rows: 7 found, --max-rows=3 exceeded.\n"),
+			WriteStderr("       Refine the query (add filters, set --limit), or raise the cap with\n       --max-rows N or BEADS_MAX_ROWS=N.\n")
+		], 2);
+
+		final hint = "run 'bd where' to inspect the resolved workspace, or 'bd init' to create a new database";
+		presents(databaseNotFound(hint), Json, [
+			WriteStderr("Error: no beads database found\n"),
+			WriteStderr("Hint: run 'bd where' to inspect the resolved workspace, or 'bd init' to create a new database\n"
+				+ "      or set BEADS_DIR to point to your .beads directory\n")
+		], 1);
+
+		final skipLabels = "error: --skip-labels cannot be combined with --label,\n"
+			+ "       --label-any, --label-pattern, --label-regex,\n"
+			+ "       --exclude-label, or --no-labels (the filter).\n"
+			+ "       (got: --skip-labels --label --no-labels)\n"
+			+ "reason: --skip-labels suppresses the labels JOIN that those\n"
+			+ "        filters depend on.\n\n"
+			+ "To filter by labels: drop --skip-labels.\n"
+			+ "To get a label-free result fast: drop --label flags.\n";
+		presents(listSkipLabelsConflict(["--label", "--no-labels"]), Human, [WriteStderr(skipLabels)], 2);
+		presents(listSkipLabelsConflict(["--label", "--no-labels"]), Json, [WriteStderr(skipLabels)], 2);
+
+		presents(readOnlyRefusal("orphans --fix", false), Json, [
+			WriteStdoutJson('{\n  "error": "operation \'orphans --fix\' is not allowed in read-only mode",\n  "schema_version": 1\n}\n')
+		], 1);
+		presents(readOnlyRefusal("ready --claim", true), Json, [
+			WriteStderr("Error: operation 'ready --claim' is not allowed in read-only mode\n")
+		], 1);
+
+		// Upstream's schema-skew block: its own text, or its JSON on stderr under --json.
+		final skew = commandOwnedError(SchemaDatabaseAhead, CauseMessage("database schema is ahead of this binary"), "stale binary block\n",
+			"{\"error\": \"x\"}\n");
+		presents(skew, Human, [WriteStderr("stale binary block\n")], 1);
+		presents(skew, Json, [WriteStderr("{\"error\": \"x\"}\n")], 1);
+		equal(routeIds(skew.route).map(routeIdText).join(","), "command-owned,structured-stderr");
+		equal(routeIds(listSkipLabelsConflict(["--label"]).route).map(routeIdText).join(","), "command-owned");
+
+		// A detail line follows the error line in text only; the JSON route has no place for it.
+		final detailed = handleError(UsageInvalidArguments, CauseMessage("unknown flag: --frob"), "Usage:\n  bd [flags]\n\n");
+		presents(detailed, Human, [
+			WriteStderr("Error: unknown flag: --frob\n"),
+			WriteStderr("Usage:\n  bd [flags]\n\n")
+		], 1);
+	}
+
+	static function presents(diagnostic:Diagnostic, mode:OutputMode, expected:Array<DiagnosticWrite>, exit:Int):Void {
+		final label = '${diagnosticCodeId(diagnostic.code)} in ${mode}';
+		equal(presentDiagnostic(diagnostic, mode).map(describe).join("|"), expected.map(describe).join("|"), label);
+		equal(Std.string(diagnosticExitStatus(diagnostic)), Std.string(exit), '${label} exit status');
+		check(diagnosticContract(diagnostic.code).routes.map(routeIdText).join(",").indexOf(routeIds(diagnostic.route).map(routeIdText)[0]) >= 0,
+			'${label}: the code does not list its route');
+	}
+
+	static function describe(write:DiagnosticWrite):String {
+		return switch write {
+			case WriteStderr(text): 'stderr:${text}';
+			case WriteStdoutJson(document): 'stdout-json:${document}';
+		};
+	}
+
+	static function equal(actual:String, expected:String, ?label:String):Void {
+		if (actual != expected)
+			throw '${label == null ? "" : label + ": "}expected <${expected}> but got <${actual}>';
+	}
+
+	static function check(condition:Bool, message:String):Void {
+		if (!condition)
+			throw message;
+	}
+}
