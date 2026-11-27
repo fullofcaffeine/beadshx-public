@@ -62,7 +62,10 @@ the error where upstream does:
   of the issue that `<id>` names fails, as upstream does.
 - `ready --gated` searches the closed gates first and then reads the ready
   issues, and puts upstream's `searching closed gates: ` or
-  `getting ready work: ` before a failed read. `ready --mol` puts
+  `getting ready work: ` before a failed read. Then it reads the hooked
+  issues, each gate's dependents, the molecules of the ready steps and each
+  molecule with reads of their own, and skips each read that fails, as
+  upstream does. `ready --mol` puts
   `loading molecule: failed to get template: ` before a failed read of the
   molecule, also when only its exact ID cannot be read. Then it reads the
   molecule as upstream does, one read for each parent's dependents, its

@@ -44,6 +44,9 @@ interface EmbeddedStorePort {
 	/** `ready --explain`'s best-effort reads after GetBlockedIssues (EmbeddedReadyReader.explainReads). */
 	function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads>;
 
+	/** `ready --gated`'s store calls (EmbeddedGatedReads). */
+	function gatedReads(beadsDir:String, databaseName:String):Null<GatedMoleculeReads>;
+
 	/** `ready --mol`'s loadTemplateSubgraph (EmbeddedMoleculeReader). */
 	function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad>;
 

@@ -180,7 +180,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 19 |
+| fix_planned | 20 |
 | decision_pending | 2 |
 | waived | 2 |
 | untriaged | 27 |
@@ -228,6 +228,7 @@ visibly non-green.
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
 | `diff:server-auto-routing-config` | fix_planned | beadshx-m08.60 | behavior | 3 | In a server-mode workspace, contributor auto-routing takes its settings only from config.yaml and the environment. |
 | `diff:server-mode-embedded-only-reads` | untriaged | none | behavior | 17 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
+| `diff:server-molecule-reads` | fix_planned | beadshx-h98f | error | 1 | In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails. |
 | `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
 | `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | In a server-mode or proxied workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
@@ -537,7 +538,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/q` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (77 scenarios) | 21 |
 | `cmd:bd/quickstart` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (264 scenarios) | 32 |
+| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (264 scenarios) | 33 |
 | `cmd:bd/recall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/reclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/recompute-blocked` | no | haxe | not_started | D2 | unknown | unknown | 0 |

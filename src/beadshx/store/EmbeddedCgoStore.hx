@@ -186,6 +186,10 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		return EmbeddedReadyReader.explainReads(beadsDir, databaseName, readyIds, blockerIds);
 	}
 
+	public function gatedReads(beadsDir:String, databaseName:String):Null<GatedMoleculeReads> {
+		return new EmbeddedGatedReads(beadsDir, databaseName);
+	}
+
 	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad> {
 		return EmbeddedMoleculeReader.load(beadsDir, databaseName, rootId);
 	}

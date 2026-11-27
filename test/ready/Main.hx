@@ -4,6 +4,7 @@ import beadshx.ready.MoleculeStep;
 import beadshx.ready.MoleculeSubgraph;
 import beadshx.ready.GatedReady;
 import beadshx.ready.ReadyExplain;
+import beadshx.store.GatedMoleculeReads;
 import beadshx.store.IssueListDependency;
 import beadshx.store.IssueListItem;
 import beadshx.store.JsonInteger;
@@ -21,6 +22,7 @@ final class Main {
 		hierarchicalFallbackRespectsReparenting();
 		explainsReadyBlockedAndCycles();
 		discoversAndFiltersGatedMolecules();
+		discoversGatedMoleculesFromReads();
 		if (failures > 0)
 			throw '${failures} ready Haxe contract(s) failed';
 		Sys.println("ready Haxe contracts: PASS");
@@ -175,6 +177,34 @@ final class Main {
 		equal(GatedReady.discover([step], [root, gate, step, hook]).length, 0);
 	}
 
+	/** Upstream findGateReadyMolecules skips each later read that fails, on its own. */
+	static function discoversGatedMoleculesFromReads():Void {
+		final root = issue("mol", "in_progress", 2, [], [], 0, 0, "molecule");
+		final gate = issue("mol.gate", "closed", 2, [], [], 0, 0, "gate");
+		final step = issue("mol.step", "open", 2, [], [], 0, 0);
+		final hook = issue("mol.hook", "hooked", 2, [], [], 0, 0);
+		final reads = new FakeGatedReads([root, gate, step, hook], ["mol.step" => "mol", "mol.gate" => "mol", "mol.hook" => "mol"], ["mol.gate" => [step]]);
+		final found = GatedReady.discoverFromReads([gate], [step], reads);
+		equal(found.length, 1);
+		equal(found[0].moleculeId, "mol");
+		equal(found[0].moleculeTitle, "mol");
+		equal(found[0].closedGate.id, "mol.gate");
+		equal(found[0].readyStep.id, "mol.step");
+		// A step that is not ready, a failed dependents read and failed dependency records each find nothing.
+		equal(GatedReady.discoverFromReads([gate], [], reads).length, 0);
+		reads.failDependents = true;
+		equal(GatedReady.discoverFromReads([gate], [step], reads).length, 0);
+		reads.failDependents = false;
+		reads.failRecords = true;
+		equal(GatedReady.discoverFromReads([gate], [step], reads).length, 0);
+		reads.failRecords = false;
+		// A hooked issue of the molecule filters it out; a failed hooked read only drops that filter.
+		reads.hooked = Success([hook]);
+		equal(GatedReady.discoverFromReads([gate], [step], reads).length, 0);
+		reads.hooked = Failure("hooked read failed");
+		equal(GatedReady.discoverFromReads([gate], [step], reads).length, 1);
+	}
+
 	static function step(id:String, status:String):MoleculeStep {
 		return {
 			id: id,
@@ -303,5 +333,61 @@ final class Main {
 			failures++;
 			Sys.println('expected ${expected}, got ${actual}');
 		}
+	}
+}
+
+/** Answers ready --gated's store calls from fixed issues, parents and dependents, and fails the ones a test asks for. */
+private final class FakeGatedReads implements GatedMoleculeReads {
+	public var failDependents = false;
+	public var failRecords = false;
+	public var hooked:StoreResult<Array<IssueListItem>> = Success([]);
+
+	final issues = new Map<String, IssueListItem>();
+	final parents:Map<String, String>;
+	final dependentsOf:Map<String, Array<IssueListItem>>;
+
+	public function new(all:Array<IssueListItem>, parents:Map<String, String>, dependentsOf:Map<String, Array<IssueListItem>>) {
+		for (item in all)
+			issues.set(item.id, item);
+		this.parents = parents;
+		this.dependentsOf = dependentsOf;
+	}
+
+	public function closedGates():StoreResult<Array<IssueListItem>> {
+		return Success([
+			for (item in issues)
+				if (item.issueType == "gate" && item.status == "closed") item
+		]);
+	}
+
+	public function hookedIssues():StoreResult<Array<IssueListItem>> {
+		return hooked;
+	}
+
+	public function dependents(id:String):StoreResult<Array<IssueListItem>> {
+		if (failDependents)
+			return Failure("dependents read failed");
+		final found = dependentsOf.get(id);
+		return Success(found == null ? [] : found);
+	}
+
+	public function dependencyRecords(ids:Array<String>):StoreResult<Map<String, Array<{dependsOnId:String, type:String}>>> {
+		if (failRecords)
+			return Failure("dependency records read failed");
+		final records = new Map<String, Array<{dependsOnId:String, type:String}>>();
+		for (id in ids) {
+			final parent = parents.get(id);
+			records.set(id, parent == null ? [] : [{dependsOnId: parent, type: "parent-child"}]);
+		}
+		return Success(records);
+	}
+
+	public function issuesByIds(ids:Array<String>):StoreResult<Array<IssueListItem>> {
+		return Success([for (id in ids) if (issues.exists(id)) issues.get(id)]);
+	}
+
+	public function issue(id:String):StoreResult<IssueListItem> {
+		final found = issues.get(id);
+		return found == null ? Failure('not found: issue $id') : Success(found);
 	}
 }

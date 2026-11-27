@@ -22444,6 +22444,25 @@
       }
     },
     {
+      "id": "diff:server-molecule-reads",
+      "summary": "In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails.",
+      "category": "error",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-h98f",
+      "affects": [
+        "cmd:bd/ready"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Server-mode, proxied and shared-server workspaces",
+        "quote": "`ready --mol` reads the issues of the molecule as one list"
+      }
+    },
+    {
       "id": "diff:server-partial-id-wisp",
       "summary": "In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part.",
       "category": "behavior",

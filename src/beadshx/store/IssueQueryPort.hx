@@ -42,6 +42,14 @@ interface IssueQueryPort extends QueryTimePort {
 	function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>, global:Bool):ReadyExplainReads;
 
 	/**
+		The store calls of `ready --gated` (upstream findGateReadyMolecules),
+		each made when the caller asks for it. Only an embedded workspace has
+		them; null elsewhere, where `ready --gated` reads its candidates as one
+		list.
+	**/
+	function gatedReads(beadsDir:String, databaseName:String, global:Bool):Null<GatedMoleculeReads>;
+
+	/**
 		Upstream loadTemplateSubgraph of `ready --mol` (cmd/bd/template.go:83-124),
 		one store call for each of upstream's reads. Only an embedded workspace
 		reads it; the other routes fail with MOLECULE_ROUTE_UNAVAILABLE.

@@ -199,6 +199,7 @@ import beadshx.store.ReadyQuery;
 import beadshx.store.ReadyResult;
 import beadshx.store.ReadyTotal;
 import beadshx.store.IssueListDependency;
+import beadshx.store.GatedMoleculeReads;
 import beadshx.store.IssueListItem;
 import beadshx.store.IssueListPage;
 import beadshx.store.IssueListRequest;
@@ -3987,12 +3988,17 @@ final class Application {
 		Upstream findGateReadyMolecules (cmd/bd/mol_ready_gated.go:129-243): the
 		closed gates first, whose failed search stops the command
 		("searching closed gates: "), and nothing more when there are none; then
-		the ready work ("getting ready work: "). Upstream's later reads, of the
-		hooked issues, each gate's dependents and each molecule, skip what fails;
-		this build reads them as one candidate list, so a failed read of that
-		list finds no molecule.
+		the ready work ("getting ready work: "). An embedded workspace then makes
+		upstream's later store calls, of the hooked issues, each gate's
+		dependents, the molecules of the steps and each molecule, and skips
+		each that fails as upstream does (GatedReady.discoverFromReads). A
+		server-mode or proxied workspace reads them as one candidate list, so a
+		failed read of that list finds no molecule.
 	**/
 	function runReadyGated(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final reads = query.gatedReads(location.path, location.databaseName, invocation.global);
+		if (reads != null)
+			return runReadyGatedReads(invocation, location, query, reads);
 		final molecules = switch query.typedIssueIds(location.path, location.databaseName, "gate", "closed", invocation.global) {
 			case Failure(message): return runModeAwareFailure(invocation.output, 'searching closed gates: ${message}');
 			case Success(gates) if (gates.length == 0): [];
@@ -4007,6 +4013,25 @@ final class Application {
 						}
 				}
 		};
+		return renderGatedReady(invocation, molecules);
+	}
+
+	/** The embedded route of ready --gated: each of upstream's store calls on its own (see runReadyGated). */
+	function runReadyGatedReads(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort, reads:GatedMoleculeReads):Int {
+		final gates = switch reads.closedGates() {
+			case Failure(message): return runModeAwareFailure(invocation.output, 'searching closed gates: ${message}');
+			case Success(value): value;
+		};
+		final molecules = if (gates.length == 0) [] else switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly,
+			invocation.global) {
+			case ReadyFailure(message): return runModeAwareFailure(invocation.output, 'getting ready work: ${message}');
+			case ReadyRowLimitExceeded(found, source, cap): return runListRowLimitExceeded(found, source, cap);
+			case ReadySuccess(ready): GatedReady.discoverFromReads(gates, ready.page.items, reads);
+		};
+		return renderGatedReady(invocation, molecules);
+	}
+
+	function renderGatedReady(invocation:Invocation, molecules:Array<GatedMolecule>):Int {
 		if (invocation.output == Json)
 			return writeRenderedJsonStdout(renderGatedReadyJson(molecules, output.usesJsonEnvelope()));
 		output.writeStdout(renderGatedReadyHuman(molecules, terminalStyles()));

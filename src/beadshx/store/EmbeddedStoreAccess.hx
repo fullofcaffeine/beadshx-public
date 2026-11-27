@@ -163,6 +163,10 @@ final class EmbeddedStoreAccess {
 		return implementation.readyExplainReads(beadsDir, databaseName, readyIds, blockerIds);
 	}
 
+	public static function gatedReads(beadsDir:String, databaseName:String):Null<GatedMoleculeReads> {
+		return implementation.gatedReads(beadsDir, databaseName);
+	}
+
 	public static function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String):Null<MoleculeSubgraphLoad> {
 		return implementation.moleculeSubgraph(beadsDir, databaseName, rootId);
 	}
@@ -325,6 +329,10 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):Null<ReadyExplainReads> {
+		return null;
+	}
+
+	public function gatedReads(beadsDir:String, databaseName:String):Null<GatedMoleculeReads> {
 		return null;
 	}
 

@@ -8567,6 +8567,13 @@ compare_real_database_sql read-failure-ready-mol-thread-json exact "$read_failur
 	ready --mol "$real_database_molecule_id" --json
 compare_real_database_sql read-failure-ready-mol-comments exact "$read_failure_comment_issue_sql" \
 	ready --mol "$real_database_molecule_id"
+# ready --gated reads the hooked issues, each gate's dependents, the molecules of the ready steps and each
+# molecule with store calls of their own, and skips each that fails (cmd/bd/mol_ready_gated.go:156-243).
+# None of them reads the comments, so without comments.issue_id it finds the molecule. Without thread_id the
+# dependency records of findParentMolecules fail, and it finds none.
+compare_real_database_sql read-failure-ready-gated-comments exact "$read_failure_comment_issue_sql" ready --gated
+compare_real_database_sql read-failure-ready-gated-comments-json exact "$read_failure_comment_issue_sql" ready --gated --json
+compare_real_database_sql read-failure-ready-gated-records exact "$read_failure_thread_id_sql" ready --gated
 real_database_read_only=""
 # show's text view writes its last-touched file also after a failed lookup, so these two are not read-only.
 compare_real_database_sql read-failure-resolve-show exact "$read_failure_issue_id_sql" show "$real_database_issue_id"

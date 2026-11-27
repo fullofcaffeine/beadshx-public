@@ -1662,6 +1662,11 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		};
 	}
 
+	/** An embedded workspace makes `ready --gated`'s store calls with Haxe-owned SQL (EmbeddedGatedReads); the other routes have none. */
+	public function gatedReads(beadsDir:String, databaseName:String, global:Bool):Null<GatedMoleculeReads> {
+		return embeddedRoute(beadsDir, global) ? EmbeddedStoreAccess.gatedReads(beadsDir, databaseName) : null;
+	}
+
 	/** An embedded workspace loads the molecule with Haxe-owned SQL (EmbeddedMoleculeReader); the other routes have no such read. */
 	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):MoleculeSubgraphLoad {
 		if (embeddedRoute(beadsDir, global)) {
@@ -1968,6 +1973,10 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 
 	public function moleculeSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):MoleculeSubgraphLoad {
 		return MoleculeSubgraphFailed(MOLECULE_ROUTE_UNAVAILABLE);
+	}
+
+	public function gatedReads(beadsDir:String, databaseName:String, global:Bool):Null<GatedMoleculeReads> {
+		return null;
 	}
 
 	public function close():StoreResult<Bool> {

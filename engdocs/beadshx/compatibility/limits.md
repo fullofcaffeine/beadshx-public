@@ -123,6 +123,12 @@ exists. Each item has a difference record in the
   wisp by the hash after the `wisp-` part, such as `q7z` for
   `test-wisp-q7z`. Upstream searches the wisps alone when its ID search
   finds no match, and the native facade has no such search (beadshx-h98f).
+- In a server-mode or proxied workspace, `ready --mol` reads the issues of
+  the molecule as one list, and `ready --gated` reads the hooked issues, the
+  gates' dependents and the molecules as one list. A failed read of that
+  list stops `ready --mol` with other words and makes `ready --gated` find
+  no molecule, where upstream stops at, or skips, only the read that fails
+  (beadshx-h98f).
 - In a server-mode or proxied workspace, the records of `stale --json` have
   no `labels` field, because `bdhx` does not read the labels there yet
   (beadshx-m08.46).
