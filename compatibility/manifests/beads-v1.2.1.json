@@ -23445,6 +23445,32 @@
       }
     },
     {
+      "id": "diff:proxied-config-yaml-custom-types",
+      "summary": "In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-93q9.6.2",
+      "affects": [
+        "cmd:bd/children",
+        "cmd:bd/count",
+        "cmd:bd/list",
+        "cmd:bd/query",
+        "cmd:bd/ready",
+        "cmd:bd/search",
+        "cmd:bd/show",
+        "cmd:bd/stale"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Server-mode, proxied and shared-server workspaces",
+        "quote": "reads do not see custom statuses and types"
+      }
+    },
+    {
       "id": "diff:read-failure-words",
       "summary": "In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues.",
       "category": "error",

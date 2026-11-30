@@ -114,6 +114,11 @@ exists. Each item has a difference record in the
   available yet, before it opens anything.
 - `label list-all` reports that it is not available yet in a proxied
   workspace.
+- In a proxied workspace, reads do not see custom statuses and types that
+  only `config.yaml` defines. They see the ones stored in the database.
+  Upstream reads both, so a command that names or shows such a status or
+  type can differ. This waits for Haxe-owned proxied reads
+  (beadshx-93q9.6.2).
 - In a server-mode or proxied workspace, `ready --explain` cannot read the
   stored `is_blocked` flag or the full dependency tables yet. Its blocked list
   then holds each issue that has an open blocker. This list is different from
