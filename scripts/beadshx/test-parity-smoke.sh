@@ -1306,6 +1306,10 @@ real_database_logical_state=""
 # Normalizers that undo how a database case's stdout reached the harness, before the comparison's own:
 # pty-transcript while the cases run through the script terminal runners (write_terminal_runner).
 real_database_transport_rules=""
+# When set, each side of a database case also gets BEADS_MEM_PROFILE and BEADS_MEM_STATS in its own
+# profile directory outside its state root, and the case compares the profiling files of both sides:
+# see compare_profile_artifacts.
+real_database_profile=""
 real_database_case_count=0
 real_database_out_of_memory_count=0
 candidate_only_case_count=0
@@ -1361,6 +1365,64 @@ check_logical_state() {
 	esac
 }
 
+# Usage: collect_profile_artifacts RUN-DIRECTORY PROFILE-DIRECTORY
+# Moves the files that a profile case writes in the directory that it runs in to its profile directory,
+# before the harness fingerprints the fixture: the CPU profile and runtime trace of --cpu-profile, which
+# upstream names bd-profile-<command>-<time>.prof and bd-trace-<command>-<time>.out (cmd/bd/main.go:1186-1194),
+# and a heap profile that a case names with a relative --mem-profile path ending in .prof.
+collect_profile_artifacts() {
+	local run_directory="$1" profile_directory="$2" file
+	while IFS= read -r -d '' file; do
+		mv -f "$file" "$profile_directory/"
+	done < <(find "$run_directory" -mindepth 1 -maxdepth 1 -type f \
+		\( -name 'bd-profile-*' -o -name 'bd-trace-*' -o -name '*.prof' \) -print0)
+}
+
+# Usage: compare_profile_artifacts NAME CASE-ROOT EXIT
+# Compares the profiling files of both sides of a profile case, which each side's profile directory
+# holds: the CPU profile and the trace that --cpu-profile starts before the store opens, and the heap
+# profile and memory statistics that BEADS_MEM_PROFILE (or --mem-profile) and BEADS_MEM_STATS ask for
+# (cmd/bd/main.go:1901-1934). Each listing names the files; the profile-name-time normalizer takes out
+# the second that each side started in. After a run that exited 0, upstream has stopped the profilers,
+# so each file must also hold data, and the statistics must be upstream's one line. A failed run never
+# stops them, so only the names count.
+compare_profile_artifacts() {
+	local name="$1" case_root="$2" exit_code="$3" side file
+	for side in oracle candidate; do
+		while IFS= read -r -d '' file; do
+			file="${file#./}"
+			if [[ "$exit_code" -ne 0 ]]; then
+				printf '%s\n' "$file"
+			elif [[ -s "$case_root/$side-profile/$file" ]]; then
+				printf '%s with data\n' "$file"
+			else
+				printf '%s empty\n' "$file"
+			fi
+		done < <(cd "$case_root/$side-profile" && find . -mindepth 1 -maxdepth 1 -type f -print0 | LC_ALL=C sort -z) \
+			>"$case_root/$side.profile"
+		normalize_output "$name" "$case_root/$side.profile" "$case_root/$side.profile.normalized" \
+			profile-name-time || return 1
+		if [[ "$exit_code" -eq 0 && -s "$case_root/$side-profile/mem.stats" ]]; then
+			normalize_output "$name" "$case_root/$side-profile/mem.stats" "$case_root/$side.mem.stats.normalized" \
+				mem-stats-values || return 1
+		fi
+	done
+	record_normalizers "$case_root" profile profile-name-time
+	if ! cmp -s "$case_root/oracle.profile.normalized" "$case_root/candidate.profile.normalized"; then
+		printf '%s profiling files differ from upstream\n' "$name" >&2
+		diff -u "$case_root/oracle.profile.normalized" "$case_root/candidate.profile.normalized" >&2 || true
+		return 1
+	fi
+	if [[ -f "$case_root/oracle.mem.stats.normalized" ]]; then
+		record_normalizers "$case_root" mem.stats mem-stats-values
+		if ! cmp -s "$case_root/oracle.mem.stats.normalized" "$case_root/candidate.mem.stats.normalized"; then
+			printf '%s memory statistics differ from upstream\n' "$name" >&2
+			diff -u "$case_root/oracle.mem.stats.normalized" "$case_root/candidate.mem.stats.normalized" >&2 || true
+			return 1
+		fi
+	fi
+}
+
 compare_real_database() {
 	local name="$1"
 	printf 'parity [%ss]: START database/%s\n' "$SECONDS" "$name"
@@ -1412,6 +1474,14 @@ compare_real_database() {
 	fi
 	candidate_before="$(fingerprint_tree "$candidate_root")"
 	local oracle_before="" oracle_temporary=(BEADSHX_PARITY_TMP=inherited) candidate_temporary=(BEADSHX_PARITY_TMP=inherited)
+	local oracle_profile=(BEADSHX_PARITY_PROFILE=off) candidate_profile=(BEADSHX_PARITY_PROFILE=off)
+	if [[ -n "$real_database_profile" ]]; then
+		mkdir -p "$case_root/oracle-profile" "$case_root/candidate-profile"
+		oracle_profile=(BEADS_MEM_PROFILE="$case_root/oracle-profile/heap.prof"
+			BEADS_MEM_STATS="$case_root/oracle-profile/mem.stats")
+		candidate_profile=(BEADS_MEM_PROFILE="$case_root/candidate-profile/heap.prof"
+			BEADS_MEM_STATS="$case_root/candidate-profile/mem.stats")
+	fi
 	if [[ -n "$real_database_read_only" ]]; then
 		oracle_before="$(fingerprint_task_state_tree "$oracle_root")"
 		mkdir -p "$case_root/oracle-tmp" "$case_root/candidate-tmp"
@@ -1437,6 +1507,7 @@ compare_real_database() {
 		env HOME="$oracle_root/user-home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
 			"${oracle_temporary[@]}" \
+			"${oracle_profile[@]}" \
 			"${real_database_env[@]}" \
 			"${oracle_extra_env[@]}" \
 			"$oracle" "$@"
@@ -1447,12 +1518,19 @@ compare_real_database() {
 		env HOME="$candidate_root/user-home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
 			"${candidate_temporary[@]}" \
+			"${candidate_profile[@]}" \
 			"${real_database_env[@]}" \
 			"${candidate_extra_env[@]}" \
 			"$candidate" "$@"
 	) >"$case_root/candidate.stdout" 2>"$case_root/candidate.stderr"
 	candidate_exit=$?
 	state_until="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	if [[ -n "$real_database_profile" ]]; then
+		collect_profile_artifacts "$oracle_root/work${real_database_directory:+/$real_database_directory}" \
+			"$case_root/oracle-profile"
+		collect_profile_artifacts "$candidate_root/work${real_database_directory:+/$real_database_directory}" \
+			"$case_root/candidate-profile"
+	fi
 	candidate_after="$(fingerprint_tree "$candidate_root")"
 	set -e
 	if [[ -n "$real_database_read_only" ]]; then
@@ -1574,6 +1652,9 @@ compare_real_database() {
 		printf '%s stdout differs from upstream after the %s normalizers\n' "$name" "$stdout_rules" >&2
 		diff -u "$case_root/oracle.normalized" "$case_root/candidate.normalized" >&2 || true
 		return 1
+	fi
+	if [[ -n "$real_database_profile" ]]; then
+		compare_profile_artifacts "$name" "$case_root" "$oracle_exit" || return 1
 	fi
 	printf 'parity [%ss]: PASS database/%s\n' "$SECONDS" "$name"
 }
@@ -1754,6 +1835,55 @@ compare_real_database_state state-unchanged-count-json unchanged exact count --j
 compare_real_database_state state-unchanged-search-json unchanged exact search parity --json
 # The write mode, which the write commands use, also passes for a read: both sides keep the state.
 compare_real_database_state state-equal-show equal exact show "$real_database_issue_id"
+# Profiling (cmd/bd/main.go:1184-1195 and 1901-1934). Before the store opens, --cpu-profile starts a CPU
+# profile and a runtime trace in the directory that the command runs in, named after cobra's leaf command
+# name (cmd.Name()). After a command that succeeded, upstream stops both, then writes the heap profile that
+# --mem-profile or BEADS_MEM_PROFILE names and the memory statistics that BEADS_MEM_STATS names. Each case
+# gives both sides BEADS_MEM_PROFILE and BEADS_MEM_STATS and compares their files: see
+# compare_profile_artifacts. One case for each read command that opens the store, so it can profile.
+real_database_profile=1
+compare_real_database profile-info exact info --cpu-profile
+compare_real_database profile-ping ping-human ping --cpu-profile
+compare_real_database profile-status exact status --cpu-profile
+compare_real_database profile-count exact count --cpu-profile
+compare_real_database profile-ready exact ready --cpu-profile
+compare_real_database profile-search exact search parity --cpu-profile
+compare_real_database profile-query exact query status=open --cpu-profile
+compare_real_database profile-stale exact stale --cpu-profile
+compare_real_database profile-orphans exact orphans --cpu-profile
+compare_real_database profile-children exact children "$real_database_epic_id" --cpu-profile
+compare_real_database profile-dep-list exact dep list "$real_database_issue_id" --cpu-profile
+compare_real_database profile-dep-cycles exact dep cycles --cpu-profile
+compare_real_database profile-dep-tree exact dep tree "$real_database_issue_id" --cpu-profile
+compare_real_database profile-graph-check exact graph check --cpu-profile
+compare_real_database profile-graph exact graph "$real_database_issue_id" --cpu-profile
+compare_real_database profile-blocked exact blocked --cpu-profile
+compare_real_database profile-comments exact comments "$real_database_issue_id" --cpu-profile
+compare_real_database profile-history exact history "$real_database_issue_id" --cpu-profile
+compare_real_database profile-events-tail exact events tail --cpu-profile
+compare_real_database profile-events-export exact events export --json --cpu-profile
+compare_real_database profile-label-list exact label list "$real_database_issue_id" --cpu-profile
+compare_real_database profile-label-list-all exact label list-all --cpu-profile
+compare_real_database profile-list exact list --cpu-profile
+compare_real_database profile-show exact show "$real_database_issue_id" --cpu-profile
+compare_real_database profile-types exact types --cpu-profile
+compare_real_database profile-statuses exact statuses --cpu-profile
+compare_real_database profile-config-get exact config get issue_prefix --cpu-profile
+compare_real_database profile-config-list exact config list --cpu-profile
+compare_real_database profile-config-show exact config show --cpu-profile
+compare_real_database profile-config-validate exact config validate --cpu-profile
+compare_real_database profile-config-drift exact config drift --cpu-profile
+# A command that fails never reaches the post-run: the CPU profile and the trace stay as the runtime left
+# them, and no heap profile or statistics are written.
+compare_real_database profile-show-missing exact show test-missing --cpu-profile
+# --mem-profile wins over BEADS_MEM_PROFILE; a relative path is in the directory that the command runs in.
+compare_real_database profile-mem-profile-flag exact count --mem-profile flag-heap.prof
+# Without --cpu-profile only the heap profile and the statistics are written; --help writes neither.
+compare_real_database profile-heap-only exact list --json
+compare_real_database profile-help exact count --help --cpu-profile
+# where skips the store, so --cpu-profile starts nothing, but its post-run still writes the heap profile.
+compare_real_database profile-where exact where --cpu-profile
+real_database_profile=""
 compare_real_database info-schema-json exact info --schema --json
 # info --thanks prints upstream's thank-you page once the pre-run has opened the store. Upstream checks it
 # before --whats-new and prints the page in every output mode. Its text styles take internal/ui's colors

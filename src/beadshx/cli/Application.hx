@@ -728,6 +728,11 @@ final class Application {
 		};
 	}
 
+	/**
+		Cobra's leaf command name (cmd.Name()), which upstream puts in the names
+		of the --cpu-profile files (cmd/bd/main.go:1186-1194): `list` for
+		`dep list`, `check` for `graph check`.
+	**/
 	static function commandName(command:Command):String {
 		return switch command {
 			case Info: "info";
@@ -740,10 +745,10 @@ final class Application {
 			case Stale: "stale";
 			case Orphans: "orphans";
 			case Children: "children";
-			case DepList: "dep-list";
-			case DepCycles: "dep-cycles";
-			case DepTree: "dep-tree";
-			case GraphCheck: "graph-check";
+			case DepList: "list";
+			case DepCycles: "cycles";
+			case DepTree: "tree";
+			case GraphCheck: "check";
 			case Graph: "graph";
 			case Blocked: "blocked";
 			case Comments: "comments";
@@ -754,7 +759,6 @@ final class Application {
 			case Types: "types";
 			case Statuses: "statuses";
 			case Config: "config";
-			// Upstream names a profile after cobra's leaf command name.
 			case ConfigGet: "get";
 			case ConfigList: "list";
 			case ConfigShow: "show";

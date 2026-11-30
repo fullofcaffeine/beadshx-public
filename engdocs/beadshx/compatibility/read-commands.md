@@ -230,6 +230,27 @@ a command, the error comes from the root command, which prints its usage
 after the error. `bdhx` checks the `--dolt-auto-commit` value only after all
 of these. Like upstream, it accepts an empty `--actor`.
 
+### Profiling
+
+The profiling flags and variables write the same files as upstream
+(`cmd/bd/main.go`). Authored Haxe calls Go's `runtime/pprof` and
+`runtime/trace` directly.
+
+- `--cpu-profile` starts a CPU profile and a runtime trace before a command
+  opens the store. They go to `bd-profile-<command>-<time>.prof` and
+  `bd-trace-<command>-<time>.out` in the current directory. `<command>` is
+  the last word of the command, such as `list` for `dep list` or `check` for
+  `graph check`. `<time>` is the local start time as `YYYYMMDD-HHMMSS`.
+  Commands that do not open the store, such as `where` and `version`, start
+  no profile. `--help` writes no profiling file.
+- After a command that succeeded, `bdhx` stops both. It then writes the heap
+  profile to the `--mem-profile` path, or else to `BEADS_MEM_PROFILE`. It
+  runs a garbage collection first, unless `BEADS_MEM_PROFILE_NOGC` is set.
+  Last, it writes the line
+  `HeapAlloc=N HeapSys=N HeapInuse=N HeapObjects=N` to `BEADS_MEM_STATS`.
+- A command that failed stops nothing and writes no heap profile or
+  statistics. A file that cannot be created is skipped without a message.
+
 ## Argument checks
 
 Like upstream, `list`, `ready`, `count`, `query` and `search` check most of

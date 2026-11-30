@@ -209,6 +209,56 @@ func applyWatchHeaderTime(input []byte, _ Options) ([]byte, error) {
 	return watchHeaderTime.ReplaceAll(input, []byte("${1}"+timeMarker+")")), nil
 }
 
+// profileName matches a whole line that names a CPU profile or a runtime trace, with an optional note
+// after a space; profileNameStart matches any line that claims to.
+var (
+	profileName      = regexp.MustCompile(`^(bd-(?:profile-.+-[0-9]{8}-[0-9]{6}\.prof|trace-.+-[0-9]{8}-[0-9]{6}\.out))( .*)?$`)
+	profileNameStamp = regexp.MustCompile(`-[0-9]{8}-[0-9]{6}(\.prof|\.out)$`)
+	profileNameStart = regexp.MustCompile(`^bd-(?:profile|trace)-`)
+)
+
+// applyProfileNameTime replaces the time stamp in each line that names a CPU profile or a trace, and
+// rejects a line that starts like one but does not end its name with a stamp and the right extension.
+func applyProfileNameTime(input []byte, _ Options) ([]byte, error) {
+	var rejected error
+	output := rewriteLines(input, func(content string) string {
+		if !profileNameStart.MatchString(content) {
+			return content
+		}
+		match := profileName.FindStringSubmatch(content)
+		if match == nil {
+			if rejected == nil {
+				rejected = rejectf("a profiling file name without its time stamp: %q", content)
+			}
+			return content
+		}
+		return profileNameStamp.ReplaceAllString(match[1], "-"+timeMarker+"${1}") + match[2]
+	})
+	if rejected != nil {
+		return nil, rejected
+	}
+	return output, nil
+}
+
+var memStatsLine = regexp.MustCompile(`^HeapAlloc=[0-9]+ HeapSys=[0-9]+ HeapInuse=[0-9]+ HeapObjects=[0-9]+$`)
+
+// applyMemStatsValues replaces the counts of each line of upstream's memory statistics, and rejects an
+// input without one. Every other byte stays, so a second line or a missing line feed still differs.
+func applyMemStatsValues(input []byte, _ Options) ([]byte, error) {
+	found := false
+	output := rewriteLines(input, func(content string) string {
+		if !memStatsLine.MatchString(content) {
+			return content
+		}
+		found = true
+		return "HeapAlloc=<n> HeapSys=<n> HeapInuse=<n> HeapObjects=<n>"
+	})
+	if !found {
+		return nil, rejectf("no line of upstream's memory statistics: %q", input)
+	}
+	return output, nil
+}
+
 var watchCanceled = regexp.MustCompile(`^Error refreshing issues: .*context canceled$`)
 
 // applyWatchRefreshNoise drops refresh errors that a cancellation caused and

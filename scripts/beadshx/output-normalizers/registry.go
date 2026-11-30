@@ -268,6 +268,25 @@ var declaredNormalizers = []Normalizer{
 		apply: applyWatchRefreshNoise,
 	},
 	{
+		Name: "profile-name-time",
+		Fields: "the local time stamp YYYYMMDD-HHMMSS before the extension of a line that names a CPU profile, " +
+			"bd-profile-<command>-<stamp>.prof, or a runtime trace, bd-trace-<command>-<stamp>.out, alone or " +
+			"followed by a space and a note",
+		Reason: "--cpu-profile names its files after the second in which the command started " +
+			"(cmd/bd/main.go:1186-1194: time.Now().Format(\"20060102-150405\")), so each side's run names its own.",
+		Scope: "the profiling file listings of profile database cases (compare_profile_artifacts)",
+		apply: applyProfileNameTime,
+	},
+	{
+		Name: "mem-stats-values",
+		Fields: "the four decimal counts of each whole line \"HeapAlloc=N HeapSys=N HeapInuse=N HeapObjects=N\"; " +
+			"an input without such a line is refused",
+		Reason: "BEADS_MEM_STATS gets the heap statistics of each side's own process when the command ends " +
+			"(cmd/bd/main.go:1925-1934), which differ from run to run.",
+		Scope: "the BEADS_MEM_STATS files of profile database cases that exit 0 (compare_profile_artifacts)",
+		apply: applyMemStatsValues,
+	},
+	{
 		Name: "json-compact",
 		Fields: "the white space between the tokens of a stdout that is one JSON document; string escapes and " +
 			"number spellings stay",

@@ -582,6 +582,61 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 				thanks(strings.Replace(pages["plain-a"], "Steve Yegge           ", "Steve Yegge          ", 1)),
 			},
 		},
+		"profile-name-time": {
+			same: []samePair{
+				{
+					left:  plain(lines("bd-profile-list-20261130-053334.prof with data", "bd-trace-list-20261130-053334.out with data", "heap.prof with data")),
+					right: plain(lines("bd-profile-list-20261231-235959.prof with data", "bd-trace-list-20261231-235959.out with data", "heap.prof with data")),
+					want:  lines("bd-profile-list-<time>.prof with data", "bd-trace-list-<time>.out with data", "heap.prof with data"),
+				},
+				{
+					left:  plain(lines("bd-profile-list-all-20261130-053334.prof", "bd-trace-list-all-20261130-053334.out")),
+					right: plain(lines("bd-profile-list-all-20261130-053335.prof", "bd-trace-list-all-20261130-053335.out")),
+					want:  lines("bd-profile-list-all-<time>.prof", "bd-trace-list-all-<time>.out"),
+				},
+			},
+			kept: []side{
+				plain(lines("heap.prof with data", "mem.stats with data")),
+				plain(lines("profile-list-20261130-053334.prof", "xbd-trace-list-20261130-053334.out")),
+			},
+			differ: [][2]side{
+				{plain(lines("bd-profile-list-20261130-053334.prof with data")), plain(lines("bd-profile-dep-list-20261130-053334.prof with data"))},
+				{plain(lines("bd-profile-list-20261130-053334.prof with data")), plain(lines("bd-profile-list-20261130-053334.prof empty"))},
+				{plain(lines("bd-trace-show-20261130-053334.out")), plain(lines("bd-trace-show-20261130-053334.out", "heap.prof"))},
+			},
+			rejected: []side{
+				plain(lines("bd-profile-list-2026113-053334.prof")),
+				plain(lines("bd-profile-list-20261130-0533345.prof")),
+				plain(lines("bd-profile-list-20261130-053334.out")),
+				plain(lines("bd-trace-list-20261130-053334.prof")),
+				plain(lines("bd-profile-list.prof")),
+				plain(lines("bd-profile--20261130-053334.prof")),
+			},
+		},
+		"mem-stats-values": {
+			same: []samePair{{
+				left:  plain("HeapAlloc=20202472 HeapSys=74547200 HeapInuse=24330240 HeapObjects=38955\n"),
+				right: plain("HeapAlloc=1 HeapSys=0 HeapInuse=19 HeapObjects=7\n"),
+				want:  "HeapAlloc=<n> HeapSys=<n> HeapInuse=<n> HeapObjects=<n>\n",
+			}},
+			touched: []touchedCase{{
+				in:   plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\nHeapAlloc=5 HeapSys=6 HeapInuse=7\n"),
+				want: "HeapAlloc=<n> HeapSys=<n> HeapInuse=<n> HeapObjects=<n>\nHeapAlloc=5 HeapSys=6 HeapInuse=7\n",
+			}},
+			differ: [][2]side{
+				{plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\n"), plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8")},
+				{plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\n"), plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\n\n")},
+				{plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\n"), plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\nNumGC=1\n")},
+			},
+			rejected: []side{
+				plain(""),
+				plain("HeapAlloc=5 HeapSys=6 HeapInuse=7\n"),
+				plain("HeapAlloc=-5 HeapSys=6 HeapInuse=7 HeapObjects=8\n"),
+				plain("HeapAlloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8 NumGC=1\n"),
+				plain("HeapAlloc=5  HeapSys=6 HeapInuse=7 HeapObjects=8\n"),
+				plain("heapalloc=5 HeapSys=6 HeapInuse=7 HeapObjects=8\n"),
+			},
+		},
 		"watch-header-time": {
 			same: []samePair{{
 				left:  plain("Beads - Open & In Progress (10:00:00)\n○ test-a\n"),
