@@ -292,7 +292,7 @@ No command uses the `development_fallback` lane.
 | errors | partial | beadshx-m02.1 | 80 |
 | data | partial | beadshx-m02.2 | 24 |
 | effects | complete | none | 21 |
-| nativeBoundaries | partial | beadshx-m02.4 | 16 |
+| nativeBoundaries | partial | beadshx-m02.4 | 15 |
 | performance | complete | none | 38 |
 | workflowTiers | complete | none | 3 |
 

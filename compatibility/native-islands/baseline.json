@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "root": "internal/beadshx",
-  "nonTestLines": 2738,
+  "nonTestLines": 2667,
   "imports": [
     "bytes",
     "context",
@@ -22,9 +22,6 @@
     "os",
     "os/signal",
     "path/filepath",
-    "runtime",
-    "runtime/pprof",
-    "runtime/trace",
     "sort",
     "strconv",
     "strings",

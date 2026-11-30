@@ -1,6 +1,6 @@
 package beadshx.nativeextern.os;
 
-/** Exact standard-library streams, the temporary directory, user directories, file information and contents, host name and process lookup, with their platform rules and errors. */
+/** Exact standard-library streams, environment reads, file creation, the temporary directory, user directories, file information and contents, host name and process lookup, with their platform rules and errors. */
 @:go.import("os")
 @:go.package("os")
 @:goNative
@@ -17,6 +17,13 @@ extern class OsPkg {
 		writes to a nil `*os.File` do.
 	**/
 	@:go.name("Stderr") public static var stderr:Null<File>;
+
+	/** `os.Getenv`: the variable's value, or an empty string when it is not set. */
+	@:go.name("Getenv") public static function getenv(key:String):String;
+
+	/** `os.Create`: creates or truncates `name` with mode 0666 before the umask, for reading and writing. */
+	@:go.tupleReturn
+	@:go.name("Create") public static function create(name:String):CreateResult;
 
 	/** `os.TempDir`: TMPDIR on Unix, or `/tmp` when it is empty. */
 	@:go.name("TempDir") public static function tempDir():String;
