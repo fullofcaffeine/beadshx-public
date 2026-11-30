@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `52a26ac8cef68417c79cb44ca26b50b594563daa`.
+Required BeadsHX compiler revision: `68d96a57ebc9bec98aff43f3be0c89caf3e067ed`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -226,6 +226,15 @@ and Dynamic reads. haxe_go-fzdf, haxe_go-4jle and haxe_go-15zf cut repeated
 work in Go lowering and type-usage tracking, which together make the BeadsHX
 compile about 18% faster. BeadsHX Go output changes only because `main` now
 calls `Sys_args()` instead of an inlined copy of its conversion.
+
+Compiler tasks haxe_go-5yxq and haxe_go-ymvq store Int, Float and Bool
+abstracts as Go scalars, and haxe_go-2bge parses integral JSON numbers as
+Haxe Int. haxe_go-bkto and haxe_go-eh1u keep generated Go file names clear of
+Go build-constraint suffixes and unique, and haxe_go-jxxd answers
+`Std.isOfType(value, Int)` for an integral Float as Haxe does. BeadsHX Go
+output changes in the runtime (`hxrt/json.go`, `hxrt/core.go`, and
+`hxrt/dynamic_ops.go`, now included), in the `status` statistics' Float read
+of `averageLeadTime`, and in the runtime `Int` type-token test.
 
 Reviewed current authority:
 
