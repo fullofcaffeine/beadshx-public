@@ -15,6 +15,7 @@ import beadshx.store.EmbeddedIssueDetailsReader;
 import beadshx.store.EmbeddedIssueIdSearch;
 import beadshx.store.EmbeddedIssueListReader;
 import beadshx.store.EmbeddedIssueSummaryReader;
+import beadshx.store.EmbeddedOrphanReader;
 import beadshx.store.EmbeddedPing;
 import beadshx.store.EmbeddedReadyReader;
 import beadshx.store.EmbeddedRelationReader;
@@ -176,6 +177,7 @@ class ReaderMessages {
 		add("status", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, null)));
 		add("status-assigned", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, "fixture")));
 		add("info", infoRead(EmbeddedInfoReader.read(beadsDir, databaseName, true)));
+		add("orphans", done(EmbeddedOrphanReader.read(beadsDir, databaseName, IssueListRequests.everyIssue(), true)));
 		return lines;
 	}
 

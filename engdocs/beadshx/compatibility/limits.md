@@ -316,8 +316,9 @@ exists. Each item has a difference record in the
   does not. A read that still goes through upstream's code in a native facade
   prints that code's `Debug: loaded config from ...` line, for example any
   read of a server-mode workspace. An embedded `list`, `children`, `ready`,
-  `count`, `search`, `query`, `ping`, `info` or `status` prints none, unless
-  it runs a `list --format` template in the Go facade (see the next item).
+  `count`, `search`, `query`, `ping`, `info`, `status` or `orphans` prints
+  none, unless it runs a `list --format` template in the Go facade (see the
+  next item).
 - `bdhx` renders most `list --format` Go templates itself (see
   [Read commands](read-commands.md#list---format-templates)). Some templates
   need upstream's Go types, for example `{{printf "%T" .Type}}`,

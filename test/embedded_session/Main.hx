@@ -316,6 +316,11 @@ class Main {
 				name: "info",
 				noDatabase: "error: no issue count, no settings, schema version unknown, no stored prefix",
 				noStore: "error: no issue count, no settings, schema version unknown, no stored prefix"
+			},
+			{
+				name: "orphans",
+				noDatabase: 'error: getting open issues: search issues: search issues: $missingDatabase',
+				noStore: 'error: getting open issues: open embedded orphans connector: $missing'
 			}
 		];
 		return [for (pair in nouns) 'ok/${pair.split(":")[0]}: ok'].concat([for (read in commandReads) 'ok/${read.name}: ok'])

@@ -99,6 +99,11 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		return EmbeddedInfoReader.read(beadsDir, databaseName, includeSchema);
 	}
 
+	public function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest,
+			readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>> {
+		return EmbeddedOrphanReader.read(beadsDir, databaseName, request, readsStoredPrefix);
+	}
+
 	public function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome> {
 		return EmbeddedStatusReader.read(beadsDir, databaseName, skipBlocked, assignee);
 	}

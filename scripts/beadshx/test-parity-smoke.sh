@@ -1118,6 +1118,7 @@ compare_store_failure stale-embedded-server stale-json stale --days 1 --json
 # So do the reads that follow, which are Haxe-owned in an embedded workspace too.
 compare_store_failure stale-embedded-server info-json info --json
 compare_store_failure stale-embedded-server status status
+compare_store_failure stale-embedded-server orphans-json orphans --json
 # Upstream keeps a redirecting workspace's dolt_database in BEADS_DOLT_SERVER_DATABASE in every store mode
 # (preserveRedirectSourceDatabase, cmd/bd/main.go:496-508, :603, :1210). Its server open checks that name before
 # it dials: it refuses a test-named database unless BEADS_TEST_SERVER=1 (internal/storage/dolt/store.go:1509).
@@ -3572,6 +3573,11 @@ compare_real_database unfinished-marked-database-beside-readonly-info-schema-jso
 compare_real_database unfinished-marked-database-beside-status-no-blocked-json exact status --no-blocked --json
 compare_real_database unfinished-marked-database-beside-status-assigned exact status --assigned
 compare_real_database unfinished-marked-database-beside-readonly-status-assigned-json exact --readonly status --assigned --json
+# orphans reads the stored issue_prefix only when no issue-prefix setting names one (cmd/bd/orphans.go:160-173),
+# then searches the open and then the in-progress issues.
+compare_real_database unfinished-marked-database-beside-orphans-label exact orphans --label parity
+compare_real_database_config unfinished-marked-database-beside-prefix-orphans exact 'issue-prefix: test' orphans
+compare_real_database_env unfinished-marked-database-beside-env-prefix-orphans-json exact BD_ISSUE_PREFIX=test orphans --json
 compare_real_database unfinished-marked-database-beside-config-validate exact config validate
 real_database_extra_metadata='.project_id = "other-project"'
 compare_real_database unfinished-marked-database-beside-identity-mismatch-types exact types
@@ -8612,6 +8618,10 @@ compare_real_database_sql read-failure-status-no-blocked-json exact "$read_failu
 compare_real_database_sql read-failure-status-blocked-json exact "$read_failure_blocked_flag_sql" status --json
 compare_real_database_sql read-failure-status-assigned-json exact "$read_failure_assignee_sql" status --assigned --json
 compare_real_database_sql read-failure-status-assigned-ready exact "$read_failure_blocked_flag_sql" status --assigned
+# orphans puts "unable to find orphaned issues: getting open issues: " before a failed search
+# (cmd/bd/doctor/git.go:880-883).
+compare_real_database_sql read-failure-orphans exact "$read_failure_assignee_sql" orphans
+compare_real_database_sql read-failure-orphans-json exact "$read_failure_assignee_sql" orphans --json
 # ready --mol resolves the ID with ResolvePartialID, which ignores a failed read of the exact ID and finds it
 # with its ID search; loadTemplateSubgraph's GetIssue then fails: "failed to get template: " (template.go:89-92).
 compare_real_database_sql read-failure-ready-mol exact "$read_failure_assignee_sql" ready --mol "$real_database_gated_molecule_id"
@@ -8742,6 +8752,7 @@ expect_candidate_failure embedded-query-without-native-open \
 expect_candidate_failure embedded-status-without-native-open \
 	'{"schema_version":1,"summary":{"average_lead_time_hours":0,"blocked_issues":2,"closed_issues":3,"deferred_issues":0,"epics_eligible_for_closure":0,"in_progress_issues":1,"open_issues":21,"pinned_issues":0,"ready_issues":19,"total_issues":26}}' \
 	"" "" --readonly status --json
+expect_candidate_failure embedded-orphans-without-native-open "null" "" "" --readonly orphans --label absent-orphan-label --json
 candidate_only_exit=1
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 

@@ -102,6 +102,11 @@ final class EmbeddedStoreAccess {
 		return implementation.info(beadsDir, databaseName, includeSchema);
 	}
 
+	public static function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest,
+			readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>> {
+		return implementation.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix);
+	}
+
 	public static function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome> {
 		return implementation.status(beadsDir, databaseName, skipBlocked, assignee);
 	}
@@ -276,6 +281,11 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot> {
+		return null;
+	}
+
+	public function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest,
+			readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>> {
 		return null;
 	}
 

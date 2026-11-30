@@ -16276,7 +16276,7 @@
       "operation": "op:issue-queries",
       "workflowTier": "tier:D1",
       "requirementState": "required",
-      "ownershipLane": "go_facade",
+      "ownershipLane": "haxe",
       "implementationState": "partial",
       "axes": {
         "outputs": {
@@ -16340,11 +16340,17 @@
             "database/orphans-label-miss-json",
             "database/orphans-label-short",
             "database/orphans-label-short-equals",
+            "database/read-failure-orphans",
+            "database/read-failure-orphans-json",
             "database/reinit-config-warning-orphans",
+            "database/unfinished-marked-database-beside-env-prefix-orphans-json",
             "database/unfinished-marked-database-beside-orphans-json",
+            "database/unfinished-marked-database-beside-orphans-label",
+            "database/unfinished-marked-database-beside-prefix-orphans",
             "no-workspace/orphans",
             "no-workspace/orphans_help",
             "no-workspace/orphans_json",
+            "store-failure/stale-embedded-server/orphans-json",
             "store-failure/unavailable-server/orphans",
             "store-failure/unavailable-server/orphans-json"
           ]
@@ -22142,6 +22148,7 @@
         "candidate-only/embedded-count-without-native-open",
         "candidate-only/embedded-list-flat-without-native-open",
         "candidate-only/embedded-list-ready-without-native-open",
+        "candidate-only/embedded-orphans-without-native-open",
         "candidate-only/embedded-query-without-native-open",
         "candidate-only/embedded-ready-empty-without-native-open",
         "candidate-only/embedded-search-without-native-open",

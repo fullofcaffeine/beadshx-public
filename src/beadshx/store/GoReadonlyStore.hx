@@ -1029,7 +1029,18 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			() -> NativeReadonlyFacade.readStaleOutcome(beadsDir, request.days, request.status, request.limit, global)));
 	}
 
-	public function issueOrphanCandidates(beadsDir:String, request:IssueListRequest, global:Bool):StoreResult<OrphanCandidateScan> {
+	/**
+		An embedded workspace reads its candidates with Haxe-owned SQL
+		(EmbeddedOrphanReader); the native facade serves the server route,
+		where it always reads the stored prefix.
+	**/
+	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+			global:Bool):StoreResult<OrphanCandidateScan> {
+		if (embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix);
+			if (embedded != null)
+				return embedded;
+		}
 		return projectOrphanCandidatesResult(facadeOpened(beadsDir, global,
 			() -> NativeReadonlyFacade.readOrphanCandidates(beadsDir, searchOptions(request), global)));
 	}
@@ -1952,7 +1963,8 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		return GoReadonlyStore.projectStaleOutcome(native.readStaleOutcome(request.days, request.status, request.limit));
 	}
 
-	public function issueOrphanCandidates(beadsDir:String, request:IssueListRequest, global:Bool):StoreResult<OrphanCandidateScan> {
+	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+			global:Bool):StoreResult<OrphanCandidateScan> {
 		return GoReadonlyStore.projectOrphanCandidatesResult(native.readOrphanCandidates(GoReadonlyStore.searchOptions(request)));
 	}
 

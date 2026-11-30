@@ -79,7 +79,13 @@ interface IssueQueryPort extends QueryTimePort {
 	/** The stale issues, as `bd stale` lists them, stalest first. */
 	function issueStale(beadsDir:String, databaseName:String, request:StaleRequest, global:Bool):StoreResult<Array<StaleIssue>>;
 
-	function issueOrphanCandidates(beadsDir:String, request:IssueListRequest, global:Bool):StoreResult<OrphanCandidateScan>;
+	/**
+		The open and in-progress issues that `bd orphans` matches against Git
+		history, with the stored issue_prefix. `readsStoredPrefix`: no
+		`issue-prefix` setting names a prefix, so upstream reads the stored one.
+	**/
+	function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+		global:Bool):StoreResult<OrphanCandidateScan>;
 
 	/**
 		One list page, as upstream's issueops.Reader.List reads it: the page of
