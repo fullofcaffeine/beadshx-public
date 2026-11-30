@@ -78,6 +78,14 @@ warning for a target without a database prints once for each directory. So a
 broken redirect prints its warning as many times as upstream does, for
 example 9 times for `where` and 11 times for `count`.
 
+These lookups include upstream's fallbacks. In a linked Git worktree they
+follow the worktree's own redirect, check the worktree's own database and
+follow the redirect of the main checkout's `.beads` directory. In a jj
+secondary workspace they check its own database and follow the redirect of
+the primary workspace's `.beads` directory. So a redirect there warns as often
+as in upstream, also when the walk from the current directory never reaches
+that directory.
+
 One of these lookups, upstream's check for other databases from the current
 directory up, comes after the store opens. So like upstream, `bdhx` prints
 the warnings of that lookup only when the store opens. A server-mode store

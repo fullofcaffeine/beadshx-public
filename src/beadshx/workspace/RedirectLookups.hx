@@ -6,7 +6,6 @@ import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.user.UserPkg;
 import beadshx.store.EmbeddedDatabaseLookup.redirectSourceDatabase;
-import beadshx.workspace.RedirectSource.GitRepository;
 import sys.FileSystem;
 
 /**
@@ -29,11 +28,10 @@ import sys.FileSystem;
 	what upstream prints there. Before the command takes the output (see
 	`release`), the lookups of the parser's `.env` step are held.
 
-	How: the lookups only read the file system. They run `git rev-parse`
-	once, and only when a `.beads` directory above the current directory has
-	a redirect file: without one, no lookup that needs the repository root
-	can print anything. Git worktree and jj workspace fallbacks are not
-	modelled beyond RedirectSource's, and resolveCommandBeadsDir follows no
+	How: the lookups only read the file system, and the Git context that
+	discovery reads too (GitContext). FindBeadsDir, FindBeadsDirFrom and
+	findDatabaseInTree are BeadsDirSearch's, with their Git worktree and jj
+	workspace fallbacks, run with `follow`. resolveCommandBeadsDir follows no
 	redirect here.
 **/
 @:goNative
@@ -67,8 +65,6 @@ final class RedirectLookups {
 	final invalidTargetWarned = new Map<String, Bool>();
 	final repositoryBeadsResolved = new Map<String, Bool>();
 	var nearbyRedirect:Null<Bool> = null;
-	var repositoryRead = false;
-	var repository:Null<GitRepository> = null;
 
 	public function new() {
 		callerServerDatabase = environmentValue("BEADS_DOLT_SERVER_DATABASE") != "";
@@ -150,35 +146,12 @@ final class RedirectLookups {
 	}
 
 	/**
-		Upstream FindBeadsDir (internal/beads/beads.go:757-998): BEADS_DIR's
-		directory after its redirect when that has project files (:763), else
-		the walk from the current directory to the repository root (:974).
-		Returns the directory it finds, or "".
+		Upstream FindBeadsDir (internal/beads/beads.go:757-998), with
+		upstream's BEADS_DIR: see BeadsDirSearch.findBeadsDir. Returns the
+		directory it finds, or "".
 	**/
 	public function findBeadsDir():String {
-		final variable = beadsDirVariable();
-		if (variable != "") {
-			final followed = follow(RedirectSource.canonicalBeadsDir(variable));
-			if (RedirectSource.isDirectory(followed) && RedirectSource.hasBeadsProjectFiles(followed))
-				return followed;
-		}
-		final root = redirectNearby() ? repositoryRoot() : "";
-		var current = RedirectSource.canonicalizePath(Sys.getCwd());
-		while (current != "/" && current != ".") {
-			final candidate = FilepathPkg.join(current, ".beads");
-			if (RedirectSource.isDirectory(candidate)) {
-				final followed = follow(candidate);
-				if (RedirectSource.hasBeadsProjectFiles(followed))
-					return followed;
-			}
-			if (root != "" && current == root)
-				break;
-			final parent = FilepathPkg.dir(current);
-			if (parent == current)
-				break;
-			current = parent;
-		}
-		return "";
+		return BeadsDirSearch.findBeadsDirFollowing(beadsDirVariable(), follow);
 	}
 
 	/**
@@ -194,7 +167,7 @@ final class RedirectLookups {
 		final variable = beadsDirVariable();
 		if (variable != "")
 			return [follow(RedirectSource.canonicalizePath(variable))];
-		final root = repositoryRoot();
+		final root = GitContext.repositoryRoot();
 		final boundary = comparisonKey(RedirectSource.canonicalizePath(root != "" ? root : Sys.getCwd()));
 		final directories = new Array<String>();
 		var current = RedirectSource.canonicalizePath(Sys.getCwd());
@@ -216,26 +189,9 @@ final class RedirectLookups {
 		return system == "Mac" || system == "Windows" ? path.toLowerCase() : path;
 	}
 
-	/**
-		Upstream FindBeadsDirFrom (internal/beads/beads.go:600-680) without its
-		worktree and jj fallbacks: the walk from `start` (:636), which stops at
-		the first `.beads` whose redirect target has project files.
-	**/
+	/** Upstream FindBeadsDirFrom (internal/beads/beads.go:600-680): see BeadsDirSearch.findBeadsDirFrom. */
 	function findBeadsDirFrom(start:String):String {
-		var current = RedirectSource.canonicalizePath(start);
-		while (current != "/" && current != ".") {
-			final candidate = FilepathPkg.join(current, ".beads");
-			if (RedirectSource.isDirectory(candidate)) {
-				final followed = follow(candidate);
-				if (RedirectSource.hasBeadsProjectFiles(followed))
-					return followed;
-			}
-			final parent = FilepathPkg.dir(current);
-			if (parent == current)
-				break;
-			current = parent;
-		}
-		return "";
+		return BeadsDirSearch.findBeadsDirFromFollowing(start, follow);
 	}
 
 	/**
@@ -252,49 +208,34 @@ final class RedirectLookups {
 	}
 
 	/**
-		Upstream findDatabaseInTree (internal/beads/beads.go:1122-1270) without
-		its worktree and jj fallbacks: it follows the current directory's
-		`.beads` redirect (:1157), then each `.beads` redirect from there to the
-		repository root (:1252), until a directory holds a database. A
-		directory with project files stands for one here: the commands reach
-		this search only when discovery found no workspace.
+		Upstream findDatabaseInTree (internal/beads/beads.go:1122-1270): see
+		BeadsDirSearch.findDatabaseInTree. A directory with project files
+		stands for a database here: the commands reach this search only when
+		discovery found no workspace.
 	**/
 	function findDatabaseInTree():Void {
-		if (!redirectNearby())
-			return;
-		var current = RedirectSource.canonicalizePath(Sys.getCwd());
-		final own = FilepathPkg.join(current, ".beads");
-		if (RedirectSource.isDirectory(own) && RedirectSource.hasBeadsProjectFiles(follow(own)))
-			return;
-		final root = repositoryRoot();
-		while (true) {
-			final candidate = FilepathPkg.join(current, ".beads");
-			if (RedirectSource.isDirectory(candidate) && RedirectSource.hasBeadsProjectFiles(follow(candidate)))
-				return;
-			final parent = FilepathPkg.dir(current);
-			if (parent == current || (root != "" && current == root))
-				return;
-			current = parent;
-		}
+		BeadsDirSearch.findDatabaseInTree(follow, beadsDir -> RedirectSource.hasBeadsProjectFiles(beadsDir) ? beadsDir : "");
 	}
 
 	/**
 		Upstream GetRedirectInfo (internal/beads/beads.go:345-363): the
 		repository root's `.beads` when its redirect is followed (:354), else
 		findLocalBeadsDir's directory, whose redirect it follows too (:361).
-		Returns that directory (RedirectInfo.LocalDir), or "".
+		Returns that directory (RedirectInfo.LocalDir), or "". The repository
+		root is the current directory or above it, so Git is asked for it only
+		when a `.beads` directory there has a redirect file.
 	**/
 	public function getRedirectInfo():String {
-		final repository = redirectNearby() ? gitRepository() : null;
-		if (repository != null) {
-			final repositoryBeads = FilepathPkg.join(repository.root, ".beads");
+		final root = redirectNearby() ? GitContext.repositoryRoot() : "";
+		if (root != "") {
+			final repositoryBeads = FilepathPkg.join(root, ".beads");
 			if (RedirectSource.isDirectory(repositoryBeads)
 				&& hasRedirectFile(repositoryBeads)
 				&& follow(repositoryBeads) != repositoryBeads)
 				return repositoryBeads;
 		}
 		final variable = beadsDirVariable();
-		final local = variable != "" ? RedirectSource.canonicalBeadsDir(variable) : RedirectSource.localBeadsDir(repository);
+		final local = variable != "" ? RedirectSource.canonicalBeadsDir(variable) : RedirectSource.localBeadsDir();
 		if (local != "" && hasRedirectFile(local))
 			follow(local);
 		return local;
@@ -311,7 +252,7 @@ final class RedirectLookups {
 	public function findAllDatabases():Void {
 		if (!redirectNearby())
 			return;
-		final root = repositoryRoot();
+		final root = GitContext.repositoryRoot();
 		var current = FilepathPkg.clean(Sys.getCwd());
 		while (true) {
 			final candidate = FilepathPkg.join(current, ".beads");
@@ -345,7 +286,9 @@ final class RedirectLookups {
 	/**
 		Upstream doctor ResolveBeadsDirForRepo (cmd/bd/doctor/backend.go:32),
 		which caches its answer per repository: beads.ResolveBeadsDirForRepo
-		follows the repository's `.beads` redirect (internal/beads/beads.go:1044).
+		follows the repository's `.beads` redirect (internal/beads/beads.go:1044),
+		or else, in a linked worktree, the redirect of the main checkout's
+		`.beads` (:1048).
 	**/
 	public function resolveBeadsDirForRepo(repositoryPath:String):Void {
 		final key = RedirectSource.canonicalizePath(repositoryPath);
@@ -353,8 +296,13 @@ final class RedirectLookups {
 			return;
 		repositoryBeadsResolved.set(key, true);
 		final local = FilepathPkg.join(key, ".beads");
-		if (RedirectSource.isDirectory(local))
+		if (RedirectSource.isDirectory(local)) {
 			follow(local);
+			return;
+		}
+		final fallback = BeadsDirSearch.worktreeFallbackBeadsDirForRepository(key);
+		if (fallback != "")
+			follow(fallback);
 	}
 
 	/**
@@ -395,13 +343,29 @@ final class RedirectLookups {
 	}
 
 	/**
-		Whether no lookup can print anything now: no `.beads` directory above the
-		current directory has a redirect file, and neither has BEADS_DIR's.
+		Whether no lookup from the current directory can print anything now:
+		no `.beads` directory above it has a redirect file, and neither has
+		BEADS_DIR's. Unless BEADS_DIR's directory has project files, which
+		ends FindBeadsDir there, neither may the main checkout's of a linked
+		worktree or the primary workspace's of a jj secondary workspace.
 		Callers skip the work that would only decide which lookups run.
 	**/
 	public function followsNothing():Bool {
+		if (redirectNearby())
+			return false;
 		final variable = beadsDirVariable();
-		return !redirectNearby() && (variable == "" || !hasRedirectFile(RedirectSource.canonicalBeadsDir(variable)));
+		if (variable != "") {
+			final beadsDir = RedirectSource.canonicalBeadsDir(variable);
+			if (hasRedirectFile(beadsDir))
+				return false;
+			if (RedirectSource.isDirectory(beadsDir) && RedirectSource.hasBeadsProjectFiles(beadsDir))
+				return true;
+		}
+		final fallback = BeadsDirSearch.worktreeFallbackBeadsDir();
+		if (fallback != "" && hasRedirectFile(fallback))
+			return false;
+		final primary = GitContext.jjPrimaryWorkspaceRoot();
+		return primary == null || primary == "" || !hasRedirectFile(FilepathPkg.join(primary, ".beads"));
 	}
 
 	/** Whether upstream's BEADS_DIR is set: by -C, by a setup, or in the environment. */
@@ -447,20 +411,6 @@ final class RedirectLookups {
 		}
 		nearbyRedirect = found;
 		return found;
-	}
-
-	/** Upstream git.GetRepoRoot through RedirectSource's `git rev-parse`, read once; "" outside a repository. */
-	function repositoryRoot():String {
-		final repository = gitRepository();
-		return repository == null ? "" : repository.root;
-	}
-
-	function gitRepository():Null<GitRepository> {
-		if (!repositoryRead) {
-			repositoryRead = true;
-			repository = RedirectSource.gitRepository();
-		}
-		return repository;
 	}
 
 	static function hasRedirectFile(beadsDir:String):Bool {

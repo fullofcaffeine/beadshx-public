@@ -4166,6 +4166,99 @@ compare_real_database routed-detached-worktree-of-head-count exact count
 compare_real_database routed-detached-worktree-of-head-where exact where
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 real_database_setup=""
+# In a linked worktree, upstream's lookups stop their walk at the worktree root, then follow the worktree's own
+# redirect, check its own database and follow the main checkout's .beads (internal/beads/beads.go:600-680,
+# 757-994, 1122-1270). In a jj secondary workspace they check its own database and follow the primary
+# workspace's .beads instead. Each FollowRedirect on those paths warns as on the walk (beadshx-m08.85). Here wt
+# is a linked worktree of the work directory, and the work directory is the primary jj workspace of a secondary
+# workspace: work/secondary, or the sibling directory secondary, whose walk upward never reaches the work
+# directory. Each has the tracked metadata.json and config.yaml of the seed's .beads, without its database.
+add_linked_worktree() {
+	git -C "$1/work" worktree add -q wt HEAD
+}
+# Usage: add_jj_secondary_workspace STATE_ROOT DIRECTORY REPOSITORY_FILE_TARGET
+add_jj_secondary_workspace() {
+	mkdir -p "$1/work/.jj/repo" "$1/$2/.jj" "$1/$2/.beads"
+	printf '%s\n' "$3" >"$1/$2/.jj/repo"
+	cp -f "$1/work/.beads/metadata.json" "$1/work/.beads/config.yaml" "$1/$2/.beads/"
+}
+add_sibling_jj_secondary_workspace() {
+	add_jj_secondary_workspace "$1" secondary ../../work/.jj/repo
+}
+worktree_beside_broken_redirect() {
+	add_linked_worktree "$1"
+	redirect_to_missing_target "$1"
+}
+worktree_beside_redirect_to_sub() {
+	add_linked_worktree "$1"
+	redirect_to_sub "$1"
+}
+# The worktree's own .beads holds only a redirect to a missing target.
+worktree_with_broken_redirect() {
+	add_linked_worktree "$1"
+	rm -f "$1/work/wt/.beads/metadata.json" "$1/work/wt/.beads/config.yaml"
+	printf 'missing/.beads\n' >"$1/work/wt/.beads/redirect"
+}
+# Without a workspace, FindDatabasePath's search (findDatabaseInTree) follows the main checkout's redirect too.
+worktree_beside_broken_redirect_only() {
+	add_linked_worktree "$1"
+	rm -rf "$1/work/wt/.beads"
+	redirect_only_to_missing_target "$1"
+}
+jj_secondary_with_broken_redirect() {
+	add_jj_secondary_workspace "$1" work/secondary ../../.jj/repo
+	printf 'missing/.beads\n' >"$1/work/secondary/.beads/redirect"
+}
+jj_primary_with_broken_redirect() {
+	add_sibling_jj_secondary_workspace "$1"
+	redirect_to_missing_target "$1"
+}
+jj_primary_with_redirect_to_sub() {
+	add_sibling_jj_secondary_workspace "$1"
+	redirect_to_sub "$1"
+}
+jj_primary_with_broken_redirect_only() {
+	add_sibling_jj_secondary_workspace "$1"
+	rm -rf "$1/secondary/.beads"
+	redirect_only_to_missing_target "$1"
+}
+real_database_setup=worktree_beside_broken_redirect
+real_database_directory=wt
+compare_real_database worktree-main-broken-redirect-count exact count
+compare_real_database worktree-main-broken-redirect-where exact where
+compare_real_database worktree-main-broken-redirect-version stderr-only version
+real_database_directory=""
+compare_real_database worktree-main-broken-redirect-change-directory-count exact -C wt count
+real_database_setup=worktree_beside_redirect_to_sub
+real_database_directory=wt
+real_database_extra_env=(BD_DEBUG_ROUTING=1)
+compare_real_database routed-worktree-main-redirect-count exact count
+compare_real_database routed-worktree-main-redirect-where exact where
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+real_database_setup=worktree_with_broken_redirect
+compare_real_database worktree-own-broken-redirect-count exact count
+real_database_setup=worktree_beside_broken_redirect_only
+compare_real_database worktree-main-redirect-only-count exact count
+real_database_setup=jj_secondary_with_broken_redirect
+real_database_directory=secondary
+compare_real_database jj-secondary-broken-redirect-count exact count
+compare_real_database jj-secondary-broken-redirect-where exact where
+real_database_setup=jj_primary_with_broken_redirect
+real_database_directory=../secondary
+compare_real_database jj-primary-broken-redirect-count exact count
+compare_real_database jj-primary-broken-redirect-where exact where
+real_database_directory=""
+compare_real_database jj-primary-broken-redirect-change-directory-count exact -C ../secondary count
+real_database_setup=jj_primary_with_redirect_to_sub
+real_database_directory=../secondary
+real_database_extra_env=(BD_DEBUG_ROUTING=1)
+compare_real_database routed-jj-primary-redirect-count exact count
+compare_real_database routed-jj-primary-redirect-where exact where
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+real_database_setup=jj_primary_with_broken_redirect_only
+compare_real_database jj-primary-redirect-only-count exact count
+real_database_directory=""
+real_database_setup=""
 # Each setup reloads the config of its own directory and checks that directory's metadata.json: a command
 # that opens a store sets up the first target and then the second, and so does where. So a config.yaml that
 # does not parse warns in the setup of its own target, and the shared-server notice comes from the first

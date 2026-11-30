@@ -29,13 +29,6 @@ enum RedirectTarget {
 	Target(path:String);
 }
 
-/** Upstream gitContext: the repository of the current directory. */
-typedef GitRepository = {
-	final root:String;
-	final commonDirectory:String;
-	final worktree:Bool;
-}
-
 /**
 	Upstream beads.GetRedirectInfo().LocalDir, the redirecting workspace whose
 	dolt_database upstream's pre-run keeps (preserveRedirectSourceDatabase).
@@ -59,10 +52,10 @@ final class RedirectSource {
 		the variable itself.
 	**/
 	public static function lookup(beadsDirVariable:String):RedirectSourceLookup {
-		final repository = gitRepository();
-		if (repository != null) {
+		final root = GitContext.repositoryRoot();
+		if (root != "") {
 			// findLocalBdsDirInRepo: the repository's own .beads first, whatever BEADS_DIR says.
-			final repositoryBeads = FilepathPkg.join(repository.root, ".beads");
+			final repositoryBeads = FilepathPkg.join(root, ".beads");
 			if (isDirectory(repositoryBeads))
 				switch checkRedirect(repositoryBeads) {
 					case NotRedirected:
@@ -70,7 +63,7 @@ final class RedirectSource {
 						return found;
 				}
 		}
-		return localRedirect(beadsDirVariable, repository);
+		return localRedirect(beadsDirVariable);
 	}
 
 	/**
@@ -117,10 +110,10 @@ final class RedirectSource {
 	}
 
 	/** Upstream findLocalBeadsDir, then checkRedirectInDir on the directory it finds. */
-	static function localRedirect(beadsDirVariable:String, repository:Null<GitRepository>):RedirectSourceLookup {
+	static function localRedirect(beadsDirVariable:String):RedirectSourceLookup {
 		if (beadsDirVariable != "")
 			return checkRedirect(canonicalBeadsDir(beadsDirVariable));
-		final local = localBeadsDir(repository);
+		final local = localBeadsDir();
 		return local == "" ? NotRedirected : checkRedirect(local);
 	}
 
@@ -131,16 +124,14 @@ final class RedirectSource {
 		`.beads` directory above the current directory, as os.Getwd names it.
 		"" for none.
 	**/
-	public static function localBeadsDir(repository:Null<GitRepository>):String {
-		if (repository != null && repository.worktree) {
-			final worktreeBeads = FilepathPkg.join(repository.root, ".beads");
+	public static function localBeadsDir():String {
+		if (GitContext.isWorktree()) {
+			final worktreeBeads = FilepathPkg.join(GitContext.repositoryRoot(), ".beads");
 			if (ConfigProbes.statSucceeds(FilepathPkg.join(worktreeBeads, "redirect"))
 				|| (isDirectory(worktreeBeads) && hasBeadsProjectFiles(worktreeBeads)))
 				return worktreeBeads;
-			// GetWorktreeFallbackBeadsDir: the .beads directory beside the main repository's Git directory.
-			final common = canonicalizePath(repository.commonDirectory);
-			final fallback = FilepathPkg.base(common) == ".git" ? FilepathPkg.join(FilepathPkg.dir(common), ".beads") : FilepathPkg.join(common, ".beads");
-			if (isDirectory(fallback))
+			final fallback = BeadsDirSearch.worktreeFallbackBeadsDir();
+			if (fallback != "" && isDirectory(fallback))
 				return fallback;
 		}
 		var current = FilepathPkg.clean(Sys.getCwd());
@@ -432,30 +423,6 @@ final class RedirectSource {
 	/** os.Stat names a directory, following a symbolic link. */
 	public static function isDirectory(path:String):Bool {
 		return ConfigProbes.statPath(path).match(StatDirectory);
-	}
-
-	/** Upstream initGitContext's `git rev-parse` in the current directory, or null outside a repository. */
-	public static function gitRepository():Null<GitRepository> {
-		final result = ExecPkg.command("git", "rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel").output();
-		if (result.value2 != null)
-			return null;
-		final lines = goTrimSpace(BytesPkg.newBuffer(result.value1).stringValue()).split("\n");
-		if (lines.length < 3)
-			return null;
-		final gitDirectory = canonicalizeAbsolute(goTrimSpace(lines[0]));
-		final commonDirectory = canonicalizeAbsolute(goTrimSpace(lines[1]));
-		final root = goTrimSpace(lines[2]);
-		final resolvedRoot = FilepathPkg.evalSymlinks(root);
-		return {
-			root: resolvedRoot.value2 == null ? resolvedRoot.value1 : root,
-			commonDirectory: commonDirectory,
-			worktree: gitDirectory != commonDirectory
-		};
-	}
-
-	/** Go's filepath.Abs, which upstream applies to the Git directories before it compares them. */
-	static function canonicalizeAbsolute(path:String):String {
-		return FilepathPkg.isAbs(path) ? FilepathPkg.clean(path) : FilepathPkg.join(Sys.getCwd(), path);
 	}
 }
 

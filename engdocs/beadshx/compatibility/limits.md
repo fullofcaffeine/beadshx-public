@@ -210,9 +210,6 @@ exists. Each item has a difference record in the
   can give other names below a directory that cannot be listed, for a hard
   link, and for a name stored in another Unicode normalization. This applies
   to `BEADS_DB`, `BEADS_DIR`, `-C` and redirect targets (beadshx-m08.55).
-- `bdhx` follows redirects at each of upstream's workspace lookups, but these
-  lookups do not include upstream's Git worktree and jj workspace fallbacks
-  (beadshx-m08.85).
 - When `bdhx` finds a usage error that upstream finds only in its pre-run or
   command body, it prints no redirect warning before the error
   (beadshx-m08.86).
