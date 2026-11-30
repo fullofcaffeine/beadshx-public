@@ -216,6 +216,10 @@ exists. Each item has a difference record in the
   upstream (beadshx-m08-01.13).
 - In a `.beads/.env` file that is not valid UTF-8, `bdhx` changes each
   invalid byte to U+FFFD. Upstream keeps the byte (beadshx-m08.83).
+- For a redirect into a detached commit worktree, `bdhx` makes upstream's
+  branch-worktree choice one more time per command than upstream, because
+  its workspace discovery repeats one lookup. The output is the same, but
+  each extra choice can run up to three more Git commands (beadshx-m08.94).
 
 ## Embedded store layouts
 
@@ -352,6 +356,11 @@ exists. Each item has a difference record in the
   `--mol-type` and `--wisp-type` to the wisps and leaves out
   `--label-pattern` and `--label-regex` for them. The facade may only shrink,
   so this waits for Haxe-owned server reads (beadshx-m08.87).
+- In the `list` tree view, also with `--watch`, `bdhx` prints a child that
+  has more than one parent under one parent only. Upstream prints it under
+  each of its parents that the list shows. In an embedded workspace, `bdhx`
+  takes the parent with the smallest ID, and when that parent is not in the
+  list, it prints the child as a root (beadshx-m08.96).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - `config get` of a user-global key (`metrics.*`, `node_id`) and
@@ -377,3 +386,23 @@ exists. Each item has a difference record in the
   and `sql`, are not ported yet, so `bdhx` cannot print the same list until
   they are. The parity tests use unknown names that upstream has no
   suggestion for (beadshx-m08.34).
+- For `bd help <topic>` with a topic that names no upstream command, such as
+  `bd help bogus`, upstream runs its pre-run, with its redirect warnings. It
+  then prints cobra's `Unknown help topic` line and the root usage on stderr,
+  and exits with 0. `bdhx` prints no redirect warning, prints
+  `Error: unknown command "bogus"` and exits with 1. A topic that names an
+  upstream command that `bdhx` does not port, such as `bd help create`, fails
+  in the same way, where upstream prints the help of that command
+  (beadshx-m08.95).
+- Without a command, also with `--version`, upstream prints
+  `Error: exit code 1` and the root usage on stderr after an error of its
+  pre-run, such as `-C` with a missing directory. `bdhx` prints only the
+  error line, unless the error is an invalid `--dolt-auto-commit` value that
+  it checks after the workspace lookups, as upstream does (beadshx-m08.93).
+- When the `--dolt-auto-commit` flag is not given, upstream checks the
+  `dolt.auto-commit` setting from `config.yaml` or `BD_DOLT_AUTO_COMMIT` in
+  its pre-run. Unless the value is `off`, `on`, `batch` or empty, in any
+  letter case, it stops every command that `bdhx` ports, also `where`,
+  `version`, `bd help <command>` and `bd` without a command, with
+  `Error: invalid --dolt-auto-commit="<value>" (valid: off, on, batch)`.
+  `bdhx` checks only the flag, so it runs the command (beadshx-m08.92).

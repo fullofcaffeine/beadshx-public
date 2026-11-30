@@ -22222,6 +22222,61 @@
       }
     },
     {
+      "id": "diff:branch-worktree-choice-repeated",
+      "summary": "For a redirect into a detached commit worktree, bdhx makes the branch-worktree choice, with up to three Git commands, once more per command than upstream.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.94",
+      "affects": [
+        "cmd:bd",
+        "cmd:bd/blocked",
+        "cmd:bd/children",
+        "cmd:bd/comments",
+        "cmd:bd/comments/list",
+        "cmd:bd/config/drift",
+        "cmd:bd/config/get",
+        "cmd:bd/config/list",
+        "cmd:bd/config/show",
+        "cmd:bd/config/validate",
+        "cmd:bd/count",
+        "cmd:bd/dep",
+        "cmd:bd/dep/cycles",
+        "cmd:bd/dep/list",
+        "cmd:bd/dep/tree",
+        "cmd:bd/events/export",
+        "cmd:bd/events/tail",
+        "cmd:bd/graph",
+        "cmd:bd/graph/check",
+        "cmd:bd/help",
+        "cmd:bd/history",
+        "cmd:bd/info",
+        "cmd:bd/label/list",
+        "cmd:bd/label/list-all",
+        "cmd:bd/list",
+        "cmd:bd/orphans",
+        "cmd:bd/ping",
+        "cmd:bd/query",
+        "cmd:bd/ready",
+        "cmd:bd/search",
+        "cmd:bd/show",
+        "cmd:bd/stale",
+        "cmd:bd/status",
+        "cmd:bd/statuses",
+        "cmd:bd/types",
+        "cmd:bd/version",
+        "cmd:bd/where"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Workspace selection and redirects",
+        "quote": "makes upstream's branch-worktree choice one more time per command than upstream"
+      }
+    },
+    {
       "id": "diff:config-user-global-keys",
       "summary": "config get of a user-global key and config show refuse when the user config.yaml exists.",
       "category": "behavior",
@@ -22711,6 +22766,80 @@
       }
     },
     {
+      "id": "diff:help-unknown-topic",
+      "summary": "bd help with an unknown topic prints unknown command and exits 1, where upstream runs its pre-run, prints Unknown help topic and the root usage, and exits 0.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.95",
+      "affects": [
+        "cmd:bd/help"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "prints cobra's `Unknown help topic` line and the root usage on stderr"
+      }
+    },
+    {
+      "id": "diff:invalid-dolt-auto-commit-setting",
+      "summary": "bdhx checks only the --dolt-auto-commit flag, so it runs commands that upstream stops for an invalid dolt.auto-commit setting from config.yaml or BD_DOLT_AUTO_COMMIT.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.92",
+      "affects": [
+        "cmd:bd",
+        "cmd:bd/blocked",
+        "cmd:bd/children",
+        "cmd:bd/comments",
+        "cmd:bd/comments/list",
+        "cmd:bd/config/drift",
+        "cmd:bd/config/get",
+        "cmd:bd/config/list",
+        "cmd:bd/config/show",
+        "cmd:bd/config/validate",
+        "cmd:bd/count",
+        "cmd:bd/dep",
+        "cmd:bd/dep/cycles",
+        "cmd:bd/dep/list",
+        "cmd:bd/dep/tree",
+        "cmd:bd/events/export",
+        "cmd:bd/events/tail",
+        "cmd:bd/graph",
+        "cmd:bd/graph/check",
+        "cmd:bd/help",
+        "cmd:bd/history",
+        "cmd:bd/info",
+        "cmd:bd/label/list",
+        "cmd:bd/label/list-all",
+        "cmd:bd/list",
+        "cmd:bd/orphans",
+        "cmd:bd/ping",
+        "cmd:bd/query",
+        "cmd:bd/ready",
+        "cmd:bd/search",
+        "cmd:bd/show",
+        "cmd:bd/stale",
+        "cmd:bd/status",
+        "cmd:bd/statuses",
+        "cmd:bd/types",
+        "cmd:bd/version",
+        "cmd:bd/where"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "upstream checks the `dolt.auto-commit` setting from `config.yaml` or `BD_DOLT_AUTO_COMMIT`"
+      }
+    },
+    {
       "id": "diff:label-list-all-proxied",
       "summary": "label list-all reports not available yet in a proxied workspace.",
       "category": "behavior",
@@ -22853,6 +22982,25 @@
         "evidence": "ev:limits",
         "section": "Writes and migration",
         "quote": "So `bdhx` prints the same warning and then stops with `Error: list is not available yet on a database behind the binary in this build`"
+      }
+    },
+    {
+      "id": "diff:list-tree-one-parent",
+      "summary": "The list tree prints a child with more than one parent under one parent only, where upstream prints it under each parent in the list.",
+      "category": "output",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.96",
+      "affects": [
+        "cmd:bd/list"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "prints a child that has more than one parent under one parent only"
       }
     },
     {
@@ -23514,6 +23662,25 @@
         "evidence": "ev:limits",
         "section": "Writes and migration",
         "quote": "Where the gate lets upstream write, `bdhx` stops"
+      }
+    },
+    {
+      "id": "diff:root-pre-run-error-without-usage",
+      "summary": "Without a command, a root pre-run error such as -C with a missing directory prints no Error: exit code 1 line and no root usage after it.",
+      "category": "output",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.93",
+      "affects": [
+        "cmd:bd"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "`bdhx` prints only the error line, unless the error is an invalid `--dolt-auto-commit` value"
       }
     },
     {
