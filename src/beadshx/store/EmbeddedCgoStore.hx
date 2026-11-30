@@ -95,6 +95,10 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		return EmbeddedPing.check(beadsDir, databaseName);
 	}
 
+	public function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome> {
+		return EmbeddedStatusReader.read(beadsDir, databaseName, skipBlocked, assignee);
+	}
+
 	public function dependencyCycles(beadsDir:String, databaseName:String):Null<StoreResult<Array<beadshx.relation.DependencyCycle<RelatedIssue>>>> {
 		return EmbeddedCycleReader.read(beadsDir, databaseName);
 	}

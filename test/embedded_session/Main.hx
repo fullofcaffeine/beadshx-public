@@ -300,8 +300,24 @@ class Main {
 			for (pair in nouns)
 				'${pair.split(":")[0]}: error: open embedded ${pair.split(":")[1]} connector: $missing'
 		];
-		return [for (pair in nouns) 'ok/${pair.split(":")[0]}: ok'].concat([for (line in noDatabase) 'no-db/$line'])
-			.concat([for (line in noStore) 'no-store/$line']);
+		// The command reads after them, with their words for a missing database and a missing store.
+		final commandReads = [
+			{
+				name: "status",
+				noDatabase: 'error: embeddeddolt: get statistics: scan issue counts: $missingDatabase',
+				noStore: 'error: embeddeddolt: get statistics: open embedded status connector: $missing'
+			},
+			{
+				name: "status-assigned",
+				noDatabase: 'error: search issues: search issues: $missingDatabase',
+				noStore: 'error: open embedded status connector: $missing'
+			}
+		];
+		return [for (pair in nouns) 'ok/${pair.split(":")[0]}: ok'].concat([for (read in commandReads) 'ok/${read.name}: ok'])
+			.concat([for (line in noDatabase) 'no-db/$line'])
+			.concat([for (read in commandReads) 'no-db/${read.name}: ${read.noDatabase}'])
+			.concat([for (line in noStore) 'no-store/$line'])
+			.concat([for (read in commandReads) 'no-store/${read.name}: ${read.noStore}']);
 	}
 
 	static function opened(beadsDir:String, database:String):EmbeddedSession {

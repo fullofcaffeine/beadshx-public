@@ -37,8 +37,8 @@ it for a command that is not started.
 
 | Ownership lane | Commands |
 | --- | ---: |
-| haxe | 302 |
-| go_facade | 3 |
+| haxe | 303 |
+| go_facade | 2 |
 | haxe_go_compiler | 0 |
 | development_fallback | 0 |
 
@@ -75,9 +75,9 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3452 parity scenarios. Each one is a scenario that the
+Pass results cite 3468 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
-255 refusal scenarios never count as a pass: each one demonstrates one of
+256 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
 
 A profile with a pending lane has no lane that verifies it, so none of
@@ -146,7 +146,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/reopen` | not_started | unknown | unknown |
 | `cmd:bd/search` | partial | unknown | pass, sampled (71 scenarios) |
 | `cmd:bd/show` | partial | unknown | pass, sampled (260 scenarios) |
-| `cmd:bd/status` | partial | unknown | pass, sampled (23 scenarios) |
+| `cmd:bd/status` | partial | unknown | pass, sampled (39 scenarios) |
 | `cmd:bd/update` | not_started | unknown | unknown |
 
 D0 holds 24 commands.
@@ -216,7 +216,7 @@ visibly non-green.
 
 | Difference | Disposition | Task or waiver | Category | Commands | Refusal scenarios | Summary |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| `diff:bd-debug-lines` | untriaged | none | output | 37 | 7 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
+| `diff:bd-debug-lines` | untriaged | none | output | 37 | 8 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
 | `diff:beads-db-other-path` | untriaged | none | behavior | 34 | 23 | A BEADS_DB or BD_DB path that selects another path makes where and store commands refuse. |
 | `diff:config-user-global-keys` | untriaged | none | behavior | 2 | 2 | config get of a user-global key and config show refuse when the user config.yaml exists. |
 | `diff:config-validate-drift-refusals` | untriaged | none | behavior | 2 | 6 | config validate and config drift refuse with --global and when a server or central config is set. |
@@ -597,7 +597,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (52 scenarios) | 23 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/state/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/status` | no | go_facade | partial | D0 | unknown | pass, sampled (23 scenarios) | 22 |
+| `cmd:bd/status` | no | haxe | partial | D0 | unknown | pass, sampled (39 scenarios) | 22 |
 | `cmd:bd/statuses` | no | haxe | partial | D2 | unknown | pass, sampled (40 scenarios) | 24 |
 | `cmd:bd/supersede` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/swarm` | no | haxe | not_started | D2 | unknown | unknown | 0 |

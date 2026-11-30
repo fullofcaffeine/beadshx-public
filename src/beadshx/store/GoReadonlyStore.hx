@@ -896,12 +896,23 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		}));
 	}
 
-	public function status(beadsDir:String, skipBlocked:Bool, assignee:String, global:Bool):StoreResult<StatusSnapshot> {
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readStatus(beadsDir, skipBlocked, assignee, global));
+	/**
+		A workspace that upstream opens as an embedded store reads its
+		statistics with authored Haxe (EmbeddedStatusReader); the native facade
+		serves the other routes, where every failure is one plain error.
+	**/
+	public function status(beadsDir:String, databaseName:String, embeddedStore:Bool, skipBlocked:Bool, assignee:Null<String>,
+			global:Bool):StoreResult<StatusOutcome> {
+		if (embeddedStore && embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.status(beadsDir, databaseName, skipBlocked, assignee);
+			if (embedded != null)
+				return Success(embedded);
+		}
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readStatus(beadsDir, skipBlocked, assignee == null ? "" : assignee, global));
 		if (result.isErr())
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
-		return Success({
+		return Success(StatusAnswered({
 			totalIssues: native.totalIssues(),
 			openIssues: native.openIssues(),
 			inProgressIssues: native.inProgressIssues(),
@@ -914,7 +925,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			pinnedIssues: native.pinnedIssues(),
 			epicsEligibleForClosure: native.epicsEligibleForClosure(),
 			averageLeadTime: native.averageLeadTime()
-		});
+		}));
 	}
 
 	/**

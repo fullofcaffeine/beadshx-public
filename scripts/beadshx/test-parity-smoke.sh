@@ -1115,6 +1115,8 @@ compare_store_failure stale-embedded-server dep-cycles dep cycles
 compare_store_failure stale-embedded-server graph-check-json graph check --json
 compare_store_failure stale-embedded-server ready-explain ready --explain
 compare_store_failure stale-embedded-server stale-json stale --days 1 --json
+# So do the reads that follow, which are Haxe-owned in an embedded workspace too.
+compare_store_failure stale-embedded-server status status
 # Upstream keeps a redirecting workspace's dolt_database in BEADS_DOLT_SERVER_DATABASE in every store mode
 # (preserveRedirectSourceDatabase, cmd/bd/main.go:496-508, :603, :1210). Its server open checks that name before
 # it dials: it refuses a test-named database unless BEADS_TEST_SERVER=1 (internal/storage/dolt/store.go:1509).
@@ -1768,6 +1770,12 @@ compare_real_database info-thanks-color thanks-page info --thanks
 compare_real_database info-thanks-color-no-color-flag thanks-page --no-color info --thanks
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_real_database status-json exact status --json
+# status --assigned searches the actor's issues and then reads its ready work (storestats AssigneeStats), and
+# --no-blocked reads the status counts alone, so it skips the blocked and ready counts (cmd/bd/status.go:79-100).
+compare_real_database status-assigned exact status --assigned
+compare_real_database status-assigned-json exact status --assigned --json
+compare_real_database status-no-blocked-json exact status --no-blocked --json
+compare_real_database stats-assigned-no-blocked-json exact stats --assigned --no-blocked --json
 # The fixture has the custom type gate. Upstream fills an empty custom_types table from types.custom
 # when it opens the store and then reads the table by name, so the config value prints each name
 # once in byte order.
@@ -3555,6 +3563,11 @@ compare_real_database unfinished-marked-database-beside-readonly-info-whats-new 
 compare_real_database unfinished-marked-database-beside-children exact children "$real_database_epic_id"
 compare_real_database unfinished-marked-database-beside-status exact status
 compare_real_database unfinished-marked-database-beside-orphans-json exact orphans --json
+# status --no-blocked reads the status counts. --assigned searches the actor's issues and then reads its ready
+# work, which first wakes expired defers, except in strict read-only mode.
+compare_real_database unfinished-marked-database-beside-status-no-blocked-json exact status --no-blocked --json
+compare_real_database unfinished-marked-database-beside-status-assigned exact status --assigned
+compare_real_database unfinished-marked-database-beside-readonly-status-assigned-json exact --readonly status --assigned --json
 compare_real_database unfinished-marked-database-beside-config-validate exact config validate
 real_database_extra_metadata='.project_id = "other-project"'
 compare_real_database unfinished-marked-database-beside-identity-mismatch-types exact types
@@ -6507,6 +6520,10 @@ compare_real_database type-shorthand-before-command exact -tbug list
 compare_real_database directory-shorthand-equals exact -C=. list --json
 # Like upstream, an empty --actor is accepted; status --assigned then takes BEADS_ACTOR.
 compare_real_database empty-actor-status-assigned exact --actor= status --assigned --json
+# A blank actor is not empty, and upstream's assignee-scoped summary refuses it before any store call
+# (workapi.ValidateStatsAssignee), through HandleErrorRespectJSON.
+compare_real_database blank-actor-status-assigned exact --actor ' ' status --assigned
+compare_real_database blank-actor-status-assigned-json exact --actor ' ' status --assigned --json
 compare_real_database show-json-labeled-dependency exact show "$real_database_labeled_relation_id" --json
 compare_real_database show-json-labeled-dependents exact show "$real_database_issue_id" --include-dependents --json
 compare_real_database dep-list-up-labeled-json exact dep list "$real_database_issue_id" --direction up --json
@@ -8572,6 +8589,15 @@ compare_real_database_sql read-failure-ready-gated-json exact "$read_failure_ass
 compare_real_database_sql read-failure-ready-gated-ready exact "$read_failure_blocked_flag_sql" ready --gated
 compare_real_database_sql read-failure-ready-gated-ready-json exact "$read_failure_blocked_flag_sql" ready --gated --json
 compare_real_database_sql read-failure-ready-gated-dependents exact "$read_failure_dependency_metadata_sql" ready --gated
+# status reports a failed read through HandleErrorRespectJSON (cmd/bd/status.go:79-104): GetStatistics puts
+# "embeddeddolt: get statistics: " before it, and --assigned reports its search as it is. A failed ready read
+# of --assigned counts no ready work (storestats AssigneeStats).
+compare_real_database_sql read-failure-status exact "$read_failure_status_sql" status
+compare_real_database_sql read-failure-status-json exact "$read_failure_status_sql" status --json
+compare_real_database_sql read-failure-status-no-blocked-json exact "$read_failure_status_sql" status --no-blocked --json
+compare_real_database_sql read-failure-status-blocked-json exact "$read_failure_blocked_flag_sql" status --json
+compare_real_database_sql read-failure-status-assigned-json exact "$read_failure_assignee_sql" status --assigned --json
+compare_real_database_sql read-failure-status-assigned-ready exact "$read_failure_blocked_flag_sql" status --assigned
 # ready --mol resolves the ID with ResolvePartialID, which ignores a failed read of the exact ID and finds it
 # with its ID search; loadTemplateSubgraph's GetIssue then fails: "failed to get template: " (template.go:89-92).
 compare_real_database_sql read-failure-ready-mol exact "$read_failure_assignee_sql" ready --mol "$real_database_gated_molecule_id"
@@ -8698,6 +8724,10 @@ expect_candidate_failure embedded-search-without-native-open \
 expect_candidate_failure embedded-query-without-native-open \
 	$'Found 2 issues:\n○ test-abcd22 [P2] [task] - Ambiguous abbreviation issue\n○ test-abcd11 [P2] [task] - Unique abbreviation issue' \
 	"" "$abbreviation_order_sql" --readonly query title=abbreviation
+# So do the reads that follow.
+expect_candidate_failure embedded-status-without-native-open \
+	'{"schema_version":1,"summary":{"average_lead_time_hours":0,"blocked_issues":2,"closed_issues":3,"deferred_issues":0,"epics_eligible_for_closure":0,"in_progress_issues":1,"open_issues":21,"pinned_issues":0,"ready_issues":19,"total_issues":26}}' \
+	"" "" --readonly status --json
 candidate_only_exit=1
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 

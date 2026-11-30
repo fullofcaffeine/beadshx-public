@@ -17,9 +17,16 @@ import beadshx.store.SqlIssueRow.SqlIssueFields;
 import beadshx.store.SqlIssueRow.scanSqlIssueFieldsNative;
 import beadshx.store.SqlRelationReader.relatedIssueFromSql;
 
-/** Upstream types.WorkFilter, as far as `bd ready` and `bd list --ready` fill it; its status is always open. */
+/** Upstream types.WorkFilter, as far as `bd ready`, `bd list --ready` and `bd status --assigned` fill it. */
 @:goNative
 final class ReadyWorkFilter {
+	/**
+		Upstream WorkFilter.Status: `open`, as BuildReadyFilter and
+		ReadyFilterFromIssueFilter set it. Null is the empty status of
+		storestats' assignee filter, which selects open and in-progress issues.
+	**/
+	public var status:Null<String> = "open";
+
 	public var issueType = "";
 	public var priority = OptionalInt.IntAbsent;
 	public var assignee:Null<String> = null;
@@ -169,6 +176,7 @@ final class SqlReadyWorkReader {
 	/** Upstream BuildReadyCountFilter for the same request: no limit and no row cap. */
 	public static function countFilter(filter:ReadyWorkFilter):ReadyWorkFilter {
 		final counted = new ReadyWorkFilter();
+		counted.status = filter.status;
 		counted.issueType = filter.issueType;
 		counted.priority = filter.priority;
 		counted.assignee = filter.assignee;
@@ -412,8 +420,12 @@ final class SqlReadyWorkReader {
 		wispFilter.hasMetadataKey = filter.hasMetadataKey;
 		wispFilter.maxRows = filter.maxRows;
 		wispFilter.maxRowsSource = filter.maxRowsSource;
-		// The ready filter's status is always open (BuildReadyFilter).
-		wispFilter.status = "open";
+		// Upstream readyWorkWispIssueFilter: the status, or without one the open and in-progress statuses.
+		final status = filter.status;
+		if (status != null)
+			wispFilter.status = status;
+		else
+			wispFilter.statuses = ["open", "in_progress"];
 		if (filter.issueType != "")
 			wispFilter.issueType = filter.issueType;
 		else
@@ -860,38 +872,13 @@ final class SqlReadyWorkReader {
 
 	/**
 		Whether any issue is open or in progress, from upstream GetStatistics on an
-		embedded store (the counts query, then the blocked count), which `bd ready`
-		reads when it finds no ready work.
+		embedded store (SqlStatisticsReader), which `bd ready` reads when it finds
+		no ready work.
 	**/
 	public static function readHasOpenIssues(context:Context, transaction:Tx):StoreResult<Bool> {
-		final queried = transaction.queryNativeContext(context,
-			"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0),"
-			+ " COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0),"
-			+ " COALESCE(SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END), 0),"
-			+ " COALESCE(SUM(CASE WHEN status = 'deferred' THEN 1 ELSE 0 END), 0),"
-			+ " COALESCE(SUM(CASE WHEN pinned = 1 THEN 1 ELSE 0 END), 0) FROM issues");
-		if (queried.error != null)
-			return Failure('scan issue counts: ${queried.error.text()}');
-		final rows = queried.rows;
-		if (!rows.next()) {
-			final rowError = rows.errNative();
-			rows.closeNative();
-			return Failure(rowError != null ? 'scan issue counts: ${rowError.text()}' : 'scan issue counts: $NO_ROWS');
-		}
-		final total = go.NativePointer.of(0);
-		final open = go.NativePointer.of(0);
-		final inProgress = go.NativePointer.of(0);
-		final closed = go.NativePointer.of(0);
-		final deferred = go.NativePointer.of(0);
-		final pinned = go.NativePointer.of(0);
-		final scanError = rows.scanNative(total, open, inProgress, closed, deferred, pinned);
-		rows.closeNative();
-		if (scanError != null)
-			return Failure('scan issue counts: ${scanError.text()}');
-		return switch countRows(context, transaction, "SELECT COUNT(*) FROM issues WHERE is_blocked = 1 AND status <> 'closed' AND status <> 'pinned'", []) {
-			case CountFailed(error): Failure(error.text());
-			case CountMissing: Failure(NO_ROWS);
-			case Counted(_): Success(open.get() > 0 || inProgress.get() > 0);
+		return switch SqlStatisticsReader.readStatistics(context, transaction, true) {
+			case Failure(message): Failure(message);
+			case Success(statistics): Success(statistics.openIssues > 0 || statistics.inProgressIssues > 0);
 		};
 	}
 
@@ -930,8 +917,14 @@ final class SqlReadyWorkReader {
 	/** Upstream sqlbuild.BuildReadyWorkWhere; every clause names main-table columns only. */
 	static function readyWhere(filter:ReadyWorkFilter, tables:IssueFilterTables, deferredChildren:Array<String>,
 			descendants:Array<String>):{sql:String, arguments:Array<Dynamic>} {
-		final clauses = ["status = ?", "(pinned = 0 OR pinned IS NULL)", "is_blocked = 0"];
-		final arguments:Array<Dynamic> = ["open"];
+		// Upstream BuildReadyWorkWhere: the status, or without one the open and in-progress statuses.
+		final status = filter.status;
+		final clauses = [
+			status != null ? "status = ?" : "status IN ('open', 'in_progress')",
+			"(pinned = 0 OR pinned IS NULL)",
+			"is_blocked = 0"
+		];
+		final arguments:Array<Dynamic> = status != null ? [status] : [];
 		if (!filter.includeEphemeral)
 			clauses.push("(ephemeral = 0 OR ephemeral IS NULL)");
 		switch filter.priority {

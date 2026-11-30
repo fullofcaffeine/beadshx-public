@@ -70,6 +70,9 @@ interface EmbeddedStorePort {
 	/** The timings of `bd ping`, after it opened the store and counted the issues. */
 	function ping(beadsDir:String, databaseName:String):Null<StoreResult<PingOutcome>>;
 
+	/** The statistics of `bd status`: of the workspace, or of the actor `assignee` (--assigned) when it is not null. */
+	function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome>;
+
 	function dependencyCycles(beadsDir:String, databaseName:String):Null<StoreResult<Array<beadshx.relation.DependencyCycle<RelatedIssue>>>>;
 	function dependencyTree(beadsDir:String, databaseName:String,
 		request:beadshx.relation.DependencyTree.DependencyTreeRequest):Null<StoreResult<Array<beadshx.relation.DependencyTree.TreeNode<RelatedIssue>>>>;

@@ -18,12 +18,14 @@ import beadshx.store.EmbeddedPing;
 import beadshx.store.EmbeddedReadyReader;
 import beadshx.store.EmbeddedRelationReader;
 import beadshx.store.EmbeddedStaleReader;
+import beadshx.store.EmbeddedStatusReader;
 import beadshx.store.EmbeddedTreeReader;
 import beadshx.store.IssueListRequests;
 import beadshx.store.IssueListResult;
 import beadshx.store.IssueSearchResult;
 import beadshx.store.PingOutcome;
 import beadshx.store.ReadyQuery;
+import beadshx.store.StatusOutcome;
 import beadshx.store.StoreResult;
 
 /**
@@ -168,7 +170,17 @@ class ReaderMessages {
 			})));
 			add("dependents", done(new EmbeddedIssueDetailsReader(beadsDir).readDependents(issueId)));
 		}
+		// The command reads that make several store calls, each in a session of its own.
+		add("status", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, null)));
+		add("status-assigned", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, "fixture")));
 		return lines;
+	}
+
+	static function statusRead(outcome:StatusOutcome):StoreResult<Bool> {
+		return switch outcome {
+			case StatusAnswered(_): Success(true);
+			case StatusReadFailed(message) | StatusAssigneeRefused(message): Failure(message);
+		};
 	}
 
 	static function done<T>(result:StoreResult<T>):StoreResult<Bool> {

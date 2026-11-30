@@ -18,7 +18,15 @@ interface ReadonlyStorePort extends IssueQueryPort {
 	**/
 	function ping(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<PingOutcome>;
 
-	function status(beadsDir:String, skipBlocked:Bool, assignee:String, global:Bool):StoreResult<StatusSnapshot>;
+	/**
+		The statistics of `bd status`: of the workspace, or of the actor
+		`assignee` (--assigned) when it is not null. `embeddedStore`: upstream
+		opens the workspace's embedded store, which then reads with authored
+		Haxe. A failure is a store that did not open; a failed read of the
+		embedded command body is a StatusOutcome.
+	**/
+	function status(beadsDir:String, databaseName:String, embeddedStore:Bool, skipBlocked:Bool, assignee:Null<String>, global:Bool):StoreResult<StatusOutcome>;
+
 	function lastTouchedId(beadsDir:String):String;
 
 	/**

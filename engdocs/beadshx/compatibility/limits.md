@@ -315,8 +315,8 @@ exists. Each item has a difference record in the
 - With `BD_DEBUG` set, upstream prints its debug lines on stderr, and `bdhx`
   does not. A read that still goes through upstream's code in a native facade
   prints that code's `Debug: loaded config from ...` line, for example
-  `info`, `status` or any read of a server-mode workspace. An embedded
-  `list`, `children`, `ready`, `count`, `search`, `query` or `ping` prints
+  `info` or any read of a server-mode workspace. An embedded `list`,
+  `children`, `ready`, `count`, `search`, `query`, `ping` or `status` prints
   none, unless it runs a `list --format` template in the Go facade (see the
   next item).
 - `bdhx` renders most `list --format` Go templates itself (see

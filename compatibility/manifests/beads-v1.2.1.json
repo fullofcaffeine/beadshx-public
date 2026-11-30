@@ -19598,7 +19598,7 @@
       "operation": "op:issue-queries",
       "workflowTier": "tier:D0",
       "requirementState": "required",
-      "ownershipLane": "go_facade",
+      "ownershipLane": "haxe",
       "implementationState": "partial",
       "axes": {
         "outputs": {
@@ -19645,18 +19645,33 @@
           ],
           "scenarios": [
             "database/beads-mode-0711-status",
+            "database/blank-actor-status-assigned",
+            "database/blank-actor-status-assigned-json",
             "database/empty-actor-status-assigned",
             "database/gate-ignored-status",
             "database/gate-status",
             "database/identity-mismatch-status-json",
             "database/no-metadata-default-bd-json",
+            "database/read-failure-status",
+            "database/read-failure-status-assigned-json",
+            "database/read-failure-status-assigned-ready",
+            "database/read-failure-status-blocked-json",
+            "database/read-failure-status-json",
+            "database/read-failure-status-no-blocked-json",
             "database/reinit-config-warning-status",
+            "database/stats-assigned-no-blocked-json",
             "database/stats-color",
+            "database/status-assigned",
+            "database/status-assigned-json",
             "database/status-color",
             "database/status-color-no-blocked",
             "database/status-color-pipe",
             "database/status-json",
+            "database/status-no-blocked-json",
+            "database/unfinished-marked-database-beside-readonly-status-assigned-json",
             "database/unfinished-marked-database-beside-status",
+            "database/unfinished-marked-database-beside-status-assigned",
+            "database/unfinished-marked-database-beside-status-no-blocked-json",
             "no-workspace/stats",
             "no-workspace/stats_extra",
             "no-workspace/stats_json",
@@ -19665,6 +19680,7 @@
             "no-workspace/status_json",
             "store-failure/missing-embedded/status",
             "store-failure/redirect-server/routing-status-json",
+            "store-failure/stale-embedded-server/status",
             "store-failure/unavailable-server/status",
             "store-failure/unavailable-server/status-json"
           ]
@@ -22121,7 +22137,8 @@
         "candidate-only/embedded-list-ready-without-native-open",
         "candidate-only/embedded-query-without-native-open",
         "candidate-only/embedded-ready-empty-without-native-open",
-        "candidate-only/embedded-search-without-native-open"
+        "candidate-only/embedded-search-without-native-open",
+        "candidate-only/embedded-status-without-native-open"
       ],
       "source": {
         "evidence": "ev:limits",

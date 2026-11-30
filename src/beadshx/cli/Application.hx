@@ -233,6 +233,7 @@ import beadshx.store.OptionalInt;
 import beadshx.store.PingOutcome;
 import beadshx.store.PingSnapshot;
 import beadshx.store.ReadonlyStorePort;
+import beadshx.store.StatusOutcome;
 import beadshx.store.StatusSnapshot;
 import beadshx.store.StoreResult;
 import beadshx.store.IssueLongFields;
@@ -1768,7 +1769,7 @@ final class Application {
 	}
 
 	function runStatus(invocation:Invocation):Int {
-		final assignee = invocation.statusAssigned ? actor.resolve(invocation.actor) : "";
+		final assignee = invocation.statusAssigned ? actor.resolve(invocation.actor) : null;
 		return switch discoverStoreWorkspace(invocation) {
 			case InvalidSelection(diagnostic):
 				runFailure(invocation.output, diagnostic);
@@ -1782,7 +1783,12 @@ final class Application {
 							location)) runWorkspaceDatabaseNotFound(location); else switch readStatus(location, invocation.statusSkipBlocked, assignee,
 							invocation.global) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
-							case Success(snapshot):
+							// Upstream: HandleErrorRespectJSON (cmd/bd/status.go:79-104).
+							case Success(StatusReadFailed(message)): runFailure(invocation.output,
+									handleErrorRespectJson(StorageReadFailed, CauseMessage(message)));
+							case Success(StatusAssigneeRefused(message)): runFailure(invocation.output,
+									handleErrorRespectJson(ValidationFailed, CauseMessage(message)));
+							case Success(StatusAnswered(snapshot)):
 								renderStatus(invocation.output, snapshot);
 								0;
 						}
@@ -1790,8 +1796,9 @@ final class Application {
 		};
 	}
 
-	function readStatus(location:WorkspaceLocation, skipBlocked:Bool, assignee:String, global:Bool):StoreResult<StatusSnapshot> {
-		final read = store.status(location.path, skipBlocked, assignee, global);
+	/** `assignee`: the actor of --assigned, or null for the workspace summary. */
+	function readStatus(location:WorkspaceLocation, skipBlocked:Bool, assignee:Null<String>, global:Bool):StoreResult<StatusOutcome> {
+		final read = store.status(location.path, location.databaseName, !location.proxiedServer && !opensServerStore(location), skipBlocked, assignee, global);
 		finishStoreOpen(read.match(Success(_)));
 		return read;
 	}
