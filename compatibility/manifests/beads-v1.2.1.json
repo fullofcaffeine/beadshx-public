@@ -22030,7 +22030,8 @@
       "id": "diff:bd-debug-lines",
       "summary": "With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.82",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",
@@ -22089,14 +22090,15 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Commands and output",
-        "quote": "With `BD_DEBUG` set, upstream prints its debug lines on stderr, and `bdhx` does not."
+        "quote": "With `BD_DEBUG` set, upstream prints its debug lines on stderr, and `bdhx` does not"
       }
     },
     {
       "id": "diff:beads-db-other-path",
       "summary": "A BEADS_DB or BD_DB path that selects another path makes where and store commands refuse.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m11.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -22172,7 +22174,8 @@
       "id": "diff:config-user-global-keys",
       "summary": "config get of a user-global key and config show refuse when the user config.yaml exists.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.89",
       "affects": [
         "cmd:bd/config/get",
         "cmd:bd/config/show"
@@ -22195,7 +22198,8 @@
       "id": "diff:config-validate-drift-refusals",
       "summary": "config validate and config drift refuse with --global and when a server or central config is set.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.91",
       "affects": [
         "cmd:bd/config/drift",
         "cmd:bd/config/validate"
@@ -22242,7 +22246,8 @@
       "id": "diff:data-dir-without-embeddeddolt",
       "summary": "A BEADS_DOLT_DATA_DIR or dolt_data_dir without .beads/embeddeddolt makes store commands refuse.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m11.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -22298,7 +22303,8 @@
       "id": "diff:db-path-unreadable-metadata",
       "summary": "A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m11.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -22352,7 +22358,8 @@
       "id": "diff:detached-worktree-git-timeout",
       "summary": "For a redirect into a detached commit worktree, bdhx waits for Git without upstream's 5-second limit.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.84",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",
@@ -22477,7 +22484,8 @@
       "id": "diff:dotenv-invalid-utf8",
       "summary": "In a .beads/.env file that is not valid UTF-8, bdhx changes each invalid byte to U+FFFD.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.83",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",
@@ -22531,7 +22539,8 @@
       "id": "diff:events-follow-and-prune",
       "summary": "events tail --follow and events prune report that they are not available yet.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m09.3",
       "affects": [
         "cmd:bd/events/prune",
         "cmd:bd/events/tail"
@@ -22547,7 +22556,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Commands and output",
-        "quote": "`events tail --follow` and `events prune` report that they are not available yet."
+        "quote": "`events tail --follow` and `events prune` report that they are not available yet"
       }
     },
     {
@@ -22575,7 +22584,8 @@
       "id": "diff:gate-lock-not-created",
       "summary": "bdhx does not create a missing workspace gate lock file, so it reads without that lock.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m09.2",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -22629,7 +22639,8 @@
       "id": "diff:gate-lock-read-only-open",
       "summary": "bdhx opens gate lock files read-only, so an unwritable lock file gives no ungated warning.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "decision_pending",
+      "trackingTask": "beadshx-m02-11",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -22682,7 +22693,8 @@
       "id": "diff:graph-external-routing",
       "summary": "graph refuses when upstream would look up an external dependency in another repository.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m13-07",
       "affects": [
         "cmd:bd/graph"
       ],
@@ -22706,7 +22718,8 @@
       "id": "diff:label-list-all-proxied",
       "summary": "label list-all reports not available yet in a proxied workspace.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.90",
       "affects": [
         "cmd:bd/label/list-all"
       ],
@@ -22717,7 +22730,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "`label list-all` reports that it is not available yet in a proxied workspace."
+        "quote": "`label list-all` reports that it is not available yet in a proxied workspace"
       }
     },
     {
@@ -22809,7 +22822,7 @@
       "summary": "A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output.",
       "category": "output",
       "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.26",
+      "trackingTask": "beadshx-m08.59",
       "affects": [
         "cmd:bd/list"
       ],
@@ -22828,7 +22841,7 @@
       "summary": "At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database.",
       "category": "behavior",
       "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.26",
+      "trackingTask": "beadshx-m08.59",
       "affects": [
         "cmd:bd/list"
       ],
@@ -22850,7 +22863,8 @@
       "id": "diff:list-watch-ready-query",
       "summary": "list --watch --ready reads the query of list --ready --json in every workspace.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.87",
       "affects": [
         "cmd:bd/list"
       ],
@@ -22978,7 +22992,8 @@
       "id": "diff:missing-embedded-database",
       "summary": "Store commands refuse when the embedded store lacks the selected database, which upstream creates.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m11.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -23040,7 +23055,8 @@
       "id": "diff:no-automatic-backup",
       "summary": "bdhx never writes upstream's automatic backup to .beads/backup.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m12-04",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -23083,14 +23099,14 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Writes and migration",
-        "quote": "`bdhx` never writes a backup."
+        "quote": "`bdhx` never writes a backup"
       }
     },
     {
       "id": "diff:no-custom-table-backfill",
       "summary": "The store open does not fill empty custom_types and custom_statuses tables from the config and commit, as upstream's schema migration step does.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
       "trackingTask": "beadshx-m06.3",
       "affects": [
         "cmd:bd/statuses",
@@ -23110,7 +23126,8 @@
       "id": "diff:no-defer-wake",
       "summary": "Ready reads do not wake expired defers first, so a woken issue is missing from the ready list.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m10.1",
       "affects": [
         "cmd:bd/list",
         "cmd:bd/ready"
@@ -23148,7 +23165,8 @@
       "id": "diff:no-metadata-missing-beads-db",
       "summary": "Without metadata.json, store commands refuse when the embedded store has no beads database.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m11.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -23270,7 +23288,8 @@
       "id": "diff:no-tips",
       "summary": "bdhx prints no tips and records no tip time in the database.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "decision_pending",
+      "trackingTask": "beadshx-m02-11",
       "affects": [
         "cmd:bd/list",
         "cmd:bd/ready",
@@ -23290,7 +23309,8 @@
       "id": "diff:no-worktree-jj-fallback",
       "summary": "Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.85",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",
@@ -23363,7 +23383,8 @@
       "id": "diff:prefix-fallback",
       "summary": "Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.88",
       "affects": [
         "cmd:bd/children",
         "cmd:bd/comments",
@@ -23435,7 +23456,8 @@
       "id": "diff:ready-claim-refused",
       "summary": "bdhx refuses ready --claim.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m09-04",
       "affects": [
         "cmd:bd/ready"
       ],
@@ -23453,7 +23475,8 @@
       "id": "diff:ready-explain-server",
       "summary": "In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.90",
       "affects": [
         "cmd:bd/ready"
       ],
@@ -23667,7 +23690,8 @@
       "id": "diff:server-mode-embedded-only-reads",
       "summary": "These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.90",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/comments",
@@ -23800,7 +23824,8 @@
       "id": "diff:shared-server-refusal",
       "summary": "Every store command reports not available yet in shared-server mode and when the db setting names a database.",
       "category": "behavior",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m13.1",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -24015,7 +24040,8 @@
       "id": "diff:usage-error-no-redirect-warning",
       "summary": "A usage error that upstream finds later prints no redirect warning first.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.86",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",

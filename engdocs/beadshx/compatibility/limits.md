@@ -40,20 +40,21 @@ exists. Each item has a difference record in the
   read-only open cannot read a database behind the binary. So `bdhx` prints
   the same warning and then stops with `Error: list is not available yet on
   a database behind the binary in this build`, also with
-  `BD_IGNORE_SCHEMA_SKEW=1` (beadshx-m08.26).
+  `BD_IGNORE_SCHEMA_SKEW=1` (beadshx-m08.59).
 - Upstream `show` records the issue that it showed in `.beads/last-touched`.
   `bdhx` reads that file, for `show` without an ID, but never writes it
   (beadshx-m08.27).
 - In an embedded workspace whose Git repository has a remote, upstream writes
   an automatic backup to `.beads/backup` after a command: the first time, and
   then at most every 15 minutes when the data changed. `bdhx` never writes a
-  backup.
+  backup (beadshx-m12-04).
 - Without strict read-only mode, upstream's ready reads (`ready`, also
   `--json`, and `list --ready`) first return every issue and wisp whose dated
   defer has passed to `open`, record a `status_changed` event by
   `bd-defer-wake`, and commit `bd: wake N expired defer(s)` when an issue
   woke. Then they read. `bdhx` never writes, so such an issue stays deferred
-  and is missing from its ready list, where upstream lists it.
+  and is missing from its ready list, where upstream lists it
+  (beadshx-m10.1).
 - Without strict read-only mode, upstream's store open runs its schema
   migration step. That step also fills an empty `custom_types` table from
   `types.custom` and an empty `custom_statuses` table from a valid
@@ -89,7 +90,7 @@ exists. Each item has a difference record in the
 - When a workspace gate lock file is missing, upstream creates it, as an
   empty file with mode 0600, and locks it. `bdhx` does not create it, so it
   reads without that lock and prints the same output. A maintenance command
-  that starts during that read can take that lock.
+  that starts during that read can take that lock (beadshx-m09.2).
 - Upstream opens each workspace gate lock file for writing, and `bdhx` opens
   it read-only. For a lock file that the user can read but not write,
   upstream prints `warning: workspace gate acquisition failed, continuing
@@ -108,12 +109,13 @@ exists. Each item has a difference record in the
   cannot be reached, they print the same store error as upstream. This is
   also true for a server-mode workspace that still has a
   `.beads/embeddeddolt` directory from before. `types --sections` prints its
-  fixed list in every mode.
+  fixed list in every mode. Haxe-owned server and proxied reads remove this
+  limit (beadshx-m08.90).
 - `snapshot` reads embedded workspaces only. In a server-mode, shared-server
   or proxied workspace and with `--global`, it reports that it is not
   available yet, before it opens anything.
 - `label list-all` reports that it is not available yet in a proxied
-  workspace.
+  workspace (beadshx-m08.90).
 - In a proxied workspace, reads do not see custom statuses and types that
   only `config.yaml` defines. They see the ones stored in the database.
   Upstream reads both, so a command that names or shows such a status or
@@ -123,7 +125,8 @@ exists. Each item has a difference record in the
   stored `is_blocked` flag or the full dependency tables yet. Its blocked list
   then holds each issue that has an open blocker. This list is different from
   upstream's only when a stored flag does not agree with the dependencies.
-  Its cycles then leave out a cycle through an ID that has no issue record.
+  Its cycles then leave out a cycle through an ID that has no issue record
+  (beadshx-m08.90).
 - In a server-mode or proxied workspace, a partial issue ID does not find a
   wisp by the hash after the `wisp-` part, such as `q7z` for
   `test-wisp-q7z`. Upstream searches the wisps alone when its ID search
@@ -163,18 +166,18 @@ exists. Each item has a difference record in the
   `version`, `where` and help pages still run. In these cases upstream
   connects to the shared server, which creates `~/.beads/shared-server/dolt`
   and a file under `TMPDIR`, or it opens or creates the database at that
-  path. `bdhx` refuses before it opens anything, and writes nothing. In a
-  shared-server workspace that has no database, `config show`,
-  `config validate` and `config drift` still report that they are not
-  available yet, and so does every command when a `--db` path names the
-  database. [Storage modes](storage-modes.md#shared-server-mode) describes
-  what matches upstream there.
+  path. `bdhx` refuses before it opens anything, and writes nothing
+  (beadshx-m13.1). In a shared-server workspace that has no database,
+  `config show`, `config validate` and `config drift` still report that they
+  are not available yet, and so does every command when a `--db` path names
+  the database. [Storage modes](storage-modes.md#shared-server-mode)
+  describes what matches upstream there.
 - `config validate` and `config drift` also report that they are not
   available yet with `--global`, and when a Dolt server host, port or
   socket, `BEADS_DOLT_DATA_DIR` or a central server config is set. In these
   cases upstream connects to a server or creates a database.
   `config validate` also reports this when the workspace directory is not
-  named `.beads` or holds its own `redirect` file.
+  named `.beads` or holds its own `redirect` file (beadshx-m08.91).
 
 ## Workspace selection and redirects
 
@@ -185,14 +188,15 @@ exists. Each item has a difference record in the
   is not available yet. Upstream then prints the load warning and error, or
   opens or creates a database in another directory. `where` reports this too
   when `bdhx` finds that workspace for a `--db` or `db` setting path, but
-  upstream derives another directory from the path.
+  upstream derives another directory from the path (beadshx-m11.1).
 - When `BEADS_DB` (or, for `where`, `BD_DB`) selects with another path,
   `where` and every command that reads the database report that they are not
   available yet. This applies to a missing path outside a `.beads` directory,
   a directory that is not a workspace, a workspace without an embedded
   database, a server-mode, proxied or redirected workspace, a path deeper in a
   `.beads` directory and a path with a trailing slash. For most of these paths
-  upstream creates an embedded database. `version` and help pages still run.
+  upstream creates an embedded database (beadshx-m11.1). `version` and help
+  pages still run.
   Before the refusal, `bdhx` sets up the directory that upstream derives from
   the path: like upstream, it loads the `.env` file there and prints the
   config warning and the shared-server notice. When `.beads/metadata.json`
@@ -207,18 +211,20 @@ exists. Each item has a difference record in the
   link, and for a name stored in another Unicode normalization. This applies
   to `BEADS_DB`, `BEADS_DIR`, `-C` and redirect targets (beadshx-m08.55).
 - `bdhx` follows redirects at each of upstream's workspace lookups, but these
-  lookups do not include upstream's Git worktree and jj workspace fallbacks.
+  lookups do not include upstream's Git worktree and jj workspace fallbacks
+  (beadshx-m08.85).
 - When `bdhx` finds a usage error that upstream finds only in its pre-run or
-  command body, it prints no redirect warning before the error.
+  command body, it prints no redirect warning before the error
+  (beadshx-m08.86).
 - Upstream also trusts the macOS Shared folder when it decides whether to
   read a workspace's redirect after a command. `bdhx` does not, so for a
   workspace in that folder it prints the redirect warning two times fewer than
   upstream (beadshx-m08-01.13).
 - For a redirect into a detached commit worktree, upstream stops each Git
   command of its branch-worktree choice after 5 seconds. `bdhx` waits for
-  Git.
+  Git (beadshx-m08.84).
 - In a `.beads/.env` file that is not valid UTF-8, `bdhx` changes each
-  invalid byte to U+FFFD. Upstream keeps the byte.
+  invalid byte to U+FFFD. Upstream keeps the byte (beadshx-m08.83).
 
 ## Embedded store layouts
 
@@ -229,7 +235,7 @@ exists. Each item has a difference record in the
   the name that `.beads/metadata.json` selects. This applies to `null`, `{}`
   and an empty `dolt_database`, which select `beads`, and to every other
   missing name, also from `BEADS_DOLT_SERVER_DATABASE`. Upstream creates that
-  database. `where`, `version` and help pages still run.
+  database (beadshx-m11.1). `where`, `version` and help pages still run.
 - In a workspace without `.beads/metadata.json`, every command that reads the
   database prints upstream's warning and then reports that it is not
   available yet when the embedded store has no `beads` database. Upstream
@@ -237,14 +243,14 @@ exists. Each item has a difference record in the
   available yet when `BEADS_DOLT_SERVER_DATABASE` names another database, and
   when `BEADS_DOLT_SERVER_MODE=1` or the `dolt.mode` setting selects server
   mode. Upstream opens `beads` in these cases, but the native store open
-  would not. In shared-server mode, `bdhx` prints the warning before the
-  shared-server refusal, as upstream prints it before it reaches the shared
-  server.
+  would not (beadshx-m11.1). In shared-server mode, `bdhx` prints the warning
+  before the shared-server refusal, as upstream prints it before it reaches
+  the shared server.
 - In an embedded workspace without `.beads/embeddeddolt`, a data directory
   that `BEADS_DOLT_DATA_DIR` or `dolt_data_dir` names makes upstream create
   the embedded database, unless it is in strict read-only mode. Every command
   that reads the database then reports that it is not available yet for an
-  embedded workspace without `.beads/embeddeddolt`.
+  embedded workspace without `.beads/embeddeddolt` (beadshx-m11.1).
 - Dolt prints `level=warning msg="skipping in-progress database directory"`
   each time the store opens, for each unfinished database directory beside
   the database. Upstream opens the store in its pre-run and again for each
@@ -295,7 +301,7 @@ exists. Each item has a difference record in the
   names another repository. Upstream then opens that store read-only and adds
   the issue that it finds there. When it finds none, upstream draws the graph
   without the dependency, so `bdhx` also refuses some graphs that upstream
-  draws. `bdhx` reads one database only.
+  draws. `bdhx` reads one database only (beadshx-m13-07).
 - `show`, `comments`, `dep list` and `dep tree` report that they are not
   available yet when upstream would look up an issue ID that is not in the
   database in another repository: through the first `routes.jsonl` rule for
@@ -318,12 +324,12 @@ exists. Each item has a difference record in the
   server-mode workspaces, because `bdhx` cannot count the issues for
   upstream's note there.
 - With `BD_DEBUG` set, upstream prints its debug lines on stderr, and `bdhx`
-  does not. A read that still goes through upstream's code in a native facade
-  prints that code's `Debug: loaded config from ...` line, for example any
-  read of a server-mode workspace. An embedded `list`, `children`, `ready`,
-  `count`, `search`, `query`, `ping`, `info`, `status`, `orphans` or
-  `types --sections` prints none, unless it runs a `list --format` template
-  in the Go facade (see the next item).
+  does not (beadshx-m08.82). A read that still goes through upstream's code in
+  a native facade prints that code's `Debug: loaded config from ...` line,
+  for example any read of a server-mode workspace. An embedded `list`,
+  `children`, `ready`, `count`, `search`, `query`, `ping`, `info`, `status`,
+  `orphans` or `types --sections` prints none, unless it runs a
+  `list --format` template in the Go facade (see the next item).
 - `bdhx` renders most `list --format` Go templates itself (see
   [Read commands](read-commands.md#list---format-templates)). Some templates
   need upstream's Go types, for example `{{printf "%T" .Type}}`,
@@ -333,7 +339,7 @@ exists. Each item has a difference record in the
   terminal and `--limit` hides more issues, `bdhx` does not print upstream's
   hint after the output. When the template fails on a later issue, `bdhx`
   prints only the error, and upstream has already printed the lines of the
-  issues before it (beadshx-m08.26).
+  issues before it (beadshx-m08.59).
 - Upstream `orphans` reads the open and in-progress issues under the
   30-second deadline of its git commands. So a read that waits longer, for
   example for a database that another process holds, fails at the deadline.
@@ -341,7 +347,7 @@ exists. Each item has a difference record in the
   reads them through the native facade without that deadline. The time of
   the read still counts toward the deadline of `git log` (beadshx-m08.80).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
-  claim lines.
+  claim lines (beadshx-m09-04).
 - In a server-mode or proxied workspace, `bdhx` reads the human `ready`
   view through the native facade, with the query of `ready --json`.
   Upstream's human view reads wisps with another query (see
@@ -352,20 +358,21 @@ exists. Each item has a difference record in the
 - `list --watch --ready` reads the query of `list --ready --json` in every
   workspace. Upstream's watch reads the query of the human `ready` view,
   which applies `--mol-type` and `--wisp-type` to the wisps and leaves out
-  `--label-pattern` and `--label-regex` for them.
+  `--label-pattern` and `--label-regex` for them (beadshx-m08.87).
 - `events tail --follow` and `events prune` report that they are not
-  available yet.
+  available yet (beadshx-m09.3).
 - `config get` of a user-global key (`metrics.*`, `node_id`) and
   `config show` report that they are not available yet when the user
-  `config.yaml` exists. `config show` also reports this in a workspace that
-  has no database, where upstream creates the embedded database.
+  `config.yaml` exists (beadshx-m08.89). `config show` also reports this in a
+  workspace that has no database, where upstream creates the embedded
+  database (beadshx-m11.1).
 - When an issue ID does not match exactly and the database stores no
   `issue_prefix`, `bdhx` uses the prefix from `config.yaml` instead. Upstream
   uses `bd` and then guesses the prefix of each matching issue. With neither
   prefix, `bdhx` does not find a prefixed issue from its hash alone. In a
   server-mode or proxied workspace, `bdhx` does not read the stored prefix
   for this lookup and uses the `config.yaml` prefix; upstream reads the stored
-  one.
+  one (beadshx-m08.88).
 - Where upstream output order is random (Go map order), the parity tests
   compare the stable part, and `bdhx` prints one fixed order.
 - `ready --explain` and `graph check` find cycles with upstream's walk, which

@@ -209,66 +209,66 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 23 |
-| decision_pending | 2 |
+| fix_planned | 48 |
+| decision_pending | 4 |
 | waived | 2 |
-| untriaged | 27 |
+| untriaged | 0 |
 
 | Difference | Disposition | Task or waiver | Category | Commands | Refusal scenarios | Summary |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| `diff:bd-debug-lines` | untriaged | none | output | 37 | 10 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
-| `diff:beads-db-other-path` | untriaged | none | behavior | 34 | 23 | A BEADS_DB or BD_DB path that selects another path makes where and store commands refuse. |
-| `diff:config-user-global-keys` | untriaged | none | behavior | 2 | 2 | config get of a user-global key and config show refuse when the user config.yaml exists. |
-| `diff:config-validate-drift-refusals` | untriaged | none | behavior | 2 | 6 | config validate and config drift refuse with --global and when a server or central config is set. |
+| `diff:bd-debug-lines` | fix_planned | beadshx-m08.82 | output | 37 | 10 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
+| `diff:beads-db-other-path` | fix_planned | beadshx-m11.1 | behavior | 34 | 23 | A BEADS_DB or BD_DB path that selects another path makes where and store commands refuse. |
+| `diff:config-user-global-keys` | fix_planned | beadshx-m08.89 | behavior | 2 | 2 | config get of a user-global key and config show refuse when the user config.yaml exists. |
+| `diff:config-validate-drift-refusals` | fix_planned | beadshx-m08.91 | behavior | 2 | 6 | config validate and config drift refuse with --global and when a server or central config is set. |
 | `diff:cycle-walk-order` | decision_pending | beadshx-m02-11 | output | 2 | 0 | Cycle detection starts at issues in byte order of their IDs, one of upstream's random results. |
-| `diff:data-dir-without-embeddeddolt` | untriaged | none | persistent-state | 33 | 4 | A BEADS_DOLT_DATA_DIR or dolt_data_dir without .beads/embeddeddolt makes store commands refuse. |
-| `diff:db-path-unreadable-metadata` | untriaged | none | behavior | 34 | 1 | A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse. |
-| `diff:detached-worktree-git-timeout` | untriaged | none | behavior | 37 | 0 | For a redirect into a detached commit worktree, bdhx waits for Git without upstream's 5-second limit. |
+| `diff:data-dir-without-embeddeddolt` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 4 | A BEADS_DOLT_DATA_DIR or dolt_data_dir without .beads/embeddeddolt makes store commands refuse. |
+| `diff:db-path-unreadable-metadata` | fix_planned | beadshx-m11.1 | behavior | 34 | 1 | A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse. |
+| `diff:detached-worktree-git-timeout` | fix_planned | beadshx-m08.84 | behavior | 37 | 0 | For a redirect into a detached commit worktree, bdhx waits for Git without upstream's 5-second limit. |
 | `diff:dolt-warning-line-count` | fix_planned | beadshx-m08.73 | output | 33 | 0 | Some reads open the store fewer times than upstream, so they print Dolt's in-progress directory warning fewer times. |
 | `diff:dolt-warning-line-count-empty-parent-tree` | fix_planned | beadshx-m08.77 | output | 2 | 0 | The --parent tree of an issue without children opens the store once more than upstream, so it prints Dolt's in-progress directory warning once more. |
-| `diff:dotenv-invalid-utf8` | untriaged | none | behavior | 37 | 0 | In a .beads/.env file that is not valid UTF-8, bdhx changes each invalid byte to U+FFFD. |
-| `diff:events-follow-and-prune` | untriaged | none | behavior | 2 | 2 | events tail --follow and events prune report that they are not available yet. |
+| `diff:dotenv-invalid-utf8` | fix_planned | beadshx-m08.83 | behavior | 37 | 0 | In a .beads/.env file that is not valid UTF-8, bdhx changes each invalid byte to U+FFFD. |
+| `diff:events-follow-and-prune` | fix_planned | beadshx-m09.3 | behavior | 2 | 2 | events tail --follow and events prune report that they are not available yet. |
 | `diff:fixed-order-for-random-output` | decision_pending | beadshx-m02-11 | output | 3 | 0 | Where upstream output order is random (Go map order), bdhx prints one fixed order. |
-| `diff:gate-lock-not-created` | untriaged | none | persistent-state | 33 | 2 | bdhx does not create a missing workspace gate lock file, so it reads without that lock. |
-| `diff:gate-lock-read-only-open` | untriaged | none | output | 33 | 1 | bdhx opens gate lock files read-only, so an unwritable lock file gives no ungated warning. |
-| `diff:graph-external-routing` | untriaged | none | behavior | 1 | 4 | graph refuses when upstream would look up an external dependency in another repository. |
-| `diff:label-list-all-proxied` | untriaged | none | behavior | 1 | 0 | label list-all reports not available yet in a proxied workspace. |
+| `diff:gate-lock-not-created` | fix_planned | beadshx-m09.2 | persistent-state | 33 | 2 | bdhx does not create a missing workspace gate lock file, so it reads without that lock. |
+| `diff:gate-lock-read-only-open` | decision_pending | beadshx-m02-11 | output | 33 | 1 | bdhx opens gate lock files read-only, so an unwritable lock file gives no ungated warning. |
+| `diff:graph-external-routing` | fix_planned | beadshx-m13-07 | behavior | 1 | 4 | graph refuses when upstream would look up an external dependency in another repository. |
+| `diff:label-list-all-proxied` | fix_planned | beadshx-m08.90 | behavior | 1 | 0 | label list-all reports not available yet in a proxied workspace. |
 | `diff:legacy-config-refusal` | waived | waiver:legacy-config-refusal | persistent-state | 36 | 28 | A workspace with only a legacy config.json makes where and every store command refuse; with --db, version and help print the same output but write nothing. |
-| `diff:list-format-go-facade` | fix_planned | beadshx-m08.26 | output | 1 | 0 | A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output. |
-| `diff:list-gate-stop-go-template` | fix_planned | beadshx-m08.26 | behavior | 1 | 2 | At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database. |
-| `diff:list-watch-ready-query` | untriaged | none | output | 1 | 0 | list --watch --ready reads the query of list --ready --json in every workspace. |
+| `diff:list-format-go-facade` | fix_planned | beadshx-m08.59 | output | 1 | 0 | A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output. |
+| `diff:list-gate-stop-go-template` | fix_planned | beadshx-m08.59 | behavior | 1 | 2 | At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database. |
+| `diff:list-watch-ready-query` | fix_planned | beadshx-m08.87 | output | 1 | 0 | list --watch --ready reads the query of list --ready --json in every workspace. |
 | `diff:macos-path-letter-case` | fix_planned | beadshx-m08.55 | platform | 37 | 0 | On macOS, bdhx takes the stored letter case of a path from directory listings, not F_GETPATH. |
 | `diff:macos-shared-folder-redirect` | fix_planned | beadshx-m08-01.13 | platform | 37 | 0 | bdhx does not trust the macOS Shared folder for redirects, so it prints the redirect warning fewer times. |
-| `diff:missing-embedded-database` | untriaged | none | persistent-state | 33 | 10 | Store commands refuse when the embedded store lacks the selected database, which upstream creates. |
-| `diff:no-automatic-backup` | untriaged | none | persistent-state | 33 | 0 | bdhx never writes upstream's automatic backup to .beads/backup. |
-| `diff:no-custom-table-backfill` | untriaged | beadshx-m06.3 | persistent-state | 2 | 0 | The store open does not fill empty custom_types and custom_statuses tables from the config and commit, as upstream's schema migration step does. |
-| `diff:no-defer-wake` | untriaged | none | persistent-state | 2 | 0 | Ready reads do not wake expired defers first, so a woken issue is missing from the ready list. |
+| `diff:missing-embedded-database` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 10 | Store commands refuse when the embedded store lacks the selected database, which upstream creates. |
+| `diff:no-automatic-backup` | fix_planned | beadshx-m12-04 | persistent-state | 33 | 0 | bdhx never writes upstream's automatic backup to .beads/backup. |
+| `diff:no-custom-table-backfill` | fix_planned | beadshx-m06.3 | persistent-state | 2 | 0 | The store open does not fill empty custom_types and custom_statuses tables from the config and commit, as upstream's schema migration step does. |
+| `diff:no-defer-wake` | fix_planned | beadshx-m10.1 | persistent-state | 2 | 0 | Ready reads do not wake expired defers first, so a woken issue is missing from the ready list. |
 | `diff:no-did-you-mean` | fix_planned | beadshx-m08.34 | output | 1 | 0 | For an unknown command, bdhx prints no Did you mean list. |
-| `diff:no-metadata-missing-beads-db` | untriaged | none | persistent-state | 33 | 14 | Without metadata.json, store commands refuse when the embedded store has no beads database. |
+| `diff:no-metadata-missing-beads-db` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 14 | Without metadata.json, store commands refuse when the embedded store has no beads database. |
 | `diff:no-schema-migration` | fix_planned | beadshx-m12 | persistent-state | 33 | 3 | bdhx never migrates a database whose schema is behind the binary; it stops with upstream's --readonly error. |
-| `diff:no-tips` | untriaged | none | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
-| `diff:no-worktree-jj-fallback` | untriaged | none | behavior | 37 | 0 | Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks. |
+| `diff:no-tips` | decision_pending | beadshx-m02-11 | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
+| `diff:no-worktree-jj-fallback` | fix_planned | beadshx-m08.85 | behavior | 37 | 0 | Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks. |
 | `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a server-mode or proxied-server workspace and with --global, orphans reads its issues without upstream's 30-second git deadline. |
-| `diff:prefix-fallback` | untriaged | none | behavior | 10 | 0 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
+| `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
 | `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
 | `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues. |
-| `diff:ready-claim-refused` | untriaged | none | behavior | 1 | 0 | bdhx refuses ready --claim. |
-| `diff:ready-explain-server` | untriaged | none | output | 1 | 0 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
+| `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
+| `diff:ready-explain-server` | fix_planned | beadshx-m08.90 | output | 1 | 0 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | 0 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
 | `diff:remote-migrate-gate-stop` | fix_planned | beadshx-m12 | persistent-state | 33 | 6 | Where the remote-migrate gate lets upstream migrate or fast-forward, bdhx stops with a not-available error. |
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | 29 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
 | `diff:server-auto-routing-config` | fix_planned | beadshx-m08.60 | behavior | 3 | 0 | In a server-mode workspace, contributor auto-routing takes its settings only from config.yaml and the environment. |
 | `diff:server-identity-check` | fix_planned | beadshx-m08.76 | behavior | 15 | 0 | In a server-mode workspace, bdhx does not check the workspace identity at the pre-run of commands outside upstream's readOnlyCommands. |
-| `diff:server-mode-embedded-only-reads` | untriaged | none | behavior | 17 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
+| `diff:server-mode-embedded-only-reads` | fix_planned | beadshx-m08.90 | behavior | 17 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
 | `diff:server-molecule-reads` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails. |
 | `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | 0 | In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
 | `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | 0 | In a server-mode or proxied workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | 0 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
-| `diff:shared-server-refusal` | untriaged | none | behavior | 33 | 101 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |
+| `diff:shared-server-refusal` | fix_planned | beadshx-m13.1 | behavior | 33 | 101 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
 | `diff:stale-json-server-labels` | fix_planned | beadshx-m08.46 | output | 1 | 0 | In a server-mode or proxied workspace, stale --json records have no labels field. |
-| `diff:usage-error-no-redirect-warning` | untriaged | none | output | 37 | 0 | A usage error that upstream finds later prints no redirect warning first. |
+| `diff:usage-error-no-redirect-warning` | fix_planned | beadshx-m08.86 | output | 37 | 0 | A usage error that upstream finds later prints no redirect warning first. |
 | `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 9 | 7 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
 
 ## Waivers
