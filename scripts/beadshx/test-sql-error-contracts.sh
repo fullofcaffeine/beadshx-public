@@ -153,9 +153,9 @@ compare_time_contract() {
 }
 
 # Synthetic errors, sqlmock, JSON rendering, and the server driver's lazy pool
-# never open a real database. The Git history contract runs real git in
-# repositories that it creates below this disposable fixture.
-for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts git_history time_parsing complete_issue_row; do
+# never open a real database. The Git history and workspace location contracts
+# run real git in repositories that they create below this disposable fixture.
+for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts git_history workspace_location time_parsing complete_issue_row; do
     npx --no-install haxe "test/$contract/compile.hxml" -D go_no_build
     # This authored Go observer checks the generated Haxe boundary directly.
     # Keep this contract last so its test cannot leak into another generation.
