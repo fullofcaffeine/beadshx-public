@@ -1572,7 +1572,7 @@
       "path": "upstream/locks/haxe-go.json",
       "sha256": "a54253686d9d9e4a931cd2faceb539bc09f768f94c5a85023c3db4cc012d02d1"
     },
-    "compilerRevision": "68d96a57ebc9bec98aff43f3be0c89caf3e067ed"
+    "compilerRevision": "ff2b50cfb3c85c1e3a31e5523b3e2223ccbfe313"
   },
   "files": [
     {

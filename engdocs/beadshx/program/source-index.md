@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `68d96a57ebc9bec98aff43f3be0c89caf3e067ed`.
+Required BeadsHX compiler revision: `ff2b50cfb3c85c1e3a31e5523b3e2223ccbfe313`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -235,6 +235,19 @@ Go build-constraint suffixes and unique, and haxe_go-jxxd answers
 output changes in the runtime (`hxrt/json.go`, `hxrt/core.go`, and
 `hxrt/dynamic_ops.go`, now included), in the `status` statistics' Float read
 of `averageLeadTime`, and in the runtime `Int` type-token test.
+
+Compiler task haxe_go-jv1o keeps the staged `Reflect.field` and
+`Reflect.setField` under `--dce full`. haxe_go-2j0z, haxe_go-rrak and
+haxe_go-rvoc let Map and channel programs build under `--dce full`: the stdlib
+planner no longer requires `MapKeyValueIterator` for every Map, the channel
+`tryRecv` helpers are emitted only for programs that call it, and `go.Result`
+and `go.Error` keep their constructors. haxe_go-4etb.1 adds typed reads of a
+native `map[string]any`: `go.NativePointer<go.NativeAnyMap>` as a decoder's
+target, `exists` and `get` on the map, and `asString` and `asMap` on
+`go.NativeAny`. BeadsHX Go output changes only because the dead staged
+`MapKeyValueIterator` module is gone, with its structural view and nominal
+type test in `main.go`; the other `main.go` changes are renumbered temporary
+names.
 
 Reviewed current authority:
 
