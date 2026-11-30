@@ -102,6 +102,15 @@ final class SqlCustomConfigReader {
 		return readKeyedValue(context, transaction, "SELECT value FROM metadata WHERE `key` = ?", key, 'get metadata ${key}');
 	}
 
+	/**
+		Upstream GetLocalMetadataInTx (internal/storage/issueops/config_metadata.go),
+		as `bd info --schema` reads `bd_version` from the table that Dolt ignores:
+		an empty string for a missing key.
+	**/
+	public static function readLocalMetadata(context:Context, transaction:Tx, key:String):StoreResult<String> {
+		return readKeyedValue(context, transaction, "SELECT value FROM local_metadata WHERE `key` = ?", key, 'get local metadata ${key}');
+	}
+
 	/** The value of `query`'s first row as `(*sql.Row).Scan` reads it, "" without a row, each error after `context: `. */
 	static function readKeyedValue(context:Context, transaction:Tx, query:String, key:String, errorContext:String):StoreResult<String> {
 		final queried = transaction.queryContext(context, query, key);

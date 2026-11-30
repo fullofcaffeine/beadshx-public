@@ -10,6 +10,7 @@ import beadshx.store.EmbeddedDependencyReader;
 import beadshx.store.EmbeddedEventsJournalReader;
 import beadshx.store.EmbeddedGraphReader;
 import beadshx.store.EmbeddedHistoryReader;
+import beadshx.store.EmbeddedInfoReader;
 import beadshx.store.EmbeddedIssueDetailsReader;
 import beadshx.store.EmbeddedIssueIdSearch;
 import beadshx.store.EmbeddedIssueListReader;
@@ -20,6 +21,7 @@ import beadshx.store.EmbeddedRelationReader;
 import beadshx.store.EmbeddedStaleReader;
 import beadshx.store.EmbeddedStatusReader;
 import beadshx.store.EmbeddedTreeReader;
+import beadshx.store.InfoSnapshot;
 import beadshx.store.IssueListRequests;
 import beadshx.store.IssueListResult;
 import beadshx.store.IssueSearchResult;
@@ -173,7 +175,22 @@ class ReaderMessages {
 		// The command reads that make several store calls, each in a session of its own.
 		add("status", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, null)));
 		add("status-assigned", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, "fixture")));
+		add("info", infoRead(EmbeddedInfoReader.read(beadsDir, databaseName, true)));
 		return lines;
+	}
+
+	/** Upstream ignores each failed store call of `bd info`: the parts that are missing then. */
+	static function infoRead(info:InfoSnapshot):StoreResult<Bool> {
+		final missing = new Array<String>();
+		if (info.issueCount.match(IntAbsent))
+			missing.push("no issue count");
+		if (info.config.length == 0)
+			missing.push("no settings");
+		if (info.schemaVersion == "unknown")
+			missing.push("schema version unknown");
+		if (info.issuePrefix == "")
+			missing.push("no stored prefix");
+		return missing.length == 0 ? Success(true) : Failure(missing.join(", "));
 	}
 
 	static function statusRead(outcome:StatusOutcome):StoreResult<Bool> {

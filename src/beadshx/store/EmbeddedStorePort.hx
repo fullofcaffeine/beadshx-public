@@ -70,6 +70,9 @@ interface EmbeddedStorePort {
 	/** The timings of `bd ping`, after it opened the store and counted the issues. */
 	function ping(beadsDir:String, databaseName:String):Null<StoreResult<PingOutcome>>;
 
+	/** The information that `bd info` prints, with the schema part for --schema; a failed store call leaves its part out. */
+	function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot>;
+
 	/** The statistics of `bd status`: of the workspace, or of the actor `assignee` (--assigned) when it is not null. */
 	function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome>;
 

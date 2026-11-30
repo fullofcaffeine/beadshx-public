@@ -1116,6 +1116,7 @@ compare_store_failure stale-embedded-server graph-check-json graph check --json
 compare_store_failure stale-embedded-server ready-explain ready --explain
 compare_store_failure stale-embedded-server stale-json stale --days 1 --json
 # So do the reads that follow, which are Haxe-owned in an embedded workspace too.
+compare_store_failure stale-embedded-server info-json info --json
 compare_store_failure stale-embedded-server status status
 # Upstream keeps a redirecting workspace's dolt_database in BEADS_DOLT_SERVER_DATABASE in every store mode
 # (preserveRedirectSourceDatabase, cmd/bd/main.go:496-508, :603, :1210). Its server open checks that name before
@@ -3563,6 +3564,9 @@ compare_real_database unfinished-marked-database-beside-readonly-info-whats-new 
 compare_real_database unfinished-marked-database-beside-children exact children "$real_database_epic_id"
 compare_real_database unfinished-marked-database-beside-status exact status
 compare_real_database unfinished-marked-database-beside-orphans-json exact orphans --json
+# info --schema also reads the local bd_version and the stored issue_prefix.
+compare_real_database unfinished-marked-database-beside-info-schema exact info --schema
+compare_real_database unfinished-marked-database-beside-readonly-info-schema-json exact --readonly info --schema --json
 # status --no-blocked reads the status counts. --assigned searches the actor's issues and then reads its ready
 # work, which first wakes expired defers, except in strict read-only mode.
 compare_real_database unfinished-marked-database-beside-status-no-blocked-json exact status --no-blocked --json
@@ -4980,6 +4984,8 @@ compare_real_database_config lazy-prefix-orphans-yaml exact 'issue-prefix: other
 compare_real_database_config lazy-prefix-orphans-yaml-underscore exact 'issue_prefix: other' orphans
 compare_real_database_env lazy-prefix-orphans-env exact BD_ISSUE_PREFIX=other orphans --json
 compare_real_database_sql lazy-prefix-orphans-none exact "$lazy_prefix_no_stored" orphans
+# info --schema lists the stored prefix in its schema config, which is then an empty object.
+compare_real_database_sql lazy-prefix-info-schema-none-json exact "$lazy_prefix_no_stored" info --schema --json
 compare_real_database ready-priority-json exact ready --priority 1 --json
 compare_real_database ready-priority-outside-json exact ready --priority 5 --json
 compare_real_database ready-type-json exact ready --type task --json
@@ -8589,6 +8595,14 @@ compare_real_database_sql read-failure-ready-gated-json exact "$read_failure_ass
 compare_real_database_sql read-failure-ready-gated-ready exact "$read_failure_blocked_flag_sql" ready --gated
 compare_real_database_sql read-failure-ready-gated-ready-json exact "$read_failure_blocked_flag_sql" ready --gated --json
 compare_real_database_sql read-failure-ready-gated-dependents exact "$read_failure_dependency_metadata_sql" ready --gated
+# info ignores a failed read (cmd/bd/info.go:66-96): without its search it prints no issue count, sample IDs
+# or detected prefix, and without the local bd_version its schema version is "unknown". Dolt ignores
+# local_metadata, so the title change gives fixture-sql's commit something to record.
+read_failure_local_metadata_sql="DROP TABLE local_metadata
+UPDATE issues SET title = 'Retitled bug', updated_at = updated_at WHERE id = '$real_database_bug_id'"
+compare_real_database_sql read-failure-info exact "$read_failure_assignee_sql" info
+compare_real_database_sql read-failure-info-schema-json exact "$read_failure_assignee_sql" info --schema --json
+compare_real_database_sql read-failure-info-version-schema exact "$read_failure_local_metadata_sql" info --schema
 # status reports a failed read through HandleErrorRespectJSON (cmd/bd/status.go:79-104): GetStatistics puts
 # "embeddeddolt: get statistics: " before it, and --assigned reports its search as it is. A failed ready read
 # of --assigned counts no ready work (storestats AssigneeStats).

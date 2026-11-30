@@ -311,6 +311,11 @@ class Main {
 				name: "status-assigned",
 				noDatabase: 'error: search issues: search issues: $missingDatabase',
 				noStore: 'error: open embedded status connector: $missing'
+			},
+			{
+				name: "info",
+				noDatabase: "error: no issue count, no settings, schema version unknown, no stored prefix",
+				noStore: "error: no issue count, no settings, schema version unknown, no stored prefix"
 			}
 		];
 		return [for (pair in nouns) 'ok/${pair.split(":")[0]}: ok'].concat([for (read in commandReads) 'ok/${read.name}: ok'])

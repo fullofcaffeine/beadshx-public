@@ -10,7 +10,10 @@ typedef ConfigEntry = {
 typedef InfoSnapshot = {
 	final databasePath:String;
 	final mode:String;
-	final issueCount:Int;
+
+	/** Absent when upstream's search of every issue failed, so `bd info` prints no count. */
+	final issueCount:OptionalInt;
+
 	final config:Array<ConfigEntry>;
 	final schemaVersion:String;
 	final issuePrefix:String;

@@ -98,6 +98,10 @@ final class EmbeddedStoreAccess {
 		return implementation.ping(beadsDir, databaseName);
 	}
 
+	public static function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot> {
+		return implementation.info(beadsDir, databaseName, includeSchema);
+	}
+
 	public static function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome> {
 		return implementation.status(beadsDir, databaseName, skipBlocked, assignee);
 	}
@@ -268,6 +272,10 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function ping(beadsDir:String, databaseName:String):Null<StoreResult<PingOutcome>> {
+		return null;
+	}
+
+	public function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot> {
 		return null;
 	}
 

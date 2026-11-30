@@ -1693,7 +1693,8 @@ final class Application {
 									0;
 							}
 						} else {
-							final read = store.info(location.path, invocation.infoSchema, invocation.global);
+							final read = store.info(location.path, location.databaseName, !location.proxiedServer && !opensServerStore(location),
+								invocation.infoSchema, invocation.global);
 							finishStoreOpen(read.match(Success(_)));
 							switch read {
 								case Failure(message): runFailure(invocation.output, untypedError(message));
@@ -8443,8 +8444,16 @@ final class Application {
 	}
 
 	function renderInfoHuman(snapshot:InfoSnapshot, databasePath:String, includeSchema:Bool):String {
-		var rendered = "\nBeads Database Information\n" + "===========================\n" + 'Database: ${databasePath}\n' + 'Mode: ${snapshot.mode}\n'
-			+ '\nIssue Count: ${snapshot.issueCount}\n';
+		var rendered = "\nBeads Database Information\n"
+			+ "===========================\n"
+			+ 'Database: ${databasePath}\n'
+			+ 'Mode: ${snapshot.mode}\n';
+		// Upstream prints the count only when its search succeeded (cmd/bd/info.go:70-73, 155-157).
+		switch snapshot.issueCount {
+			case IntPresent(count):
+				rendered += '\nIssue Count: ${count}\n';
+			case IntAbsent:
+		}
 		if (includeSchema) {
 			rendered += "\nSchema Information:\n";
 			rendered += "  Tables: [issues dependencies labels config metadata]\n";
@@ -8475,21 +8484,34 @@ final class Application {
 			lines.push("  },");
 		}
 		lines.push('  "database_path": ${Json.stringify(databasePath)},');
-		lines.push('  "issue_count": ${snapshot.issueCount},');
+		switch snapshot.issueCount {
+			case IntPresent(count):
+				lines.push('  "issue_count": ${count},');
+			case IntAbsent:
+		}
 		lines.push('  "mode": ${Json.stringify(snapshot.mode)},');
 		if (includeSchema) {
 			lines.push('  "schema": {');
-			lines.push('    "config": {');
-			if (snapshot.issuePrefix != "")
+			// Go's encoder writes an empty map as `{}`, as without a stored prefix.
+			if (snapshot.issuePrefix == "")
+				lines.push('    "config": {},');
+			else {
+				lines.push('    "config": {');
 				lines.push('      "issue_prefix": ${Json.stringify(snapshot.issuePrefix)}');
-			lines.push("    },");
-			lines.push('    "detected_prefix": ${Json.stringify(extractPrefix(snapshot.sampleIssueIds))},');
-			lines.push('    "sample_issue_ids": [');
-			for (index in 0...snapshot.sampleIssueIds.length) {
-				final suffix = index + 1 == snapshot.sampleIssueIds.length ? "" : ",";
-				lines.push('      ${Json.stringify(snapshot.sampleIssueIds[index])}${suffix}');
+				lines.push("    },");
 			}
-			lines.push("    ],");
+			lines.push('    "detected_prefix": ${Json.stringify(extractPrefix(snapshot.sampleIssueIds))},');
+			// Go's encoder writes an empty list as `[]`, as for a failed search or an empty database.
+			if (snapshot.sampleIssueIds.length == 0)
+				lines.push('    "sample_issue_ids": [],');
+			else {
+				lines.push('    "sample_issue_ids": [');
+				for (index in 0...snapshot.sampleIssueIds.length) {
+					final suffix = index + 1 == snapshot.sampleIssueIds.length ? "" : ",";
+					lines.push('      ${Json.stringify(snapshot.sampleIssueIds[index])}${suffix}');
+				}
+				lines.push("    ],");
+			}
 			lines.push('    "schema_version": ${Json.stringify(snapshot.schemaVersion)},');
 			lines.push('    "tables": [');
 			for (index in 0...schemaTables.length) {

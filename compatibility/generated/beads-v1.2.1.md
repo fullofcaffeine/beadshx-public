@@ -37,8 +37,8 @@ it for a command that is not started.
 
 | Ownership lane | Commands |
 | --- | ---: |
-| haxe | 303 |
-| go_facade | 2 |
+| haxe | 304 |
+| go_facade | 1 |
 | haxe_go_compiler | 0 |
 | development_fallback | 0 |
 
@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3468 parity scenarios. Each one is a scenario that the
+Pass results cite 3475 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 256 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
@@ -136,7 +136,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/dep/list` | partial | unknown | pass, sampled (46 scenarios) |
 | `cmd:bd/dep/remove` | not_started | unknown | unknown |
 | `cmd:bd/heartbeat` | not_started | unknown | unknown |
-| `cmd:bd/info` | partial | unknown | pass, sampled (98 scenarios) |
+| `cmd:bd/info` | partial | unknown | pass, sampled (105 scenarios) |
 | `cmd:bd/label/add` | not_started | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (33 scenarios) |
 | `cmd:bd/label/remove` | not_started | unknown | unknown |
@@ -476,7 +476,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/human/respond` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/human/stats` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/import` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/info` | no | go_facade | partial | D0 | unknown | pass, sampled (98 scenarios) | 23 |
+| `cmd:bd/info` | no | haxe | partial | D0 | unknown | pass, sampled (105 scenarios) | 23 |
 | `cmd:bd/init` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/init-safety` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/jira` | no | haxe | not_started | D2 | unknown | unknown | 0 |

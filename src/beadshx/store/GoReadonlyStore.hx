@@ -849,7 +849,17 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
 	}
 
-	public function info(beadsDir:String, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot> {
+	/**
+		A workspace that upstream opens as an embedded store reads its
+		information with authored Haxe (EmbeddedInfoReader); the native facade
+		serves the other routes.
+	**/
+	public function info(beadsDir:String, databaseName:String, embeddedStore:Bool, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot> {
+		if (embeddedStore && embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.info(beadsDir, databaseName, includeSchema);
+			if (embedded != null)
+				return Success(embedded);
+		}
 		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readInfo(beadsDir, includeSchema, global));
 		if (result.isErr())
 			return Failure(errorMessage(result));
@@ -865,7 +875,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return Success({
 			databasePath: native.databasePath(),
 			mode: native.mode(),
-			issueCount: native.issueCount(),
+			issueCount: IntPresent(native.issueCount()),
 			config: config,
 			schemaVersion: native.schemaVersion(),
 			issuePrefix: native.issuePrefix(),

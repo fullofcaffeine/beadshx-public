@@ -9,7 +9,13 @@ interface ReadonlyStorePort extends IssueQueryPort {
 	function openIssueQuery(beadsDir:String, serverStore:Bool, databaseName:String, proxiedServer:Bool, global:Bool):StoreResult<IssueQueryPort>;
 
 	function validate(beadsDir:String, global:Bool):StoreResult<Bool>;
-	function info(beadsDir:String, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot>;
+
+	/**
+		The information of `bd info`. `embeddedStore`: upstream opens the
+		workspace's embedded store, which then reads with authored Haxe. A
+		failure is a store that did not open; upstream ignores a failed read.
+	**/
+	function info(beadsDir:String, databaseName:String, embeddedStore:Bool, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot>;
 
 	/**
 		The timings of `bd ping`. `embeddedStore`: upstream opens the
