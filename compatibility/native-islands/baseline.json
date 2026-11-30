@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "root": "internal/beadshx",
-  "nonTestLines": 3037,
+  "nonTestLines": 3000,
   "imports": [
     "bytes",
     "context",
@@ -24,7 +24,6 @@
     "github.com/steveyegge/beads/internal/workapi",
     "github.com/steveyegge/beads/issueops",
     "os",
-    "os/exec",
     "os/signal",
     "path/filepath",
     "runtime",

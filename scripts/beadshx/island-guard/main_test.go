@@ -90,13 +90,13 @@ func TestCommittedIslandsMatchTheBaseline(t *testing.T) {
 
 func TestAddedLineFails(t *testing.T) {
 	repository := copyRepository(t)
-	appendTo(t, repository, "gitfacade/facade.go", "// one more handwritten line\n")
+	appendTo(t, repository, "watchfacade/facade.go", "// one more handwritten line\n")
 	requireFailure(t, repository, "grew from", "port the behavior to Haxe")
 }
 
 func TestAddedImportFails(t *testing.T) {
 	repository := copyRepository(t)
-	replaceOnce(t, repository, "gitfacade/facade.go", "import (\n", "import (\n\t_ \"net/http\"\n")
+	replaceOnce(t, repository, "watchfacade/facade.go", "import (\n", "import (\n\t_ \"net/http\"\n")
 	requireFailure(t, repository, `new import "net/http"`)
 }
 
@@ -109,10 +109,10 @@ func TestMigratingConfigLoadFails(t *testing.T) {
 
 func TestAliasedMigratingConfigLoadFails(t *testing.T) {
 	repository := copyRepository(t)
-	replaceOnce(t, repository, "gitfacade/facade.go", "import (\n",
+	replaceOnce(t, repository, "watchfacade/facade.go", "import (\n",
 		"import (\n\tcf \"github.com/steveyegge/beads/internal/configfile\"\n")
-	appendTo(t, repository, "gitfacade/facade.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
-	requireFailure(t, repository, "gitfacade/facade.go", "calls configfile.Load")
+	appendTo(t, repository, "watchfacade/facade.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
+	requireFailure(t, repository, "watchfacade/facade.go", "calls configfile.Load")
 }
 
 func TestWritableEmbeddedOpenFails(t *testing.T) {
@@ -129,7 +129,7 @@ func TestWritableServerOpenFails(t *testing.T) {
 
 func TestShrinkFailsUntilUpdateLowersTheBaseline(t *testing.T) {
 	repository := copyRepository(t)
-	replaceOnce(t, repository, "gitfacade/facade.go", "// A non-repository directory is an empty history, matching upstream orphan\n", "")
+	replaceOnce(t, repository, "watchfacade/facade.go", "// NewControl creates an inert lifecycle value. Start owns resource activation.\n", "")
 	requireFailure(t, repository, "the islands shrank (", "baseline lines; 0 imports no longer used)",
 		"lower the baseline in this commit: go run ./scripts/beadshx/island-guard --update")
 	if _, err := runGuard(t, repository, true); err != nil {
@@ -169,7 +169,7 @@ func TestUpdateRefusesGrowth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendTo(t, repository, "gitfacade/facade.go", "// one more handwritten line\n")
+	appendTo(t, repository, "watchfacade/facade.go", "// one more handwritten line\n")
 	if _, err := runGuard(t, repository, true); err == nil {
 		t.Fatal("update raised the baseline")
 	}

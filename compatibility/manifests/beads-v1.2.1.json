@@ -937,11 +937,6 @@
     "owner": "beadshx-m02.4",
     "records": [
       {
-        "id": "nb:facade/gitfacade",
-        "kind": "go_facade",
-        "path": "internal/beadshx/gitfacade"
-      },
-      {
         "id": "nb:facade/profilefacade",
         "kind": "go_facade",
         "path": "internal/beadshx/profilefacade"
@@ -16299,7 +16294,6 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/gitfacade",
             "nb:facade/profilefacade",
             "nb:facade/readonlyfacade",
             "nb:facade/workspacefacade"
