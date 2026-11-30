@@ -952,11 +952,6 @@
         "path": "internal/beadshx/watchfacade"
       },
       {
-        "id": "nb:facade/workspacefacade",
-        "kind": "go_facade",
-        "path": "internal/beadshx/workspacefacade"
-      },
-      {
         "id": "nb:feature/callback-boundaries",
         "source": "inv:native-pressure-policy#featureRanks/callback-boundaries",
         "kind": "compiler_feature"
@@ -1249,8 +1244,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -2594,8 +2588,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -2793,8 +2786,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -3055,8 +3047,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -3246,8 +3237,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -3764,8 +3754,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -3867,8 +3856,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -4055,8 +4043,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -4263,8 +4250,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -4452,8 +4438,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -4912,8 +4897,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -5679,8 +5663,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -5793,8 +5776,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -5875,8 +5857,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -6098,8 +6079,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -7758,8 +7738,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -7913,8 +7892,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -9980,8 +9958,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -10286,8 +10263,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -10427,8 +10403,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -10536,8 +10511,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -11273,8 +11247,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -12231,8 +12204,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -12329,8 +12301,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -12984,8 +12955,7 @@
           "known": [
             "nb:facade/profilefacade",
             "nb:facade/readonlyfacade",
-            "nb:facade/watchfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/watchfacade"
           ]
         },
         "performance": {
@@ -16310,8 +16280,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -16413,8 +16382,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -17111,8 +17079,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -17321,8 +17288,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -18627,8 +18593,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -19052,8 +19017,7 @@
           "known": [
             "nb:facade/profilefacade",
             "nb:facade/readonlyfacade",
-            "nb:facade/watchfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/watchfacade"
           ]
         },
         "performance": {
@@ -19433,8 +19397,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -19663,8 +19626,7 @@
           "owner": "beadshx-m02.4",
           "known": [
             "nb:facade/profilefacade",
-            "nb:facade/readonlyfacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -19767,8 +19729,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -20532,8 +20493,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -21307,8 +21267,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -21433,8 +21392,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/profilefacade",
-            "nb:facade/workspacefacade"
+            "nb:facade/profilefacade"
           ]
         },
         "performance": {
@@ -22119,10 +22077,10 @@
       "description": "The acceptance tests a to i of the snapshot extension spec (BHX-M08-09)."
     },
     {
-      "id": "ev:workspacefacade-tests",
+      "id": "ev:workspace-location-contract",
       "kind": "test",
-      "path": "internal/beadshx/workspacefacade/facade_test.go",
-      "description": "The legacy-config tests and the configfile.Load( guard of the workspace facade."
+      "path": "test/workspace_location/Main.hx",
+      "description": "The workspace discovery contract, with its legacy-config cases, which also check that discovery writes nothing."
     }
   ],
   "differences": [
@@ -24276,7 +24234,7 @@
       ],
       "tests": [
         "ev:parity-smoke",
-        "ev:workspacefacade-tests"
+        "ev:workspace-location-contract"
       ],
       "reason": "The migration is a persistent write, and the M08 read-only profile makes none. Migration belongs to M12.",
       "requesterDisposition": "Approved by the repository owner (fullofcaffeine) on 2026-11-22, including the refusal wording and the removal milestone (beadshx-m08-03.3).",

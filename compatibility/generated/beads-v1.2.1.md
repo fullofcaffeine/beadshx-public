@@ -291,7 +291,7 @@ No command uses the `development_fallback` lane.
 | errors | partial | beadshx-m02.1 | 80 |
 | data | partial | beadshx-m02.2 | 24 |
 | effects | complete | none | 21 |
-| nativeBoundaries | partial | beadshx-m02.4 | 17 |
+| nativeBoundaries | partial | beadshx-m02.4 | 16 |
 | performance | complete | none | 38 |
 | workflowTiers | complete | none | 3 |
 
@@ -320,7 +320,7 @@ No command uses the `development_fallback` lane.
 | `ev:parity-smoke` | differential-suite | `scripts/beadshx/test-parity-smoke.sh` |
 | `ev:test-export-read` | test | `scripts/beadshx/test-export-read.sh` |
 | `ev:test-snapshot` | test | `scripts/beadshx/test-snapshot.sh` |
-| `ev:workspacefacade-tests` | test | `internal/beadshx/workspacefacade/facade_test.go` |
+| `ev:workspace-location-contract` | test | `test/workspace_location/Main.hx` |
 
 ## Commands
 

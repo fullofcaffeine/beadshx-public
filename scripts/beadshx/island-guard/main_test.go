@@ -102,9 +102,9 @@ func TestAddedImportFails(t *testing.T) {
 
 func TestMigratingConfigLoadFails(t *testing.T) {
 	repository := copyRepository(t)
-	appendTo(t, repository, "workspacefacade/facade.go",
+	appendTo(t, repository, "readonlyfacade/facade.go",
 		"\nfunc guardProbe() { _, _ = configfile.Load(\"\") }\n")
-	requireFailure(t, repository, "workspacefacade/facade.go", "calls configfile.Load")
+	requireFailure(t, repository, "readonlyfacade/facade.go", "calls configfile.Load")
 }
 
 func TestAliasedMigratingConfigLoadFails(t *testing.T) {
