@@ -217,9 +217,6 @@ exists. Each item has a difference record in the
   read a workspace's redirect after a command. `bdhx` does not, so for a
   workspace in that folder it prints the redirect warning two times fewer than
   upstream (beadshx-m08-01.13).
-- For a redirect into a detached commit worktree, upstream stops each Git
-  command of its branch-worktree choice after 5 seconds. `bdhx` waits for
-  Git (beadshx-m08.84).
 - In a `.beads/.env` file that is not valid UTF-8, `bdhx` changes each
   invalid byte to U+FFFD. Upstream keeps the byte (beadshx-m08.83).
 

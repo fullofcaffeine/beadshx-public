@@ -471,11 +471,11 @@ final class BeadsDirSearch {
 	}
 
 	/**
-		Upstream gitOutput: `git -C <directory> <arguments>` under a 5-second
-		deadline, its standard output without surrounding white space, or null
-		when it fails.
+		Upstream gitOutput (beads.go:284-293): `git -C <directory> <arguments>`
+		under a 5-second deadline, its standard output without surrounding
+		white space, or null when it fails or outlives the deadline.
 	**/
-	static function gitOutput(directory:String, arguments:Array<String>):Null<String> {
+	public static function gitOutput(directory:String, arguments:Array<String>):Null<String> {
 		final deadline = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
 		final result = ExecPkg.commandContext(deadline.context, "git", ...["-C", directory].concat(arguments)).output();
 		deadline.cancel();

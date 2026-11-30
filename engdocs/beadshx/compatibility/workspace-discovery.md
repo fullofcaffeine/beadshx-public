@@ -114,7 +114,8 @@ worktree (a path with `/refs/commits/`) names the `.beads` directory of a
 branch worktree of the same repository that has the same commit checked out.
 Upstream and `bdhx` take the first such worktree, those outside
 `/refs/commits/` first and then by path, and only when its `.beads` is a
-directory. Otherwise the path stays as it is.
+directory. Otherwise the path stays as it is. Both stop each Git command of
+this choice after 5 seconds, and the path then stays as it is too.
 
 ## Redirect chains
 

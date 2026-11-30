@@ -2,9 +2,6 @@ package beadshx.workspace;
 
 import beadshx.config.ConfigProbes;
 import beadshx.config.ConfigValidate.PathStat;
-import beadshx.nativeextern.bytes.BytesPkg;
-import beadshx.nativeextern.exec.Cmd;
-import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.strings.StringsPkg;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -232,8 +229,9 @@ final class RedirectSource {
 		than that directory (by upstream's PathsEqual). Of them upstream takes
 		only the first, those outside `/refs/commits/` first and then by path,
 		and only when its `.beads` is a directory.
-		How: up to three git commands, only for such a path. Upstream stops
-		each git command after 5 seconds; this build waits for git.
+		How: up to three git commands, only for such a path, each stopped
+		after 5 seconds as upstream's gitOutput stops it (see
+		BeadsDirSearch.gitOutput).
 	**/
 	static function stableBranchWorktreeBeadsDir(beadsDir:String):String {
 		if (FilepathPkg.base(beadsDir) != ".beads")
@@ -241,12 +239,12 @@ final class RedirectSource {
 		final root = FilepathPkg.dir(beadsDir);
 		if (!inDetachedCommitWorktree(root))
 			return "";
-		if (gitOutput(ExecPkg.command("git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD")) != "HEAD")
+		if (BeadsDirSearch.gitOutput(root, ["rev-parse", "--abbrev-ref", "HEAD"]) != "HEAD")
 			return "";
-		final head = gitOutput(ExecPkg.command("git", "-C", root, "rev-parse", "HEAD"));
+		final head = BeadsDirSearch.gitOutput(root, ["rev-parse", "HEAD"]);
 		if (head == null || head == "")
 			return "";
-		final listing = gitOutput(ExecPkg.command("git", "-C", root, "worktree", "list", "--porcelain"));
+		final listing = BeadsDirSearch.gitOutput(root, ["worktree", "list", "--porcelain"]);
 		if (listing == null)
 			return "";
 		final candidates = [
@@ -268,12 +266,6 @@ final class RedirectSource {
 	/** Upstream isDetachedCommitWorktreePath: the megarepo convention of detached worktrees under `refs/commits/<sha>`. */
 	static function inDetachedCommitWorktree(path:String):Bool {
 		return path.indexOf("/refs/commits/") >= 0;
-	}
-
-	/** Upstream gitOutput: the command's standard output without surrounding white space, or null when it fails. */
-	static function gitOutput(command:Cmd):Null<String> {
-		final result = command.output();
-		return result.value2 != null ? null : goTrimSpace(BytesPkg.newBuffer(result.value1).stringValue());
 	}
 
 	/** Upstream listWorktrees: the entries of `git worktree list --porcelain`, as upstream reads them. */
