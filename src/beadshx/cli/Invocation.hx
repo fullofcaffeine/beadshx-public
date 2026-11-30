@@ -52,6 +52,13 @@ typedef Invocation = {
 	/** `bd help <command>`: cobra's help command, which runs upstream's root pre-run; a --help flag does not. */
 	final helpCommand:Bool;
 
+	/**
+		Whether cobra runs the root command itself: no command was given, also
+		with --version. A pre-run error there ends with cobra's `Error: exit
+		code 1` and the root usage; `bd help` runs the help command.
+	**/
+	final rootCommand:Bool;
+
 	final infoSchema:Bool;
 	final infoWhatsNew:Bool;
 
@@ -94,6 +101,13 @@ typedef Invocation = {
 
 	/** `ready`'s metadata filter and --sort checks, which come after it reads --max-rows and BEADS_MAX_ROWS. */
 	final readyFilterCheck:DeferredCheck;
+
+	/**
+		The --dolt-auto-commit check, which upstream's pre-run makes after its
+		workspace lookups, at its workspace gates (cmd/bd/main.go:1345), or at
+		the end for `where`, `version` and help pages (:1175).
+	**/
+	final doltAutoCommitCheck:DeferredCheck;
 
 	final listFlat:Bool;
 	final listLong:Bool;

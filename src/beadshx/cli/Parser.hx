@@ -232,12 +232,8 @@ final class Parser {
 			rejectValue(typed, PflagValue.invalidBoolean(pflagName(typed, positional), value));
 			return null;
 		}
-		// Upstream checks these in its pre-run, after cobra's flag errors; the first one wins.
-		var preRunFailure:Null<String> = null;
-		function failPreRun(message:String):Void {
-			if (preRunFailure == null)
-				preRunFailure = message;
-		}
+		// The last --dolt-auto-commit value, which upstream's pre-run checks after its workspace lookups.
+		var doltAutoCommit:Null<String> = null;
 		// The last value of each --by-* flag; upstream's count groups by the flags that end up true.
 		final countGroupFlags = new Map<String, Bool>();
 		function setCountGroupFlag(flag:String, enabled:Bool):Void {
@@ -475,8 +471,7 @@ final class Parser {
 						formatFlagSet = true;
 						formatFlagValue = argument;
 					case DoltAutoCommit:
-						if (!isDoltAutoCommitValue(argument))
-							failPreRun('invalid --dolt-auto-commit="${argument}" (valid: off, on, batch)');
+						doltAutoCommit = argument;
 					case MemProfile:
 						memProfilePath = argument;
 					case IssueID:
@@ -616,9 +611,7 @@ final class Parser {
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--dolt-auto-commit=")) {
-				final value = argument.substr(19);
-				if (!isDoltAutoCommitValue(value))
-					failPreRun('invalid --dolt-auto-commit="${value}" (valid: off, on, batch)');
+				doltAutoCommit = argument.substr(19);
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--mem-profile=")) {
@@ -1458,8 +1451,9 @@ final class Parser {
 				final diagnostic = handleError(UsageInvalidArguments, CauseMessage(failure));
 				return positional.length == 0 ? GroupUsageFailure(diagnostic, Command.RootHelp) : UsageFailure(diagnostic);
 		}
-		if (preRunFailure != null)
-			return usageFailure(preRunFailure);
+		// Cobra runs the root command itself without a command, also for --version.
+		final rootCommand = positional.length == 0;
+		final doltAutoCommitCheck = checkDoltAutoCommit(doltAutoCommit);
 		// The root runs with a true --version and prints the version, unless it shows its help.
 		if (positional.length == 0 && versionFlag && !showHelp)
 			positional.push("version");
@@ -1715,6 +1709,7 @@ final class Parser {
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
 				helpCommand: false,
+				rootCommand: rootCommand,
 				infoSchema: infoSchema,
 				infoWhatsNew: infoWhatsNew,
 				infoThanks: infoThanks,
@@ -1757,6 +1752,7 @@ final class Parser {
 				readyModeCheck: readyModeCheck,
 				maxRowsCheck: maxRowsCheck,
 				readyFilterCheck: readyFilterCheck,
+				doltAutoCommitCheck: doltAutoCommitCheck,
 				listFlat: !(listPretty || watchMode || listDepsMode != "" || (listTree && !listFlat)),
 				listLong: listLong,
 				listNoPager: listNoPager,
@@ -2132,6 +2128,7 @@ final class Parser {
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
 				helpCommand: helpCommand,
+				rootCommand: rootCommand,
 				infoSchema: infoSchema,
 				infoWhatsNew: infoWhatsNew,
 				infoThanks: infoThanks,
@@ -2174,6 +2171,7 @@ final class Parser {
 				readyModeCheck: readyModeCheck,
 				maxRowsCheck: maxRowsCheck,
 				readyFilterCheck: readyFilterCheck,
+				doltAutoCommitCheck: doltAutoCommitCheck,
 				listFlat: !(listPretty || watchMode || listDepsMode != "" || (listTree && !listFlat)),
 				listLong: listLong,
 				listNoPager: listNoPager,
@@ -2817,8 +2815,20 @@ final class Parser {
 		};
 	}
 
-	static function isDoltAutoCommitValue(value:String):Bool {
-		return value == "" || value == "off" || value == "on" || value == "batch";
+	/**
+		Upstream getDoltAutoCommitMode (cmd/bd/dolt_autocommit_config.go:16-33)
+		for the last --dolt-auto-commit value, null when none was given: off,
+		on, batch or empty, in any letter case and with surrounding white
+		space, pass; upstream's pre-run reports any other value with
+		HandleError.
+	**/
+	static function checkDoltAutoCommit(value:Null<String>):DeferredCheck {
+		if (value == null)
+			return ChecksPassed;
+		return switch goTrimSpace(value).toLowerCase() {
+			case "" | "off" | "on" | "batch": ChecksPassed;
+			case _: plainCheck(UsageInvalidArguments, 'invalid --dolt-auto-commit=${goQuote(value)} (valid: off, on, batch)');
+		};
 	}
 
 	static function addCommaSeparated(target:Array<String>, value:String):Void {

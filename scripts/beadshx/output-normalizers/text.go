@@ -71,14 +71,21 @@ func applyBuildOutput(input []byte, _ Options) ([]byte, error) {
 	return []byte(buildOutputMarker), nil
 }
 
-// applyRootUsage keeps the first line and, when the second line is exactly
-// "Usage:", replaces it and every line after it with one marker line.
+// applyRootUsage finds the first line that is exactly "Usage:" and, when the
+// line before it starts with "Error: ", replaces it and every line after it
+// with one marker line. The lines before it stay.
 func applyRootUsage(input []byte, _ Options) ([]byte, error) {
 	lines := splitLines(input)
-	if len(lines) < 2 || lines[1] != "Usage:\n" && lines[1] != "Usage:" {
-		return input, nil
+	for index, line := range lines {
+		if line != "Usage:\n" && line != "Usage:" {
+			continue
+		}
+		if index == 0 || !strings.HasPrefix(lines[index-1], "Error: ") {
+			return input, nil
+		}
+		return []byte(strings.Join(lines[:index], "") + rootUsageMarker), nil
 	}
-	return []byte(lines[0] + rootUsageMarker), nil
+	return input, nil
 }
 
 // blockStart reports whether lines[at] starts a block.

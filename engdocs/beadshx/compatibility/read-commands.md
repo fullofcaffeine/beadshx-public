@@ -227,8 +227,15 @@ with no value after it. A flag of another command is unknown also when its
 value is bad or missing. A group of shorthands such as `-rtbug` counts as
 `-r -t bug`. `--version` (`-V`) is a flag of the root command only. Without
 a command, the error comes from the root command, which prints its usage
-after the error. `bdhx` checks the `--dolt-auto-commit` value only after all
-of these. Like upstream, it accepts an empty `--actor`.
+after the error. Like upstream, it accepts an empty `--actor`.
+
+Like upstream, `bdhx` checks the last `--dolt-auto-commit` value (`off`,
+`on`, `batch` or empty, in any letter case) late in its pre-run: after the
+argument checks, after a `-C` or `--db` error, and after the workspace
+lookups, so their redirect warnings print first. A command that reads the
+database checks it only once it found a database, at its workspace gates.
+`--help` and the help of a command group do not check it. Without a
+command, `Error: exit code 1` and the root usage follow the error.
 
 ### Profiling
 

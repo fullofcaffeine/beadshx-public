@@ -608,7 +608,7 @@ compare_no_workspace limit_shorthand_attached_before_unknown_command -n5 bogus
 compare_no_workspace limit_shorthand_attached_before_show -n5 show test-a
 # An unknown command comes before every flag error. Cobra's command search takes the argument after
 # a flag that it does not know as that flag's value, unless the flag has "=". Upstream's pre-run
-# checks (this build's empty --actor and --dolt-auto-commit checks) come after both.
+# checks (an empty --actor, and its --dolt-auto-commit check) come after both.
 compare_no_workspace readonly_bad_value_unknown_command --readonly=maybe bogus
 compare_no_workspace global_empty_value_unknown_command --global= bogus
 compare_no_workspace json_bad_value_unknown_command --json=maybe bogus
@@ -621,10 +621,21 @@ compare_no_workspace unknown_flag_value_before_command --bogus x ready
 compare_no_workspace empty_actor_unknown_title --actor= ready --title x
 compare_no_workspace empty_actor_unknown_command --actor= bogus
 compare_no_workspace bad_auto_commit_unknown_title --dolt-auto-commit=x ready --title x
+# Upstream checks the --dolt-auto-commit value late in its pre-run (cmd/bd/main.go:1175, 1345): after
+# cobra's argument checks, after a -C error, and for a command that opens a store only once it found a
+# database. Without the pre-run, as for a command group's help, nothing checks it (beadshx-m08.86).
+compare_no_workspace bad_auto_commit_missing_argument --dolt-auto-commit=x children
+compare_no_workspace bad_auto_commit_missing_directory --dolt-auto-commit=x -C /nonexistent-beadshx-parity count
+compare_no_workspace bad_auto_commit_without_database --dolt-auto-commit=x count
+compare_no_workspace bad_auto_commit_where --dolt-auto-commit=x where
+compare_no_workspace bad_auto_commit_group_help --dolt-auto-commit=x label
 # Without a command, a flag error comes from the root command, which prints its usage after it.
 compare_root_usage_error root_bad_readonly_help --readonly=maybe --help
 compare_root_usage_error root_empty_global_help --global= --help
 compare_root_usage_error root_bad_readonly --readonly=maybe
+# A pre-run error of the root command prints the error, then cobra's `Error: exit code 1` and the usage.
+compare_root_usage_error root_bad_auto_commit --dolt-auto-commit=x
+compare_root_usage_error root_bad_auto_commit_version_flag --dolt-auto-commit=x --version
 compare_root_usage_error root_bad_schema_skew_help --ignore-schema-skew=x --help
 compare_root_usage_error root_unknown_flag_after_json --json --bogus
 compare_root_usage_error root_unknown_limit_shorthand_attached -n5
@@ -1579,6 +1590,8 @@ compare_real_database() {
 	local stderr_rules=work-path,log-time
 	case "$comparison" in
 	ping-failure) stderr_rules=work-path,log-time,ping-failure-duration ;;
+	# A pre-run error of the root command ends with the root usage, which names each build and lists its commands.
+	root-usage-error) stderr_rules=work-path,log-time,root-usage ;;
 	esac
 	record_normalizers "$case_root" stderr "$stderr_rules"
 	normalize_output "$name" "$case_root/oracle.stderr" "$case_root/oracle.stderr.normalized" "$stderr_rules" \
@@ -1631,8 +1644,9 @@ compare_real_database() {
 		;;
 	ping-human) stdout_rules=ping-duration ;;
 	ping-json) stdout_rules=ping-timings ;;
-	# A failed ping prints nothing on stdout, and its duration on stderr (see stderr_rules above).
-	ping-failure) stdout_rules=work-path ;;
+	# A failed ping prints nothing on stdout, and its duration on stderr (see stderr_rules above); so does a
+	# pre-run error of the root command, with its usage.
+	ping-failure | root-usage-error) stdout_rules=work-path ;;
 	ping-failure-json) stdout_rules=ping-failure-time ;;
 	molecule-ready-json) stdout_rules=molecule-parallel-order ;;
 	graph-open-json) stdout_rules=graph-depends-on-order ;;
@@ -3878,6 +3892,18 @@ real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_real_database broken-redirect-change-directory-where exact -C . where
 compare_real_database broken-redirect-show-json exact show "$real_database_issue_id" --json
 compare_real_database broken-redirect-help-command exact help count
+# Upstream's --dolt-auto-commit check comes after the workspace lookups of its pre-run, so their warnings
+# print first; the last value counts, in any letter case and with spaces around it (beadshx-m08.86).
+compare_real_database broken-redirect-bad-auto-commit-count exact --dolt-auto-commit=x count
+compare_real_database broken-redirect-bad-auto-commit-list-json exact --dolt-auto-commit=x list --json
+compare_real_database broken-redirect-bad-auto-commit-show-without-id exact --dolt-auto-commit=x show
+compare_real_database broken-redirect-bad-auto-commit-config-get exact --dolt-auto-commit=x config get issue_prefix
+compare_real_database broken-redirect-bad-auto-commit-change-directory-count exact -C . --dolt-auto-commit=x count
+compare_real_database broken-redirect-bad-auto-commit-where exact --dolt-auto-commit=x where
+compare_real_database broken-redirect-bad-auto-commit-version exact --dolt-auto-commit=x version
+compare_real_database broken-redirect-bad-auto-commit-help-command exact --dolt-auto-commit=x help count
+compare_real_database broken-redirect-bad-auto-commit-root root-usage-error --dolt-auto-commit=x
+compare_real_database broken-redirect-last-auto-commit-count exact --dolt-auto-commit=x '--dolt-auto-commit= ON ' count
 # A strict read-only run skips the version tracking and post-run lookups. The read-only check gives each side
 # its own TMPDIR, which leaves the workspace outside upstream's safe boundary on macOS, so the post-run
 # GetRepoContext there skips its GetRedirectInfo.

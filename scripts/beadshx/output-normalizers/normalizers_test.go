@@ -157,6 +157,8 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 	thanks := func(text string) side { return side{text: text, options: Options{ThanksSource: source}} }
 	state := func(text string) side { return side{text: text, options: stateSide} }
 	usage := "Usage:\n  bd [flags]\n  bd [command]\n\nUse \"bd [command] --help\" for more information about a command.\n\n"
+	// A pre-run error of the root command: its warnings, its error, then cobra's.
+	preRunError := "Warning: x\nError: invalid --dolt-auto-commit=\"x\"\nError: exit code 1\n"
 	return map[string]normalizerTest{
 		"pty-transcript": {
 			same: []samePair{
@@ -370,17 +372,23 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 				left:  plain("Error: unknown flag: --frobnicate\n" + usage),
 				right: plain("Error: unknown flag: --frobnicate\nUsage:\n  bdhx [flags]\n\nFlags:\n  -h, --help   help for bdhx\n\n"),
 				want:  "Error: unknown flag: --frobnicate\n<root usage>\n",
+			}, {
+				left:  plain(preRunError + usage),
+				right: plain(preRunError + "Usage:\n  bdhx [flags]\n\nFlags:\n  -h, --help   help for bdhx\n\n"),
+				want:  preRunError + "<root usage>\n",
 			}},
 			kept: []side{
 				plain("Error: unknown flag: --frobnicate\nhint\n" + usage),
 				plain("Error: unknown flag: --frobnicate\n"),
 				plain("Error: unknown flag: --frobnicate\n  Usage:\n"),
 				plain("Usage:\n  bd [flags]\n"),
+				plain("Warning: x\nUsage:\n  bd [flags]\nError: exit code 1\nUsage:\n  bd [flags]\n"),
 			},
 			differ: [][2]side{
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --bogus\n" + usage)},
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --frobnicate\n")},
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --frobnicate\nhint\n" + usage)},
+				{plain(preRunError + usage), plain("Warning: x\nError: exit code 1\n" + usage)},
 			},
 		},
 		"children-block-order": {

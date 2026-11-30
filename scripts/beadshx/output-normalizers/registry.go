@@ -153,11 +153,13 @@ var declaredNormalizers = []Normalizer{
 		apply: applyBuildOutput,
 	},
 	{
-		Name:   "root-usage",
-		Fields: "the text from a \"Usage:\" line that comes right after the first line to the end",
-		Reason: "After a flag error on the root command, cobra prints the root usage last, and it names each build " +
-			"and lists that build's own commands. The first line, the error, stays.",
-		Scope: "stderr of compare_root_usage_error no-workspace cases",
+		Name: "root-usage",
+		Fields: "the text from the first \"Usage:\" line to the end, when the line before it starts with " +
+			"\"Error: \"",
+		Reason: "After a flag error on the root command, or an error in its pre-run (\"Error: exit code 1\"), " +
+			"cobra prints the root usage last, and it names each build and lists that build's own commands. " +
+			"The lines before it, the warnings and errors, stay.",
+		Scope: "stderr of compare_root_usage_error no-workspace cases and root-usage-error database cases",
 		apply: applyRootUsage,
 	},
 	{

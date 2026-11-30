@@ -957,8 +957,10 @@ final class Application {
 		// The db setting refusal follows: upstream would select the workspace from that path.
 		if (opensStore && databaseSettingSelects(invocation))
 			return null;
-		if (!opensStore)
-			return checkNoStoreMetadata(invocation, stops);
+		if (!opensStore) {
+			final stop = checkNoStoreMetadata(invocation, stops);
+			return stop != null ? stop : checkNoStoreAutoCommit(invocation);
+		}
 		// A BEADS_DB path selects the workspace only when upstream's FindBeadsDir found none, so its walk runs before FindDatabasePath reads the variable.
 		if (invocation.databaseVariable.match(VariablePath(_, _, _))) {
 			final stop = guardUndiscoveredStoreWorkspace(invocation);
@@ -1369,9 +1371,37 @@ final class Application {
 		return beadsDir != "" && !pathSelects && invocation.directory != "" ? findThroughBeadsDir(invocation, beadsDir) : beadsDir;
 	}
 
-	/** `where` sets up its directory in the pre-run and again in its command body; `version` and help pages only in the pre-run. */
+	/**
+		`where` sets up its directory in the pre-run and again in its command
+		body; `version` and help pages only in the pre-run. An invalid
+		--dolt-auto-commit value stops `where` before its body.
+	**/
 	static function noStoreInitializations(invocation:Invocation):Int {
-		return invocation.command == Where && !invocation.helpCommand ? 2 : 1;
+		return invocation.command == Where && !invocation.helpCommand && invocation.doltAutoCommitCheck.match(ChecksPassed) ? 2 : 1;
+	}
+
+	/**
+		Upstream's --dolt-auto-commit check at the end of its pre-run for
+		`where`, `version` and help pages (cmd/bd/main.go:1175), after their
+		lookups, setup and legacy-workspace guard: `Error: <message>` on
+		stderr in every mode. A -C directory or --db path that fails stops the
+		pre-run before it. Without a command, cobra then reports the root
+		command's error, `Error: exit code 1`, with the root usage. Returns
+		the exit code when the check fails.
+	**/
+	function checkNoStoreAutoCommit(invocation:Invocation):Null<Int> {
+		final diagnostic = switch invocation.doltAutoCommitCheck {
+			case ChecksPassed: return null;
+			case CheckFailed(diagnostic): diagnostic;
+		};
+		if (workspace.discover(invocation.directory, invocation.databasePath).match(InvalidSelection(_)))
+			return null;
+		final exitCode = writeDiagnostic(invocation.output, diagnostic);
+		if (!invocation.rootCommand)
+			return exitCode;
+		final help = commandHelp(RootHelp);
+		return writeDiagnostic(Human,
+			withDetail(handleError(UsageInvalidArguments, CauseMessage("exit code 1")), '${help.substr(help.indexOf("Usage:\n"))}\n'));
 	}
 
 	/**
@@ -7606,20 +7636,25 @@ final class Application {
 		gate file that exists is locked shared until the process ends; this
 		build creates no missing one. A warning prints on stderr unless
 		--quiet. Returns upstream's refusal while a maintenance operation
-		holds a gate, which comes before every later pre-run warning.
+		holds a gate, which comes before every later pre-run warning. Right
+		after the gates upstream checks the --dolt-auto-commit value
+		(:1345), so an invalid value stops the command here too, after the
+		workspace lookups and their redirect warnings.
 	**/
 	function holdWorkspaceGates(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<Diagnostic> {
 		if (!reachesSharedServer(invocation, location))
 			return null;
-		return switch WorkspaceGate.takeShared(gateBeadsDir(invocation, location), config) {
+		switch WorkspaceGate.takeShared(gateBeadsDir(invocation, location), config) {
 			case GatesHeld:
-				null;
 			case GatesUngated(warning):
 				if (!invocation.quiet)
 					output.writeStderr(warning);
-				null;
 			case GatesBusy(message):
-				handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+				return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+		}
+		return switch invocation.doltAutoCommitCheck {
+			case ChecksPassed: null;
+			case CheckFailed(diagnostic): diagnostic;
 		};
 	}
 

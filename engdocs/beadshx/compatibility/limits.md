@@ -210,9 +210,6 @@ exists. Each item has a difference record in the
   can give other names below a directory that cannot be listed, for a hard
   link, and for a name stored in another Unicode normalization. This applies
   to `BEADS_DB`, `BEADS_DIR`, `-C` and redirect targets (beadshx-m08.55).
-- When `bdhx` finds a usage error that upstream finds only in its pre-run or
-  command body, it prints no redirect warning before the error
-  (beadshx-m08.86).
 - Upstream also trusts the macOS Shared folder when it decides whether to
   read a workspace's redirect after a command. `bdhx` does not, so for a
   workspace in that folder it prints the redirect warning two times fewer than
