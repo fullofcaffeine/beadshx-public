@@ -81,6 +81,9 @@ enum DiagnosticCode {
 	/** A maintenance operation holds a workspace gate that the command needs. */
 	ConflictWorkspaceGateBusy;
 
+	/** metadata.json's project_id and the database's _project_id name different projects (upstream validateWorkspaceIdentity). */
+	ConflictWorkspaceIdentityMismatch;
+
 	/** Reserved: another actor holds the claim that `bd update --claim` asks for. */
 	ConflictClaimHeld;
 
@@ -166,6 +169,7 @@ function diagnosticCodeId(code:DiagnosticCode):String {
 		case NotFoundMolecule: "not-found.molecule";
 		case AmbiguityIssueId: "ambiguity.issue-id";
 		case ConflictWorkspaceGateBusy: "conflict.workspace-gate-busy";
+		case ConflictWorkspaceIdentityMismatch: "conflict.workspace-identity-mismatch";
 		case ConflictClaimHeld: "conflict.claim-held";
 		case ConflictSync: "conflict.sync";
 		case ConflictSyncRetriesExhausted: "conflict.sync-retries-exhausted";
@@ -210,6 +214,7 @@ function diagnosticContract(code:DiagnosticCode):DiagnosticContract {
 		case NotFoundMolecule: contract(NotFound, [JsonRespectingStdoutRoute], GeneralFailure);
 		case AmbiguityIssueId: contract(Ambiguity, textOrJson, GeneralFailure);
 		case ConflictWorkspaceGateBusy: contract(Conflict, [JsonRespectingStdoutRoute], GeneralFailure);
+		case ConflictWorkspaceIdentityMismatch: contract(Conflict, [CommandOwnedRoute], GeneralFailure);
 		case ConflictClaimHeld: reserved(Conflict, [CommandOwnedRoute], GeneralFailure);
 		case ConflictSync: reserved(Conflict, [CommandOwnedRoute], SyncConflict);
 		case ConflictSyncRetriesExhausted: reserved(Conflict, [CommandOwnedRoute], SyncRetriesExhausted);

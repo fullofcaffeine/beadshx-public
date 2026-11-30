@@ -64,7 +64,7 @@
       "path": "compatibility/error-contracts/plan.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "04f4d6a1311a544b3186daea685076b0f9e7eff80d0bda62dd61bc4aed9503bf",
+      "sha256": "7636a3fedc016e2604633fa00e4a7246e710025d4ee891fb3790f89ca7a36c4c",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
@@ -571,6 +571,10 @@
       {
         "id": "err:code/conflict.workspace-gate-busy",
         "source": "inv:error-contracts#diagnosticCodes/conflict.workspace-gate-busy"
+      },
+      {
+        "id": "err:code/conflict.workspace-identity-mismatch",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.workspace-identity-mismatch"
       },
       {
         "id": "err:code/internal.encode-failed",

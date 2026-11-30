@@ -24,6 +24,7 @@ import beadshx.diagnostic.UpstreamDiagnostics.listSkipLabelsConflict;
 import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
 import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
 import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
+import beadshx.diagnostic.UpstreamDiagnostics.workspaceIdentityMismatch;
 import sys.io.File;
 
 /** One `diagnosticCodes` record of compatibility/error-contracts/plan.json. */
@@ -233,6 +234,25 @@ class Main {
 		presents(readOnlyRefusal("ready --claim", true), Json, [
 			WriteStderr("Error: operation 'ready --claim' is not allowed in read-only mode\n")
 		], 1);
+
+		// Upstream validateWorkspaceIdentity: the same stderr block in both modes, then SilentExit's exit status 1.
+		final identityBlock = "Error: workspace identity mismatch detected\n\n"
+			+ "  metadata.json project_id: other-project\n"
+			+ "  database _project_id:     4466a629-4cd8-49a5-b29a-28ff5c03e5b1\n\n"
+			+ "This means the CLI config and database belong to different projects.\n"
+			+ "Possible causes:\n"
+			+ "  • BEADS_DIR points to a different project's .beads/\n"
+			+ "  • Dolt server endpoint changed and now serves a different database\n"
+			+ "  • metadata.json was copied from another project\n\n"
+			+ "Recovery: run 'bd doctor --fix' or 'bd bootstrap' to reconcile workspace metadata "
+			+ "with the authoritative database when shared-server metadata drifted.\n"
+			+ "To diagnose: bd context --json\n"
+			+ "To override: set BEADS_SKIP_IDENTITY_CHECK=1\n";
+		final identity = workspaceIdentityMismatch("other-project", "4466a629-4cd8-49a5-b29a-28ff5c03e5b1");
+		presents(identity, Human, [WriteStderr(identityBlock)], 1);
+		presents(identity, Json, [WriteStderr(identityBlock)], 1);
+		equal(routeIds(identity.route).map(routeIdText).join(","), "command-owned");
+		equal(causeText(identity.cause), "workspace identity mismatch detected");
 
 		// Upstream's schema-skew block: its own text, or its JSON on stderr under --json.
 		final skew = commandOwnedError(SchemaDatabaseAhead, CauseMessage("database schema is ahead of this binary"), "stale binary block\n",

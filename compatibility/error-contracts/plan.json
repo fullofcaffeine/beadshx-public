@@ -225,6 +225,7 @@
     {"id": "not-found.molecule", "category": "not-found", "exitObservation": "general-failure", "routes": ["json-respecting-stdout"], "emitted": true},
     {"id": "ambiguity.issue-id", "category": "ambiguity", "exitObservation": "general-failure", "routes": ["stderr-text", "json-respecting-stdout"], "emitted": true},
     {"id": "conflict.workspace-gate-busy", "category": "conflict", "exitObservation": "general-failure", "routes": ["json-respecting-stdout"], "emitted": true},
+    {"id": "conflict.workspace-identity-mismatch", "category": "conflict", "exitObservation": "general-failure", "routes": ["command-owned"], "emitted": true},
     {"id": "conflict.claim-held", "category": "conflict", "exitObservation": "general-failure", "routes": ["command-owned"], "emitted": false},
     {"id": "conflict.sync", "category": "conflict", "exitObservation": "sync-conflict", "routes": ["command-owned"], "emitted": false},
     {"id": "conflict.sync-retries-exhausted", "category": "conflict", "exitObservation": "sync-retries-exhausted", "routes": ["command-owned"], "emitted": false},
