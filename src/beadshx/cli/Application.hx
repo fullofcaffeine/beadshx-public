@@ -1324,8 +1324,8 @@ final class Application {
 		What: for a directory that discovery found, the target of its redirect
 		when FollowRedirect follows it, or else its canonical path; discovery
 		only finds a directory with project files. For a `db` setting, whose
-		path need not name a workspace, the native discovery's answer.
-		How: only a `db` setting costs a native discovery.
+		path need not name a workspace, the discovery's answer.
+		How: only a `db` setting costs another discovery.
 	**/
 	function findThroughBeadsDir(invocation:Invocation, beadsDir:String):String {
 		if (databaseSettingSelects(invocation))
@@ -1597,12 +1597,12 @@ final class Application {
 		redirect. When that directory is the canonical path of the workspace
 		that discovery found for the selection, it is the same workspace,
 		which `where` names by that path, as for a `.beads` symbolic link,
-		without another native discovery. Otherwise, as for a redirect chain
+		without another discovery. Otherwise, as for a redirect chain
 		or a `db` setting, discovery runs again with BEADS_DIR naming the
 		directory. Its FindDatabasePath (where.go:79) follows that directory's
 		redirect once, so when the workspace that the lookup finds there has
 		a redirect of its own, as in a chain of four, the database is the one
-		in that workspace, which the native discovery would follow again.
+		in that workspace, which the discovery would follow again.
 	**/
 	function whereWorkspace(invocation:Invocation):WorkspaceDiscovery {
 		final selected = workspace.discover(invocation.directory, invocation.databasePath);
@@ -7390,7 +7390,7 @@ final class Application {
 		without a database writes nothing. A --db value that names a database
 		is no path: upstream clears it and looks as without --db.
 
-		What: a database path finds what the workspace facade found. Otherwise
+		What: a database path finds what workspace discovery found. Otherwise
 		there is none for an embedded workspace whose metadata.json names a
 		missing store (`databaseMissing`), and none for a workspace without
 		metadata.json or a legacy config.json where FindDatabasePath found no
@@ -8366,7 +8366,7 @@ final class Application {
 	function validateEmbeddedDatabase(invocation:Invocation, location:WorkspaceLocation):DatabaseSelectionValidation {
 		if (invocation.global || location.proxiedServer)
 			return Accepted;
-		// The workspace facade names .beads/embeddeddolt only for a workspace that upstream opens embedded and that has that directory.
+		// Discovery names .beads/embeddeddolt only for a workspace that upstream opens embedded and that has that directory.
 		final storeNamed = Path.withoutDirectory(location.databasePath) == "embeddeddolt";
 		final storeError = storeNamed ? null : ConfigProbes.embeddedStoreOpenError(location.path);
 		if (!storeNamed && (storeError == null || opensServerStore(location)))

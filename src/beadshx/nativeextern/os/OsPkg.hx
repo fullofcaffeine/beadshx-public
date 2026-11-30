@@ -1,6 +1,6 @@
 package beadshx.nativeextern.os;
 
-/** Exact standard-library streams, the temporary directory, user directories, file information, host name and process lookup, with their platform rules and errors. */
+/** Exact standard-library streams, the temporary directory, user directories, file information and contents, host name and process lookup, with their platform rules and errors. */
 @:go.import("os")
 @:go.package("os")
 @:goNative
@@ -33,6 +33,10 @@ extern class OsPkg {
 	/** Like `stat`, but describes a symbolic link itself instead of its target. */
 	@:go.tupleReturn
 	@:go.name("Lstat") public static function lstat(path:String):StatResult;
+
+	/** `os.ReadFile`: the whole file, or the open or read error. */
+	@:go.tupleReturn
+	@:go.name("ReadFile") public static function readFile(path:String):ReadFileResult;
 
 	@:go.tupleReturn
 	@:go.name("Hostname") public static function hostname():PathResult;

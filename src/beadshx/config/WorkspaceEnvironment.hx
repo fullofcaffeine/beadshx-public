@@ -621,7 +621,7 @@ final class WorkspaceEnvironment {
 		Upstream FindBeadsDir while BEADS_DIR names `beadsDir`, as upstream's
 		setup for that directory leaves it, or "" when it finds no directory.
 		The body of `where` sets up this directory again after its pre-run set
-		up `beadsDir` for a `db` setting. It costs one more native discovery.
+		up `beadsDir` for a `db` setting. It costs one more discovery.
 		BEADS_DIR gets its value back before this returns.
 	**/
 	public static function findWithBeadsDir(workspace:WorkspacePort, beadsDir:String):String {

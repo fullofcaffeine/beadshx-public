@@ -1,83 +1,230 @@
 package beadshx.workspace;
 
+import beadshx.config.ConfigKeys.ConfigSource;
+import beadshx.config.ConfigProbes;
+import beadshx.config.DirectoryConfigValue;
+import beadshx.config.LayeredConfig;
 import beadshx.diagnostic.Diagnostic;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.DiagnosticCode;
+import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
-import go.Result;
+import beadshx.nativeextern.strconv.StrconvPkg;
+import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
+import beadshx.workspace.WorkspaceConfigFile.databasePath;
+import beadshx.workspace.WorkspaceConfigFile.doltProxiedServerMode;
+import beadshx.workspace.WorkspaceConfigFile.doltServerMode;
+import beadshx.workspace.WorkspaceConfigFile.readConfigFile;
+
+/** A -C directory as discovery resolves it. */
+private enum DirectorySelection {
+	/** The `.beads` directory that FindBeadsDirFrom found, or "" when -C is blank. */
+	SelectedBeadsDir(beadsDir:String);
+
+	/** The error that upstream's pre-run prints as `Error: <message>`. */
+	SelectionFailed(message:String);
+}
 
 /**
-	Typed binding to Beads' canonical workspace discovery.
+	Workspace discovery for a -C directory and a --db value.
 
-	The Go package remains the authority for Git worktrees, redirects, and
-	BEADS_DIR resolution. This adapter immediately narrows its empty-string
-	sentinel into a Haxe enum before command logic sees it.
-
-	The upstream functions that the facade calls print FollowRedirect's
-	warnings while they look up the workspace, at times that are not
-	upstream's. RedirectLookups prints them where upstream's own lookups run,
-	so the discovery runs with os.Stderr unset: Go's writes to a nil file fail
-	without output. It prints nothing else there.
+	Why: every command first finds the workspace, its database and the
+	settings that discovery reads, before it opens a store. Upstream's
+	pre-run does this through BEADS_DIR, which it sets to the selected
+	workspace.
+	What: a port of the former native workspacefacade's DiscoverFrom over
+	upstream's FindBeadsDirFrom, FindBeadsDir and FindDatabasePath (see
+	BeadsDirSearch), configfile.LoadForDiscovery (WorkspaceConfigFile),
+	config.Initialize (LayeredConfig) and config.GetStringFromDir
+	(DirectoryConfigValue). A --db value that names no file and is a database
+	identifier selects a database by name; any other value is a path whose
+	owning workspace discovery finds. A legacy config.json stays in place.
+	How: the selected `.beads` directory is passed as a value where upstream
+	reads BEADS_DIR, so discovery neither changes the environment nor prints:
+	RedirectLookups prints the redirect warnings where upstream's own lookups
+	run. Discovery opens no database; the commands that need the stored issue
+	prefix read it themselves.
 **/
 @:goNative
 final class GoWorkspace implements WorkspacePort {
 	public function new() {}
 
 	public function discover(directory:String, databasePath:String):WorkspaceDiscovery {
-		final stderr = OsPkg.stderr;
-		OsPkg.stderr = null;
-		final result = NativeWorkspaceFacade.discoverFrom(directory, databasePath);
-		OsPkg.stderr = stderr;
-		if (result.isErr()) {
-			final message = result.error();
-			return InvalidSelection(selectionFailure(message == null ? "workspace selection failed" : message));
+		final selected = switch resolveDirectory(directory) {
+			case SelectedBeadsDir(beadsDir): beadsDir;
+			case SelectionFailed(message): return InvalidSelection(selectionFailure(message));
+		};
+		if (databasePath == "")
+			return discoverSelected(selected, "");
+		final error = OsPkg.stat(databasePath).value2;
+		if (error != null) {
+			if (!OsPkg.isNotExist(error))
+				return InvalidSelection(selectionFailure('--db ${StrconvPkg.quote(databasePath)}: ${error.text()}'));
+			if (validIdentifier(databasePath))
+				return discoverSelected(selected, databasePath);
 		}
-		final native = result.unwrap();
-		final path = native.path();
-		if (path == "")
-			return NotFound;
-		return Found({
-			path: path,
-			yamlPrefix: native.prefix(),
-			databasePath: native.databasePath(),
-			databaseName: native.databaseName(),
-			databaseMissing: native.databaseMissing(),
-			proxiedServer: native.proxiedServer(),
-			listLimitConfigured: native.listLimitConfigured(),
-			listLimit: native.listLimit()
-		});
+		var beadsDir = databaseBeadsDir(databasePath, selected);
+		// Else upstream resolveCommandBeadsDir: the first .beads beside the path's directory or an ancestor.
+		var parent = FilepathPkg.dir(databasePath);
+		while (beadsDir == "" && parent != "" && parent != FilepathPkg.dir(parent)) {
+			final candidate = FilepathPkg.join(parent, ".beads");
+			if (RedirectSource.isDirectory(candidate))
+				beadsDir = candidate;
+			parent = FilepathPkg.dir(parent);
+		}
+		return discoverAt(beadsDir == "" ? FilepathPkg.dir(databasePath) : beadsDir, "");
 	}
 }
 
 /**
-	The facade's error for a -C directory or --db path, which upstream's
-	pre-run prints as `Error: <error>` on stderr in every mode. The facade
-	returns Go's wrapped text, so its words decide the code here, at the
-	boundary: a -C directory without a beads project is a missing workspace,
-	and every other error refuses the selection itself.
+	The `.beads` directory of a -C directory: its absolute form must be a
+	directory, and FindBeadsDirFrom must find a project from it. Blank is no
+	selection.
+**/
+private function resolveDirectory(directory:String):DirectorySelection {
+	if (goTrimSpace(directory) == "")
+		return SelectedBeadsDir("");
+	final quoted = StrconvPkg.quote(directory);
+	final absolute = FilepathPkg.abs(directory);
+	final absoluteError = absolute.value2;
+	if (absoluteError != null)
+		return SelectionFailed('cannot resolve -C directory $quoted: ${absoluteError.message}');
+	final information = OsPkg.stat(absolute.value1);
+	final statError = information.value2;
+	if (statError != null)
+		return SelectionFailed('cannot use -C directory $quoted: ${statError.text()}');
+	final found = information.value1;
+	if (found == null || !found.isDir())
+		return SelectionFailed('cannot use -C directory $quoted: not a directory');
+	final beadsDir = BeadsDirSearch.findBeadsDirFrom(absolute.value1);
+	return beadsDir == "" ? SelectionFailed('cannot use -C directory $quoted: no beads project found') : SelectedBeadsDir(beadsDir);
+}
+
+/**
+	The selected workspace, or else the one that FindBeadsDir finds from
+	BEADS_DIR and the current directory. `databaseName` is a --db database name.
+**/
+private function discoverSelected(beadsDir:String, databaseName:String):WorkspaceDiscovery {
+	final found = beadsDir != "" ? beadsDir : BeadsDirSearch.findBeadsDir();
+	return found == "" ? NotFound : discoverAt(found, databaseName);
+}
+
+/**
+	The location of the workspace `beadsDir`, with what upstream reads while
+	BEADS_DIR names it: config.Initialize's layers, the workspace's
+	config.yaml prefix, the database that FindDatabasePath finds and the
+	storage mode of its metadata.json.
+**/
+private function discoverAt(beadsDir:String, databaseName:String):WorkspaceDiscovery {
+	final config = LayeredConfig.forWorkspace(beadsDir);
+	var prefix = DirectoryConfigValue.read(beadsDir, "issue-prefix");
+	if (prefix == "")
+		prefix = DirectoryConfigValue.read(beadsDir, "issue_prefix");
+	// FindDatabasePath reads metadata with a call that rewrites a legacy config.json as metadata.json.
+	// The commands refuse a legacy-only workspace, so discovery leaves the database path empty there.
+	final legacy = hasOnlyLegacyConfig(beadsDir) || hasOnlyLegacyConfig(redirectTarget(beadsDir));
+	final databasePath = legacy ? "" : BeadsDirSearch.findDatabasePath(beadsDir, config);
+	final fields = switch readConfigFile(beadsDir) {
+		case ConfigFileFields(fields): fields;
+		case ConfigFileAbsent | ConfigFileUnreadable: null;
+	};
+	final proxiedServer = fields != null && doltProxiedServerMode(fields);
+	return Found({
+		path: beadsDir,
+		yamlPrefix: prefix,
+		databasePath: databasePath,
+		databaseName: databaseName,
+		databaseMissing: databasePath == "" && fields != null && !doltServerMode(fields, config) && !proxiedServer,
+		proxiedServer: proxiedServer,
+		listLimitConfigured: config.source("list.limit") != DefaultSource,
+		listLimit: config.getInt("list.limit")
+	});
+}
+
+/**
+	The workspace that owns the --db path `database`, as upstream's
+	path-to-workspace mapping finds it, including a custom data directory:
+	the first candidate with a configuration when the candidate, or its
+	database path, is the path, or is the path's directory; each compared as
+	given and made canonical. The candidates are the path when it is a
+	directory, its directory, the `.beads` of each ancestor and each ancestor
+	named `.beads`, the selected workspace, and FindBeadsDir's; each counts
+	once by upstream's path comparison. "" for none.
+**/
+private function databaseBeadsDir(database:String, selectedBeadsDir:String):String {
+	final actual = RedirectSource.canonicalizePath(database);
+	final seen = new Map<String, Bool>();
+	final candidates = new Array<String>();
+	function add(candidate:String):Void {
+		final key = RedirectSource.comparablePath(candidate);
+		if (key == "" || seen.exists(key))
+			return;
+		seen.set(key, true);
+		candidates.push(candidate);
+	}
+	function addAncestors(start:String):Void {
+		var current = start;
+		while (current != "" && current != FilepathPkg.dir(current)) {
+			add(FilepathPkg.join(current, ".beads"));
+			if (FilepathPkg.base(current) == ".beads")
+				add(current);
+			current = FilepathPkg.dir(current);
+		}
+	}
+	if (RedirectSource.isDirectory(database))
+		add(database);
+	if (RedirectSource.isDirectory(actual))
+		add(actual);
+	add(FilepathPkg.dir(database));
+	add(FilepathPkg.dir(actual));
+	addAncestors(FilepathPkg.dir(database));
+	addAncestors(FilepathPkg.dir(actual));
+	add(selectedBeadsDir);
+	add(BeadsDirSearch.findBeadsDir());
+
+	for (candidate in candidates) {
+		final fields = switch readConfigFile(candidate) {
+			case ConfigFileFields(fields): fields;
+			case ConfigFileAbsent | ConfigFileUnreadable: continue;
+		};
+		final configured = databasePath(fields, candidate);
+		if (RedirectSource.samePath(candidate, database)
+			|| RedirectSource.samePath(candidate, actual)
+			|| RedirectSource.samePath(FilepathPkg.dir(database), candidate)
+			|| RedirectSource.samePath(FilepathPkg.dir(actual), candidate)
+			|| RedirectSource.samePath(configured, database)
+			|| RedirectSource.samePath(configured, actual))
+			return candidate;
+	}
+	return "";
+}
+
+/** Upstream dbidentifier.ValidateIdentifier: at most 64 letters, digits and underscores, not starting with a digit. */
+private function validIdentifier(name:String):Bool {
+	return name.length <= 64 && isEmbeddedDatabaseIdentifier(name);
+}
+
+/** What FindDatabasePath's redirect lookup reads for `beadsDir`: its redirect target, or "" without a redirect file. */
+private function redirectTarget(beadsDir:String):String {
+	return ConfigProbes.statSucceeds(FilepathPkg.join(beadsDir, "redirect")) ? RedirectSource.followRedirect(beadsDir) : "";
+}
+
+/** A config.json without metadata.json, which upstream's store open would rewrite. */
+private function hasOnlyLegacyConfig(beadsDir:String):Bool {
+	return beadsDir != ""
+		&& ConfigProbes.statMissing(FilepathPkg.join(beadsDir, "metadata.json"))
+		&& ConfigProbes.statSucceeds(FilepathPkg.join(beadsDir, "config.json"));
+}
+
+/**
+	The diagnostic of a -C directory or --db path that selects no workspace,
+	which upstream's pre-run prints as `Error: <error>` on stderr in every
+	mode: a -C directory without a beads project is a missing workspace, and
+	every other error refuses the selection itself.
 **/
 private function selectionFailure(message:String):Diagnostic {
 	final code = StringTools.endsWith(message, ": no beads project found") ? NotFoundWorkspace : UsageInvalidSelection;
 	return handleError(code, CauseMessage(message));
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/workspacefacade")
-@:go.name("Location")
-extern class NativeLocation {
-	@:go.name("Path") function path():String;
-	@:go.name("Prefix") function prefix():String;
-	@:go.name("DatabasePath") function databasePath():String;
-	@:go.name("DatabaseName") function databaseName():String;
-	@:go.name("DatabaseMissing") function databaseMissing():Bool;
-	@:go.name("ProxiedServer") function proxiedServer():Bool;
-	@:go.name("ListLimitConfigured") function listLimitConfigured():Bool;
-	@:go.name("ListLimit") function listLimit():Int;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/workspacefacade")
-extern class NativeWorkspaceFacade {
-	@:go.name("DiscoverFrom")
-	@:go.valueError
-	static function discoverFrom(directory:String, databasePath:String):Result<NativeLocation>;
 }

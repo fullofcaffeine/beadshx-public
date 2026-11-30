@@ -41,6 +41,7 @@ private typedef LocationCase = {
 class Main {
 	static var root = "";
 	static var checks = 0;
+	static final failures = new Array<String>();
 
 	static function main():Void {
 		final arguments = Sys.args();
@@ -69,8 +70,10 @@ class Main {
 			check(entry);
 		final after = fingerprint(root);
 		if (after != before)
-			throw 'discovery changed the fixtures:\nbefore:\n$before\nafter:\n$after';
+			failures.push('discovery changed the fixtures:\nbefore:\n$before\nafter:\n$after');
 		checks++;
+		if (failures.length > 0)
+			throw '${failures.length} of $checks checks failed:\n${failures.join("\n")}';
 		Sys.println('workspace location contracts: PASS ($checks checks)');
 	}
 
@@ -114,14 +117,14 @@ class Main {
 		final stderr = process.stderr.readAll().toString();
 		final code = process.exitCode();
 		process.close();
-		if (code != 0)
-			throw '${entry.name}: the probe exited with $code\n$stdout$stderr';
-		if (stderr != "")
-			throw '${entry.name}: discovery printed on stderr: ${haxe.Json.stringify(stderr)}';
-		final actual = StringTools.rtrim(stdout);
-		if (actual != entry.expected)
-			throw '${entry.name}:\nexpected: ${entry.expected}\nreceived: $actual';
 		checks++;
+		final actual = StringTools.rtrim(stdout);
+		if (code != 0)
+			failures.push('${entry.name}: the probe exited with $code\n$stdout$stderr');
+		else if (stderr != "")
+			failures.push('${entry.name}: discovery printed on stderr: ${haxe.Json.stringify(stderr)}');
+		else if (actual != entry.expected)
+			failures.push('${entry.name}:\nexpected: ${entry.expected}\nreceived: $actual');
 	}
 
 	static function fixtures():Array<LocationCase> {
@@ -151,6 +154,14 @@ class Main {
 		// Viper binds only BD_LIST_LIMIT, but upstream's GetValueSource also counts BEADS_LIST_LIMIT.
 		add("BEADS_LIST_LIMIT", root, ["BEADS_LIST_LIMIT=7"], nested, "", found('$nested/.beads', {missing: true, limitConfigured: true}));
 		add("empty BD_LIST_LIMIT", root, ["BD_LIST_LIMIT="], nested, "", found('$nested/.beads', {missing: true, limitConfigured: true}));
+		// Upstream's test-only BEADS_TEST_IGNORE_REPO_CONFIG drops the config.yaml of the Go module around the current directory.
+		final module = project("module");
+		write('$module/go.mod', "module fixture\n");
+		write('$module/.beads/config.yaml', "list:\n  limit: 3\n");
+		add("module config.yaml", module, [], "", "", found('$module/.beads', {missing: true, limitConfigured: true, limit: 3}));
+		add("BEADS_TEST_IGNORE_REPO_CONFIG", module, ["BEADS_TEST_IGNORE_REPO_CONFIG=1"], "", "", found('$module/.beads', {missing: true}));
+		add("BEADS_TEST_IGNORE_REPO_CONFIG outside the module", root, ["BEADS_TEST_IGNORE_REPO_CONFIG=1"], module, "",
+			found('$module/.beads', {missing: true, limitConfigured: true, limit: 3}));
 
 		// A -C directory that is missing, a file, or holds no project.
 		final file = '$root/not-a-directory';
@@ -190,6 +201,11 @@ class Main {
 		write('$local/alternate_db', "");
 		add("--db name of a file", local, [], "", "alternate_db", found(".", {}));
 		add("--db below a file", root, [], "", '$file/x', invalid("usage.invalid-selection", '--db "$file/x": stat $file/x: not a directory'));
+		// A workspace directory of any name claims a database path inside it before an ancestor's .beads does.
+		mkdir('$root/claimed/.beads');
+		final claiming = mkdir('$root/claimed/workspace');
+		write('$claiming/metadata.json', '{"backend":"dolt"}');
+		add("--db inside a workspace directory", root, [], "", '$claiming/beads.db', found(claiming, {missing: true}));
 		// metadata.json's dolt_data_dir names the database of the workspace that the current directory finds.
 		final custom = project("custom", '{"backend":"dolt","dolt_data_dir":"$root/custom-data"}');
 		mkdir('$root/custom-data');
@@ -251,6 +267,13 @@ class Main {
 		add("redirect to a legacy workspace", root, [], '$root/legacy-source', "",
 			found('$legacyTarget/.beads', {missing: true, limitConfigured: true, limit: 2}));
 
+		// A workspace whose redirect names a legacy workspace has no database path either.
+		final legacyStore = legacyProject("legacy-store");
+		mkdir('$legacyStore/.beads/embeddeddolt');
+		final legacyPointer = project("legacy-pointer");
+		write('$legacyPointer/.beads/redirect', '$legacyStore/.beads\n');
+		add("--db workspace that redirects to a legacy workspace", root, [], "", '$legacyPointer/.beads', found('$legacyPointer/.beads', {missing: true}));
+
 		// Redirects: a relative target, a target without project files, and a chain.
 		final target = project("target");
 		final source = mkdir('$root/source/.beads');
@@ -267,6 +290,21 @@ class Main {
 		final chained = project("chained");
 		write('$chained/.beads/redirect', '$middle/.beads\n');
 		add("redirect chain", root, [], chained, "", found('$middle/.beads', {missing: true}));
+
+		// Upstream finds database files with filepath.Glob, which reads the directory's own brackets as a pattern:
+		// `lone[1]/.beads/*.db` matches only below `lone1`, and `pair[1]` finds the database file of `pair1`.
+		write('$root/lone[1]/.beads/beads.db', "");
+		add("database file below a bracketed directory", root, [], '$root/lone[1]', "",
+			invalid("not-found.workspace", 'cannot use -C directory "$root/lone[1]": no beads project found'));
+		write('$root/pair[1]/.beads/beads.db', "");
+		write('$root/pair1/.beads/beads.db', "");
+		add("bracketed directory beside a database file", root, [], '$root/pair[1]', "", found('$root/pair[1]/.beads', {}));
+		add("database file", root, [], '$root/pair1', "", found('$root/pair1/.beads', {}));
+		final backups = mkdir('$root/backups/.beads');
+		write('$backups/vc.db', "");
+		write('$backups/beads.backup.db', "");
+		add("backup and vc.db files", root, [], '$root/backups', "",
+			invalid("not-found.workspace", 'cannot use -C directory "$root/backups": no beads project found'));
 
 		// Symbolic links and letter case: discovery names the stored path.
 		final link = '$root/link-to-nested';

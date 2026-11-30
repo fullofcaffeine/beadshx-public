@@ -1,6 +1,6 @@
 package beadshx.workspace;
 
-/** The previous native discovery and everything outside the files that it read. */
+/** The previous discovery and everything outside the files that it read. */
 private typedef PreviousDiscovery = {
 	final directory:String;
 	final databasePath:String;
@@ -13,11 +13,11 @@ private typedef PreviousDiscovery = {
 }
 
 /**
-	One command's workspace discovery, which asks the native discovery again
+	One command's workspace discovery, which asks the full discovery again
 	only when its inputs changed.
 
 	Why: before a command runs, the `.beads/.env` step, the `json` setting and
-	the command itself each look up the selected workspace. A native discovery
+	the command itself each look up the selected workspace. A full discovery
 	runs git and reloads the config, so each repeat costs time and finds the
 	same workspace.
 
@@ -26,7 +26,7 @@ private typedef PreviousDiscovery = {
 
 	How: the previous answer is kept with its -C and --db values, the current
 	directory and the complete process environment. A discovery with the same
-	values gets that answer. Any other discovery asks the native discovery and
+	values gets that answer. Any other discovery asks the full discovery and
 	replaces the kept answer. So a variable that `.beads/.env` adds always
 	causes a new discovery. The files that discovery reads do not change
 	between these lookups: they all happen before the command reads the store,

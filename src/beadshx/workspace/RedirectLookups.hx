@@ -17,9 +17,9 @@ import sys.FileSystem;
 	workspace, and FollowRedirect prints its warnings on every call: a target
 	that does not exist, a redirect chain, and the BD_DEBUG_ROUTING line. So a
 	broken redirect warns several times per command, at times that upstream's
-	steps decide. The native discovery prints the same warnings at its own
-	times, so GoWorkspace silences it, and the commands call these lookups
-	where upstream's steps run them.
+	steps decide. Discovery (GoWorkspace) follows redirects without these
+	warnings, and the commands call these lookups where upstream's steps run
+	them.
 
 	What: one object per process, which keeps upstream's process state that
 	these lookups read: BEADS_DIR as upstream's pre-run sets it,

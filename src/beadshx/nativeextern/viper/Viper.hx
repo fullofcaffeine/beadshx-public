@@ -33,6 +33,9 @@ extern class Viper {
 	@:go.name("GetString") public function getString(key:String):String;
 	@:go.name("GetBool") public function getBool(key:String):Bool;
 
+	/** The value through cast.ToInt: 0 for a value that does not convert. */
+	@:go.name("GetInt") public function getInt(key:String):Int;
+
 	/** The value through cast.ToStringSlice: a YAML sequence item by item, a scalar split at white space. */
 	@:go.name("GetStringSlice") public function getStringSlice(key:String):go.NativeStringSlice;
 

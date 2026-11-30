@@ -20,6 +20,15 @@ extern class FilepathPkg {
 	@:go.tupleReturn
 	@:go.name("Split") public static function split(path:String):SplitResult;
 
+	/**
+		`filepath.Glob`: the names that match `pattern`, in lexical order. Upstream
+		builds its patterns by joining a directory to `*.db`, so the directory's
+		own `*`, `?`, `[` and `\\` characters match as pattern syntax too. The
+		error is only `filepath.ErrBadPattern`.
+	**/
+	@:go.tupleReturn
+	@:go.name("Glob") public static function glob(pattern:String):GlobResult;
+
 	/** `filepath.Abs`: the path joined to the working directory that `os.Getwd` reports, then cleaned. */
 	@:go.tupleReturn
 	@:go.name("Abs") public static function abs(path:String):PathResult;

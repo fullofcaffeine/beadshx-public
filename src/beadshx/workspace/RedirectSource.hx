@@ -164,12 +164,13 @@ final class RedirectSource {
 	}
 
 	/**
-		Upstream FollowRedirect: the first line of the redirect file that is not
-		empty or a comment, relative to the directory above `beadsDir`. It is
-		`beadsDir` itself when that target is no directory or has no Beads
-		project files.
+		Upstream FollowRedirect without its warnings: the first line of the
+		redirect file that is not empty or a comment, relative to the directory
+		above `beadsDir`. It is `beadsDir` itself when that target is no
+		directory or has no Beads project files. RedirectLookups.follow prints
+		the warnings where upstream's steps print them.
 	**/
-	static function followRedirect(beadsDir:String):String {
+	public static function followRedirect(beadsDir:String):String {
 		return switch redirectTarget(beadsDir) {
 			case NoTarget: beadsDir;
 			case Target(target): isDirectory(target) && hasBeadsProjectFiles(target) ? target : beadsDir;
@@ -402,17 +403,29 @@ final class RedirectSource {
 		return comparablePath(first) == comparablePath(second);
 	}
 
-	/** Upstream hasBeadsProjectFiles. */
+	/** Upstream hasBeadsProjectFiles: metadata.json, config.yaml, a `dolt` or `embeddeddolt` directory, or a database file. */
 	public static function hasBeadsProjectFiles(beadsDir:String):Bool {
-		if (ConfigProbes.statSucceeds(FilepathPkg.join(beadsDir, "metadata.json"))
+		return ConfigProbes.statSucceeds(FilepathPkg.join(beadsDir, "metadata.json"))
 			|| ConfigProbes.statSucceeds(FilepathPkg.join(beadsDir, "config.yaml"))
 			|| isDirectory(FilepathPkg.join(beadsDir, "dolt"))
-			|| isDirectory(FilepathPkg.join(beadsDir, "embeddeddolt")))
-			return true;
-		final entries = try FileSystem.readDirectory(beadsDir) catch (_:haxe.Exception) [];
-		for (entry in entries)
-			if (StringTools.endsWith(entry, ".db") && entry.indexOf(".backup") < 0 && entry != "vc.db")
+			|| isDirectory(FilepathPkg.join(beadsDir, "embeddeddolt"))
+			|| hasDatabaseFile(beadsDir);
+	}
+
+	/**
+		The `*.db` test of upstream hasBeadsProjectFiles and hasBeadsDatabase:
+		filepath.Glob of `<beadsDir>/*.db` names an entry that is not a backup
+		and not `vc.db`. Glob reads `beadsDir`'s own pattern characters as
+		pattern syntax, as upstream's call does, and a malformed pattern
+		matches nothing.
+	**/
+	public static function hasDatabaseFile(beadsDir:String):Bool {
+		final matches = FilepathPkg.glob(FilepathPkg.join(beadsDir, "*.db")).value1;
+		for (index in 0...matches.length) {
+			final name = FilepathPkg.base(matches[index]);
+			if (name.indexOf(".backup") < 0 && name != "vc.db")
 				return true;
+		}
 		return false;
 	}
 

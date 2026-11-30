@@ -29,8 +29,9 @@ private typedef UserConfigCandidates = {
 	defaults.
 
 	Why: `bd config get` and `bd config list` print the layered values and say
-	where they came from, and `bd types` and `bd statuses` read their custom
-	lists from them. What: Haxe chooses the files and their order, binds the
+	where they came from, `bd types` and `bd statuses` read their custom lists
+	from them, and workspace discovery reads `list.limit` and the server mode
+	(GoWorkspace). What: Haxe chooses the files and their order, binds the
 	environment and sets the defaults exactly as upstream; Viper, an independent
 	library, decodes, merges and converts the values. How: upstream initializes
 	once at process start and again for the selected workspace with BEADS_DIR set
@@ -76,9 +77,32 @@ final class LayeredConfig {
 		final rawBeadsDir = beadsDir == null ? "" : beadsDir;
 		final trimmedBeadsDir = goTrimSpace(rawBeadsDir);
 		final beadsDirConfigPath = trimmedBeadsDir == "" ? "" : FilepathPkg.clean(FilepathPkg.join(trimmedBeadsDir, "config.yaml"));
+		// Upstream's test-only BEADS_TEST_IGNORE_REPO_CONFIG keeps out the config.yaml of the Go module
+		// around the current directory and of its worktree fallback, from every source, and ends the
+		// project walk at that module.
+		final ignoreRepositoryConfig = environmentValue("BEADS_TEST_IGNORE_REPO_CONFIG") != "";
+		final ignoredPaths = new Map<String, Bool>();
 		if (currentDirectory != "") {
+			var moduleRoot = "";
+			if (ignoreRepositoryConfig) {
+				var directory = currentDirectory;
+				while (directory != FilepathPkg.dir(directory)) {
+					if (FileSystem.exists(FilepathPkg.join(directory, "go.mod"))) {
+						moduleRoot = directory;
+						break;
+					}
+					directory = FilepathPkg.dir(directory);
+				}
+				if (moduleRoot != "")
+					ignoredPaths.set(ignoredConfigKey(FilepathPkg.join(moduleRoot, ".beads", "config.yaml")), true);
+				final fallback = worktreeFallbackConfigPath(currentDirectory);
+				if (fallback != "")
+					ignoredPaths.set(ignoredConfigKey(fallback), true);
+			}
 			function tryProjectConfig(path:String):Bool {
 				if (path == "" || !FileSystem.exists(path))
+					return false;
+				if (ignoreRepositoryConfig && ignoredPaths.exists(ignoredConfigKey(path)))
 					return false;
 				paths.push(path);
 				primaryPath = path;
@@ -91,6 +115,8 @@ final class LayeredConfig {
 				if (FileSystem.exists(path)
 					&& ((beadsDirConfigPath != "" && FilepathPkg.clean(path) != beadsDirConfigPath) || tryProjectConfig(path)))
 					break;
+				if (ignoreRepositoryConfig && moduleRoot != "" && directory == moduleRoot)
+					break;
 				directory = FilepathPkg.dir(directory);
 			}
 			if (primaryPath == "" && beadsDirConfigPath == "")
@@ -98,7 +124,7 @@ final class LayeredConfig {
 		}
 		if (rawBeadsDir != "") {
 			final path = FilepathPkg.join(rawBeadsDir, "config.yaml");
-			if (FileSystem.exists(path)) {
+			if (FileSystem.exists(path) && !(ignoreRepositoryConfig && ignoredPaths.exists(ignoredConfigKey(path)))) {
 				if (primaryPath == "" || FilepathPkg.clean(path) != FilepathPkg.clean(primaryPath))
 					paths.push(path);
 				primaryPath = path;
@@ -171,6 +197,11 @@ final class LayeredConfig {
 
 	public function getBool(key:String):Bool {
 		return registry.getBool(key);
+	}
+
+	/** Upstream GetInt: the value through cast.ToInt, 0 when it does not convert. */
+	public function getInt(key:String):Int {
+		return registry.getInt(key);
 	}
 
 	/**
@@ -367,6 +398,19 @@ function userConfigYamlPresent():Bool {
 function userConfigYamlDisplayPath():String {
 	final path = userConfigYamlPath();
 	return path == null ? "~/.config/bd/config.yaml" : path;
+}
+
+/**
+	Upstream ignoredConfigKey: the cleaned path with its directory's symbolic
+	links resolved, so that two names of one directory give one key; the
+	cleaned path when the directory does not resolve.
+**/
+private function ignoredConfigKey(path:String):String {
+	if (path == "")
+		return "";
+	final parts = FilepathPkg.split(FilepathPkg.clean(path));
+	final directory = FilepathPkg.evalSymlinks(FilepathPkg.clean(parts.value1));
+	return directory.value2 != null ? FilepathPkg.clean(path) : FilepathPkg.clean(FilepathPkg.join(directory.value1, parts.value2));
 }
 
 /** Upstream worktreeFallbackConfigPath: the main checkout's config.yaml when the directory is a linked worktree. */
