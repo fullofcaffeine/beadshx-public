@@ -19,6 +19,7 @@ import beadshx.store.EmbeddedOrphanReader;
 import beadshx.store.EmbeddedPing;
 import beadshx.store.EmbeddedReadyReader;
 import beadshx.store.EmbeddedRelationReader;
+import beadshx.store.EmbeddedSession;
 import beadshx.store.EmbeddedStaleReader;
 import beadshx.store.EmbeddedStatusReader;
 import beadshx.store.EmbeddedTreeReader;
@@ -176,6 +177,7 @@ class ReaderMessages {
 		// The command reads that make several store calls, each in a session of its own.
 		add("status", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, null)));
 		add("status-assigned", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, "fixture")));
+		add("store-open", EmbeddedSession.openForPreRun(beadsDir, databaseName));
 		add("info", infoRead(EmbeddedInfoReader.read(beadsDir, databaseName, true)));
 		add("orphans", done(EmbeddedOrphanReader.read(beadsDir, databaseName, IssueListRequests.everyIssue(), true)));
 		return lines;

@@ -139,7 +139,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return Failure(GLOBAL_MODE_ERROR);
 		if (!proxiedServer) {
 			if (!global && (serverStore || !sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"]))))
-				switch validate(beadsDir, false) {
+				switch validate(beadsDir, databaseName, false, false) {
 					case Failure(message):
 						return Failure(message);
 					case Success(_):
@@ -844,7 +844,17 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		};
 	}
 
-	public function validate(beadsDir:String, global:Bool):StoreResult<Bool> {
+	/**
+		A workspace that upstream opens as an embedded store opens with authored
+		Haxe (EmbeddedSession.openForPreRun); the native facade opens the other
+		routes.
+	**/
+	public function validate(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<Bool> {
+		if (embeddedStore && embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.validateOpen(beadsDir, databaseName);
+			if (embedded != null)
+				return embedded;
+		}
 		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.validateOpen(beadsDir, global));
 		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
 	}

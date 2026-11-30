@@ -20610,6 +20610,8 @@
             "database/types-yaml-rows-human",
             "database/types-yaml-rows-json",
             "database/unfinished-marked-database-beside-identity-mismatch-types",
+            "database/unfinished-marked-database-beside-readonly-types-sections-json",
+            "database/unfinished-marked-database-beside-types-sections",
             "no-workspace/config_init_warning_types",
             "no-workspace/types",
             "no-workspace/types_bad_sections",
@@ -20617,6 +20619,7 @@
             "store-failure/deprecated-port-server/types",
             "store-failure/missing-embedded/types",
             "store-failure/redirect-server/routing-types",
+            "store-failure/stale-embedded-server/types-sections",
             "store-failure/unavailable-server/types",
             "store-failure/unavailable-server/types-json",
             "store-failure/unavailable-server/types-sections"
@@ -22152,7 +22155,8 @@
         "candidate-only/embedded-query-without-native-open",
         "candidate-only/embedded-ready-empty-without-native-open",
         "candidate-only/embedded-search-without-native-open",
-        "candidate-only/embedded-status-without-native-open"
+        "candidate-only/embedded-status-without-native-open",
+        "candidate-only/embedded-types-sections-without-native-open"
       ],
       "source": {
         "evidence": "ev:limits",

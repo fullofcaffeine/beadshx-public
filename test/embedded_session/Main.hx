@@ -313,6 +313,12 @@ class Main {
 				noStore: 'error: open embedded status connector: $missing'
 			},
 			{
+				// A missing database fails at the first query, which this open does not make.
+				name: "store-open",
+				noDatabase: "ok",
+				noStore: 'error: failed to open database: embeddeddolt: open db: $missing'
+			},
+			{
 				name: "info",
 				noDatabase: "error: no issue count, no settings, schema version unknown, no stored prefix",
 				noStore: "error: no issue count, no settings, schema version unknown, no stored prefix"

@@ -370,6 +370,33 @@ final class EmbeddedSession {
 	}
 
 	/**
+		Upstream's pre-run store open for a command whose body makes no store
+		call, such as `bd types --sections`.
+
+		Why: upstream stops such a command when its pre-run cannot open the
+		store, so the open must report its failure, which `openForCommand`
+		leaves to a later read.
+		What: one open and close, which checks the schema as `open` does. A
+		store that does not open fails with the words of upstream's pre-run
+		(cmd/bd/main.go:1640): `failed to open database: `, then, for the plain
+		open without strict read-only mode, `embeddeddolt: init schema: `
+		(newStore), then OpenSQL's `embeddeddolt: open db: ` and the error,
+		with each failed release step after it on its own line (errors.Join).
+		A command refuses a database name that is not an identifier before it
+		opens anything, so that refusal never reaches here.
+	**/
+	public static function openForPreRun(beadsDir:String, selectedDatabase:String):StoreResult<Bool> {
+		return switch open(beadsDir, selectedDatabase) {
+			case EmbeddedSessionOpened(session):
+				session.close();
+				Success(true);
+			case EmbeddedSessionUnavailable(_, error, cleanup):
+				final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+				Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
+		};
+	}
+
+	/**
 		The store open of an upstream store call whose data this build takes
 		from another read, or does not need.
 

@@ -70,6 +70,9 @@ interface EmbeddedStorePort {
 	/** The timings of `bd ping`, after it opened the store and counted the issues. */
 	function ping(beadsDir:String, databaseName:String):Null<StoreResult<PingOutcome>>;
 
+	/** Upstream's pre-run store open for a command whose body makes no store call (EmbeddedSession.openForPreRun). */
+	function validateOpen(beadsDir:String, databaseName:String):Null<StoreResult<Bool>>;
+
 	/** The information that `bd info` prints, with the schema part for --schema; a failed store call leaves its part out. */
 	function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot>;
 

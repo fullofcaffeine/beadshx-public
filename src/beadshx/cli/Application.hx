@@ -1680,7 +1680,7 @@ final class Application {
 							final opensStore = invocation.global || opensServerStore(location);
 							if (!opensStore && !location.proxiedServer)
 								store.openForStoreCalls(location.path, selectedDatabaseName(invocation, location), 1, false);
-							final opened = opensStore ? store.validate(location.path, invocation.global) : Success(true);
+							final opened = opensStore ? store.validate(location.path, location.databaseName, false, invocation.global) : Success(true);
 							finishStoreOpen(opened.match(Success(_)));
 							switch opened {
 								case Failure(message): runFailure(invocation.output, untypedError(message));
@@ -2955,7 +2955,7 @@ final class Application {
 	**/
 	function runTypeSections(invocation:Invocation, location:WorkspaceLocation):Int {
 		if (!location.proxiedServer)
-			switch store.validate(location.path, invocation.global) {
+			switch store.validate(location.path, location.databaseName, !opensServerStore(location), invocation.global) {
 				case Failure(message):
 					return runFailure(invocation.output, untypedError(message));
 				case Success(_):

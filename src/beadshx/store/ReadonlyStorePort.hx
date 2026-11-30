@@ -8,7 +8,12 @@ interface ReadonlyStorePort extends IssueQueryPort {
 	**/
 	function openIssueQuery(beadsDir:String, serverStore:Bool, databaseName:String, proxiedServer:Bool, global:Bool):StoreResult<IssueQueryPort>;
 
-	function validate(beadsDir:String, global:Bool):StoreResult<Bool>;
+	/**
+		Upstream's pre-run store open, for a command whose body makes no store
+		call. `embeddedStore`: upstream opens the workspace's embedded store,
+		which then opens with authored Haxe.
+	**/
+	function validate(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<Bool>;
 
 	/**
 		The information of `bd info`. `embeddedStore`: upstream opens the

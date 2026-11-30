@@ -247,16 +247,16 @@ exists. Each item has a difference record in the
   [Storage modes](storage-modes.md#workspace-identity-check)). `list` (also
   `--ready` and the `--parent` tree), `children`, `ready`, `search`,
   `label list-all`, `count`, `query`, `ping`, `info`, `status`, `orphans`,
-  `config validate` and `config drift` open it as often as upstream, so they
-  print these lines as often. So does each command that the workspace
-  identity check stops. For a store call whose data `bdhx` reads elsewhere,
-  or that writes, such as the defer wake before each ready read, `bdhx`
-  opens and closes the store without that call. Other reads, such as `show`,
-  `dep list`, `dep tree`, `types`, `ready --explain`, `--gated` and `--mol`,
-  open it fewer times, so they print fewer of these lines. The `--parent`
-  tree of an issue without children, also for `children`, opens it once more
-  than upstream (beadshx-m08.77). `list --watch` can open it a different
-  number of times (beadshx-m08.73).
+  `types --sections`, `config validate` and `config drift` open it as often
+  as upstream, so they print these lines as often. So does each command that
+  the workspace identity check stops. For a store call whose data `bdhx`
+  reads elsewhere, or that writes, such as the defer wake before each ready
+  read, `bdhx` opens and closes the store without that call. Other reads,
+  such as `show`, `dep list`, `dep tree`, `types`, `ready --explain`,
+  `--gated` and `--mol`, open it fewer times, so they print fewer of these
+  lines. The `--parent` tree of an issue without children, also for
+  `children`, opens it once more than upstream (beadshx-m08.77).
+  `list --watch` can open it a different number of times (beadshx-m08.73).
 - After a read, the embedded store rolls back the read and closes. When one
   of these steps fails, `bdhx` prints the errors as upstream does: the error
   of the read, if there is one, and then the error of each failed step, one
@@ -316,9 +316,9 @@ exists. Each item has a difference record in the
   does not. A read that still goes through upstream's code in a native facade
   prints that code's `Debug: loaded config from ...` line, for example any
   read of a server-mode workspace. An embedded `list`, `children`, `ready`,
-  `count`, `search`, `query`, `ping`, `info`, `status` or `orphans` prints
-  none, unless it runs a `list --format` template in the Go facade (see the
-  next item).
+  `count`, `search`, `query`, `ping`, `info`, `status`, `orphans` or
+  `types --sections` prints none, unless it runs a `list --format` template
+  in the Go facade (see the next item).
 - `bdhx` renders most `list --format` Go templates itself (see
   [Read commands](read-commands.md#list---format-templates)). Some templates
   need upstream's Go types, for example `{{printf "%T" .Type}}`,

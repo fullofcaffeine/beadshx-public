@@ -75,9 +75,9 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3481 parity scenarios. Each one is a scenario that the
+Pass results cite 3484 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
-257 refusal scenarios never count as a pass: each one demonstrates one of
+258 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
 
 A profile with a pending lane has no lane that verifies it, so none of
@@ -216,7 +216,7 @@ visibly non-green.
 
 | Difference | Disposition | Task or waiver | Category | Commands | Refusal scenarios | Summary |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| `diff:bd-debug-lines` | untriaged | none | output | 37 | 9 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
+| `diff:bd-debug-lines` | untriaged | none | output | 37 | 10 | With BD_DEBUG set, bdhx prints none of upstream's debug lines, except from code in a native facade. |
 | `diff:beads-db-other-path` | untriaged | none | behavior | 34 | 23 | A BEADS_DB or BD_DB path that selects another path makes where and store commands refuse. |
 | `diff:config-user-global-keys` | untriaged | none | behavior | 2 | 2 | config get of a user-global key and config show refuse when the user config.yaml exists. |
 | `diff:config-validate-drift-refusals` | untriaged | none | behavior | 2 | 6 | config validate and config drift refuse with --global and when a server or central config is set. |
@@ -611,7 +611,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/todo/add` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/todo/done` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/todo/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/types` | no | haxe | partial | D2 | unknown | pass, sampled (94 scenarios) | 24 |
+| `cmd:bd/types` | no | haxe | partial | D2 | unknown | pass, sampled (97 scenarios) | 24 |
 | `cmd:bd/unclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/undefer` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/update` | no | haxe | not_started | D0 | unknown | unknown | 0 |
