@@ -3574,11 +3574,21 @@ compare_real_database unfinished-marked-database-beside-readonly-info-schema-jso
 compare_real_database unfinished-marked-database-beside-status-no-blocked-json exact status --no-blocked --json
 compare_real_database unfinished-marked-database-beside-status-assigned exact status --assigned
 compare_real_database unfinished-marked-database-beside-readonly-status-assigned-json exact --readonly status --assigned --json
-# orphans reads the stored issue_prefix only when no issue-prefix setting names one (cmd/bd/orphans.go:160-173),
-# then searches the open and then the in-progress issues.
+# After its git repository check, orphans reads the stored issue_prefix only when no issue-prefix setting names
+# one (cmd/bd/orphans.go:160-173), then searches the open and then the in-progress issues.
 compare_real_database unfinished-marked-database-beside-orphans-label exact orphans --label parity
 compare_real_database_config unfinished-marked-database-beside-prefix-orphans exact 'issue-prefix: test' orphans
 compare_real_database_env unfinished-marked-database-beside-env-prefix-orphans-json exact BD_ISSUE_PREFIX=test orphans --json
+# Outside a git repository, orphans stops at that check (cmd/bd/doctor/git.go:866-873): Dolt warns only at the
+# pre-run's store open and at the workspace identity check's read.
+marked_database_beside_outside_git_repository() {
+	marked_database_beside "$1"
+	remove_git_checkout "$1"
+}
+real_database_setup=marked_database_beside_outside_git_repository
+compare_real_database unfinished-marked-database-beside-no-git-orphans exact orphans
+compare_real_database unfinished-marked-database-beside-no-git-orphans-json exact orphans --json
+real_database_setup=marked_database_beside
 # types --sections prints its fixed list after the pre-run's store open.
 compare_real_database unfinished-marked-database-beside-types-sections exact types --sections
 compare_real_database unfinished-marked-database-beside-readonly-types-sections-json exact --readonly types --sections --json
@@ -4982,6 +4992,12 @@ compare_real_database orphans-label-short exact orphans -l parity
 compare_real_database orphans-label-short-equals exact orphans -l=parity
 compare_real_database orphans-label-any exact orphans --label-any alpha,parity
 compare_real_database orphans-label-miss-json exact orphans --label absent-orphan-label --json
+# Outside a git repository, orphans reports no orphans without a store call (cmd/bd/doctor/git.go:866-873).
+real_database_setup=remove_git_checkout
+compare_real_database orphans-no-git exact orphans
+compare_real_database orphans-no-git-json exact orphans --json
+compare_real_database orphans-no-git-details exact orphans --details
+real_database_setup=""
 # Issue prefix. Workspace discovery reads only config.yaml; each command that needs the prefix takes
 # it from upstream's own source, and only when it needs it. where prints config.yaml's issue-prefix
 # or issue_prefix, or else the stored issue_prefix, or no prefix line; it ignores BD_ISSUE_PREFIX.
@@ -8658,6 +8674,12 @@ compare_real_database_sql read-failure-status-assigned-ready exact "$read_failur
 # (cmd/bd/doctor/git.go:880-883).
 compare_real_database_sql read-failure-orphans exact "$read_failure_assignee_sql" orphans
 compare_real_database_sql read-failure-orphans-json exact "$read_failure_assignee_sql" orphans --json
+# Outside a git repository, orphans reports no orphans before it reads an issue (cmd/bd/doctor/git.go:866-873),
+# so a read that would fail changes nothing.
+real_database_setup=remove_git_checkout
+compare_real_database_sql read-failure-orphans-no-git exact "$read_failure_assignee_sql" orphans
+compare_real_database_sql read-failure-orphans-no-git-json exact "$read_failure_assignee_sql" orphans --json
+real_database_setup=""
 # ready --mol resolves the ID with ResolvePartialID, which ignores a failed read of the exact ID and finds it
 # with its ID search; loadTemplateSubgraph's GetIssue then fails: "failed to get template: " (template.go:89-92).
 compare_real_database_sql read-failure-ready-mol exact "$read_failure_assignee_sql" ready --mol "$real_database_gated_molecule_id"

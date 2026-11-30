@@ -192,6 +192,7 @@ import beadshx.store.GoReadonlyStore.BLOCKED_ROUTE_UNAVAILABLE;
 import beadshx.store.GoReadonlyStore.MOLECULE_ROUTE_UNAVAILABLE;
 import beadshx.identity.ActorPort;
 import beadshx.git.GitHistoryPort;
+import beadshx.git.GitRepositoryHistory;
 import beadshx.cli.InfoChanges.VersionChange;
 import beadshx.workspace.LegacyUpgradeGuard;
 import beadshx.workspace.LegacyUpgradeGuard.LegacyGuardOutcome;
@@ -4528,19 +4529,46 @@ final class Application {
 							runWorkspaceDatabaseNotFound(location);
 						} else switch openIssueQuery(invocation, location) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
-							case Success(query):
-								// Upstream's GetIssuePrefix reads the stored prefix only without the setting (cmd/bd/orphans.go:161-173).
-								final readsStoredPrefix = LayeredConfig.forWorkspace(location.path).getString("issue-prefix") == "";
-								final result = switch query.issueOrphanCandidates(location.path, location.databaseName, invocation.listRequest,
-									readsStoredPrefix, invocation.global) {
-									case Failure(message): runFailure(invocation.output,
-											handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
-									case Success(scan): loadAndRenderOrphans(invocation, location, scan);
-								};
-								closeIssueQuery(query, result);
+							case Success(query): closeIssueQuery(query, findOrphans(invocation, location, query));
 						}
 				}
 		};
+	}
+
+	/**
+		Upstream's orphans body after its pre-run (cmd/bd/orphans.go:63-70, then
+		doctor.FindOrphanedIssues in cmd/bd/doctor/git.go:865-903).
+
+		Why: upstream checks for a git repository before any store call of its
+		body. Outside one it reports no orphans without reading an issue, also
+		when that read would fail.
+		What: the pre-run's store open first. The query's open made it for a
+		server store and a proxied session; an embedded store and `--global`
+		open here, and a store that does not open fails with the pre-run's
+		words, as for `types --sections`. Then the repository check, then the
+		stored prefix and the open and in-progress issues, and, when there are
+		any, the log.
+	**/
+	function findOrphans(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final serverStore = opensServerStore(location);
+		if (!location.proxiedServer && (invocation.global || !serverStore))
+			switch store.validate(location.path, location.databaseName, !serverStore, invocation.global) {
+				case Failure(message):
+					return runFailure(invocation.output, untypedError(message));
+				case Success(_):
+			}
+		final repository = gitHistory.openRepository(invocation.directory == "" ? "." : invocation.directory);
+		if (repository == null)
+			return renderOrphans(invocation, []);
+		// Upstream's GetIssuePrefix reads the stored prefix only without the setting (cmd/bd/orphans.go:161-173).
+		final readsStoredPrefix = LayeredConfig.forWorkspace(location.path).getString("issue-prefix") == "";
+		final result = switch query.issueOrphanCandidates(location.path, location.databaseName, invocation.listRequest, readsStoredPrefix, invocation.global) {
+			case Failure(message): runFailure(invocation.output,
+					handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
+			case Success(scan): matchAndRenderOrphans(invocation, location, scan, repository);
+		};
+		repository.close();
+		return result;
 	}
 
 	/**
@@ -4549,11 +4577,10 @@ final class Application {
 		(BD_ISSUE_PREFIX sets it, the `issue_prefix` spelling does not), then the
 		stored issue_prefix that the scan read in the same session, then `bd`.
 	**/
-	function loadAndRenderOrphans(invocation:Invocation, location:WorkspaceLocation, scan:OrphanCandidateScan):Int {
+	function matchAndRenderOrphans(invocation:Invocation, location:WorkspaceLocation, scan:OrphanCandidateScan, repository:GitRepositoryHistory):Int {
 		if (scan.candidates.length == 0)
 			return renderOrphans(invocation, []);
-		final gitDirectory = invocation.directory == "" ? "." : invocation.directory;
-		return switch gitHistory.log(gitDirectory) {
+		return switch repository.log() {
 			case Failure(message): runFailure(invocation.output,
 					handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
 			case Success(log):

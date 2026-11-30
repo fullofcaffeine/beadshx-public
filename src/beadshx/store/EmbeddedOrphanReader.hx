@@ -5,19 +5,20 @@ import beadshx.store.EmbeddedSession.EmbeddedReadWording;
 import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 
 /**
-	Own the store opens and read transactions of `bd orphans`; the commit matching is authored Haxe.
+	Own the read transactions of `bd orphans`; the commit matching is authored Haxe.
 
-	What: upstream's pre-run store open, then the store calls of
-	doctor.FindOrphanedIssues through doltStoreProvider (cmd/bd/orphans.go:
-	135-173, cmd/bd/doctor/git.go:876-883): GetIssuePrefix's GetConfig of
-	`issue_prefix` when no `issue-prefix` setting names a prefix, then
-	GetOpenIssues' two SearchIssues, the open issues and then the in-progress
-	ones, each with the `--label` and `--label-any` labels. A failed prefix
-	read counts as no stored prefix, which the caller reads as `bd`. A failed
-	search stops the scan with `getting open issues: `, before the next
-	search.
+	What: the store calls of doctor.FindOrphanedIssues through
+	doltStoreProvider (cmd/bd/orphans.go:135-173, cmd/bd/doctor/git.go:
+	876-883), which upstream makes after the pre-run's store open and its git
+	repository check: GetIssuePrefix's GetConfig of `issue_prefix` when no
+	`issue-prefix` setting names a prefix, then GetOpenIssues' two
+	SearchIssues, the open issues and then the in-progress ones, each with the
+	`--label` and `--label-any` labels. A failed prefix read counts as no
+	stored prefix, which the caller reads as `bd`. A failed search stops the
+	scan with `getting open issues: `, before the next search.
 	How: one embedded session for each store call, as upstream opens the
-	store again for each one; the first open checks the schema.
+	store again for each one. The caller made the pre-run's open, which
+	checked the schema.
 **/
 @:goBuildConstraint("cgo")
 @:goNative
@@ -25,7 +26,6 @@ final class EmbeddedOrphanReader {
 	static final WORDING = EmbeddedReadWording.forNoun("orphans", false);
 
 	public static function read(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool):StoreResult<OrphanCandidateScan> {
-		EmbeddedSession.openForCommand(beadsDir, databaseName);
 		final prefix = readsStoredPrefix ? storedPrefix(EmbeddedSession.withRead(beadsDir, databaseName,
 			(context, transaction) -> SqlCustomConfigReader.readSetting(context, transaction, "issue_prefix"))) : "";
 		final candidates = new Array<OrphanCandidate>();

@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3511 parity scenarios. Each one is a scenario that the
+Pass results cite 3518 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 258 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
@@ -209,7 +209,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 22 |
+| fix_planned | 21 |
 | decision_pending | 2 |
 | waived | 2 |
 | untriaged | 27 |
@@ -248,7 +248,6 @@ visibly non-green.
 | `diff:no-schema-migration` | fix_planned | beadshx-m12 | persistent-state | 33 | 3 | bdhx never migrates a database whose schema is behind the binary; it stops with upstream's --readonly error. |
 | `diff:no-tips` | untriaged | none | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
 | `diff:no-worktree-jj-fallback` | untriaged | none | behavior | 37 | 0 | Workspace lookups do not include upstream's Git worktree and jj workspace fallbacks. |
-| `diff:orphans-store-read-before-git-check` | fix_planned | beadshx-m08.78 | behavior | 1 | 0 | Outside a git repository, orphans reads the store before it checks for the repository, where upstream makes no store call. |
 | `diff:prefix-fallback` | untriaged | none | behavior | 10 | 0 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
 | `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues. |
 | `diff:ready-claim-refused` | untriaged | none | behavior | 1 | 0 | bdhx refuses ready --claim. |
@@ -554,7 +553,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/notion/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/notion/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/onboard` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/orphans` | no | haxe | partial | D1 | unknown | pass, sampled (30 scenarios) | 23 |
+| `cmd:bd/orphans` | no | haxe | partial | D1 | unknown | pass, sampled (37 scenarios) | 22 |
 | `cmd:bd/ping` | no | haxe | partial | D1 | unknown | pass, sampled (27 scenarios) | 22 |
 | `cmd:bd/preflight` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/prime` | no | haxe | not_started | D0 | unknown | unknown | 0 |

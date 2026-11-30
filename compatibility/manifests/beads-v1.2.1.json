@@ -16349,10 +16349,17 @@
             "database/orphans-label-miss-json",
             "database/orphans-label-short",
             "database/orphans-label-short-equals",
+            "database/orphans-no-git",
+            "database/orphans-no-git-details",
+            "database/orphans-no-git-json",
             "database/read-failure-orphans",
             "database/read-failure-orphans-json",
+            "database/read-failure-orphans-no-git",
+            "database/read-failure-orphans-no-git-json",
             "database/reinit-config-warning-orphans",
             "database/unfinished-marked-database-beside-env-prefix-orphans-json",
+            "database/unfinished-marked-database-beside-no-git-orphans",
+            "database/unfinished-marked-database-beside-no-git-orphans-json",
             "database/unfinished-marked-database-beside-orphans-json",
             "database/unfinished-marked-database-beside-orphans-label",
             "database/unfinished-marked-database-beside-prefix-orphans",
@@ -23431,25 +23438,6 @@
         "evidence": "ev:limits",
         "section": "Workspace selection and redirects",
         "quote": "these lookups do not include upstream's Git worktree and jj workspace fallbacks"
-      }
-    },
-    {
-      "id": "diff:orphans-store-read-before-git-check",
-      "summary": "Outside a git repository, orphans reads the store before it checks for the repository, where upstream makes no store call.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.78",
-      "affects": [
-        "cmd:bd/orphans"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "checks for the repository"
       }
     },
     {
