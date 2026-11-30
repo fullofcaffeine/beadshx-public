@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3591 parity scenarios. Each one is a scenario that the
+Pass results cite 3605 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 258 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
@@ -145,7 +145,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/ready` | partial | unknown | pass, sampled (306 scenarios) |
 | `cmd:bd/reopen` | not_started | unknown | unknown |
 | `cmd:bd/search` | partial | unknown | pass, sampled (76 scenarios) |
-| `cmd:bd/show` | partial | unknown | pass, sampled (263 scenarios) |
+| `cmd:bd/show` | partial | unknown | pass, sampled (275 scenarios) |
 | `cmd:bd/status` | partial | unknown | pass, sampled (40 scenarios) |
 | `cmd:bd/update` | not_started | unknown | unknown |
 
@@ -247,7 +247,7 @@ visibly non-green.
 | `diff:no-schema-migration` | fix_planned | beadshx-m12 | persistent-state | 33 | 3 | bdhx never migrates a database whose schema is behind the binary; it stops with upstream's --readonly error. |
 | `diff:no-tips` | decision_pending | beadshx-m02-11 | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
 | `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a server-mode or proxied-server workspace and with --global, orphans reads its issues without upstream's 30-second git deadline. |
-| `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess. |
+| `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
 | `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
 | `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues. |
 | `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
@@ -354,7 +354,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/close` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (72 scenarios) | 21 |
+| `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (73 scenarios) | 21 |
 | `cmd:bd/comments/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
 | `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (3 scenarios) | 21 |
 | `cmd:bd/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -392,7 +392,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dep/list` | no | haxe | partial | D0 | unknown | pass, sampled (47 scenarios) | 21 |
 | `cmd:bd/dep/relate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dep/remove` | no | haxe | not_started | D0 | unknown | unknown | 0 |
-| `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (98 scenarios) | 23 |
+| `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (99 scenarios) | 23 |
 | `cmd:bd/dep/unrelate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/diff` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/doctor` | no | haxe | not_started | D1 | unknown | unknown | 0 |
@@ -591,7 +591,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (263 scenarios) | 24 |
+| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (275 scenarios) | 24 |
 | `cmd:bd/sql` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (53 scenarios) | 21 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |

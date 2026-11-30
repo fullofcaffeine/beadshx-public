@@ -5273,6 +5273,40 @@ real_database_extra_sql="$lazy_prefix_no_stored"
 compare_real_database lazy-prefix-show-prefixless-yaml-no-stored exact show "${real_database_issue_id#test-}" --short
 real_database_extra_config=""
 real_database_extra_sql=""
+# Without a stored issue_prefix, partial-ID lookup takes bd, also when config.yaml names a prefix. Each
+# candidate's hash follows the prefix that ExtractIssuePrefixKnown names (internal/utils/issue_id.go:23-135),
+# so a prefixed issue resolves from its hash alone.
+compare_real_database_sql lazy-prefix-show-prefixless-no-stored exact "$lazy_prefix_no_stored" show "${real_database_issue_id#test-}" --short
+compare_real_database_sql lazy-prefix-show-abbreviated-no-stored exact "$lazy_prefix_no_stored" show abcd1 --short
+compare_real_database_sql lazy-prefix-show-ambiguous-no-stored exact "$lazy_prefix_no_stored" show abcd --short
+real_database_extra_config='issue-prefix: other'
+real_database_extra_sql="$lazy_prefix_no_stored"
+compare_real_database lazy-prefix-show-abbreviated-other-yaml-no-stored exact show abcd1 --short
+compare_real_database lazy-prefix-show-prefixless-other-yaml-no-stored exact show "${real_database_issue_id#test-}" --short
+real_database_extra_config=""
+real_database_extra_sql=""
+# With a stored issue_prefix, a candidate with another prefix resolves from its hash too. The known
+# prefixes are the stored issue_prefix and the stored allowed_prefixes, each trimmed and without its
+# final hyphen, and the longest that a candidate starts with names its prefix; otherwise the heuristic
+# takes the part before the last hyphen when the suffix looks like a hash, or else before the first one.
+# An input that looks prefixed is searched as it is (looksLikePrefixedID), so its hash keeps that prefix.
+partial_id_prefix_records='{"id":"other-q4x9z","title":"Issue with another prefix","status":"open","priority":2,"issue_type":"task","created_at":"2026-08-20T10:00:00Z","updated_at":"2026-08-20T10:00:00Z"}
+{"id":"me-py-toolkit-wxyzq","title":"Issue with a word suffix","status":"open","priority":2,"issue_type":"task","created_at":"2026-08-20T10:00:00Z","updated_at":"2026-08-20T10:00:00Z"}'
+real_database_extra_import="$partial_id_prefix_records"
+compare_real_database partial-id-other-prefix-hash exact show q4x9z --short
+compare_real_database partial-id-other-prefix-abbreviated exact show q4x9 --short
+compare_real_database partial-id-other-prefix-abbreviated-prefixed exact show other-q4x9 --short
+compare_real_database partial-id-other-prefix-comments exact comments q4x9
+compare_real_database partial-id-word-suffix-unknown exact show wxyzq --short
+real_database_extra_sql="INSERT INTO config (\`key\`, value) VALUES ('allowed_prefixes', ' me-py-toolkit- ,,me')"
+compare_real_database partial-id-allowed-prefix-hash exact show wxyzq --short
+compare_real_database partial-id-allowed-prefix-abbreviated exact show wxyz --short
+compare_real_database partial-id-allowed-prefix-dep-tree exact dep tree wxyz
+real_database_extra_sql="$lazy_prefix_no_stored
+INSERT INTO config (\`key\`, value) VALUES ('allowed_prefixes', 'me-py-toolkit')"
+compare_real_database partial-id-allowed-prefix-no-stored exact show wxyz --short
+real_database_extra_import=""
+real_database_extra_sql=""
 compare_real_database_config lazy-prefix-orphans-yaml exact 'issue-prefix: other' orphans
 compare_real_database_config lazy-prefix-orphans-yaml-underscore exact 'issue_prefix: other' orphans
 compare_real_database_env lazy-prefix-orphans-env exact BD_ISSUE_PREFIX=other orphans --json

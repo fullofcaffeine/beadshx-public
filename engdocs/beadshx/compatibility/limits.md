@@ -359,13 +359,11 @@ exists. Each item has a difference record in the
   `config.yaml` exists (beadshx-m08.89). `config show` also reports this in a
   workspace that has no database, where upstream creates the embedded
   database (beadshx-m11.1).
-- When an issue ID does not match exactly and the database stores no
-  `issue_prefix`, `bdhx` uses the prefix from `config.yaml` instead. Upstream
-  uses `bd` and then guesses the prefix of each matching issue. With neither
-  prefix, `bdhx` does not find a prefixed issue from its hash alone. In a
-  server-mode or proxied workspace, `bdhx` does not read the stored prefix
-  for this lookup and uses the `config.yaml` prefix; upstream reads the stored
-  one (beadshx-m08.88).
+- In a server-mode or proxied workspace, when an issue ID does not match
+  exactly, `bdhx` does not read the stored `issue_prefix` and
+  `allowed_prefixes`. It takes the prefix from `config.yaml` in place of the
+  stored one, or else `bd`, and no allowed prefixes. Upstream reads the stored
+  values in every store mode (beadshx-m08.88).
 - Where upstream output order is random (Go map order), the parity tests
   compare the stable part, and `bdhx` prints one fixed order.
 - `ready --explain` and `graph check` find cycles with upstream's walk, which

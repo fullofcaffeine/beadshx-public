@@ -62,20 +62,30 @@ prints `issue-prefix` from `.beads/config.yaml`, or else `issue_prefix` from
 that file, or else the `issue_prefix` stored in the database. When an issue
 ID does not match exactly, `show` and the other commands that take an issue
 ID add and remove the stored `issue_prefix`, also when `config.yaml` names
-another prefix. `orphans` takes the `issue-prefix` setting, which
-`BD_ISSUE_PREFIX` can set, then the stored prefix, then `bd`. Workspace
-discovery reads only `config.yaml`. So commands that do not need the stored
-prefix, such as `version` and `count`, do not open the database to read it,
-and an exact issue ID does not read it either.
+another prefix, or `bd` when the database stores none. They do not add it to
+an ID that starts with it or with one of the stored `allowed_prefixes`, or
+that looks prefixed: one to eight lowercase letters and digits, a hyphen,
+and then a lowercase letter or a digit. `orphans` takes the `issue-prefix`
+setting, which `BD_ISSUE_PREFIX` can set, then the stored prefix, then `bd`.
+Workspace discovery reads only `config.yaml`. So commands that do not need
+the stored prefix, such as `version` and `count`, do not open the database to
+read it, and an exact issue ID does not read it either.
 
 When neither the exact ID nor the ID with the prefix finds an issue, these
 commands search the issue IDs, as upstream's `ResolvePartialID` does. A
-unique abbreviation of the hash then finds the issue. When no hash starts
-with the input, they search the wisps alone and also compare each wisp's
-hash without its `wisp-` part, so `q7z` finds `test-wisp-q7z`. Like
-upstream, a failed read of the exact ID or of the ID with the prefix counts
-as a miss, and the ID search decides. `graph`, `history`, `label list` and
-`ready --mol` then read the issue that the search found as upstream does.
+unique abbreviation of the hash then finds the issue. The hash of each issue
+that the search finds comes after its prefix: the longest of the stored
+`issue_prefix` and `allowed_prefixes` that the ID starts with, or else the
+part before the last hyphen when the rest is a number or looks like a hash,
+or else the part before the first hyphen. So `q4x` finds `other-q4x9z` too,
+and a prefix with hyphens needs `allowed_prefixes` when the hash is a word.
+An ID that looks prefixed keeps that prefix in its hash, so `other-q4x`
+finds no abbreviation. When no hash starts with the input, they search the
+wisps alone and also compare each wisp's hash without its `wisp-` part, so
+`q7z` finds `test-wisp-q7z`. Like upstream, a failed read of the exact ID or
+of the ID with the prefix counts as a miss, and the ID search decides.
+`graph`, `history`, `label list` and `ready --mol` then read the issue that
+the search found as upstream does.
 
 ## list
 

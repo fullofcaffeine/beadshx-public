@@ -33,6 +33,11 @@ import beadshx.relation.OpenGraph.isOpenGraphStatus;
 import beadshx.cli.AgentOutput.fitsMetadataLine;
 import beadshx.cli.AgentOutput.markdownWrapWidth;
 import beadshx.cli.LeaseLine.leaseLine;
+import beadshx.cli.PartialIdPrefix.PartialIdPrefixes;
+import beadshx.cli.PartialIdPrefix.candidateHash;
+import beadshx.cli.PartialIdPrefix.normalizePartialId;
+import beadshx.cli.PartialIdPrefix.partialIdHash;
+import beadshx.cli.PartialIdPrefix.partialIdPrefixes;
 import beadshx.cli.GraphViews.renderAllGraphViews;
 import beadshx.cli.GraphViews.renderGraphBox;
 import beadshx.cli.GraphViews.renderGraphCompact;
@@ -455,12 +460,6 @@ private typedef ConfigPreflightInput = {
 	final reachesSharedServer:Bool;
 }
 
-/** One stored issue_prefix read: the workspace directory and database it came from, and the value. */
-private typedef StoredPrefixRead = {
-	final key:String;
-	final value:String;
-}
-
 /** An embedded store that the command opened and no read checked yet; see `Application.uncheckedStore`. */
 private typedef UncheckedStore = {
 	final beadsDir:String;
@@ -561,8 +560,8 @@ final class Application {
 	/** The styles for `colors`, built when a view first renders with them; see `terminalStyles`. */
 	var builtStyles:Null<TerminalStyles> = null;
 
-	/** The last stored issue_prefix read, so one command opens its database for the prefix at most once. */
-	var storedPrefixRead:Null<StoredPrefixRead> = null;
+	/** The stored config values that the command read (storedConfigValue), by workspace, database and key. */
+	final storedConfigReads = new Map<String, String>();
 
 	/**
 		The embedded store that the command opened at upstream's pre-run point,
@@ -6512,10 +6511,10 @@ final class Application {
 
 	/**
 		Upstream utils.ResolvePartialID (internal/utils/id_parser.go:52-226): the
-		exact ID, then the ID with the issue prefix, then the ID search (see
-		resolveAbbreviatedId). Upstream reads the first two with SearchIssues and
-		ignores a failure of each, so a failed read here is a miss too, and the
-		ID search decides.
+		exact ID, then the normalized ID (see lookupPrefixes and
+		normalizePartialId), then the ID search (see resolveAbbreviatedId).
+		Upstream reads the first two with SearchIssues and ignores a failure of
+		each, so a failed read here is a miss too, and the ID search decides.
 	**/
 	function resolvePartialId(location:WorkspaceLocation, id:String, global:Bool, query:IssueQueryPort):StoreResult<PartialIdLookup> {
 		switch query.issueSummary(location.path, location.databaseName, id, global) {
@@ -6523,15 +6522,15 @@ final class Application {
 				return Success(PartialIdRead(summary));
 			case Success(IssueMissing) | Failure(_):
 		}
-		final issuePrefix = partialIdPrefix(location);
-		final prefixed = configuredPrefixCandidate(id, issuePrefix);
-		if (prefixed != id)
-			switch query.issueSummary(location.path, location.databaseName, prefixed, global) {
+		final prefixes = lookupPrefixes(location);
+		final normalized = normalizePartialId(id, prefixes);
+		if (normalized != id)
+			switch query.issueSummary(location.path, location.databaseName, normalized, global) {
 				case Success(IssueFound(summary)):
 					return Success(PartialIdRead(summary));
 				case Success(IssueMissing) | Failure(_):
 			}
-		return switch resolveAbbreviatedId(location, id, issuePrefix, prefixed, global, query) {
+		return switch resolveAbbreviatedId(location, id, prefixes, normalized, global, query) {
 			case Failure(message): Failure(message);
 			case Success(null): Success(PartialIdMissing);
 			case Success(resolved): Success(PartialIdSearched(resolved));
@@ -6589,32 +6588,34 @@ final class Application {
 	}
 
 	/**
-		The prefix that partial-ID lookup adds to an ID and strips from the
-		candidates. Upstream ResolvePartialID takes the stored issue_prefix, also
-		when config.yaml names another prefix. Without one, upstream takes `bd`
-		and guesses each candidate's prefix, which this lookup does not do; it
-		takes config.yaml's prefix instead, as it does where it reads no stored
-		prefix (a server or proxied workspace).
+		The prefixes of one partial-ID lookup (partialIdPrefixes). Upstream
+		ResolvePartialID reads the stored issue_prefix, also when config.yaml
+		names another prefix, and then the stored allowed_prefixes, each in a
+		store call of its own whose failure reads as no value. Where this build
+		reads no stored config (a server-mode or proxied workspace), it takes
+		config.yaml's prefix in place of the stored one, and no allowed prefixes.
+		Without a prefix the lookup takes `bd`.
 	**/
-	function partialIdPrefix(location:WorkspaceLocation):String {
-		final stored = storedIssuePrefix(location, ReadNothing);
-		return stored != "" ? stored : location.yamlPrefix;
+	function lookupPrefixes(location:WorkspaceLocation):PartialIdPrefixes {
+		if (storedConfigDatabase(location, ReadNothing) == null)
+			return partialIdPrefixes(location.yamlPrefix, "");
+		final issuePrefix = storedIssuePrefix(location, ReadNothing);
+		return partialIdPrefixes(issuePrefix, storedConfigValue(location, ReadNothing, "allowed_prefixes"));
 	}
 
 	/**
 		The substring step of upstream ResolvePartialID (internal/utils/id_parser.go:121-226):
 		SearchIssueIDs with the search part of the hash (see partialIdSearchPart),
 		then the candidate whose full ID is the input, or else the last whose hash
-		is the hash, or else those whose hash starts with it. When none starts
-		with it, the wisp fallback searches the wisps alone and compares each
-		wisp's hash also without its `wisp-` infix; a failure of that search
-		changes nothing. Null when nothing matches; a failed ID search and an
-		ambiguous hash fail.
+		(candidateHash) is the hash, or else those whose hash starts with it. When
+		none starts with it, the wisp fallback searches the wisps alone and
+		compares each wisp's hash also without its `wisp-` infix; a failure of
+		that search changes nothing. Null when nothing matches; a failed ID
+		search and an ambiguous hash fail.
 	**/
-	function resolveAbbreviatedId(location:WorkspaceLocation, input:String, issuePrefix:String, normalized:String, global:Bool,
+	function resolveAbbreviatedId(location:WorkspaceLocation, input:String, prefixes:PartialIdPrefixes, normalized:String, global:Bool,
 			query:IssueQueryPort):StoreResult<Null<String>> {
-		final prefix = normalizedPrefix(issuePrefix);
-		final hashPart = StringTools.startsWith(normalized, prefix) ? normalized.substr(prefix.length) : normalized;
+		final hashPart = partialIdHash(normalized, prefixes);
 		if (!isPartialIdHash(hashPart))
 			return Success(null);
 		final searchPart = partialIdSearchPart(hashPart);
@@ -6629,10 +6630,10 @@ final class Application {
 				exactMatch = candidate;
 				break;
 			}
-			final candidateHash = StringTools.startsWith(candidate, prefix) ? candidate.substr(prefix.length) : candidate;
-			if (candidateHash == hashPart)
+			final hash = candidateHash(candidate, prefixes.known);
+			if (hash == hashPart)
 				exactMatch = candidate;
-			else if (StringTools.startsWith(candidateHash, hashPart))
+			else if (StringTools.startsWith(hash, hashPart))
 				matches.push(candidate);
 		}
 		if (exactMatch != "")
@@ -6644,7 +6645,7 @@ final class Application {
 					for (candidate in wispIds) {
 						if (candidate == input)
 							return Success(candidate);
-						final wispHash = StringTools.startsWith(candidate, prefix) ? candidate.substr(prefix.length) : candidate;
+						final wispHash = candidateHash(candidate, prefixes.known);
 						final bareHash = StringTools.startsWith(wispHash, "wisp-") ? wispHash.substr("wisp-".length) : wispHash;
 						if (wispHash == hashPart || bareHash == hashPart)
 							exactMatch = candidate;
@@ -6691,14 +6692,6 @@ final class Application {
 				return false;
 		}
 		return true;
-	}
-
-	static function normalizedPrefix(prefix:String):String {
-		return StringTools.endsWith(prefix, "-") ? prefix : prefix + "-";
-	}
-
-	static function configuredPrefixCandidate(id:String, prefix:String):String {
-		return prefix == "" || id.indexOf("-") >= 0 ? id : normalizedPrefix(prefix) + id;
 	}
 
 	function resolveCurrentIssueId(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):String {
@@ -7519,60 +7512,76 @@ final class Application {
 	}
 
 	/**
-		The issue_prefix row of the workspace's embedded database.
+		The issue_prefix row of the workspace's embedded database (storedConfigValue).
 
 		Why: only `where` without a config.yaml prefix and partial-ID lookup after
 		an exact miss need it. Reading it for them alone, instead of during
 		workspace discovery, saves a database open in every other command.
-
-		What: "" when upstream's where would read no embedded database: without a
-		database path, in a proxied workspace, when metadata.json does not load
-		or names another backend, or when configfile IsDoltServerMode makes it a
-		server workspace (BEADS_DOLT_SHARED_SERVER counts). The dolt.shared-server
-		setting does not count for that check; `sharedServerSetting` says whether
-		it stops the read. A failed read also gives "".
-
-		How: it opens the database that GetDoltDatabase names, with `-` and `.`
-		changed to `_`, without creating it, and keeps the value for the rest of
-		the command.
 	**/
 	function storedIssuePrefix(location:WorkspaceLocation, sharedServerSetting:SharedServerSettingRead):String {
-		if (location.databasePath == "" || location.proxiedServer)
+		return storedConfigValue(location, sharedServerSetting, "issue_prefix");
+	}
+
+	/**
+		The row `key` of the config table of the workspace's embedded database,
+		or "" where storedConfigDatabase names none. A failed read also gives "".
+		The command keeps each value, so it opens its database for a key at most once.
+	**/
+	function storedConfigValue(location:WorkspaceLocation, sharedServerSetting:SharedServerSettingRead, key:String):String {
+		final database = storedConfigDatabase(location, sharedServerSetting);
+		if (database == null)
 			return "";
+		final readKey = location.path + "\n" + database + "\n" + key;
+		final previous = storedConfigReads.get(readKey);
+		if (previous != null)
+			return previous;
+		final value = switch store.configValue(location.path, database, key, false) {
+			case Success(value): value;
+			case Failure(_): "";
+		};
+		storedConfigReads.set(readKey, value);
+		return value;
+	}
+
+	/**
+		The embedded database whose config table upstream's where reads, with
+		`-` and `.` changed to `_` in the name that GetDoltDatabase gives.
+
+		What: null when upstream's where would read no embedded database: without
+		a database path, in a proxied workspace, when metadata.json does not load
+		or names another backend, when configfile IsDoltServerMode makes it a
+		server workspace (BEADS_DOLT_SHARED_SERVER counts), or when the database
+		does not exist. The dolt.shared-server setting does not count for that
+		check; `sharedServerSetting` says whether it stops the read.
+	**/
+	function storedConfigDatabase(location:WorkspaceLocation, sharedServerSetting:SharedServerSettingRead):Null<String> {
+		if (location.databasePath == "" || location.proxiedServer)
+			return null;
 		final metadata = switch readMetadataFields(location.path) {
 			case MetadataFields(fields): fields;
 			case MetadataAbsent: new Map<String, String>();
 			// checkWorkspaceMetadata stopped the command for a metadata.json that does not load.
-			case MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported | MetadataFieldsLegacyOnly: return "";
+			case MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported | MetadataFieldsLegacyOnly: return null;
 		};
 		final backend = metadataField(metadata, "backend");
 		if (backend != "" && backend != "dolt")
-			return "";
+			return null;
 		final config = LayeredConfig.forWorkspace(location.path);
 		switch sharedServerSetting {
 			case ReadEmbedded:
 			case ReadNothing:
 				if (config.sharedServerMode())
-					return "";
+					return null;
 		}
 		if (config.doltServerMode(metadataField(metadata, "dolt_mode"), metadataField(metadata, "dolt_server_host")))
-			return "";
+			return null;
 		final variable = environmentValue("BEADS_DOLT_SERVER_DATABASE");
 		final recorded = metadataField(metadata, "dolt_database");
 		final configured = variable != "" ? variable : (recorded != "" ? recorded : DEFAULT_EMBEDDED_DATABASE);
 		final database = StringTools.replace(StringTools.replace(configured, "-", "_"), ".", "_");
 		if (!isEmbeddedDatabaseIdentifier(database) || !embeddedDatabaseExists(location.path, database))
-			return "";
-		final key = location.path + "\n" + database;
-		final previous = storedPrefixRead;
-		if (previous != null && previous.key == key)
-			return previous.value;
-		final value = switch store.configValue(location.path, database, "issue_prefix", false) {
-			case Success(value): value;
-			case Failure(_): "";
-		};
-		storedPrefixRead = {key: key, value: value};
-		return value;
+			return null;
+		return database;
 	}
 
 	function renderWhereHuman(location:WorkspaceLocation, prefix:String, redirectedFrom:String):String {
