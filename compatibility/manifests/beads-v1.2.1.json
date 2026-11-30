@@ -23441,6 +23441,25 @@
       }
     },
     {
+      "id": "diff:orphans-facade-reads-without-git-deadline",
+      "summary": "In a server-mode or proxied-server workspace and with --global, orphans reads its issues without upstream's 30-second git deadline.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.80",
+      "affects": [
+        "cmd:bd/orphans"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "reads them through the native facade without that deadline"
+      }
+    },
+    {
       "id": "diff:prefix-fallback",
       "summary": "Without a stored issue_prefix, partial issue IDs resolve with the config.yaml prefix instead of upstream's guess.",
       "category": "behavior",

@@ -1,16 +1,21 @@
 import beadshx.nativeextern.context.Context;
+import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.database.sql.NullString;
 import beadshx.nativeextern.database.sql.Tx;
+import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.EmbeddedOrphanReader;
 import beadshx.store.EmbeddedSession;
 import beadshx.store.InvalidDatabaseName;
 import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
+import beadshx.store.IssueListRequests;
 import beadshx.store.StoreResult;
 
 /**
 	Proves the shared embedded session over an upstream-created disposable
 	workspace: one read transaction, two reads on one session, rollback of every
 	read, release after a throwing body, waiting for a locked database as
-	upstream's backoff does, the refusal of a database name that is not an
+	upstream's backoff does, and only until the deadline of a read under one,
+	the refusal of a database name that is not an
 	identifier, and the readers' error words for a missing store and a missing
 	database.
 **/
@@ -42,6 +47,7 @@ class Main {
 			rollsBackEveryRead(beadsDir);
 			releasesAfterThrowingBody(beadsDir, issueId);
 			waitsForLockedDatabase(beadsDir, issueId);
+			stopsOrphanSearchesAtDeadline(beadsDir);
 			reportsMissingStore(missingStore);
 			reportsMissingDatabase(beadsDir);
 			refusesInvalidDatabaseName(beadsDir);
@@ -154,6 +160,31 @@ class Main {
 				throw 'locked database: read after waiting received $other';
 		}
 		requireNoCleanupFailure("waiter close", waiter.close());
+	}
+
+	/**
+		Upstream's orphans searches the open and in-progress issues under the
+		deadline of its git commands (cmd/bd/doctor/git.go:866-880), so a search
+		that waits for a locked database stops when that deadline ends. Its
+		stored prefix read is not under the deadline, so this reads no prefix.
+	**/
+	static function stopsOrphanSearchesAtDeadline(beadsDir:String):Void {
+		final holder = opened(beadsDir, "");
+		final deadline = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("1s").value1);
+		final scan = EmbeddedOrphanReader.read(beadsDir, "", IssueListRequests.everyIssue(), false, deadline.context);
+		final ended = deadline.context.err() != null;
+		deadline.cancel();
+		requireNoCleanupFailure("deadline holder close", holder.close());
+		if (!ended)
+			throw "orphans deadline: the search returned before its deadline ended";
+		// Upstream prints the same driver error after `getting open issues: `, without this build's words for the
+		// step (limits.md): `failed to load database "<name>": the database is locked by another dolt process`.
+		final expected = 'getting open issues: begin embedded orphans transaction: failed to load database "es": the database is locked by another dolt process';
+		switch scan {
+			case Failure(message) if (message == expected):
+			case other:
+				throw 'orphans deadline: expected the search to stop at its deadline, received $other';
+		}
 	}
 
 	static function reportsMissingStore(missingStore:String):Void {

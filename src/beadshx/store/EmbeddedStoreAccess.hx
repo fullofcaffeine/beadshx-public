@@ -106,9 +106,9 @@ final class EmbeddedStoreAccess {
 		return implementation.info(beadsDir, databaseName, includeSchema);
 	}
 
-	public static function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest,
-			readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>> {
-		return implementation.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix);
+	public static function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+			deadline:beadshx.nativeextern.context.Context):Null<StoreResult<OrphanCandidateScan>> {
+		return implementation.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix, deadline);
 	}
 
 	public static function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome> {
@@ -292,8 +292,8 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 		return null;
 	}
 
-	public function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest,
-			readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>> {
+	public function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+			deadline:beadshx.nativeextern.context.Context):Null<StoreResult<OrphanCandidateScan>> {
 		return null;
 	}
 

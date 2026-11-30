@@ -77,7 +77,8 @@ interface EmbeddedStorePort {
 	function info(beadsDir:String, databaseName:String, includeSchema:Bool):Null<InfoSnapshot>;
 
 	/** The candidates of `bd orphans` (EmbeddedOrphanReader), with the stored prefix when `readsStoredPrefix`. */
-	function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool):Null<StoreResult<OrphanCandidateScan>>;
+	function orphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+		deadline:beadshx.nativeextern.context.Context):Null<StoreResult<OrphanCandidateScan>>;
 
 	/** The statistics of `bd status`: of the workspace, or of the actor `assignee` (--assigned) when it is not null. */
 	function status(beadsDir:String, databaseName:String, skipBlocked:Bool, assignee:Null<String>):Null<StatusOutcome>;

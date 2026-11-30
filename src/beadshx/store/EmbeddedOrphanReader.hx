@@ -13,9 +13,12 @@ import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 	repository check: GetIssuePrefix's GetConfig of `issue_prefix` when no
 	`issue-prefix` setting names a prefix, then GetOpenIssues' two
 	SearchIssues, the open issues and then the in-progress ones, each with the
-	`--label` and `--label-any` labels. A failed prefix read counts as no
-	stored prefix, which the caller reads as `bd`. A failed search stops the
-	scan with `getting open issues: `, before the next search.
+	`--label` and `--label-any` labels. The searches run under `deadline`,
+	the deadline of upstream's git commands, which FindOrphanedIssues passes
+	to GetOpenIssues; GetIssuePrefix reads with the background context. A
+	failed prefix read counts as no stored prefix, which the caller reads as
+	`bd`. A failed search, also one that the deadline stops, ends the scan
+	with `getting open issues: `, before the next search.
 	How: one embedded session for each store call, as upstream opens the
 	store again for each one. The caller made the pre-run's open, which
 	checked the schema.
@@ -25,7 +28,8 @@ import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 final class EmbeddedOrphanReader {
 	static final WORDING = EmbeddedReadWording.forNoun("orphans", false);
 
-	public static function read(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool):StoreResult<OrphanCandidateScan> {
+	public static function read(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
+			deadline:beadshx.nativeextern.context.Context):StoreResult<OrphanCandidateScan> {
 		final prefix = readsStoredPrefix ? storedPrefix(EmbeddedSession.withRead(beadsDir, databaseName,
 			(context, transaction) -> SqlCustomConfigReader.readSetting(context, transaction, "issue_prefix"))) : "";
 		final candidates = new Array<OrphanCandidate>();
@@ -35,7 +39,7 @@ final class EmbeddedOrphanReader {
 			filter.labels = request.labels;
 			filter.labelsAny = request.labelsAny;
 			switch WORDING.joinedResult(EmbeddedSession.withRead(beadsDir, databaseName,
-				(context, transaction) -> EmbeddedStatusReader.searchedIssues(SqlIssueSearch.searchIssues(context, transaction, filter)))) {
+				(context, transaction) -> EmbeddedStatusReader.searchedIssues(SqlIssueSearch.searchIssues(context, transaction, filter)), deadline)) {
 				case Failure(message):
 					return Failure('getting open issues: $message');
 				case Success(issues):

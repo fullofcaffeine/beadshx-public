@@ -4562,7 +4562,8 @@ final class Application {
 			return renderOrphans(invocation, []);
 		// Upstream's GetIssuePrefix reads the stored prefix only without the setting (cmd/bd/orphans.go:161-173).
 		final readsStoredPrefix = LayeredConfig.forWorkspace(location.path).getString("issue-prefix") == "";
-		final result = switch query.issueOrphanCandidates(location.path, location.databaseName, invocation.listRequest, readsStoredPrefix, invocation.global) {
+		final result = switch query.issueOrphanCandidates(location.path, location.databaseName, invocation.listRequest, readsStoredPrefix, invocation.global,
+			repository.deadline()) {
 			case Failure(message): runFailure(invocation.output,
 					handleErrorRespectJson(StorageReadFailed, CauseWrapped("unable to find orphaned issues", CauseMessage(message))));
 			case Success(scan): matchAndRenderOrphans(invocation, location, scan, repository);

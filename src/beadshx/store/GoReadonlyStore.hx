@@ -1044,13 +1044,14 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	/**
 		An embedded workspace reads its candidates with Haxe-owned SQL
-		(EmbeddedOrphanReader); the native facade serves the server route,
-		where it always reads the stored prefix.
+		(EmbeddedOrphanReader), and searches under `deadline`; the native
+		facade serves the server route, where it always reads the stored
+		prefix, without the deadline.
 	**/
-	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
-			global:Bool):StoreResult<OrphanCandidateScan> {
+	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool, global:Bool,
+			deadline:beadshx.nativeextern.context.Context):StoreResult<OrphanCandidateScan> {
 		if (embeddedRoute(beadsDir, global)) {
-			final embedded = EmbeddedStoreAccess.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix);
+			final embedded = EmbeddedStoreAccess.orphanCandidates(beadsDir, databaseName, request, readsStoredPrefix, deadline);
 			if (embedded != null)
 				return embedded;
 		}
@@ -1976,8 +1977,9 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		return GoReadonlyStore.projectStaleOutcome(native.readStaleOutcome(request.days, request.status, request.limit));
 	}
 
-	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
-			global:Bool):StoreResult<OrphanCandidateScan> {
+	/** The native proxied session reads without `deadline`. */
+	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool, global:Bool,
+			deadline:beadshx.nativeextern.context.Context):StoreResult<OrphanCandidateScan> {
 		return GoReadonlyStore.projectOrphanCandidatesResult(native.readOrphanCandidates(GoReadonlyStore.searchOptions(request)));
 	}
 

@@ -83,9 +83,12 @@ interface IssueQueryPort extends QueryTimePort {
 		The open and in-progress issues that `bd orphans` matches against Git
 		history, with the stored issue_prefix. `readsStoredPrefix`: no
 		`issue-prefix` setting names a prefix, so upstream reads the stored one.
+		`deadline`: the deadline of upstream's git commands, which its
+		GetOpenIssues also reads under (cmd/bd/doctor/git.go:866-880). An
+		embedded workspace searches under it; the native facade reads without it.
 	**/
-	function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool,
-		global:Bool):StoreResult<OrphanCandidateScan>;
+	function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool, global:Bool,
+		deadline:beadshx.nativeextern.context.Context):StoreResult<OrphanCandidateScan>;
 
 	/**
 		One list page, as upstream's issueops.Reader.List reads it: the page of

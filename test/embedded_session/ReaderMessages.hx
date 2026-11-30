@@ -179,7 +179,9 @@ class ReaderMessages {
 		add("status-assigned", statusRead(EmbeddedStatusReader.read(beadsDir, databaseName, false, "fixture")));
 		add("store-open", EmbeddedSession.openForPreRun(beadsDir, databaseName));
 		add("info", infoRead(EmbeddedInfoReader.read(beadsDir, databaseName, true)));
-		add("orphans", done(EmbeddedOrphanReader.read(beadsDir, databaseName, IssueListRequests.everyIssue(), true)));
+		add("orphans",
+			done(EmbeddedOrphanReader.read(beadsDir, databaseName, IssueListRequests.everyIssue(), true,
+				beadshx.nativeextern.context.ContextPkg.background())));
 		return lines;
 	}
 

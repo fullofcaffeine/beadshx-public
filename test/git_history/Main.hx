@@ -12,12 +12,22 @@ import sys.io.Process;
 
 	Each case builds its own directory below the working directory, which the
 	contract runner makes disposable. A shortened deadline stands in for
-	upstream's 30 seconds only in the timeout case.
+	upstream's 30 seconds only in the timeout cases.
 **/
+@:goNative
 class Main {
 	static var checks = 0;
 
 	static function main():Void {
+		try {
+			runChecks();
+		} catch (error:haxe.Exception) {
+			Sys.stderr().writeString('git history contracts: FAIL: ${error.message}\n');
+			Sys.exit(1);
+		}
+	}
+
+	static function runChecks():Void {
 		final root = Sys.getCwd() + "/git-history-contract";
 		if (FileSystem.exists(root))
 			throw '$root exists; the contract needs a fresh directory';
@@ -57,7 +67,7 @@ class Main {
 		File.saveContent(broken + "/.git/refs/heads/broken", "1234567890123456789012345678901234567890\n");
 		expectFailure("log of a ref to a missing object", log(history.openRepository(broken)), "reading git log: exit status 128");
 
-		// When the deadline ends the log read, the cause is the context error, not the killed process.
+		// A fake git passes the check and sleeps past the shortened deadline in place of the log.
 		final fakeBin = root + "/fake-bin";
 		FileSystem.createDirectory(fakeBin);
 		File.saveContent(fakeBin + "/git", "#!/bin/sh\ncase \"$1\" in rev-parse) exit 0 ;; esac\nexec sleep 10\n");
@@ -65,7 +75,22 @@ class Main {
 		final path = Sys.getEnv("PATH");
 		Sys.putEnv("PATH", fakeBin + ":" + path);
 		final shortened = new GoGitHistory(TimePkg.parseDuration("1s").value1);
-		expectFailure("log that outlives the deadline", log(shortened.openRepository(plain)), "reading git log: context deadline exceeded");
+
+		// The deadline kills a log that outlives it, and upstream wraps exec's error for the killed process
+		// (measured: `Error: unable to find orphaned issues: reading git log: signal: killed` after 30 s).
+		expectFailure("log that outlives the deadline", log(shortened.openRepository(plain)), "reading git log: signal: killed");
+
+		// The deadline starts at the repository check and goes on through upstream's issue reads, which run
+		// under its context. When it ends before the log, exec refuses to start git and gives the context error.
+		final late = shortened.openRepository(plain);
+		if (late == null)
+			throw 'deadline before the log: the repository check failed';
+		if (late.deadline().err() != null)
+			throw 'deadline before the log: the deadline ended at the repository check';
+		Sys.sleep(1.5);
+		if (late.deadline().err() == null)
+			throw 'deadline before the log: the deadline did not end after its timeout';
+		expectFailure("log after the deadline ended", log(late), "reading git log: context deadline exceeded");
 		Sys.putEnv("PATH", path);
 
 		Sys.println('git history contracts: PASS ($checks checks)');

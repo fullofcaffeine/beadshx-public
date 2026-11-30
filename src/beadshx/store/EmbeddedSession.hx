@@ -151,6 +151,9 @@ final class EmbeddedSession {
 		upstream `OpenSQL(ctx, <beadsDir>/embeddeddolt, database, branch)`.
 		`selectedDatabase` is a `--db` database name, or empty for the name
 		that the workspace configures (`resolveEmbeddedDatabaseName`).
+		`context` is upstream's `ctx`, which bounds the ping, the wait for a
+		locked database and the session's reads; without one, the background
+		context.
 
 		The first open of `beadsDir` in the process checks the schema version
 		as upstream's read-only store open does. A database ahead of the binary,
@@ -164,8 +167,8 @@ final class EmbeddedSession {
 		strict read-only mode, upstream first runs its remote-migrate gate on a
 		database behind the binary (`openWithGate`).
 	**/
-	public static function open(beadsDir:String, selectedDatabase:String):EmbeddedSessionOpen {
-		return openSession(beadsDir, selectedDatabase, true);
+	public static function open(beadsDir:String, selectedDatabase:String, ?context:Context):EmbeddedSessionOpen {
+		return openSession(beadsDir, selectedDatabase, true, context);
 	}
 
 	/** Opens the session like `open`, without the schema check. */
@@ -173,7 +176,7 @@ final class EmbeddedSession {
 		return openSession(beadsDir, selectedDatabase, false);
 	}
 
-	static function openSession(beadsDir:String, selectedDatabase:String, checks:Bool):EmbeddedSessionOpen {
+	static function openSession(beadsDir:String, selectedDatabase:String, checks:Bool, ?context:Context):EmbeddedSessionOpen {
 		final config = new Config();
 		config.directory = Path.join([beadsDir, "embeddeddolt"]);
 		config.database = resolveEmbeddedDatabaseName(beadsDir, selectedDatabase);
@@ -191,7 +194,7 @@ final class EmbeddedSession {
 		database.setMaxIdleConns(MAX_CONNECTIONS);
 		database.setConnMaxIdleTime(noLimit);
 		database.setConnMaxLifetime(noLimit);
-		final session = new EmbeddedSession(created.value1, database, ContextPkg.background());
+		final session = new EmbeddedSession(created.value1, database, context != null ? context : ContextPkg.background());
 		final pingError = database.pingContext(session.context);
 		if (pingError != null)
 			return EmbeddedSessionUnavailable(SessionPing, pingError, session.close());
@@ -442,12 +445,13 @@ final class EmbeddedSession {
 
 	/**
 		Opens a session, runs `body` in one read transaction and closes the
-		session, like upstream `withConn(ctx, false, fn)`. The session is closed
-		on every path. If the body throws, the transaction is rolled back and
-		the session closed before the exception goes on.
+		session, like upstream `withConn(ctx, false, fn)`, with `context` as
+		its `ctx` (see `open`). The session is closed on every path. If the
+		body throws, the transaction is rolled back and the session closed
+		before the exception goes on.
 	**/
-	public static function withRead<T>(beadsDir:String, selectedDatabase:String, body:(Context, Tx) -> T):EmbeddedRead<T> {
-		return switch open(beadsDir, selectedDatabase) {
+	public static function withRead<T>(beadsDir:String, selectedDatabase:String, body:(Context, Tx) -> T, ?context:Context):EmbeddedRead<T> {
+		return switch open(beadsDir, selectedDatabase, context) {
 			case EmbeddedSessionUnavailable(stage, error, cleanup):
 				EmbeddedReadNotStarted(stage, error, cleanup);
 			case EmbeddedSessionOpened(session):
