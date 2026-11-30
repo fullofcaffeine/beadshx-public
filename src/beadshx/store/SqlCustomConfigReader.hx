@@ -90,24 +90,38 @@ final class SqlCustomConfigReader {
 
 	/** Upstream GetConfigInTx for `bd config get`: an empty string for a missing key. */
 	public static function readSetting(context:Context, transaction:Tx, key:String):StoreResult<String> {
-		final queried = transaction.queryContext(context, "SELECT value FROM config WHERE `key` = ?", key);
+		return readKeyedValue(context, transaction, "SELECT value FROM config WHERE `key` = ?", key, 'get config ${key}');
+	}
+
+	/**
+		Upstream GetMetadataInTx (internal/storage/issueops/config_metadata.go),
+		as GetMetadata reads `_project_id` for the workspace identity check: an
+		empty string for a missing key.
+	**/
+	public static function readMetadata(context:Context, transaction:Tx, key:String):StoreResult<String> {
+		return readKeyedValue(context, transaction, "SELECT value FROM metadata WHERE `key` = ?", key, 'get metadata ${key}');
+	}
+
+	/** The value of `query`'s first row as `(*sql.Row).Scan` reads it, "" without a row, each error after `context: `. */
+	static function readKeyedValue(context:Context, transaction:Tx, query:String, key:String, errorContext:String):StoreResult<String> {
+		final queried = transaction.queryContext(context, query, key);
 		if (queried.value2 != null)
-			return Failure('get config ${key}: ${queried.value2.toString()}');
+			return Failure('${errorContext}: ${queried.value2.toString()}');
 		final rows = queried.value1;
 		if (!rows.next()) {
 			final rowError = rows.err();
 			rows.close();
-			return rowError == null ? Success("") : Failure('get config ${key}: ${rowError.toString()}');
+			return rowError == null ? Success("") : Failure('${errorContext}: ${rowError.toString()}');
 		}
 		final value = go.NativePointer.of("");
 		final scanError = rows.scan(value);
 		if (scanError != null) {
 			rows.close();
-			return Failure('get config ${key}: ${scanError.toString()}');
+			return Failure('${errorContext}: ${scanError.toString()}');
 		}
 		// Go's Row.Scan returns the error of closing the rows after a successful scan.
 		final closeError = rows.close();
-		return closeError == null ? Success(value.get()) : Failure('get config ${key}: ${closeError.toString()}');
+		return closeError == null ? Success(value.get()) : Failure('${errorContext}: ${closeError.toString()}');
 	}
 
 	/** Upstream GetAllConfigInTx for `bd config list`: every row, in the order the table gives them. */

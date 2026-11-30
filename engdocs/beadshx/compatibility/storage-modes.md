@@ -213,6 +213,32 @@ symlink; ...` on stderr, unless `--quiet`, and reads without the locks.
 `bdhx` opens each lock file read-only and holds its lock until it exits.
 `where`, `version` and help pages take no lock.
 
+## Workspace identity check
+
+Like upstream, in an embedded workspace each command outside upstream's
+`readOnlyCommands` checks the workspace identity before it reads. These
+commands are `info`, `status`, `stale`, `orphans`, `children`, `dep tree`,
+`dep cycles`, `graph check`, `history`, `types`, `statuses`, `config get`,
+`config validate`, `config drift` and `label list-all`. Upstream finds a
+command in that list by its last word, so `label list`, `dep list`,
+`config list` and `config show` do not check.
+
+When `.beads/metadata.json` has a `project_id`, the command reads the
+`_project_id` of the database. When the two values are different, the
+command prints upstream's `Error: workspace identity mismatch detected`
+block on stderr, also with `--json`, and exits with code 1. The block shows
+both IDs, the possible causes, and the recovery and override commands. The
+check comes after the flag and argument errors and after the schema version
+check, and before the command reads anything else. When one of the IDs is
+missing or empty, or the read fails, the command continues. The read opens
+the store once more, as upstream's does.
+
+Strict read-only mode skips the check. So does `BEADS_SKIP_IDENTITY_CHECK=1`,
+also when `.beads/.env` sets it. Other values, such as `true`, do not. As in
+upstream, a proxied-server workspace does not check, and `--global` stops
+before the check. `bdhx` does not check a server-mode workspace yet (see
+[Limits](limits.md#server-mode-proxied-and-shared-server-workspaces)).
+
 ## Server-mode workspace with an old embedded database
 
 A server-mode workspace can still have a `.beads/embeddeddolt` directory

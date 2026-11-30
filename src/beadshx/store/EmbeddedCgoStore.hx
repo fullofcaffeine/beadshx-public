@@ -73,6 +73,10 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 			EmbeddedSession.openForStoreCall(beadsDir, databaseName);
 	}
 
+	public function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
+		return EmbeddedCustomConfigReader.readMetadata(beadsDir, databaseName, key);
+	}
+
 	public function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup,
 			layers:SqlIssueFilter.IssueListConfigLayers):Null<StoreResult<CountResult>> {
 		return EmbeddedCountReader.read(beadsDir, databaseName, request, group, layers);

@@ -84,6 +84,12 @@ final STATUSES_ROUTE_UNAVAILABLE = "statuses is not available yet for server-mod
 final ISSUE_TOTAL_ROUTE_UNAVAILABLE = "issue statistics are not available yet for server-mode or proxied workspaces in this build";
 
 /**
+	The metadata read of the workspace identity check has an embedded-only Haxe SQL route; the application
+	does not ask outside an embedded workspace.
+**/
+final METADATA_ROUTE_UNAVAILABLE = "the metadata read is not available yet for server-mode or proxied workspaces in this build";
+
+/**
 	Typed adapter over the narrow native read-only facade.
 
 	The Go package owns storage selection and lifetime. This adapter narrows its
@@ -149,6 +155,11 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	public function close():StoreResult<Bool> {
 		return Success(true);
+	}
+
+	public function embeddedMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String> {
+		final embedded = embeddedRoute(beadsDir, false) ? EmbeddedStoreAccess.metadataValue(beadsDir, databaseName, key) : null;
+		return embedded == null ? Failure(METADATA_ROUTE_UNAVAILABLE) : embedded;
 	}
 
 	/** Only the Haxe embedded session reads a snapshot; a build without it has no route. */

@@ -53,6 +53,9 @@ interface EmbeddedStorePort {
 	/** Opens and closes the store `count` times (EmbeddedSession.openForStoreCall); without embedded access it does nothing. */
 	function openForStoreCalls(beadsDir:String, databaseName:String, count:Int):Void;
 
+	/** Upstream GetMetadata(`key`) in a session of its own: the value, or "" for a missing key. */
+	function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>>;
+
 	/** The total, and the buckets of a grouping, that `bd count` prints. */
 	function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup,
 		layers:SqlIssueFilter.IssueListConfigLayers):Null<StoreResult<CountResult>>;

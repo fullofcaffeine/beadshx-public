@@ -3543,6 +3543,27 @@ compare_real_database unfinished-marked-database-beside-ready-empty exact ready 
 compare_real_database unfinished-marked-database-beside-ready-empty-json exact ready --assignee nobody --json
 compare_real_database unfinished-marked-database-beside-readonly-ready exact --readonly ready
 compare_real_database unfinished-marked-database-beside-readonly-ready-limit-json exact --readonly ready --limit 1 --json
+# Upstream's pre-run checks the workspace identity of each command outside readOnlyCommands right after
+# its store open: with a project_id in metadata.json, it reads the database's _project_id in a store
+# call of its own, which opens the store once more. A mismatch stops the command after those two opens.
+# Without a project_id in metadata.json upstream reads nothing; without one in the database it reads and
+# goes on.
+compare_real_database unfinished-marked-database-beside-info-json exact info --json
+compare_real_database unfinished-marked-database-beside-info-thanks thanks-page info --thanks
+compare_real_database unfinished-marked-database-beside-info-whats-new-json exact info --whats-new --json
+compare_real_database unfinished-marked-database-beside-readonly-info-whats-new exact --readonly info --whats-new
+compare_real_database unfinished-marked-database-beside-children exact children "$real_database_epic_id"
+compare_real_database unfinished-marked-database-beside-status exact status
+compare_real_database unfinished-marked-database-beside-orphans-json exact orphans --json
+compare_real_database unfinished-marked-database-beside-config-validate exact config validate
+real_database_extra_metadata='.project_id = "other-project"'
+compare_real_database unfinished-marked-database-beside-identity-mismatch-types exact types
+compare_real_database unfinished-marked-database-beside-identity-mismatch-label-list-all-json exact label list-all --json
+real_database_extra_metadata='del(.project_id)'
+compare_real_database unfinished-marked-database-beside-no-project-id-label-list-all exact label list-all
+real_database_extra_metadata=""
+compare_real_database_sql unfinished-marked-database-beside-no-database-project-id-label-list-all exact \
+	"DELETE FROM metadata WHERE \`key\` = '_project_id'" label list-all
 real_database_setup=""
 # A --db path that names a .beads directory with only a redirect selects the directory above it, which
 # has no metadata.json and no store. The strict open stops at the missing store directory without a write;
@@ -7469,6 +7490,56 @@ compare_real_database_dotenv dotenv-agent-mode-environment-wins exact $'BD_AGENT
 real_database_extra_env=(CLAUDE_CODE=)
 compare_real_database_dotenv dotenv-claude-code-empty-environment-wins exact $'CLAUDE_CODE=1\n' list --flat
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+# A metadata.json copied from another project. Upstream's pre-run checks the workspace identity of each
+# command outside readOnlyCommands (validateWorkspaceIdentity): when metadata.json's project_id and the
+# database's _project_id differ, it prints the same block on stderr, also under --json, and exits 1. It
+# checks after cobra's argument checks and before the command body looks up an ID.
+real_database_extra_metadata='.project_id = "other-project"'
+compare_real_database identity-mismatch-info exact info
+compare_real_database identity-mismatch-info-json exact info --json
+compare_real_database identity-mismatch-info-thanks exact info --thanks
+compare_real_database identity-mismatch-status-json exact status --json
+compare_real_database identity-mismatch-stale exact stale
+compare_real_database identity-mismatch-orphans-json exact orphans --json
+compare_real_database identity-mismatch-children exact children "$real_database_epic_id"
+compare_real_database identity-mismatch-dep-cycles exact dep cycles
+compare_real_database identity-mismatch-dep-tree exact dep tree "$real_database_issue_id"
+compare_real_database identity-mismatch-dep-tree-unknown-id-json exact dep tree test-missing --json
+compare_real_database identity-mismatch-graph-check exact graph check
+compare_real_database identity-mismatch-history-json exact history "$real_database_issue_id" --json
+compare_real_database identity-mismatch-types exact types
+compare_real_database identity-mismatch-types-json exact types --json
+compare_real_database identity-mismatch-statuses exact statuses
+compare_real_database identity-mismatch-config-get exact config get issue_prefix
+compare_real_database identity-mismatch-config-get-yaml-json exact config get export.path --json
+compare_real_database identity-mismatch-config-get-missing-argument exact config get
+compare_real_database identity-mismatch-config-validate-json exact config validate --json
+compare_real_database identity-mismatch-config-drift exact config drift
+compare_real_database identity-mismatch-label-list-all exact label list-all
+compare_real_database identity-mismatch-label-list-all-json exact label list-all --json
+# Commands in readOnlyCommands by cobra's leaf name, such as list, label list and config list, read on.
+# So do strict read-only mode, from --readonly or the readonly setting, and BEADS_SKIP_IDENTITY_CHECK=1,
+# also from .beads/.env; another value does not skip the check. --global fails before the store opens.
+compare_real_database identity-mismatch-list-json exact list --json
+compare_real_database identity-mismatch-label-list exact label list "$real_database_issue_id"
+compare_real_database identity-mismatch-config-list exact config list
+compare_real_database identity-mismatch-dep-list exact dep list "$real_database_issue_id"
+compare_real_database identity-mismatch-readonly-types exact --readonly types
+compare_real_database identity-mismatch-readonly-label-list-all-json exact --readonly label list-all --json
+compare_real_database_config identity-mismatch-readonly-setting-dep-cycles exact "readonly: true" dep cycles
+compare_real_database identity-mismatch-global-types exact --global types
+compare_real_database_env identity-mismatch-skipped-types exact BEADS_SKIP_IDENTITY_CHECK=1 types
+compare_real_database_env identity-mismatch-skipped-label-list-all-json exact BEADS_SKIP_IDENTITY_CHECK=1 label list-all --json
+compare_real_database_env identity-mismatch-skip-true-dep-tree exact BEADS_SKIP_IDENTITY_CHECK=true dep tree "$real_database_issue_id"
+compare_real_database_dotenv identity-mismatch-dotenv-skipped-statuses-json exact $'BEADS_SKIP_IDENTITY_CHECK=1\n' statuses --json
+real_database_extra_metadata=""
+# Without a project_id in metadata.json, or without a _project_id in the database, nothing is compared.
+# A database whose _project_id differs stops the command as a copied metadata.json does.
+compare_real_database_metadata identity-no-project-id-types exact 'del(.project_id)' types
+compare_real_database_sql identity-no-database-project-id-types-json exact \
+	"DELETE FROM metadata WHERE \`key\` = '_project_id'" types --json
+compare_real_database_sql identity-database-mismatch-dep-cycles-json exact \
+	"UPDATE metadata SET value = 'database-project' WHERE \`key\` = '_project_id'" dep cycles --json
 # On a terminal, agent mode lowers the default limit of list from 50 to 20, and every list view
 # says on stderr when a limit hid issues. These cases run each side on a pseudo-terminal through a
 # runner that prints the transcript: stdout and stderr in the order written. The comparison applies the
@@ -8440,6 +8511,15 @@ compare_real_database_sql schema-behind-ignored-readonly-show-json exact "$schem
 compare_real_database_sql schema-ahead-ignored-nonstrict-ready-limit-json exact "$schema_ahead_sql" ready --limit 1 --json
 compare_real_database_sql schema-ahead-ignored-nonstrict-list-ready exact "$schema_ahead_sql" list --ready
 compare_real_database_sql schema-ahead-ignored-nonstrict-label-list-all-json exact "$schema_ahead_sql" label list-all --json
+# Upstream checks the workspace identity after the schema check of its store open: under the escape
+# hatch the warning comes before the mismatch, and without it a database ahead of the binary stops first.
+real_database_extra_metadata='.project_id = "other-project"'
+compare_real_database_sql schema-ahead-ignored-identity-mismatch-types exact "$schema_ahead_sql" types
+compare_real_database_sql schema-ahead-ignored-identity-mismatch-info-json exact "$schema_ahead_sql" info --json
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+compare_real_database_sql schema-ahead-identity-mismatch-dep-tree exact "$schema_ahead_sql" dep tree "$real_database_issue_id"
+real_database_extra_metadata=""
+real_database_extra_env=(BD_IGNORE_SCHEMA_SKEW=1)
 for schema_sql in "$schema_ahead_sql" "$schema_behind_sql"; do
 	schema_case=ahead
 	[[ "$schema_sql" == "$schema_behind_sql" ]] && schema_case=behind

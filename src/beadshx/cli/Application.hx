@@ -145,6 +145,7 @@ import beadshx.diagnostic.UpstreamDiagnostics.databaseNotFound;
 import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
 import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
 import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
+import beadshx.diagnostic.UpstreamDiagnostics.workspaceIdentityMismatch;
 import beadshx.store.EmbeddedDatabaseLookup.DEFAULT_EMBEDDED_DATABASE;
 import beadshx.store.EmbeddedDatabaseLookup.embeddedDatabaseExists;
 import beadshx.store.DoltStoreOpen;
@@ -489,6 +490,9 @@ final class Application {
 
 	/** Upstream's refusal of --offset outside a proxied-server workspace. */
 	static final OFFSET_PROXIED_ONLY = "--offset is only supported under --proxied-server";
+
+	/** The metadata key of the database's project ID, which upstream's workspace identity check reads. */
+	static inline final PROJECT_ID_METADATA_KEY = "_project_id";
 
 	/** Upstream LoadStoreListConfig's store calls: the custom statuses, the custom types and the infra types. */
 	static inline final LIST_CONFIG_STORE_CALLS = 3;
@@ -1670,10 +1674,11 @@ final class Application {
 						if (!findsDatabase(invocation, location)) {
 							runWorkspaceDatabaseNotFound(location);
 						} else if (invocation.infoThanks || invocation.infoWhatsNew) {
-							// Upstream's pre-run opens the store first; the checks above and the schema check stand for an embedded open.
+							// Upstream's pre-run opens the store first, which this open stands for. The command's first open checks the
+							// schema: this one, or the workspace identity read before it.
 							final opensStore = invocation.global || opensServerStore(location);
 							if (!opensStore && !location.proxiedServer)
-								store.checkSchema(location.path, selectedDatabaseName(invocation, location));
+								store.openForStoreCalls(location.path, selectedDatabaseName(invocation, location), 1, false);
 							final opened = opensStore ? store.validate(location.path, invocation.global) : Success(true);
 							finishStoreOpen(opened.match(Success(_)));
 							switch opened {
@@ -3614,6 +3619,10 @@ final class Application {
 								case Refused(diagnostic): return runFailure(invocation.output, diagnostic);
 								case Accepted:
 							}
+							// Upstream checks the workspace identity right after its store open, before warnMultipleDatabases.
+							final identityRefusal = workspaceIdentityRefusal(invocation, location);
+							if (identityRefusal != null)
+								return runFailure(invocation.output, identityRefusal);
 							switch openIssueQuery(invocation, location) {
 								case Failure(message): runFailure(invocation.output, untypedError(message));
 								case Success(query):
@@ -3695,16 +3704,12 @@ final class Application {
 	/**
 		Upstream labelListAllCmd: one unfiltered, unlimited search, whose
 		bulk-loaded labels it counts. `label list-all` is not one of upstream's
-		read-only commands, so its pre-run also checks the workspace identity
-		(validateWorkspaceIdentity): with a `project_id` in metadata.json, it
-		reads the database's `_project_id` in a store call of its own. This
-		build does not compare the two yet; it opens the store as that call does.
+		read-only commands, so its pre-run checked the workspace identity before
+		(see workspaceIdentityRefusal).
 	**/
 	function runLabelListAll(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		if (location.proxiedServer)
 			return runFailure(invocation.output, unavailableInBuild(LABEL_LIST_ALL_ROUTE_UNAVAILABLE));
-		if (readsWorkspaceIdentity(invocation, location))
-			query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
 		final issues = switch query.issueSearch(location.path, location.databaseName, "", IssueListRequests.everyIssue(), NoFollowUps, invocation.global) {
 			case SearchError(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
 			// The request sets no row cap, so this branch only completes the switch.
@@ -3717,26 +3722,6 @@ final class Application {
 		else
 			output.writeStdout(renderLabelCountsHuman(counts, terminalStyles()));
 		return 0;
-	}
-
-	/**
-		Whether upstream's pre-run reads the database's `_project_id` for the
-		workspace identity check: outside strict read-only mode and `--global`,
-		without BEADS_SKIP_IDENTITY_CHECK=1, when metadata.json names a project.
-	**/
-	static function readsWorkspaceIdentity(invocation:Invocation, location:WorkspaceLocation):Bool {
-		if (invocation.global || Sys.getEnv("BEADS_SKIP_IDENTITY_CHECK") == "1")
-			return false;
-		switch SchemaSkewBoundary.openIntent() {
-			case StrictReadOnlyOpen | NoEmbeddedOpen:
-				return false;
-			case ReadOnlyCommandOpen | PlainOpen:
-		}
-		return switch readMetadataFields(location.path) {
-			case MetadataFields(fields): final projectId = fields.get("project_id"); projectId != null && projectId != "";
-			case MetadataAbsent | MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported | MetadataFieldsLegacyOnly:
-				false;
-		};
 	}
 
 	function renderRelatedDepList(invocation:Invocation, ids:Array<String>, dependencies:Array<RelatedIssue>, direction:RelationDirection):Int {
@@ -8023,15 +8008,72 @@ final class Application {
 			return Refused(strictRefusal);
 		trackVersionLookup(invocation, location, config);
 		final selection = validateSelectedStore(invocation, location, config);
+		if (!selection.match(Accepted) || !findsDatabase(invocation, location))
+			return selection;
+		// Upstream checks the workspace identity right after its store open (cmd/bd/main.go:1664), before warnMultipleDatabases.
+		final identityRefusal = workspaceIdentityRefusal(invocation, location);
+		if (identityRefusal != null)
+			return Refused(identityRefusal);
 		// Upstream's warnMultipleDatabases looks for the workspaces above the current directory once the store is open (:1688).
 		// The checks above stand for an embedded open; a server-mode store opens natively later (see finishStoreOpen).
-		if (selection.match(Accepted) && findsDatabase(invocation, location) && looksUpDatabasesAfterOpen(invocation, location)) {
+		if (looksUpDatabasesAfterOpen(invocation, location)) {
 			if (opensServerStore(location))
 				databaseLookupsAfterOpen = true;
 			else
 				lookups.findAllDatabases();
 		}
 		return selection;
+	}
+
+	/**
+		Upstream validateWorkspaceIdentity (cmd/bd/main.go:2090-2135), which the
+		pre-run runs right after its store open (:1660-1668): null when the
+		workspace passes, else upstream's stop.
+
+		Why: a metadata.json copied from another project, or a BEADS_DIR that
+		names another project's `.beads`, must stop the command before it reads
+		the wrong database, as upstream's does.
+		What: upstream checks every command outside its readOnlyCommands, by
+		cobra's leaf name, unless strict read-only mode, `--global` or
+		BEADS_SKIP_IDENTITY_CHECK=1 skips it. When metadata.json names a
+		`project_id`, it reads the database's `_project_id` (GetMetadata, one
+		store call). A failed read, an empty value or the same value passes.
+		When the two differ, upstream prints its block on stderr in every
+		output mode and exits 1. By then upstream has opened the store twice: in
+		the pre-run's store open and for the read. The command's reads stand for
+		the first open, or leave it out, and the stop leaves them unrun, so a
+		stop opens the store once more.
+		How: an embedded workspace reads with authored Haxe in a session of its
+		own. That open is the command's first, so it checks the schema, as the
+		pre-run's store open does. This build does not check a server-mode
+		workspace yet, because it has no Haxe-owned server connection; a
+		proxied-server workspace returns before upstream's check. The hidden
+		snapshot extension is not an upstream command, so it is not checked.
+	**/
+	function workspaceIdentityRefusal(invocation:Invocation, location:WorkspaceLocation):Null<Diagnostic> {
+		if (invocation.command == Snapshot || environmentValue("BEADS_SKIP_IDENTITY_CHECK") == "1")
+			return null;
+		// Only the embedded open of a command outside readOnlyCommands, without strict read-only mode or --global, checks.
+		switch embeddedOpenIntent(invocation) {
+			case PlainOpen:
+			case NoEmbeddedOpen | StrictReadOnlyOpen | ReadOnlyCommandOpen:
+				return null;
+		}
+		final configProjectId = switch readMetadataFields(location.path) {
+			case MetadataFields(fields): metadataField(fields, "project_id");
+			case MetadataAbsent | MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported | MetadataFieldsLegacyOnly: "";
+		};
+		if (configProjectId == "")
+			return null;
+		final databaseName = selectedDatabaseName(invocation, location);
+		final databaseProjectId = switch store.embeddedMetadata(location.path, databaseName, PROJECT_ID_METADATA_KEY) {
+			case Failure(_): return null;
+			case Success(value): value;
+		};
+		if (databaseProjectId == "" || databaseProjectId == configProjectId)
+			return null;
+		store.openForStoreCalls(location.path, databaseName, 1, invocation.global);
+		return workspaceIdentityMismatch(configProjectId, databaseProjectId);
 	}
 
 	/**

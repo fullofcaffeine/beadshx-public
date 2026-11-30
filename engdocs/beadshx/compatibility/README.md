@@ -16,7 +16,7 @@ For a short overview, see the [project README](../../../README.md).
 | [Output](output.md) | When commands print JSON, the JSON records, agent mode and colors |
 | [Configuration](configuration.md) | The `.beads/.env` file, the `config` commands, and the config, permission and port warnings |
 | [Workspace discovery](workspace-discovery.md) | How `bdhx` finds the workspace: `-C`, `BEADS_DIR`, `BEADS_DB`, `--db`, the `db` setting, redirects, `metadata.json` and older layouts |
-| [Storage modes](storage-modes.md) | Embedded, server, shared-server and proxied workspaces, database names, the schema version check, strict read-only mode and gate locks |
+| [Storage modes](storage-modes.md) | Embedded, server, shared-server and proxied workspaces, database names, the schema version check, strict read-only mode, gate locks and the workspace identity check |
 | [Snapshot extension](snapshot.md) | `bdhx snapshot`, a read-only command that upstream does not have |
 | [Known limits](limits.md) | Every known difference from upstream, grouped by topic, with its tracking task |
 

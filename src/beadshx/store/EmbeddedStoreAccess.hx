@@ -76,6 +76,10 @@ final class EmbeddedStoreAccess {
 		implementation.openForStoreCalls(beadsDir, databaseName, count);
 	}
 
+	public static function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
+		return implementation.metadataValue(beadsDir, databaseName, key);
+	}
+
 	public static function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup,
 			layers:SqlIssueFilter.IssueListConfigLayers):Null<StoreResult<CountResult>> {
 		return implementation.issueCount(beadsDir, databaseName, request, group, layers);
@@ -240,6 +244,10 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function openForStoreCalls(beadsDir:String, databaseName:String, count:Int):Void {}
+
+	public function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
+		return null;
+	}
 
 	public function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup,
 			layers:SqlIssueFilter.IssueListConfigLayers):Null<StoreResult<CountResult>> {

@@ -28,6 +28,15 @@ interface ReadonlyStorePort extends IssueQueryPort {
 	function taskSnapshot(beadsDir:String, databaseName:String):StoreResult<String>;
 
 	/**
+		Upstream GetMetadata(`key`) on the workspace's embedded store, as the
+		pre-run's workspace identity check reads `_project_id`: one store call,
+		which opens the store again (`withConn`). The value, or "" for a missing
+		key. A workspace without an embedded database, or a build without
+		embedded access, fails with METADATA_ROUTE_UNAVAILABLE.
+	**/
+	function embeddedMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String>;
+
+	/**
 		Upstream checks the schema when its pre-run opens the store, before the
 		command body. Embedded reads here check in the first read of the command;
 		this runs that check for a command that has not read yet. A refusal

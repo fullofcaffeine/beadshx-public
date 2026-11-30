@@ -39,6 +39,11 @@ disposable workspaces, and require the same stdout, stderr and exit code.
 Every other upstream command, such as `create`, `update` or `close`, is not
 ported yet (see [Limits](limits.md#writes-and-migration)).
 
+Like upstream, each command that is not in upstream's `readOnlyCommands`,
+such as `types`, `dep tree` or `label list-all`, checks the workspace
+identity before it reads (see
+[Storage modes](storage-modes.md#workspace-identity-check)).
+
 Two examples from the demo workspace of the
 [screenshot script](../images/README.md):
 

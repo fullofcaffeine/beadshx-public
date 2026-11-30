@@ -132,6 +132,14 @@ exists. Each item has a difference record in the
 - In a server-mode or proxied workspace, the records of `stale --json` have
   no `labels` field, because `bdhx` does not read the labels there yet
   (beadshx-m08.46).
+- In a server-mode workspace, `bdhx` does not check the workspace identity
+  yet, because it has no Haxe-owned server connection (see
+  [Storage modes](storage-modes.md#workspace-identity-check)). When the
+  `project_id` of `.beads/metadata.json` and the database's `_project_id`
+  differ, upstream stops each command outside its `readOnlyCommands`. There
+  `info`, `status`, `stale`, `orphans`, `children` and `label list-all` read
+  on, and the other commands report that they are not available yet
+  (beadshx-m08.76).
 - The parity tests have no Dolt server, so they do not compare the schema
   version check of a server-mode or proxied workspace. They compare only
   that it stops at upstream's connection error when the server does not
@@ -235,16 +243,20 @@ exists. Each item has a difference record in the
 - Dolt prints `level=warning msg="skipping in-progress database directory"`
   each time the store opens, for each unfinished database directory beside
   the database. Upstream opens the store in its pre-run and again for each
-  store call. `list` (also `--ready` and the `--parent` tree), `ready`,
-  `search`, `label list-all`, `count`, `query` and `ping` open it as often
-  as upstream, so they print these lines as often. For a store call whose
-  data `bdhx` reads elsewhere, or that writes, such as the defer wake before
-  each ready read, `bdhx` opens and closes the store without that call.
-  Other reads, such as `show`, `ready --explain`, `--gated` and `--mol`, and
-  the commands outside upstream's `readOnlyCommands` (see the workspace
-  identity item below), open it fewer times, so they print fewer of these
-  lines. `children` opens it once less than upstream, and `list --watch`
-  can open it a different number of times (beadshx-m08.73).
+  store call, such as the read of the workspace identity check (see
+  [Storage modes](storage-modes.md#workspace-identity-check)). `list` (also
+  `--ready` and the `--parent` tree), `children`, `ready`, `search`,
+  `label list-all`, `count`, `query`, `ping`, `info`, `status`, `orphans`,
+  `config validate` and `config drift` open it as often as upstream, so they
+  print these lines as often. So does each command that the workspace
+  identity check stops. For a store call whose data `bdhx` reads elsewhere,
+  or that writes, such as the defer wake before each ready read, `bdhx`
+  opens and closes the store without that call. Other reads, such as `show`,
+  `dep list`, `dep tree`, `types`, `ready --explain`, `--gated` and `--mol`,
+  open it fewer times, so they print fewer of these lines. The `--parent`
+  tree of an issue without children, also for `children`, opens it once more
+  than upstream (beadshx-m08.77). `list --watch` can open it a different
+  number of times (beadshx-m08.73).
 - After a read, the embedded store rolls back the read and closes. When one
   of these steps fails, `bdhx` prints the errors as upstream does: the error
   of the read, if there is one, and then the error of each failed step, one
@@ -319,12 +331,6 @@ exists. Each item has a difference record in the
   issues before it (beadshx-m08.26).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines.
-- `bdhx` does not check the workspace identity yet. Upstream's pre-run does
-  this for each command outside its `readOnlyCommands`, such as
-  `label list-all`, `types` or `dep tree`, unless in strict read-only mode or
-  with `--global` or `BEADS_SKIP_IDENTITY_CHECK=1`. It compares the
-  `project_id` of `.beads/metadata.json` with the database's `_project_id`
-  and stops when the two differ. `bdhx` reads on there (beadshx-m08.74).
 - In a server-mode or proxied workspace, `bdhx` reads the human `ready`
   view through the native facade, with the query of `ready --json`.
   Upstream's human view reads wisps with another query (see

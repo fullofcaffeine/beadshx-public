@@ -39,7 +39,9 @@ or `bdhx` version. Errors go to stderr and exit with code 1, also with
 database behind the binary it stops with upstream's read-only error, and
 when the workspace has a Dolt remote it stops with upstream's
 remote-migrate gate message instead (see
-[Storage modes](storage-modes.md)).
+[Storage modes](storage-modes.md)). It is not an upstream command, so it
+does not check the workspace identity (see
+[Storage modes](storage-modes.md#workspace-identity-check)).
 
 ## Use
 
