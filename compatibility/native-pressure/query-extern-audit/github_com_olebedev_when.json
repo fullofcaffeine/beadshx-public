@@ -1,0 +1,75 @@
+{
+	"schemaVersion": 1,
+	"fallbacks": [
+		{
+			"package": "github.com/olebedev/when",
+			"symbol": "Parser.Use",
+			"position": "param:f",
+			"goType": "[]func(string) (string, error)",
+			"reason": "callback_signature"
+		},
+		{
+			"package": "github.com/olebedev/when",
+			"symbol": "Result.Time",
+			"position": "field:Time",
+			"goType": "time.Time",
+			"reason": "named_value_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Day",
+			"position": "field:Day",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Hour",
+			"position": "field:Hour",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Minute",
+			"position": "field:Minute",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Month",
+			"position": "field:Month",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Second",
+			"position": "field:Second",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Weekday",
+			"position": "field:Weekday",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Context.Year",
+			"position": "field:Year",
+			"goType": "*int",
+			"reason": "pointer_field_abi"
+		},
+		{
+			"package": "github.com/olebedev/when/rules",
+			"symbol": "Match.Applier",
+			"position": "field:Applier",
+			"goType": "func(*github.com/olebedev/when/rules.Match, *github.com/olebedev/when/rules.Context, *github.com/olebedev/when/rules.Options, time.Time) (bool, error)",
+			"reason": "callback_signature"
+		}
+	]
+}

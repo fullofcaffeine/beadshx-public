@@ -18,6 +18,12 @@ extern class TimePkg {
 	@:go.name("Parse")
 	public static function parse(layout:String, value:String):ParseTimeResult;
 
+	/** Go's `time.ParseInLocation`: a text without a zone or offset is read in `location`. */
+	@:go.tupleReturn
+	@:go.tupleValueResults("0")
+	@:go.name("ParseInLocation")
+	public static function parseInLocation(layout:String, value:String, location:Location):ParseTimeResult;
+
 	@:go.tupleReturn
 	@:go.tupleValueResults("0")
 	@:go.name("ParseDuration")

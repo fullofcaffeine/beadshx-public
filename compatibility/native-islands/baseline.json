@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "root": "internal/beadshx",
-  "nonTestLines": 3000,
+  "nonTestLines": 2980,
   "imports": [
     "bytes",
     "context",
@@ -18,7 +18,6 @@
     "github.com/steveyegge/beads/internal/storage/embeddeddolt",
     "github.com/steveyegge/beads/internal/storage/issueops",
     "github.com/steveyegge/beads/internal/storage/uow",
-    "github.com/steveyegge/beads/internal/timeparsing",
     "github.com/steveyegge/beads/internal/types",
     "github.com/steveyegge/beads/internal/utils",
     "github.com/steveyegge/beads/internal/workapi",

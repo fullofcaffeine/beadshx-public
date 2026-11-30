@@ -23,8 +23,9 @@ import beadshx.nativeextern.issueops.Reader;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.Time;
 import beadshx.nativeextern.time.TimePkg;
-import beadshx.nativeextern.timeparsing.TimeparsingPkg;
 import beadshx.store.QueryStorageRequest.QueryFetch;
+import beadshx.timeparsing.TimeParsing;
+import beadshx.timeparsing.TimeParsing.TimeParseOutcome;
 import go.NativeSlice;
 import go.NativeStringSlice;
 import go.Result;
@@ -575,14 +576,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return outcomes;
 		}
 		for (input in inputs) {
-			if (input.durationAgo) {
+			// Upstream Evaluator.parseTimeValue (internal/query/evaluator.go:611-627): a duration
+			// token means that long ago, any other value is a relative time.
+			final parsed = if (input.durationAgo) {
 				final value = input.value.charAt(0) == "+" ? input.value.substr(1) : input.value;
-				final parsed = TimeparsingPkg.parseCompactDuration("-" + value, now);
-				outcomes.push(parsed.value2 == null ? normalizeParsedTime(parsed.value1, dayDuration.value1) : TimeInvalid(parsed.value2.toString()));
-			} else {
-				final parsed = TimeparsingPkg.parseRelativeTime(input.value, now);
-				outcomes.push(parsed.value2 == null ? normalizeParsedTime(parsed.value1, dayDuration.value1) : TimeInvalid(parsed.value2.toString()));
-			}
+				TimeParsing.parseCompactDuration("-" + value, now);
+			} else TimeParsing.parseRelativeTime(input.value, now);
+			outcomes.push(switch parsed {
+				case TimeParsed(time): normalizeParsedTime(time, dayDuration.value1);
+				case TimeParseFailed(message): TimeInvalid(message);
+			});
 		}
 		return outcomes;
 	}

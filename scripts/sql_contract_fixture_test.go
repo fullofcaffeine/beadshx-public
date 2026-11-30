@@ -46,7 +46,7 @@ func TestSQLContractsUseIsolatedBuildInputs(t *testing.T) {
 				write(filepath.Join(source, "scripts/beadshx", name), string(data), 0755)
 			}
 			inputs := map[string]string{"upstream/locks/haxe-go.json": "compiler pin\n", "go.mod": "module fixture\n", "go.sum": "sum input\n", ".haxerc": "scoped configuration\n", "LICENSE": "authored license\n", ".buildflags": "-tags=gms_pure_go\n", "engdocs/beadshx/program/toolchain-locks.json": "locked toolchain\n", "internal/storage/schema/migrations/one.up.sql": "embedded migration\n", "src/space and\nnewline.hx": "authored source\n"}
-			for _, name := range []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "git_history", "complete_issue_row", "embedded_comment_details", "scalar_label_details"} {
+			for _, name := range []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "git_history", "time_parsing", "complete_issue_row", "embedded_comment_details", "scalar_label_details"} {
 				inputs["test/"+name+"/compile.hxml"] = "contract " + name + "\n"
 			}
 			inputs["test/complete_issue_row/native_test.go.in"] = "package main // authored observer\n"
@@ -132,6 +132,13 @@ if name=='go':
   target=pathlib.Path(os.environ[key]); assert target.parent.resolve()==cwd and not target.exists()
   count=21 if key=='BEADSHX_COMMENT_OBSERVATIONS' else 25
   target.write_text(''.join(json.dumps({'name':str(i),'count':0})+'\n' for i in range(count)))
+ if './test/time_parsing' in args:
+  target=pathlib.Path(os.environ['BEADSHX_TIME_OBSERVATIONS']); assert target.parent.resolve()==cwd and not target.exists()
+  assert os.environ['TZ']=='America/New_York'
+  target.write_text('0\tcompact\t+6h\tok\n')
+ if args[0]=='run' and contract=='time_parsing':
+  assert os.environ['TZ']=='America/New_York'
+  print('0\tcompact\t+6h\tok')
  if args[0]=='run' and contract in ['sql_comment_reader','sql_comment_details']:
   count=21 if contract=='sql_comment_reader' else 25
   rows=[{'name':str(i),'count':0} for i in range(count)]
@@ -190,7 +197,7 @@ if name=='go':
 			var expected []invocation
 			// Keep this list in the script's order; the dispatch counts below
 			// are derived from it rather than pinned by hand.
-			contracts := []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "storage_read_cleanup_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "git_history", "complete_issue_row"}
+			contracts := []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "storage_read_cleanup_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "git_history", "time_parsing", "complete_issue_row"}
 			if embedded {
 				contracts = []string{"embedded_comment_details"}
 			} else if scalar {
@@ -213,6 +220,9 @@ if name=='go':
 						test = "^TestPinnedCommentDetailObserver$"
 					}
 					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/sql_comment_reader", "-run", test, "-count=1"}})
+				}
+				if contract == "time_parsing" {
+					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/time_parsing", "-run", "^TestPinnedTimeParsingObserver$", "-count=1"}})
 				}
 				expected = append(expected, invocation{fixture, "go", []string{"run", "-tags=gms_pure_go", "./generated/go/bdhx"}})
 				if contract == "sql_comment_reader" {

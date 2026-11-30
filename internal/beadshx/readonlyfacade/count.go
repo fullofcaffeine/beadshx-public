@@ -10,7 +10,7 @@ import (
 )
 
 // CountOptions is the typed native boundary for one Haxe-authored count
-// request. Times arrive as canonical RFC3339 strings validated by ParseListTime.
+// request. Times arrive as canonical RFC3339 strings from the Haxe time parser.
 type CountOptions struct {
 	request       publicops.CountRequest
 	validationErr error

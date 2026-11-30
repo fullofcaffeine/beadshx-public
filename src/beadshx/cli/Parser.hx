@@ -20,6 +20,8 @@ import beadshx.store.IssueListTimeFilter;
 import beadshx.store.ReadySort;
 import beadshx.store.StaleRequest;
 import beadshx.query.QueryCommandRequest;
+import beadshx.timeparsing.TimeParsing;
+import beadshx.timeparsing.TimeParsing.TimeParseOutcome;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
@@ -158,6 +160,9 @@ private typedef ArgumentToken = {
 /** Upstream validateCommentsArgs for `bd comments` with more than one argument. */
 private final COMMENTS_TAKES_ONE_ID = '"bd comments" takes a single issue id and lists its comments.\n\n'
 	+ 'To list comments:\n  bd comments <issue-id>\n\nTo add a comment:\n  bd comments add <issue-id> <text>\n\nSee: bd comments --help';
+
+/** Go's time.RFC3339Nano, the layout of the canonical time in a list time filter. */
+private final RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
 
 /** Parses the bounded read-only command profile without Cobra; it reaches the process only through its ports. */
 final class Parser {
@@ -2744,10 +2749,11 @@ final class Parser {
 	}
 
 	static function addListTimeFilter(filters:Array<IssueListTimeFilter>, field:ListTimeField, raw:String):Null<String> {
-		final outcome = NativeListTimeParser.parse(raw);
-		if (outcome.failed())
-			return 'parsing --${listTimeFlag(field)}: ${outcome.message()}';
-		final value = outcome.value();
+		// Upstream parseTimeFlag, then the RFC 3339 text with nanoseconds of the UTC time.
+		final value = switch TimeParsing.parseTimeFlag(raw) {
+			case TimeParsed(time): time.format(RFC3339_NANO);
+			case TimeParseFailed(message): return 'parsing --${listTimeFlag(field)}: $message';
+		};
 		filters.push(switch field {
 			case TimeCreatedAfter: CreatedAfter(value);
 			case TimeCreatedBefore: CreatedBefore(value);
@@ -2911,17 +2917,4 @@ final class Parser {
 	static function invalidListSort(value:String):String {
 		return 'invalid sort field "${value}" (valid: priority, created, updated, closed, status, id, title, type, assignee)';
 	}
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("ListTimeParseOutcome")
-private extern class NativeListTimeParseOutcome {
-	@:go.name("Failed") function failed():Bool;
-	@:go.name("Message") function message():String;
-	@:go.name("Value") function value():String;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-private extern class NativeListTimeParser {
-	@:go.name("ParseListTime") static function parse(value:String):NativeListTimeParseOutcome;
 }

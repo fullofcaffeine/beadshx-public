@@ -5,4 +5,7 @@ package beadshx.nativeextern.time;
 @:go.package("time")
 @:go.name("Location")
 @:go.struct
-extern class Location {}
+extern class Location {
+	/** The location's name: `UTC`, `Local`, an IANA zone or a fixed zone's name. */
+	@:go.name("String") public function name():String;
+}

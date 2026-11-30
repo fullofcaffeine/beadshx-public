@@ -19,7 +19,6 @@ import (
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	storageissueops "github.com/steveyegge/beads/internal/storage/issueops"
-	"github.com/steveyegge/beads/internal/timeparsing"
 	"github.com/steveyegge/beads/internal/types"
 	"github.com/steveyegge/beads/internal/workapi"
 	"github.com/steveyegge/beads/issueops"
@@ -223,25 +222,6 @@ func (v IssueListItem) BlockingParent() string { return v.blockingParent }
 type IssueListPage struct {
 	items   []IssueListItem
 	hasMore bool
-}
-
-// ListTimeParseOutcome returns one validated canonical CLI time expression.
-type ListTimeParseOutcome struct {
-	value   string
-	message string
-}
-
-func (v ListTimeParseOutcome) Failed() bool    { return v.message != "" }
-func (v ListTimeParseOutcome) Message() string { return v.message }
-func (v ListTimeParseOutcome) Value() string   { return v.value }
-
-// ParseListTime applies the pinned CLI's relative and absolute time grammar.
-func ParseListTime(value string) *ListTimeParseOutcome {
-	parsed, err := timeparsing.ParseRelativeTime(value, time.Now())
-	if err != nil {
-		return &ListTimeParseOutcome{message: err.Error()}
-	}
-	return &ListTimeParseOutcome{value: parsed.Format(time.RFC3339Nano)}
 }
 
 // IssueListOutcome preserves the max-row circuit breaker as a distinct result.

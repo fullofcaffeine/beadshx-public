@@ -4807,6 +4807,10 @@ compare_real_database count-by-status-reset-json exact count --by-status --by-st
 compare_real_database count-bad-created-after-json exact count --created-after bogus --json
 compare_real_database count-dates-in-order exact count --closed-before bogus --updated-after bogus
 compare_real_database count-date-last-value-json exact count --created-after bogus --created-after 2000-01-01 --json
+compare_real_database count-created-after-tomorrow-json exact count --created-after tomorrow --json
+compare_real_database count-created-before-rfc3339 exact count --created-before 2100-01-01T00:00:00Z
+compare_real_database count-updated-after-days-json exact count --updated-after -30d --json
+compare_real_database count-invalid-time-unit exact count --closed-after 6x
 compare_real_database count-by-conflict-unknown-flag exact count --by-status --by-type --mol-type bogus
 compare_real_database count-by-conflict-bad-boolean exact count --by-status --by-type --by-label=maybe
 compare_real_database count-by-conflict-help exact count --by-status --by-type --help
@@ -4917,6 +4921,16 @@ compare_real_database query-sort-assignee exact query 'priority>=0' --sort assig
 compare_real_database query-sort-id-reverse-limit exact query "id=${real_database_molecule_id}*" --sort id --reverse --limit 1
 compare_real_database query-sort-id-limit-json exact query "id=${real_database_molecule_id}*" --sort id --limit 3 --json
 compare_real_database query-predicate-reverse exact query 'status=open OR status=in_progress' --reverse
+# A duration token such as 30d means that long ago (upstream parseDurationAgo); any other value of a
+# time field goes through the relative time parser.
+compare_real_database query-created-after-date-json exact query "created>'2000-01-01'" --json
+compare_real_database query-updated-within-days-json exact query 'updated>30d' --json
+compare_real_database query-created-before-tomorrow exact query 'created<tomorrow'
+compare_real_database query-created-signed-duration exact query 'created>+1d'
+compare_real_database query-closed-spaced-datetime-json exact query 'closed>"2000-01-01 00:00:00"' --all --json
+compare_real_database query-created-negative-duration exact query 'created>-7d'
+compare_real_database query-created-invalid-time exact query 'created>bogus'
+compare_real_database query-updated-invalid-amount-json exact query 'updated>99999999999999999999d' --json
 compare_real_database search-id-prefix exact search test-abcd
 compare_real_database search-status exact search parity --status open
 compare_real_database search-label exact search parity --label smoke
@@ -4940,6 +4954,10 @@ compare_real_database search-status-before-date exact search parity --status bog
 compare_real_database search-status-before-metadata-json exact search parity --status open,all --metadata-field bad --json
 compare_real_database search-valid-status-then-priority exact search parity --status open --priority-min 9
 compare_real_database search-no-match exact search absent-search-token
+compare_real_database search-created-after-date-json exact search parity --created-after 2000-01-01 --json
+compare_real_database search-updated-before-tomorrow-json exact search parity --updated-before tomorrow --json
+compare_real_database search-closed-after-weeks-json exact search parity --closed-after -1w --json
+compare_real_database search-invalid-created-before exact search parity --created-before 6x
 compare_real_database stale-default exact stale
 compare_real_database stale-human exact stale --days 1
 compare_real_database stale-json exact stale --days 1 --json
@@ -6308,6 +6326,20 @@ compare_real_database list-defer-before-json exact list --defer-before 2026-08-2
 compare_real_database list-due-after-json exact list --due-after 2026-12-30 --json
 compare_real_database list-due-before-json exact list --due-before 2027-01-01 --json
 compare_real_database list-invalid-created-after exact list --created-after not-a-date
+# The layers of upstream's time parser (internal/timeparsing): compact durations, the date-only text,
+# RFC 3339, the two datetime layouts without a zone, natural language, and the final error. Each
+# relative value lies far from the seed's times, so both sides select the same issues.
+compare_real_database list-created-after-tomorrow-json exact list --created-after tomorrow --json
+compare_real_database list-created-before-tomorrow-json exact list --created-before tomorrow --json
+compare_real_database list-created-after-rfc3339-json exact list --created-after 2000-01-01T00:00:00Z --json
+compare_real_database list-created-after-local-datetime-json exact list --created-after 2000-01-01T00:00:00 --json
+compare_real_database list-created-after-spaced-datetime-json exact list --created-after '2000-01-01 00:00:00' --json
+compare_real_database list-updated-after-weeks-json exact list --updated-after -2w --json
+compare_real_database list-created-before-hours-json exact list --created-before +6h --json
+compare_real_database list-created-after-months-json exact list --created-after -3m --json
+compare_real_database list-created-before-years-json exact list --created-before 1y --json
+compare_real_database list-invalid-duration-amount exact list --created-after 99999999999999999999d
+compare_real_database list-invalid-natural-language exact list --due-before 'next year'
 compare_real_database list-exclude-type-json exact list --exclude-type bug,epic --json
 compare_real_database list-overdue-json exact list --overdue --json
 compare_real_database list-deferred-json exact list --deferred --json

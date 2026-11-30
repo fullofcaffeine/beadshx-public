@@ -136,10 +136,26 @@ if len(expected) != cases or len(actual) != cases or expected_value != actual_va
 PY_COMPARE
 }
 
+# The time parsing oracle writes upstream's outcome for each pair of a fixed now
+# and a corpus case, and the Haxe parser must print the same bytes. Both sides
+# run in one named zone, so a now with that zone's offset parses as Local.
+compare_time_contract() {
+    local expected="$fixture_root/time_parsing-native.tsv" actual="$fixture_root/time_parsing-haxe.tsv"
+    TZ=America/New_York BEADSHX_TIME_OBSERVATIONS="$expected" \
+        go test -tags=gms_pure_go ./test/time_parsing -run '^TestPinnedTimeParsingObserver$' -count=1
+    TZ=America/New_York go run -tags=gms_pure_go ./generated/go/bdhx > "$actual"
+    if [[ ! -s "$expected" ]] || ! cmp -s "$expected" "$actual"; then
+        printf 'time parsing contract mismatch: native=%s Haxe=%s lines\n' \
+            "$(wc -l <"$expected")" "$(wc -l <"$actual")" >&2
+        diff -u "$expected" "$actual" | head -n 40 >&2 || true
+        return 1
+    fi
+}
+
 # Synthetic errors, sqlmock, JSON rendering, and the server driver's lazy pool
 # never open a real database. The Git history contract runs real git in
 # repositories that it creates below this disposable fixture.
-for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts git_history complete_issue_row; do
+for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts git_history time_parsing complete_issue_row; do
     npx --no-install haxe "test/$contract/compile.hxml" -D go_no_build
     # This authored Go observer checks the generated Haxe boundary directly.
     # Keep this contract last so its test cannot leak into another generation.
@@ -150,6 +166,7 @@ for contract in storage_errors storage_relation_errors storage_summary_errors st
     case "$contract" in
         sql_comment_reader) compare_comment_contract "$contract" BEADSHX_COMMENT_OBSERVATIONS TestPinnedCommentReadObserver 21 ;;
         sql_comment_details) compare_comment_contract "$contract" BEADSHX_COMMENT_DETAIL_OBSERVATIONS TestPinnedCommentDetailObserver 25 ;;
+        time_parsing) compare_time_contract ;;
         *) go run -tags=gms_pure_go ./generated/go/bdhx ;;
     esac
 done
