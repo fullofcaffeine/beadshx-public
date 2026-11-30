@@ -9331,7 +9331,9 @@ wait_for_watch_count() {
 }
 
 watch_case_count=0
-# Statements that each side's fixture gets before its watch starts, and more environment for both sides.
+# Records that upstream imports into each side's fixture, then statements that each side's fixture gets,
+# before its watch starts, and more environment for both sides.
+watch_extra_import=""
 watch_extra_sql=""
 watch_extra_env=(BEADSHX_PARITY_EXTRA=1)
 
@@ -9353,6 +9355,16 @@ compare_watch_refresh() {
 		printf '{}\n' >"$state_root/user-home/.dolt/config_global.json"
 		copy_fixture_tree "$real_database_seed/work" "$state_root/work"
 		chmod 700 "$state_root/work/.beads"
+		if [[ -n "$watch_extra_import" ]]; then
+			(
+				cd "$state_root/work"
+				printf '%s\n' "$watch_extra_import" |
+					env HOME="$state_root/user-home" \
+						XDG_CONFIG_HOME="$state_root/config" \
+						"${real_database_env[@]}" \
+						"$oracle" import - --json >/dev/null 2>&1
+			)
+		fi
 		if [[ -n "$watch_extra_sql" ]]; then
 			printf '%s\n' "$watch_extra_sql" | "$fixture_sql" "$state_root/work" >/dev/null
 		fi
@@ -9490,6 +9502,27 @@ for schema_sql in "$schema_ahead_sql" "$schema_behind_sql"; do
 done
 watch_extra_sql=""
 watch_extra_env=(BEADSHX_PARITY_EXTRA=1)
+# list --watch --ready reads each screen with the bare GetReadyWork of the human ready view
+# (cmd/bd/list_show_filter_modes.go:126-134), not the counted query of list --ready: its wisp search
+# leaves out --label-pattern and --label-regex and applies --mol-type and --wisp-type, which the ready
+# predicate of the issues leaves out. --include-infra admits the wisps. The screen nests each issue
+# under its parent from the dependency rows (GetAllDependencyRecords), a wisp under the epic too. The
+# watched issue gets a zz label so that the label pattern keeps it.
+watch_extra_import="$(jq -nc --arg epic "$real_database_epic_id" '
+	def wisp($id; $title; $priority): {id: $id, title: $title, status: "open", priority: $priority, issue_type: "task",
+		created_at: "2026-08-20T10:00:00Z", updated_at: "2026-08-21T13:00:00Z", ephemeral: true};
+	(wisp("test-ww-swarm"; "Swarm wisp without labels"; 2) + {mol_type: "swarm"}),
+	(wisp("test-ww-label"; "Wisp with a zz label"; 2) + {labels: ["zz-top"]}),
+	(wisp("test-ww-beat"; "Heartbeat wisp with a zz label"; 3) + {wisp_type: "heartbeat", labels: ["zz-beat"]}),
+	(wisp("test-ww-child"; "Wisp under the epic"; 3) + {dependencies: [{issue_id: "test-ww-child", depends_on_id: $epic,
+		type: "parent-child", created_at: "2026-08-21T10:00:00Z", created_by: "fixture"}]})')"
+watch_extra_sql="INSERT INTO labels (issue_id, label) VALUES ('$real_database_content_id', 'zz-watch')"
+compare_watch_refresh list-ready-wisps-label-pattern update list --watch --ready --include-infra --label-pattern 'zz*' --mol-type swarm
+compare_watch_refresh list-ready-wisps-label-regex update list --watch --ready --include-infra --label-regex '^zz' --mol-type swarm
+compare_watch_refresh list-ready-wisps-wisp-type update list --watch --ready --include-infra --wisp-type heartbeat
+compare_watch_refresh list-ready-wisps-tree update list --watch --ready --include-infra
+watch_extra_import=""
+watch_extra_sql=""
 
 json_deprecation='NOTE: bd --json output format will change in v2.0. Set BD_JSON_ENVELOPE=1 to opt in early. See docs/reference/json-schema.md for migration details.'
 

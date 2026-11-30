@@ -44,6 +44,9 @@ final class ReadyWorkFilter {
 	/** `--mol-type`. The ready predicate leaves it out; only the wisp search of GetReadyWork applies it. */
 	public var molType:Null<String> = null;
 
+	/** The `--wisp-type` of `list --ready`. Like molType, only the wisp search of GetReadyWork applies it. */
+	public var wispType:Null<String> = null;
+
 	public var metadataFields = new Array<IssueListMetadataFilter>();
 	public var hasMetadataKey = "";
 
@@ -220,6 +223,7 @@ final class SqlReadyWorkReader {
 		if (filter.issueType != null)
 			ready.issueType = filter.issueType;
 		ready.molType = filter.molType;
+		ready.wispType = filter.wispType;
 		ready.priority = filter.priority;
 		ready.assignee = filter.assignee;
 		ready.unassigned = filter.noAssignee;
@@ -315,6 +319,77 @@ final class SqlReadyWorkReader {
 	}
 
 	/**
+		One screen of `bd list --watch --ready`, as upstream's loadWatchedIssues
+		and displayWatchedIssueList read it (cmd/bd/list_show_filter_modes.go:126-164).
+
+		Why: the bare read gives no parents, and the screen's tree nests each
+		issue under its parent from the dependency rows, which upstream reads
+		with GetAllDependencyRecords and ignores a failure of.
+		What: readReadyIssues, then the parent of each issue (readParentIds).
+		A failed parent read leaves the issues without parents.
+	**/
+	public static function readWatchedReadyIssues(context:Context, transaction:Tx, filter:ReadyWorkFilter):IssueSearchRows {
+		final read = readReadyIssues(context, transaction, filter);
+		final items = switch read {
+			case SearchRows(value): value;
+			case SearchStopped(_): return read;
+		};
+		final parents = switch readParentIds(context, transaction, [for (item in items) item.id]) {
+			case Success(value): value;
+			case Failure(_): return read;
+		};
+		return SearchRows([
+			for (item in items) {
+				final parent = parents.get(item.id);
+				parent == null ? item : withParent(item, parent);
+			}
+		]);
+	}
+
+	/** `item` with `parent` as the parent that the list tree nests it under. */
+	static function withParent(item:IssueListItem, parent:String):IssueListItem {
+		return {
+			id: item.id,
+			title: item.title,
+			description: item.description,
+			design: item.design,
+			acceptanceCriteria: item.acceptanceCriteria,
+			notes: item.notes,
+			specId: item.specId,
+			status: item.status,
+			priority: item.priority,
+			issueType: item.issueType,
+			assignee: item.assignee,
+			owner: item.owner,
+			estimatedMinutes: item.estimatedMinutes,
+			createdAt: item.createdAt,
+			createdBy: item.createdBy,
+			updatedAt: item.updatedAt,
+			startedAt: item.startedAt,
+			closedAt: item.closedAt,
+			closeReason: item.closeReason,
+			closedBySession: item.closedBySession,
+			dueAt: item.dueAt,
+			deferUntil: item.deferUntil,
+			externalRef: item.externalRef,
+			sourceSystem: item.sourceSystem,
+			metadata: item.metadata,
+			wispType: item.wispType,
+			moleculeType: item.moleculeType,
+			longFields: item.longFields,
+			labels: item.labels,
+			dependencies: item.dependencies,
+			dependencyCount: item.dependencyCount,
+			dependentCount: item.dependentCount,
+			commentCount: item.commentCount,
+			parent: parent,
+			blockedBy: item.blockedBy,
+			blocks: item.blocks,
+			blockingParent: item.blockingParent
+		};
+	}
+
+	/**
 		Upstream mergeReadyWisps: the issues whose ID is not a wisp's, then the
 		wisps, in the order of the sort policy, cut to the limit.
 	**/
@@ -400,8 +475,8 @@ final class SqlReadyWorkReader {
 
 	/**
 		Upstream readyWorkWispIssueFilter: the issue filter of the wisp search.
-		It carries the priority, the label sets, the limit, --mol-type, the
-		metadata filters and the row cap; leaves pinned wisps out; reads open
+		It carries the priority, the label sets, the limit, --mol-type,
+		--wisp-type, the metadata filters and the row cap; leaves pinned wisps out; reads open
 		wisps; takes --type, or else the excluded types; the assignee rules; and
 		leaves ephemeral wisps out unless the request includes them. It drops
 		--label-pattern, --label-regex, --parent and the defer rules, which
@@ -415,6 +490,7 @@ final class SqlReadyWorkReader {
 		wispFilter.excludeLabels = filter.excludeLabels;
 		wispFilter.limit = filter.limit;
 		wispFilter.molType = filter.molType;
+		wispFilter.wispType = filter.wispType;
 		wispFilter.pinned = FlagFalse;
 		wispFilter.metadataFields = filter.metadataFields;
 		wispFilter.hasMetadataKey = filter.hasMetadataKey;

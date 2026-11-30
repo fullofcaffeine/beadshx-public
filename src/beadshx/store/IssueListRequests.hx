@@ -79,7 +79,8 @@ final class IssueListRequests {
 			maxRows: source.maxRows,
 			maxRowsSource: source.maxRowsSource,
 			skipCounts: source.skipCounts,
-			blockingAnnotations: source.blockingAnnotations
+			blockingAnnotations: source.blockingAnnotations,
+			readyQuery: source.readyQuery
 		};
 	}
 
@@ -134,7 +135,8 @@ final class IssueListRequests {
 			maxRows: IntAbsent,
 			maxRowsSource: "",
 			skipCounts: false,
-			blockingAnnotations: blockingAnnotations
+			blockingAnnotations: blockingAnnotations,
+			readyQuery: ReadyWorkWithCounts
 		};
 	}
 }

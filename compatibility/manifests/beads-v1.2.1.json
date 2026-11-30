@@ -13504,6 +13504,10 @@
             "watch/list",
             "watch/list-cap",
             "watch/list-gates",
+            "watch/list-ready-wisps-label-pattern",
+            "watch/list-ready-wisps-label-regex",
+            "watch/list-ready-wisps-tree",
+            "watch/list-ready-wisps-wisp-type",
             "watch/list-schema-ahead-ignored",
             "watch/list-schema-ahead-ignored-parent",
             "watch/list-schema-ahead-ignored-ready",
@@ -22839,7 +22843,7 @@
     },
     {
       "id": "diff:list-watch-ready-query",
-      "summary": "list --watch --ready reads the query of list --ready --json in every workspace.",
+      "summary": "In a server-mode workspace, list --watch --ready reads the query of list --ready --json.",
       "category": "output",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.87",
@@ -22853,7 +22857,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Commands and output",
-        "quote": "`list --watch --ready` reads the query of `list --ready --json` in every workspace."
+        "quote": "In a server-mode workspace, `list --watch --ready` reads each screen"
       }
     },
     {

@@ -46,7 +46,8 @@ enum TableProbe {
 	the counts query over issues and, unless the filter skips them, wisps, with a
 	wisp winning over an issue with the same ID; its sort, limit and row cap; and
 	the page epilogue workapi.FinishPageAt. A --ready page reads the ready query
-	of the same filter instead (SqlReadyWorkReader). It adds no blocking
+	of the same filter instead (SqlReadyWorkReader): the counted one, or for a
+	screen of `list --watch --ready` the bare one with parents. It adds no blocking
 	annotations: EmbeddedIssueListReader reads them after the page.
 	How: one read transaction that the caller owns.
 **/
@@ -98,8 +99,10 @@ final class SqlIssueListReader {
 				filter.maxRows = GoInt.add(filter.maxRows, 1);
 			filter.limit = GoInt.add(filter.limit, 1);
 		}
-		final searched = request.ready ? SqlReadyWorkReader.readReadyWork(context, transaction,
-			SqlReadyWorkReader.fromListFilter(filter)) : searchWithCounts(context, transaction, filter);
+		final searched = if (!request.ready) searchWithCounts(context, transaction, filter); else switch request.readyQuery {
+			case ReadyWorkWithCounts: SqlReadyWorkReader.readReadyWork(context, transaction, SqlReadyWorkReader.fromListFilter(filter));
+			case ReadyWork | ReadyWorkOnly: SqlReadyWorkReader.readWatchedReadyIssues(context, transaction, SqlReadyWorkReader.fromListFilter(filter));
+		};
 		final items = switch searched {
 			case SearchRows(value): value;
 			case SearchStopped(SearchFailed(message, _)): return ListFailure(message);

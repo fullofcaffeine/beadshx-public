@@ -52,4 +52,10 @@ typedef IssueListRequest = {
 	final maxRowsSource:String;
 	final skipCounts:Bool;
 	final blockingAnnotations:Bool;
+
+	/**
+		The ready read of a `ready` page: ReadyWorkWithCounts for `list --ready`,
+		ReadyWorkOnly for each screen of `list --watch --ready`.
+	**/
+	final readyQuery:ReadyQuery;
 }

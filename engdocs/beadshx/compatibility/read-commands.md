@@ -171,6 +171,12 @@ in `depends_on_id` order gives the title. An embedded workspace reads both
 views in authored Haxe. For a server-mode or proxied workspace, see
 [Limits](limits.md#commands-and-output).
 
+Like upstream, `list --ready` reads the query of `ready --json`, and
+`list --watch --ready` reads each screen with the query of the human view,
+without the parent epic titles. `--include-infra` admits the wisps.
+`--wisp-type`, like `--mol-type`, applies to the wisps only. The screen nests
+each issue under its parent from the dependency rows.
+
 ## ready --explain
 
 Like upstream, `ready --explain` takes its blocked list from the stored

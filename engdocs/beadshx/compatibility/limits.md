@@ -346,10 +346,12 @@ exists. Each item has a difference record in the
   `--include-ephemeral`, upstream can list a wisp that `--label-pattern` or
   `--label-regex` does not match, where `bdhx` leaves it out. The facade may
   only shrink, so this waits for Haxe-owned server reads (beadshx-m08.70).
-- `list --watch --ready` reads the query of `list --ready --json` in every
-  workspace. Upstream's watch reads the query of the human `ready` view,
-  which applies `--mol-type` and `--wisp-type` to the wisps and leaves out
-  `--label-pattern` and `--label-regex` for them (beadshx-m08.87).
+- In a server-mode workspace, `list --watch --ready` reads each screen
+  through the native facade, with the query of `list --ready --json`.
+  Upstream's watch reads the query of the human `ready` view, which applies
+  `--mol-type` and `--wisp-type` to the wisps and leaves out
+  `--label-pattern` and `--label-regex` for them. The facade may only shrink,
+  so this waits for Haxe-owned server reads (beadshx-m08.87).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - `config get` of a user-global key (`metrics.*`, `node_id`) and

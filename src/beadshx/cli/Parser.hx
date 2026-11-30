@@ -1577,7 +1577,10 @@ final class Parser {
 				blockingAnnotations: outputMode() == OutputMode.Human
 				&& listFormat == ""
 				&& !(listPretty || watchMode || listDepsMode != "" || (listTree && !listFlat))
-				&& (!listLong || agentMode)};
+				&& (!listLong || agentMode),
+				// Upstream's watch reads each --ready screen with the bare GetReadyWork (loadWatchedIssues).
+				readyQuery: watchMode ? beadshx.store.ReadyQuery.ReadyWorkOnly : beadshx.store.ReadyQuery.ReadyWorkWithCounts
+			};
 		}
 
 		function makeCountRequest(idFilter:String):beadshx.store.CountRequest {
