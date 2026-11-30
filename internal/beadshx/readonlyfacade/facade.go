@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/steveyegge/beads/internal/config"
@@ -1083,15 +1082,6 @@ func FindAssignedIssue(beadsDir, actor, status string, global bool) (id string, 
 		return "", err
 	}
 	return issues[0].ID, nil
-}
-
-// ReadLastTouched reads local runtime state without treating absence as failure.
-func ReadLastTouched(beadsDir string) string {
-	data, err := os.ReadFile(filepath.Join(beadsDir, "last-touched")) // #nosec G304 -- workspace path is already resolved
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
 }
 
 // SearchIssueIDs returns only candidate IDs matching a resolver query.
