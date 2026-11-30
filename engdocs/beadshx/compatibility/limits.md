@@ -329,6 +329,11 @@ exists. Each item has a difference record in the
   hint after the output. When the template fails on a later issue, `bdhx`
   prints only the error, and upstream has already printed the lines of the
   issues before it (beadshx-m08.26).
+- Outside a git repository, upstream `orphans` checks for the repository
+  first and makes no store call. `bdhx` reads the open and in-progress issues
+  before that check, so it opens the store where upstream does not, and a
+  failed read fails the command where upstream reports no orphans
+  (beadshx-m08.78).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines.
 - In a server-mode or proxied workspace, `bdhx` reads the human `ready`
