@@ -1,3 +1,4 @@
+import beadshx.config.DirectoryConfigValue;
 import beadshx.diagnostic.Diagnostic.diagnosticMessage;
 import beadshx.diagnostic.DiagnosticCode.diagnosticCodeId;
 import beadshx.workspace.GoWorkspace;
@@ -20,6 +21,14 @@ private typedef LocationCase = {
 	final expected:String;
 }
 
+/** One `DirectoryConfigValue.read` of a dotted key, run in this process. */
+private typedef DottedKeyCase = {
+	final name:String;
+	final beadsDir:String;
+	final key:String;
+	final expected:String;
+}
+
 /**
 	Pins the workspace that `GoWorkspace.discover` finds for a -C directory and
 	a --db value, as the native workspacefacade's DiscoverFrom found it.
@@ -30,6 +39,8 @@ private typedef LocationCase = {
 	the layouts they did not pin: Git worktrees, jj workspaces, the Git root
 	that bounds the walk from the current directory, redirects, the --db forms,
 	the metadata.json storage modes, the config.yaml prefix and list.limit.
+	It also pins the dotted keys of `DirectoryConfigValue`, which reads the
+	prefix: no discovery reads a dotted key, so those cases call it directly.
 
 	How: each case runs this program again as a probe, with the case's current
 	directory and only the variables it names, because upstream reads the Git
@@ -65,9 +76,12 @@ class Main {
 		root = RedirectSource.canonicalizePath(created);
 		FileSystem.createDirectory('$root/user-home');
 		final cases = fixtures();
+		final dottedKeys = dottedKeyFixtures();
 		final before = fingerprint(root);
 		for (entry in cases)
 			check(entry);
+		for (entry in dottedKeys)
+			checkDottedKey(entry);
 		final after = fingerprint(root);
 		if (after != before)
 			failures.push('discovery changed the fixtures:\nbefore:\n$before\nafter:\n$after');
@@ -248,6 +262,12 @@ class Main {
 			{name: "list", yaml: "issue-prefix: [a, 2]\n", expected: "[a 2]"},
 			{name: "map", yaml: "issue-prefix: {b: 1, a: x}\n", expected: "map[a:x b:1]"},
 			{name: "date", yaml: "issue-prefix: 2001-12-14\n", expected: "2001-12-14 00:00:00 +0000 UTC"},
+			{name: "quoted date", yaml: "issue-prefix: \"2001-12-14\"\n", expected: "2001-12-14"},
+			{name: "timestamp", yaml: "issue-prefix: 2001-12-14T21:59:43.10-05:00\n", expected: "2001-12-14 21:59:43.1 -0500 -0500"},
+			{name: "leading zero", yaml: "issue-prefix: 010\n", expected: "8"},
+			{name: "absent key", yaml: "other: x\n", expected: ""},
+			{name: "empty file", yaml: "", expected: ""},
+			{name: "null document", yaml: "~\n", expected: ""},
 			{name: "other case", yaml: "Issue-Prefix: up\n", expected: ""},
 			{name: "duplicate key", yaml: "issue-prefix: a\nissue-prefix: b\n", expected: ""},
 			{name: "not a mapping", yaml: "- issue-prefix\n", expected: ""}
@@ -372,6 +392,44 @@ class Main {
 		add("jj secondary workspace", secondary, [], "", "", primaryFound);
 		add("-C jj secondary workspace", root, [], secondary, "", primaryFound);
 		return cases;
+	}
+
+	/**
+		Workspaces whose config.yaml `DirectoryConfigValue.read` reads with a
+		dotted key. It walks the nested mappings as upstream
+		config.GetStringFromDir does; the expected values are upstream's.
+	**/
+	static function dottedKeyFixtures():Array<DottedKeyCase> {
+		final cases = new Array<DottedKeyCase>();
+		function add(name:String, yaml:String, key:String, expected:String):Void {
+			final beadsDir = mkdir('$root/dotted-${StringTools.replace(name, " ", "-")}');
+			write('$beadsDir/config.yaml', yaml);
+			cases.push({
+				name: name,
+				beadsDir: beadsDir,
+				key: key,
+				expected: expected
+			});
+		}
+		add("nested scalar", "dolt:\n  auto-start: false\n", "dolt.auto-start", "false");
+		add("three levels", "a:\n  b:\n    c: deep\n", "a.b.c", "deep");
+		add("nested mapping", "a:\n  b: {d: 1, c: x}\n", "a.b", "map[c:x d:1]");
+		add("nested null", "dolt:\n  port: ~\n", "dolt.port", "<nil>");
+		add("absent parent", "other: x\n", "dolt.port", "");
+		add("scalar parent", "dolt: x\n", "dolt.port", "");
+		add("null parent", "dolt: ~\n", "dolt.port", "");
+		add("list parent", "dolt: [port]\n", "dolt.port", "");
+		add("absent child", "dolt:\n  host: h\n", "dolt.port", "");
+		// Upstream walks the parts, so it never reads a top-level key that contains a dot.
+		add("literal dotted key", "dolt.port: 1\n", "dolt.port", "");
+		return cases;
+	}
+
+	static function checkDottedKey(entry:DottedKeyCase):Void {
+		checks++;
+		final actual = DirectoryConfigValue.read(entry.beadsDir, entry.key);
+		if (actual != entry.expected)
+			failures.push('config.yaml dotted key ${entry.name}:\nexpected: ${entry.expected}\nreceived: $actual');
 	}
 
 	/** The expected probe line for a found workspace; unnamed fields hold the facade's defaults. */
