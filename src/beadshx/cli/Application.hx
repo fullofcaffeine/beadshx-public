@@ -401,9 +401,10 @@ private typedef HumanDependencyGroup = {
 	final dependencies:Array<IssueDependency>;
 }
 
-private typedef ListChildGroup = {
-	final parent:String;
-	final children:Array<IssueListItem>;
+/** The tree of a list view: its roots, and the children of each issue by the issue's ID (Application.listTree). */
+private typedef ListTree = {
+	final roots:Array<IssueListItem>;
+	final children:Map<String, Array<IssueListItem>>;
 }
 
 private typedef ListDependencyPresentation = {
@@ -5413,8 +5414,10 @@ final class Application {
 
 	/**
 		Upstream displayPrettyListWithDepsMode (cmd/bd/list_tree.go:161-220): the
-		tree view, each line from `renderListLine`, with the dependency rows of
-		--deps in the muted style.
+		tree of `listTree`, each line from `renderListLine`, with the dependency
+		rows of --deps in the muted style. The roots, and the children of each
+		issue each time they print, sort by priority, then natural ID, or under
+		--deps as orderListItemsByDependencies orders them.
 	**/
 	static function renderListHuman(page:IssueListPage, skipLabels:Bool, depsMode:String, styles:TerminalStyles):String {
 		if (page.items.length == 0)
@@ -5422,49 +5425,14 @@ final class Application {
 		final byId = new Map<String, IssueListItem>();
 		for (item in page.items)
 			byId.set(item.id, item);
-		final childGroups = new Array<ListChildGroup>();
-		var roots = new Array<IssueListItem>();
-		for (item in page.items) {
-			var parent = item.parent;
-			if (parent == "") {
-				final separator = item.id.lastIndexOf(".");
-				if (separator > 0) {
-					final dottedParent = item.id.substr(0, separator);
-					if (byId.exists(dottedParent))
-						parent = dottedParent;
-				}
-			}
-			if (parent != "" && byId.exists(parent)) {
-				var group:Null<ListChildGroup> = null;
-				for (candidate in childGroups) {
-					if (candidate.parent == parent) {
-						group = candidate;
-						break;
-					}
-				}
-				if (group == null) {
-					group = {parent: parent, children: []};
-					childGroups.push(group);
-				}
-				group.children.push(item);
-			} else {
-				roots.push(item);
-			}
-		}
-		roots = depsMode == "" ? sortedListItems(roots) : orderListItemsByDependencies(roots);
-		for (index in 0...childGroups.length) {
-			final group = childGroups[index];
-			childGroups[index] = {
-				parent: group.parent,
-				children: depsMode == "" ? sortedListItems(group.children) : orderListItemsByDependencies(group.children)
-			};
-		}
+		final tree = listTree(page.items, byId);
+		final roots = depsMode == "" ? sortedListItems(tree.roots) : orderListItemsByDependencies(tree.roots);
 		final rendered = new StringBuf();
 		for (root in roots) {
 			rendered.add(renderListLine(root, styles));
 			if (depsMode != "")
 				rendered.add(renderListDependencyAnnotations(root, "", depsMode, byId, styles));
-			renderListChildren(rendered, root.id, "", childGroups, depsMode, byId, styles);
+			renderListChildren(rendered, root.id, "", tree.children, depsMode, byId, styles);
 		}
 		var open = 0;
 		var inProgress = 0;
@@ -5486,25 +5454,60 @@ final class Application {
 		return appendSkipLabelsFooter(rendered.toString(), skipLabels);
 	}
 
-	static function renderListChildren(rendered:StringBuf, parent:String, prefix:String, childGroups:Array<ListChildGroup>, depsMode:String,
-			byId:Map<String, IssueListItem>, styles:TerminalStyles):Void {
-		var group:Null<ListChildGroup> = null;
-		for (candidate in childGroups) {
-			if (candidate.parent == parent) {
-				group = candidate;
-				break;
+	/**
+		Upstream buildIssueTreeWithDeps (cmd/bd/list_tree.go:26-103): the
+		children of each issue that the list shows, and the roots, in list order.
+
+		Each `parent-child` row of an issue nests the issue under its parent when
+		the list shows that parent, so an issue nests under each of its parents
+		in the list. An issue that no row nests nests under the issue whose ID is
+		its own without the last dotted part, when the list shows that issue.
+		The other issues are the roots. Upstream reads the rows with
+		GetAllDependencyRecords; each list read brings an issue's own rows with
+		the issue (IssueListItem.dependencies).
+	**/
+	static function listTree(items:Array<IssueListItem>, byId:Map<String, IssueListItem>):ListTree {
+		final children = new Map<String, Array<IssueListItem>>();
+		final nested = new Map<String, Bool>();
+		final nest = (parent:String, child:IssueListItem) -> {
+			final group = children.get(parent);
+			if (group == null)
+				children.set(parent, [child]);
+			else
+				group.push(child);
+			nested.set(child.id, true);
+		};
+		final edges = new Map<String, Bool>();
+		for (item in items)
+			for (dependency in item.dependencies) {
+				final edge = dependency.dependsOnId + "\x00" + item.id;
+				if (dependency.dependencyType != "parent-child" || !byId.exists(dependency.dependsOnId) || edges.exists(edge))
+					continue;
+				edges.set(edge, true);
+				nest(dependency.dependsOnId, item);
 			}
+		for (item in items) {
+			final separator = item.id.lastIndexOf(".");
+			if (!nested.exists(item.id) && separator > 0 && byId.exists(item.id.substr(0, separator)))
+				nest(item.id.substr(0, separator), item);
 		}
+		return {roots: [for (item in items) if (!nested.exists(item.id)) item], children: children};
+	}
+
+	static function renderListChildren(rendered:StringBuf, parent:String, prefix:String, children:Map<String, Array<IssueListItem>>, depsMode:String,
+			byId:Map<String, IssueListItem>, styles:TerminalStyles):Void {
+		final group = children.get(parent);
 		if (group == null)
 			return;
-		for (index in 0...group.children.length) {
-			final child = group.children[index];
-			final last = index == group.children.length - 1;
+		final ordered = depsMode == "" ? sortedListItems(group) : orderListItemsByDependencies(group);
+		for (index in 0...ordered.length) {
+			final child = ordered[index];
+			final last = index == ordered.length - 1;
 			rendered.add(prefix + (last ? "└── " : "├── ") + renderListLine(child, styles));
 			final extension = prefix + (last ? "    " : "│   ");
 			if (depsMode != "")
 				rendered.add(renderListDependencyAnnotations(child, extension, depsMode, byId, styles));
-			renderListChildren(rendered, child.id, extension, childGroups, depsMode, byId, styles);
+			renderListChildren(rendered, child.id, extension, children, depsMode, byId, styles);
 		}
 	}
 

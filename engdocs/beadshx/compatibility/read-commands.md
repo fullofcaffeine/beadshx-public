@@ -92,6 +92,13 @@ the search found as upstream does.
 - Like upstream, the flat and long views print `📌 ` before the ID of a
   pinned issue, inside the closed style for a closed issue. The tree view,
   agent mode and the `query` list print no pin.
+- Like upstream, the tree view, also with `--parent`, `--watch` and
+  `children`, prints an issue under each of its `parent-child` parents that
+  the list shows, each time with the issues below it. An issue that has no
+  such parent in the list goes under the issue whose ID is its own ID
+  without the last dotted part, such as `bd-a1` for `bd-a1.2`, if the list
+  shows that issue. Otherwise it is a root. The `parent` field of `--json`
+  names one parent only: the smallest parent ID.
 - When stderr is a terminal and the limit hides more issues, `list` and
   `query` print upstream's hint about `--limit` on stderr. `list` prints it
   also after `--format dot`, `--format digraph` and the templates that
@@ -185,7 +192,8 @@ Like upstream, `list --ready` reads the query of `ready --json`, and
 `list --watch --ready` reads each screen with the query of the human view,
 without the parent epic titles. `--include-infra` admits the wisps.
 `--wisp-type`, like `--mol-type`, applies to the wisps only. The screen nests
-each issue under its parent from the dependency rows.
+each issue under each of its parents from the dependency rows, as the tree
+view of `list` does.
 
 ## ready --explain
 

@@ -356,11 +356,6 @@ exists. Each item has a difference record in the
   `--mol-type` and `--wisp-type` to the wisps and leaves out
   `--label-pattern` and `--label-regex` for them. The facade may only shrink,
   so this waits for Haxe-owned server reads (beadshx-m08.87).
-- In the `list` tree view, also with `--watch`, `bdhx` prints a child that
-  has more than one parent under one parent only. Upstream prints it under
-  each of its parents that the list shows. In an embedded workspace, `bdhx`
-  takes the parent with the smallest ID, and when that parent is not in the
-  list, it prints the child as a root (beadshx-m08.96).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - `config get` of a user-global key (`metrics.*`, `node_id`) and

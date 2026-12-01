@@ -2805,6 +2805,7 @@
             "database/children-json",
             "database/children-missing-human",
             "database/children-missing-json",
+            "database/children-multi-parent-human",
             "database/children-nested-human",
             "database/children-pretty",
             "database/full-fields-children-json",
@@ -13199,6 +13200,7 @@
             "database/list-mol-type-empty-json",
             "database/list-mol-type-json",
             "database/list-mol-type-last-value-json",
+            "database/list-multi-parent-json",
             "database/list-negative-max-rows",
             "database/list-negative-max-rows-bad-boolean",
             "database/list-negative-max-rows-json",
@@ -13213,6 +13215,7 @@
             "database/list-offset-json",
             "database/list-overdue-json",
             "database/list-parent-before-mol-type",
+            "database/list-parent-diamond-human",
             "database/list-parent-flat-all-human",
             "database/list-parent-flat-all-json",
             "database/list-parent-flat-closed-human",
@@ -13229,6 +13232,7 @@
             "database/list-parent-json",
             "database/list-parent-missing-human",
             "database/list-parent-missing-json",
+            "database/list-parent-multi-parent-human",
             "database/list-parent-pretty-flat-human",
             "database/list-parent-tree-flat-human",
             "database/list-pin-agent-flat",
@@ -13293,7 +13297,14 @@
             "database/list-tree-closed-long-human",
             "database/list-tree-closed-status-human",
             "database/list-tree-closed-types-human",
+            "database/list-tree-dotted-parent-out-of-view-human",
             "database/list-tree-false-human",
+            "database/list-tree-multi-parent-all-human",
+            "database/list-tree-multi-parent-deps-human",
+            "database/list-tree-multi-parent-human",
+            "database/list-tree-multi-parent-none-in-view-human",
+            "database/list-tree-multi-parent-one-in-view-human",
+            "database/list-tree-multi-parent-ready-human",
             "database/list-type-json",
             "database/list-type-shorthand-attached",
             "database/list-type-shorthand-equals-json",
@@ -13506,6 +13517,9 @@
             "watch/list",
             "watch/list-cap",
             "watch/list-gates",
+            "watch/list-multi-parent-tree",
+            "watch/list-parent-multi-parent-tree",
+            "watch/list-ready-multi-parent-tree",
             "watch/list-ready-wisps-label-pattern",
             "watch/list-ready-wisps-label-regex",
             "watch/list-ready-wisps-tree",
@@ -22982,25 +22996,6 @@
         "evidence": "ev:limits",
         "section": "Writes and migration",
         "quote": "So `bdhx` prints the same warning and then stops with `Error: list is not available yet on a database behind the binary in this build`"
-      }
-    },
-    {
-      "id": "diff:list-tree-one-parent",
-      "summary": "The list tree prints a child with more than one parent under one parent only, where upstream prints it under each parent in the list.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.96",
-      "affects": [
-        "cmd:bd/list"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "prints a child that has more than one parent under one parent only"
       }
     },
     {

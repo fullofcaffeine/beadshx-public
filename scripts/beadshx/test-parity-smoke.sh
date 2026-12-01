@@ -5529,6 +5529,47 @@ compare_real_database_import list-tree-closed-deps-human exact "$closed_tree_rec
 compare_real_database_import list-tree-closed-flat-human exact "$closed_tree_records" list --parent test-tc --all --flat --include-gates
 compare_real_database_import list-tree-closed-long-flat-human exact "$closed_tree_records" list --parent test-tc --all --long --flat
 compare_real_database_import list-tree-closed-all-pretty-human exact "$closed_tree_records" list --all --pretty
+# Upstream's tree (buildIssueTreeWithDeps, cmd/bd/list_tree.go:26-103) nests an issue under each of its
+# parent-child parents that the list shows, and prints its subtree under each. An issue with no such
+# parent in the list nests under the issue whose ID is its own without the last dotted part, when the
+# list shows that issue; otherwise it is a root. Roots and siblings sort by priority, then natural ID,
+# or put a sibling after the in-group siblings that it depends on under --deps. The records give the
+# same times to every issue and label them all mp: test-mpc has two parents, test-mpe is its sibling
+# under test-mpb and depends on it, test-mpa.1 has a parent other than test-mpa, and test-mpt is a
+# child of test-mpr and of test-mps, which is a child of test-mpr.
+multi_parent_record() {
+	local id="$1" title="$2" state="$3" priority="$4" type="$5"
+	shift 5
+	jq -nc --arg id "$id" --arg title "$title" --arg status "$state" --argjson priority "$priority" \
+		--arg type "$type" --args '{
+		id: $id, title: $title, status: $status, priority: $priority, issue_type: $type, labels: ["mp"],
+		created_at: "2026-08-20T12:00:00Z", updated_at: "2026-08-21T13:00:00Z",
+		dependencies: [$ARGS.positional[] | split(":") | {issue_id: $id, depends_on_id: .[1], type: .[0],
+			created_at: "2026-08-21T10:00:00Z", created_by: "fixture"}]}' "$@"
+}
+multi_parent_records="$(
+	multi_parent_record test-mpa "First of two parents" open 1 epic
+	multi_parent_record test-mpb "Second of two parents" open 2 epic
+	multi_parent_record test-mpc "Child of both parents" open 2 task parent-child:test-mpb parent-child:test-mpa
+	multi_parent_record test-mpd "Grandchild below the shared child" open 3 task parent-child:test-mpc
+	multi_parent_record test-mpe "Sibling that depends on the shared child" in_progress 0 bug parent-child:test-mpb blocks:test-mpc
+	multi_parent_record test-mpa.1 "Dotted child of the other parent" open 2 task parent-child:test-mpb
+	multi_parent_record test-mpr "Root of a diamond" open 1 epic
+	multi_parent_record test-mps "Middle of the diamond" open 2 task parent-child:test-mpr
+	multi_parent_record test-mpt "Bottom of the diamond" open 3 task parent-child:test-mps parent-child:test-mpr
+)"
+compare_real_database_import list-tree-multi-parent-human exact "$multi_parent_records" list --tree --label mp
+compare_real_database_import list-tree-multi-parent-all-human exact "$multi_parent_records" list --tree
+compare_real_database_import list-tree-multi-parent-one-in-view-human exact "$multi_parent_records" list --tree --id test-mpb,test-mpc,test-mpd
+compare_real_database_import list-tree-multi-parent-none-in-view-human exact "$multi_parent_records" list --tree --id test-mpc,test-mpd,test-mpe
+compare_real_database_import list-tree-dotted-parent-out-of-view-human exact "$multi_parent_records" list --tree --id test-mpa,test-mpa.1
+compare_real_database_import list-tree-multi-parent-deps-human exact "$multi_parent_records" list --label mp --deps
+compare_real_database_import list-tree-multi-parent-ready-human exact "$multi_parent_records" list --ready --label mp
+compare_real_database_import list-parent-multi-parent-human exact "$multi_parent_records" list --parent test-mpb
+compare_real_database_import list-parent-diamond-human exact "$multi_parent_records" list --parent test-mpr
+compare_real_database_import children-multi-parent-human exact "$multi_parent_records" children test-mpb
+# JSON names one parent: the smallest parent ID (sqlbuild.SearchCountsSQL's MIN).
+compare_real_database_import list-multi-parent-json exact "$multi_parent_records" list --label mp --sort id --json
 # Upstream's internal/ui decides once, when the process starts, whether to color (ShouldUseColor):
 # BD_GIT_HOOK=1, a non-empty NO_COLOR or CLICOLOR=0 turn colors off; then any non-empty CLICOLOR_FORCE
 # turns them on, also 0 and also with TERM=dumb; then TERM=dumb turns them off; otherwise stdout must
@@ -9555,6 +9596,15 @@ compare_watch_refresh list-ready-wisps-label-pattern update list --watch --ready
 compare_watch_refresh list-ready-wisps-label-regex update list --watch --ready --include-infra --label-regex '^zz' --mol-type swarm
 compare_watch_refresh list-ready-wisps-wisp-type update list --watch --ready --include-infra --wisp-type heartbeat
 compare_watch_refresh list-ready-wisps-tree update list --watch --ready --include-infra
+watch_extra_import=""
+watch_extra_sql=""
+# Each screen nests an issue under each of its parents that the screen shows, as list --tree does. In
+# the --parent tree the watched issue is a child of test-mpt, so it shows under test-mps and test-mpr.
+watch_extra_import="$multi_parent_records"
+compare_watch_refresh list-multi-parent-tree update list --watch --limit 0
+compare_watch_refresh list-ready-multi-parent-tree update list --watch --ready
+watch_extra_sql="$dependency_row ('fixture-watch-mp', '$real_database_content_id', 'test-mpt', 'parent-child', '2026-08-21 10:00:00', 'fixture')"
+compare_watch_refresh list-parent-multi-parent-tree update list --watch --parent test-mpr
 watch_extra_import=""
 watch_extra_sql=""
 

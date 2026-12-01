@@ -47,8 +47,8 @@ enum TableProbe {
 	wisp winning over an issue with the same ID; its sort, limit and row cap; and
 	the page epilogue workapi.FinishPageAt. A --ready page reads the ready query
 	of the same filter instead (SqlReadyWorkReader): the counted one, or for a
-	screen of `list --watch --ready` the bare one with parents. It adds no blocking
-	annotations: EmbeddedIssueListReader reads them after the page.
+	screen of `list --watch --ready` the bare one with dependency rows. It adds
+	no blocking annotations: EmbeddedIssueListReader reads them after the page.
 	How: one read transaction that the caller owns.
 **/
 @:goNative

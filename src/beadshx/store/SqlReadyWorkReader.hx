@@ -7,6 +7,7 @@ import beadshx.relation.DependencyRead.compareUtf8;
 import beadshx.relation.RelatedIssue;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isTableNotExist;
+import beadshx.store.SqlGraphReader.GraphDependency;
 import beadshx.store.SqlIssueFilter.IssueFilterFlag;
 import beadshx.store.SqlIssueFilter.IssueFilterTables;
 import beadshx.store.SqlIssueFilter.IssueSearchFilter;
@@ -322,11 +323,11 @@ final class SqlReadyWorkReader {
 		One screen of `bd list --watch --ready`, as upstream's loadWatchedIssues
 		and displayWatchedIssueList read it (cmd/bd/list_show_filter_modes.go:126-164).
 
-		Why: the bare read gives no parents, and the screen's tree nests each
-		issue under its parent from the dependency rows, which upstream reads
-		with GetAllDependencyRecords and ignores a failure of.
-		What: readReadyIssues, then the parent of each issue (readParentIds).
-		A failed parent read leaves the issues without parents.
+		Why: the bare read gives no dependency rows, and the screen's tree nests
+		each issue under each of its parents from those rows, which upstream
+		reads with GetAllDependencyRecords and ignores a failure of.
+		What: readReadyIssues, then the dependency rows of each issue
+		(readDependencyRecords). A failed read leaves the issues without rows.
 	**/
 	public static function readWatchedReadyIssues(context:Context, transaction:Tx, filter:ReadyWorkFilter):IssueSearchRows {
 		final read = readReadyIssues(context, transaction, filter);
@@ -334,20 +335,32 @@ final class SqlReadyWorkReader {
 			case SearchRows(value): value;
 			case SearchStopped(_): return read;
 		};
-		final parents = switch readParentIds(context, transaction, [for (item in items) item.id]) {
+		final records = switch readDependencyRecords(context, transaction, [for (item in items) item.id]) {
 			case Success(value): value;
 			case Failure(_): return read;
 		};
 		return SearchRows([
 			for (item in items) {
-				final parent = parents.get(item.id);
-				parent == null ? item : withParent(item, parent);
+				final rows = records.get(item.id);
+				rows == null ? item : withDependencies(item, [
+					for (row in rows)
+						{
+							id: "",
+							issueId: row.issueId,
+							dependsOnId: row.dependsOnId,
+							dependencyType: row.type,
+							createdAt: row.createdAt,
+							createdBy: row.createdBy,
+							metadata: row.metadata,
+							threadId: row.threadId
+						}
+				]);
 			}
 		]);
 	}
 
-	/** `item` with `parent` as the parent that the list tree nests it under. */
-	static function withParent(item:IssueListItem, parent:String):IssueListItem {
+	/** `item` with `dependencies` as its dependency rows, from which the list tree nests it. */
+	static function withDependencies(item:IssueListItem, dependencies:Array<IssueListDependency>):IssueListItem {
 		return {
 			id: item.id,
 			title: item.title,
@@ -378,11 +391,11 @@ final class SqlReadyWorkReader {
 			moleculeType: item.moleculeType,
 			longFields: item.longFields,
 			labels: item.labels,
-			dependencies: item.dependencies,
+			dependencies: dependencies,
 			dependencyCount: item.dependencyCount,
 			dependentCount: item.dependentCount,
 			commentCount: item.commentCount,
-			parent: parent,
+			parent: item.parent,
 			blockedBy: item.blockedBy,
 			blocks: item.blocks,
 			blockingParent: item.blockingParent
@@ -865,16 +878,34 @@ final class SqlReadyWorkReader {
 	}
 
 	/**
-		The parent of each issue, from upstream GetDependencyRecordsForIssuesInTx
-		as buildParentEpicMap (cmd/bd/ready.go) reads it: each issue's rows of
-		the dependency table that its wisp status selects, in the order
-		`issue_id, depends_on_id, type, id`, the last `parent-child` row winning.
+		The parent of each issue, as buildParentEpicMap (cmd/bd/ready.go) reads
+		it: the last `parent-child` row of the issue's rows (readDependencyRecords).
 		buildParentEpicMap ignores a failed read, so the messages are the scan's.
 	**/
 	public static function readParentIds(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, String>> {
-		final parents = new Map<String, String>();
+		return switch readDependencyRecords(context, transaction, ids) {
+			case Failure(message): Failure(message);
+			case Success(records):
+				final parents = new Map<String, String>();
+				for (id => rows in records)
+					for (row in rows)
+						if (row.type == "parent-child")
+							parents.set(id, row.dependsOnId);
+				Success(parents);
+		};
+	}
+
+	/**
+		Upstream GetDependencyRecordsForIssuesInTx: the dependency rows of each
+		issue, from the dependency table that its wisp status selects, in the
+		order `issue_id, depends_on_id, type, id`. These are the rows that
+		upstream's GetAllDependencyRecords holds for the issues, as each row
+		lives in the table of its issue's wisp status.
+	**/
+	public static function readDependencyRecords(context:Context, transaction:Tx, ids:Array<String>):StoreResult<Map<String, Array<GraphDependency>>> {
+		final records = new Map<String, Array<GraphDependency>>();
 		if (ids.length == 0)
-			return Success(parents);
+			return Success(records);
 		final wisps = switch SqlIssueBatchReader.readWispIdSet(context, transaction, ids) {
 			case Failure(message): return Failure(message);
 			case Success(value): value;
@@ -890,14 +921,18 @@ final class SqlReadyWorkReader {
 				switch SqlGraphReader.readDependencyBatch(context, transaction, plane.table, batch) {
 					case Failure(message):
 						return Failure(message);
-					case Success(records):
-						for (record in records)
-							if (record.type == "parent-child")
-								parents.set(record.issueId, record.dependsOnId);
+					case Success(rows):
+						for (row in rows) {
+							final issueRows = records.get(row.issueId);
+							if (issueRows == null)
+								records.set(row.issueId, [row]);
+							else
+								issueRows.push(row);
+						}
 				}
 			}
 		}
-		return Success(parents);
+		return Success(records);
 	}
 
 	/** Upstream CountReadyWorkInTx: the size of the ready set, without the counts query. */
