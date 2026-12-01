@@ -48,6 +48,18 @@
         "manifest": "https://github.com/actions/runner-images/blob/27322eb5268668e27e64007fdd1353ec7387dc0b/images/ubuntu/Ubuntu2404-Readme.md",
         "reviewedAt": "2026-11-18",
         "git": "2.56.1"
+      },
+      {
+        "version": "20261122.23.1",
+        "manifest": "https://github.com/actions/runner-images/blob/710e8ff2142ab0ff47974681dba1ae59b2ac4982/images/ubuntu/Ubuntu2404-Readme.md",
+        "reviewedAt": "2026-11-25",
+        "git": "2.56.1"
+      },
+      {
+        "version": "20261129.29.1",
+        "manifest": "https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/Ubuntu2404-Readme.md",
+        "reviewedAt": "2026-11-30",
+        "git": "2.56.1"
       }
     ]
   },
