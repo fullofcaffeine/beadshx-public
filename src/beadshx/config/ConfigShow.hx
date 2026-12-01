@@ -149,14 +149,15 @@ enum WorkspaceMetadataFields {
 /**
 	Upstream configfile.LoadForDiscovery for one .beads directory: metadata.json,
 	or else a legacy config.json, read and decoded without the migration that
-	configfile.Load does.
+	configfile.Load does. Only a missing file counts as no file: any other
+	read failure, as for a `beadsDir` that is not a directory, is the error.
 **/
 function readMetadataFields(beadsDir:String):WorkspaceMetadataFields {
 	final path = Path.join([beadsDir, "metadata.json"]);
-	if (FileSystem.exists(path))
+	if (!MissingFile.isMissing(path))
 		return decodeMetadataFile(path, "reading config", false);
 	final legacyPath = Path.join([beadsDir, "config.json"]);
-	return FileSystem.exists(legacyPath) ? decodeMetadataFile(legacyPath, "reading legacy config", true) : MetadataAbsent;
+	return MissingFile.isMissing(legacyPath) ? MetadataAbsent : decodeMetadataFile(legacyPath, "reading legacy config", true);
 }
 
 /**

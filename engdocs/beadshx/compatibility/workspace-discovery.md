@@ -79,7 +79,12 @@ setting that names a database (see
 For a `--db` path that no workspace claims, `bdhx` takes the first `.beads`
 directory beside the path's directory or above it, as upstream does, or else
 the path's directory. `where --db sub/data/x` prints `sub/.beads` when that
-directory exists.
+directory exists. Like upstream, `bdhx` does not check a `--db` path that is
+not a database name before it does this. For a path that the system cannot
+look up, such as `/dev/null/x`, it sets up `/dev/null` and prints the
+permissions warning and the `metadata.json` load warning for that directory.
+Then `where` and every command that reads the database stop with
+`Error: loading config: ...`, and `version` and help pages print their output.
 
 ## Redirects
 
@@ -176,7 +181,10 @@ Like upstream, `bdhx` reads the selected workspace's `.beads/metadata.json`
 (or, when it does not exist, a legacy `.beads/config.json`) before any
 command runs. For `where`, `version` and help pages, that is the directory
 that a `--db`, `BEADS_DB`, `BD_DB` or `db` setting path selects, as upstream
-derives it. If the file cannot be read or does not decode, `bdhx` prints
+derives it. For a command that reads the database, that is so for a `--db`
+path when upstream derives the workspace that `bdhx` finds (see
+[Limits](limits.md#workspace-selection-and-redirects)). Only a missing file
+counts as no file. If the file cannot be read or does not decode, `bdhx` prints
 upstream's `warning: load ...` line, which names the directory as the path
 gives it. Then `where` and every command that reads the database fail with
 `Error: loading config: ...` and exit code 1, also with `--json`. The error

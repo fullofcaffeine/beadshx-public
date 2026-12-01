@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3734 parity scenarios. Each one is a scenario that the
+Pass results cite 3747 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 262 refusal scenarios never count as a pass: each one demonstrates one of
 21 differences below.
@@ -130,7 +130,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/comments/add` | not_started | unknown | unknown |
 | `cmd:bd/comments/list` | partial | unknown | pass, sampled (3 scenarios) |
 | `cmd:bd/context` | not_started | unknown | unknown |
-| `cmd:bd/count` | partial | unknown | pass, sampled (422 scenarios) |
+| `cmd:bd/count` | partial | unknown | pass, sampled (425 scenarios) |
 | `cmd:bd/create` | not_started | unknown | unknown |
 | `cmd:bd/dep/add` | not_started | unknown | unknown |
 | `cmd:bd/dep/list` | partial | unknown | pass, sampled (47 scenarios) |
@@ -140,12 +140,12 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/label/add` | not_started | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (34 scenarios) |
 | `cmd:bd/label/remove` | not_started | unknown | unknown |
-| `cmd:bd/list` | partial | unknown | pass, sampled (585 scenarios) |
+| `cmd:bd/list` | partial | unknown | pass, sampled (587 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
 | `cmd:bd/ready` | partial | unknown | pass, sampled (306 scenarios) |
 | `cmd:bd/reopen` | not_started | unknown | unknown |
 | `cmd:bd/search` | partial | unknown | pass, sampled (76 scenarios) |
-| `cmd:bd/show` | partial | unknown | pass, sampled (275 scenarios) |
+| `cmd:bd/show` | partial | unknown | pass, sampled (276 scenarios) |
 | `cmd:bd/status` | partial | unknown | pass, sampled (40 scenarios) |
 | `cmd:bd/update` | not_started | unknown | unknown |
 
@@ -209,7 +209,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 47 |
+| fix_planned | 46 |
 | decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
@@ -222,8 +222,7 @@ visibly non-green.
 | `diff:config-validate-drift-refusals` | fix_planned | beadshx-m08.91 | behavior | 2 | 6 | config validate and config drift refuse with --global and when a server or central config is set. |
 | `diff:cycle-walk-order` | decision_pending | beadshx-m02-11 | output | 2 | 0 | Cycle detection starts at issues in byte order of their IDs, one of upstream's random results. |
 | `diff:data-dir-without-embeddeddolt` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 4 | A BEADS_DOLT_DATA_DIR or dolt_data_dir without .beads/embeddeddolt makes store commands refuse. |
-| `diff:db-path-stat-failure` | fix_planned | beadshx-m08.99 | behavior | 3 | 0 | A --db path that is not a database name and fails os.Stat for a reason other than a missing file stops where and the store commands with a stat error, where upstream prints two warnings and stops with a config load error; version and help pages print no warning. |
-| `diff:db-path-unreadable-metadata` | fix_planned | beadshx-m11.1 | behavior | 34 | 1 | A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse. |
+| `diff:db-path-unreadable-metadata` | fix_planned | beadshx-m11.1 | behavior | 34 | 1 | A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse when upstream derives another directory from the path. |
 | `diff:dolt-warning-line-count` | fix_planned | beadshx-m08.73 | output | 33 | 0 | Some reads open the store fewer times than upstream, so they print Dolt's in-progress directory warning fewer times. |
 | `diff:dolt-warning-line-count-empty-parent-tree` | fix_planned | beadshx-m08.77 | output | 2 | 0 | The --parent tree of an issue without children opens the store once more than upstream, so it prints Dolt's in-progress directory warning once more. |
 | `diff:dotenv-invalid-utf8` | fix_planned | beadshx-m08.83 | behavior | 37 | 0 | In a .beads/.env file that is not valid UTF-8, bdhx changes each invalid byte to U+FFFD. |
@@ -327,7 +326,7 @@ No command uses the `development_fallback` lane.
 
 | Command | Hidden | Lane | Implementation | Tier | `portable-nocgo` | `release-cgo` | Differences |
 | --- | --- | --- | --- | --- | --- | --- | ---: |
-| `cmd:bd` | no | haxe | partial | D2 | unknown | pass, sampled (85 scenarios) | 6 |
+| `cmd:bd` | no | haxe | partial | D2 | unknown | pass, sampled (87 scenarios) | 6 |
 | `cmd:bd/__complete` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/admin` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/admin/cleanup` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -382,7 +381,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/conflicts/show` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/context` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/cook` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (422 scenarios) | 20 |
+| `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (425 scenarios) | 20 |
 | `cmd:bd/create` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/create-form` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/cursor-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -465,7 +464,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/graph` | no | haxe | partial | D2 | unknown | pass, sampled (242 scenarios) | 22 |
 | `cmd:bd/graph/check` | no | haxe | partial | D2 | unknown | pass, sampled (20 scenarios) | 21 |
 | `cmd:bd/heartbeat` | no | haxe | not_started | D0 | unknown | unknown | 0 |
-| `cmd:bd/help` | no | haxe | partial | D2 | unknown | pass, sampled (70 scenarios) | 7 |
+| `cmd:bd/help` | no | haxe | partial | D2 | unknown | pass, sampled (71 scenarios) | 6 |
 | `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (67 scenarios) | 21 |
 | `cmd:bd/hooks` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/hooks/install` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -505,7 +504,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (585 scenarios) | 29 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (587 scenarios) | 29 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -594,7 +593,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (275 scenarios) | 24 |
+| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (276 scenarios) | 24 |
 | `cmd:bd/sql` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (53 scenarios) | 21 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -625,8 +624,8 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/vc/commit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/vc/merge` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/vc/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/version` | no | haxe | partial | D2 | unknown | pass, sampled (70 scenarios) | 6 |
-| `cmd:bd/where` | no | haxe | partial | D2 | unknown | pass, sampled (230 scenarios) | 8 |
+| `cmd:bd/version` | no | haxe | partial | D2 | unknown | pass, sampled (72 scenarios) | 5 |
+| `cmd:bd/where` | no | haxe | partial | D2 | unknown | pass, sampled (232 scenarios) | 7 |
 | `cmd:bd/worktree` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/worktree/create` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/worktree/info` | no | haxe | not_started | D2 | unknown | unknown | 0 |

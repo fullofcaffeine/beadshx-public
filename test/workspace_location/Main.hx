@@ -214,7 +214,8 @@ class Main {
 		final local = project("local");
 		write('$local/alternate_db', "");
 		add("--db name of a file", local, [], "", "alternate_db", found(".", {}));
-		add("--db below a file", root, [], "", '$file/x', invalid("usage.invalid-selection", '--db "$file/x": stat $file/x: not a directory'));
+		// Upstream stats only an identifier, so a path that os.Stat fails for selects its directory too.
+		add("--db below a file", root, [], "", '$file/x', found(file, {}));
 		// A workspace directory of any name claims a database path inside it before an ancestor's .beads does.
 		mkdir('$root/claimed/.beads');
 		final claiming = mkdir('$root/claimed/workspace');

@@ -1136,7 +1136,7 @@ final class Application {
 		switch readMetadataFields(selected) {
 			case MetadataFieldsUndecodable(text):
 				error = text;
-				if (databasePathSelects(invocation, location, opensStore))
+				if (databasePathSelects(invocation, location, opensStore) && !(opensStore && databaseFlagSetsUp(invocation, selected)))
 					refusal = '${path} is not available yet when a database path selects a workspace whose .beads/metadata.json does not decode in this build';
 			case MetadataFieldsUnsupported:
 				refusal = '${path} is not available yet when .beads/metadata.json does not decode in this build';
@@ -1506,10 +1506,9 @@ final class Application {
 		help pages: a -C directory that it cannot use (applyChangeDirSelection,
 		cmd/bd/main.go:945), then a --db flag value that is a database
 		identifier and that os.Stat fails for another reason than a missing
-		file (:991-996). A BEADS_DB or BD_DB path is not checked there. This
-		build's discovery also refuses a --db path that is not an identifier,
-		where upstream goes on; `where` reports that one in its body as
-		before (see runWhere).
+		file (:991-996). A BEADS_DB or BD_DB path is not checked there, and
+		neither is a --db value that is not an identifier: discovery takes it
+		as a path, and upstream's setup and guard handle it.
 	**/
 	function noStoreSelectionFailure(invocation:Invocation):Null<Diagnostic> {
 		switch workspace.discover(invocation.directory, "") {
@@ -1633,6 +1632,18 @@ final class Application {
 			return true;
 		return !opensStore
 			&& (environmentValue("BEADS_DB") != "" || environmentValue("BD_DB") != "" || databaseSettingSelects(invocation));
+	}
+
+	/**
+		Whether upstream's store setup for a --db path takes `beadsDir`, named
+		as this build names it: the directory that resolveCommandBeadsDir
+		derives from the path (cmd/bd/main.go:1316, see noStoreBeadsDir). Its
+		legacy-workspace guard then loads the metadata.json there (:1319), so
+		this build can print upstream's load warning and error for a file there
+		that does not load.
+	**/
+	function databaseFlagSetsUp(invocation:Invocation, beadsDir:String):Bool {
+		return databaseFlagSelectsPath(invocation) && noStoreBeadsDir(invocation) == beadsDir;
 	}
 
 	function writeJsonStdout(value:String):Void {

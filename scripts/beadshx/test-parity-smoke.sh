@@ -3616,16 +3616,27 @@ real_database_extra_env=(BEADS_DOLT_SERVER_DATABASE=test)
 compare_raw_metadata missing-db-server-database-variable-show exact '{}' show "$real_database_issue_id"
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 # A database path selection names the workspace by that path as given, or makes upstream open a
-# database in another directory.
+# database in another directory. A command that opens a store sets up the directory that upstream
+# derives from a --db path, and its legacy-workspace guard stops there with the load error. When that
+# directory is the workspace that bdhx finds, bdhx prints the same warning and error. Otherwise, as for
+# a path through a symbolic link, which upstream resolves, bdhx refuses (beadshx-m11.1).
 break_metadata() {
 	jq '.deletions_retention_days = "7"' "$1/work/.beads/metadata.json" >"$1/metadata.json"
 	cat "$1/metadata.json" >"$1/work/.beads/metadata.json"
 	rm -f "$1/metadata.json"
 }
-candidate_only_setup=break_metadata
+link_workspace_with_broken_metadata() {
+	break_metadata "$1"
+	ln -s .beads "$1/work/beads-link"
+}
+real_database_setup=break_metadata
+compare_real_database metadata-db-flag-count exact --db .beads/embeddeddolt count
+compare_real_database metadata-db-flag-list-json exact --db .beads/embeddeddolt list --json
+real_database_setup=""
+candidate_only_setup=link_workspace_with_broken_metadata
 expect_candidate_failure metadata-db-flag-unported "" \
 	"Error: count is not available yet when a database path selects a workspace whose .beads/metadata.json does not decode in this build" "" \
-	--db .beads/embeddeddolt count
+	--db beads-link/embeddeddolt count
 candidate_only_setup=""
 # where, version and help pages set up the directory that upstream derives from the path, which prints the load
 # warning there, and where stops with the load error (beadshx-m08-01.12).
@@ -8478,6 +8489,24 @@ compare_no_workspace db_symbolic_link_loop_help_command --db loop help count
 compare_no_workspace db_symbolic_link_loop_where --db loop where
 compare_no_workspace db_symbolic_link_loop_count --db loop count
 no_workspace_setup=""
+# Any other --db value is a path, which that check does not stat. For a path that os.Stat fails for
+# another reason, such as /dev/null/x, the pre-run sets up the directory that resolveCommandBeadsDir
+# derives from it, /dev/null, which prints the permissions warning and the metadata.json load warning.
+# Then `where` and the commands that open a store stop at the legacy-workspace guard with the load error,
+# and `version` and help pages print their output (beadshx-m08.99).
+compare_no_workspace db_path_stat_failure_where --db /dev/null/x where
+compare_no_workspace db_path_stat_failure_where_json --db /dev/null/x where --json
+compare_no_workspace db_path_stat_failure_count --db /dev/null/x count
+compare_no_workspace db_path_stat_failure_list_json --db /dev/null/x list --json
+compare_no_workspace db_path_stat_failure_help_command --db /dev/null/x help count
+compare_root_help db_path_stat_failure_root_help --db /dev/null/x
+real_database_read_only=1
+compare_real_database db-path-stat-failure-count exact --db /dev/null/x count
+compare_real_database db-path-stat-failure-show-json exact --db /dev/null/x show "$real_database_issue_id" --json
+compare_real_database db-path-stat-failure-version stderr-only --db /dev/null/x version
+compare_real_database db-path-stat-failure-version-json stderr-only --db /dev/null/x version --json
+compare_real_database db-path-stat-failure-version-flag stderr-only --db /dev/null/x --version
+real_database_read_only=""
 
 # Upstream's commands that open the store take BEADS_DB, never BD_DB, only when no --db, -C or
 # BEADS_DIR is set and no workspace is found from the current directory. `where` takes BEADS_DB, else

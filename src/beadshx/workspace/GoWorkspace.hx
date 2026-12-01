@@ -39,8 +39,11 @@ private enum DirectorySelection {
 	BeadsDirSearch), configfile.LoadForDiscovery (WorkspaceConfigFile),
 	config.Initialize (LayeredConfig) and config.GetStringFromDir
 	(DirectoryConfigValue). A --db value that names no file and is a database
-	identifier selects a database by name; any other value is a path whose
-	owning workspace discovery finds. A legacy config.json stays in place.
+	identifier selects a database by name, and an identifier that os.Stat
+	fails for another reason refuses the selection. Any other value is a path
+	whose owning workspace discovery finds: upstream's pre-run does not stat
+	it, so also a path that os.Stat fails for, such as `/dev/null/x`, selects
+	the directory that the path gives. A legacy config.json stays in place.
 	How: the selected `.beads` directory is passed as a value where upstream
 	reads BEADS_DIR, so discovery neither changes the environment nor prints:
 	RedirectLookups prints the redirect warnings where upstream's own lookups
@@ -58,12 +61,12 @@ final class GoWorkspace implements WorkspacePort {
 		};
 		if (databasePath == "")
 			return discoverSelected(selected, "");
-		final error = OsPkg.stat(databasePath).value2;
+		// Upstream stats only a database identifier (cmd/bd/main.go:991-996).
+		final error = validIdentifier(databasePath) ? OsPkg.stat(databasePath).value2 : null;
 		if (error != null) {
 			if (!OsPkg.isNotExist(error))
 				return InvalidSelection(selectionFailure('--db ${StrconvPkg.quote(databasePath)}: ${error.text()}'));
-			if (validIdentifier(databasePath))
-				return discoverSelected(selected, databasePath);
+			return discoverSelected(selected, databasePath);
 		}
 		var beadsDir = databaseBeadsDir(databasePath, selected);
 		// Else upstream resolveCommandBeadsDir: the first .beads beside the path's directory or an ancestor.

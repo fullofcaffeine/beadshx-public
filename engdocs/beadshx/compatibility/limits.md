@@ -189,11 +189,13 @@ exists. Each item has a difference record in the
 [Workspace discovery](workspace-discovery.md) describes what matches.
 
 - When `--db` selects a workspace whose `.beads/metadata.json` cannot be read
-  or does not decode, every command that reads the database reports that it
-  is not available yet. Upstream then prints the load warning and error, or
-  opens or creates a database in another directory. `where` reports this too
-  when `bdhx` finds that workspace for a `--db` or `db` setting path, but
-  upstream derives another directory from the path (beadshx-m11.1).
+  or does not decode, and upstream derives another directory from the path,
+  such as the target of a symbolic link, every command that reads the
+  database reports that it is not available yet. Upstream then prints the
+  load warning and error for that directory, or opens or creates a database
+  there. `where` reports this too when `bdhx` finds that workspace for a
+  `--db` or `db` setting path, but upstream derives another directory from
+  the path (beadshx-m11.1).
 - When `BEADS_DB` (or, for `where`, `BD_DB`) selects with another path,
   `where` and every command that reads the database report that they are not
   available yet. This applies to a missing path outside a `.beads` directory,
@@ -399,11 +401,3 @@ exists. Each item has a difference record in the
   `bdhx` runs the same pre-run, then prints
   `Error: unknown command "create" for "bd"`, as it does for
   `bd create --help`, and exits with 1 (beadshx-m08.95).
-- For a `--db` path that is not a database name and that `bdhx` cannot stat
-  for a reason other than a missing file, such as `/dev/null/x`, upstream's
-  pre-run goes on: it prints a permissions warning and a `metadata.json` load
-  warning, then `where` and the store commands stop with
-  `Error: loading config: ...`, and `version` and help pages print their
-  output and exit with 0. `bdhx` stops `where` and the store commands with
-  `Error: --db "<path>": stat <path>: not a directory`, and prints no warning
-  for `version` and help pages (beadshx-m08.99).
