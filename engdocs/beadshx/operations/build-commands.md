@@ -91,7 +91,7 @@ records these values:
 | `build.goos`, `build.goarch` | The target platform. |
 | `build.cgoEnabled` | The `CGO_ENABLED` setting. |
 | `build.buildTags`, `build.ldflags` | The build tags and linker flags that upstream's `make build` passed. |
-| `pinnedChecksum` | The result of the comparison with the pinned checksum. |
+| `reproducible`, `reason` | `false`: the oracle build is not byte-reproducible. `reason` tells why. See [Baseline artifact checksum](#baseline-artifact-checksum). |
 
 The `build` values come from the build information in the binary
 (`go version -m`). Thus they show the toolchain that actually built the oracle.
@@ -109,20 +109,20 @@ oracle to a different location, copy its manifest with it. The manifest has the
 name of the binary followed by `.manifest.json`. The hosted upstream-oracle lane
 keeps the manifest next to the binary in its evidence artifact.
 
-### Pinned checksum
+### Baseline artifact checksum
 
-`engdocs/beadshx/program/upstream-build-baseline.json` and `.beads-toolchain`
-pin one checksum. It comes from one Go 1.26.5 build for darwin/arm64, with CGO
-and the `gms_pure_go` tag. The build compares its checksum with the pin only if
-its Go version, platform, CGO setting, and tags are the same as those of the
-pin. Then `pinnedChecksum.status` is `match` or `mismatch`. A mismatch gives a
-warning, but the build does not fail. For all other platforms and toolchains,
-the status is `unpinned`, because no pinned checksum exists for them. The build
-fails if the two pin files have different checksums.
+The oracle build is not byte-reproducible. Upstream's `make build` has no
+`-trimpath`, so each binary contains the path of its build directory. BeadsHX
+does not add `-trimpath`, because the oracle must be upstream's exact build.
 
-BeadsHX does not claim that the oracle build is byte-reproducible across
-toolchains. A build with the same toolchain is not byte-reproducible either.
-Upstream's `make build` does not use `-trimpath`, so the binary contains the
-path of the temporary worktree, and this path changes for each build. The
-manifest identifies the binary that the tests used. It does not prove that a
-different build gives the same bytes.
+The checksum in `upstream-build-baseline.json` and `.beads-toolchain`
+identifies one artifact: the darwin/arm64 Go 1.26.5 build of 2026-08-14. That
+artifact is the M00 baseline evidence and the Beads client that the `bd`
+dispatcher verifies. It is not the expected checksum of a new build, and no
+build is compared with it. The two files must record the same checksum.
+
+These facts prove the identity of an oracle build: the locked source commit,
+the version line, and the Go version, platform, CGO setting, tags and ldflags
+read from the binary. The manifest records them with the build's own sha256,
+and the parity harness refuses an oracle whose manifest is missing or does not
+match.

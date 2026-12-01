@@ -5,8 +5,9 @@ set -euo pipefail
 # engdocs/beadshx/operations/build-commands.md#upstream-oracle-build-manifest describes its fields.
 #
 #   write BINARY SOURCE-COMMIT  Records the checksum, the identity line and the Go build facts of a
-#                               fresh build of SOURCE-COMMIT, and compares the checksum with the
-#                               pinned one when the build has the pin's platform and toolchain.
+#                               fresh build of SOURCE-COMMIT, and that the build is not
+#                               byte-reproducible. It compares no build with the baseline artifact
+#                               checksum, but fails unless the two files that record that checksum agree.
 #   check BINARY                Fails unless the manifest exists, names the locked upstream commit,
 #                               and records the sha256 of BINARY.
 
@@ -30,7 +31,7 @@ sha256_of() {
 	printf '%s\n' "${digest%% *}"
 }
 
-# Prints the sha256 that .beads-toolchain pins.
+# Prints the sha256 that .beads-toolchain records.
 toolchain_pin_sha256() {
 	local key value
 	while IFS='=' read -r key value; do
@@ -46,14 +47,16 @@ toolchain_pin_sha256() {
 write_manifest() {
 	local binary="$1" source_commit="$2"
 	local manifest="$binary.manifest.json"
-	local build_info identity sha256 pinned_sha256 toolchain_sha256
+	local build_info identity sha256 baseline_sha256 toolchain_sha256
 	rm -f -- "$manifest" "$manifest.tmp"
 
-	pinned_sha256="$(jq -er '.binary.sha256' "$repository_root/$baseline_path")"
+	# Both files record the checksum of one artifact, the M00 baseline build, which the bd dispatcher
+	# verifies. That checksum is not the expected checksum of a new build, but the files must agree.
+	baseline_sha256="$(jq -er '.binary.sha256' "$repository_root/$baseline_path")"
 	toolchain_sha256="$(toolchain_pin_sha256)"
-	if [[ "$toolchain_sha256" != "$pinned_sha256" ]]; then
+	if [[ "$toolchain_sha256" != "$baseline_sha256" ]]; then
 		printf 'the pinned oracle checksums disagree: %s pins %s, %s pins %s\n' \
-			"$baseline_path" "$pinned_sha256" "$toolchain_pin_path" "$toolchain_sha256" >&2
+			"$baseline_path" "$baseline_sha256" "$toolchain_pin_path" "$toolchain_sha256" >&2
 		return 1
 	fi
 
@@ -66,38 +69,13 @@ write_manifest() {
 	jq -n \
 		--argjson buildInfo "$build_info" \
 		--slurpfile lock "$repository_root/$lock_path" \
-		--slurpfile baselineFile "$repository_root/$baseline_path" \
 		--arg lockPath "$lock_path" \
-		--arg baselinePath "$baseline_path" \
-		--arg toolchainPinPath "$toolchain_pin_path" \
 		--arg sha256 "$sha256" \
 		--arg identity "$identity" \
 		--arg sourceCommit "$source_commit" \
-		--arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+		--arg builtAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		--arg reason "upstream's make build has no -trimpath, so each binary embeds the path of its build directory" '
 		def setting($key): [$buildInfo.Settings[] | select(.Key == $key) | .Value // ""] | first // "";
-		def profile_text: "\(.go) \(.goos)/\(.goarch) with CGO_ENABLED=\(if .cgoEnabled then 1 else 0 end) and tags [\(.buildTags | join(","))]";
-		{
-			go: $buildInfo.GoVersion,
-			goos: setting("GOOS"),
-			goarch: setting("GOARCH"),
-			cgoEnabled: (setting("CGO_ENABLED") == "1"),
-			buildTags: (setting("-tags") | if . == "" then [] else split(",") end),
-			ldflags: setting("-ldflags")
-		} as $build |
-		$baselineFile[0] as $baseline |
-		{
-			sha256: $baseline.binary.sha256,
-			go: ("go" + $baseline.profile.go),
-			goos: $baseline.profile.goos,
-			goarch: $baseline.profile.goarch,
-			cgoEnabled: $baseline.profile.cgoEnabled,
-			buildTags: $baseline.profile.buildTags,
-			sources: [$baselinePath, $toolchainPinPath]
-		} as $pin |
-		(
-			[$build.go, $build.goos, $build.goarch, $build.cgoEnabled, ($build.buildTags | sort)] ==
-			[$pin.go, $pin.goos, $pin.goarch, $pin.cgoEnabled, ($pin.buildTags | sort)]
-		) as $samePlatform |
 		{
 			schemaVersion: 1,
 			sha256: $sha256,
@@ -107,26 +85,19 @@ write_manifest() {
 				commit: $sourceCommit,
 				lock: {path: $lockPath, commit: $lock[0].commit, version: $lock[0].version}
 			},
-			build: $build,
-			pinnedChecksum: ((
-				if ($samePlatform | not) then
-					{status: "unpinned", detail: "no pinned checksum exists for \($build | profile_text)"}
-				elif $pin.sha256 == $sha256 then
-					{status: "match", detail: "the checksum is the pinned checksum for \($build | profile_text)"}
-				else
-					{status: "mismatch", detail: "the checksum differs from the pinned checksum for \($build | profile_text); the oracle build is not byte-reproducible"}
-				end
-			) + {pin: $pin})
+			build: {
+				go: $buildInfo.GoVersion,
+				goos: setting("GOOS"),
+				goarch: setting("GOARCH"),
+				cgoEnabled: (setting("CGO_ENABLED") == "1"),
+				buildTags: (setting("-tags") | if . == "" then [] else split(",") end),
+				ldflags: setting("-ldflags")
+			},
+			reproducible: false,
+			reason: $reason
 		}' >"$manifest.tmp"
 	mv -f -- "$manifest.tmp" "$manifest"
-
-	local status detail
-	status="$(jq -r '.pinnedChecksum.status' "$manifest")"
-	detail="$(jq -r '.pinnedChecksum.detail' "$manifest")"
-	if [[ "$status" == mismatch ]]; then
-		printf 'warning: %s\n' "$detail" >&2
-	fi
-	printf 'oracle manifest: %s (pinned checksum: %s)\n' "$manifest" "$status"
+	printf 'oracle manifest: %s\n' "$manifest"
 }
 
 check_manifest() {

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Tests scripts/beadshx/oracle-manifest.sh, which writes and checks the build manifest of the upstream
 # oracle. Go builds a tiny fake oracle with the tags and ldflags of upstream's make build, into a
-# fixture root that holds its own copies of the lock and the pinned checksum.
+# fixture root that holds its own copies of the lock and the baseline artifact checksum.
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-oracle-manifest.XXXXXX")"
@@ -54,7 +54,7 @@ toolchain_pin="$fixture/.beads-toolchain"
 locked_commit="$(jq -er '.commit' "$repository_root/upstream/locks/beads-v1.2.1.json")"
 
 # Usage: write_pins SHA256 PROFILE-JSON
-# Writes the fixture's pinned checksum, in both pin files, for the given build profile.
+# Writes the fixture's baseline artifact checksum, in both pin files, with the given build profile.
 write_pins() {
 	jq --arg sha256 "$1" --argjson profile "$2" '.binary.sha256 = $sha256 | .profile = $profile' \
 		"$repository_root/engdocs/beadshx/program/upstream-build-baseline.json" >"$baseline"
@@ -104,11 +104,13 @@ goarch="${go_facts[2]}"
 fake_profile="$(jq -cn --arg go "${go_version#go}" --arg goos "$goos" --arg goarch "$goarch" \
 	'{go:$go, cgoEnabled:false, buildTags:["gms_pure_go"], goos:$goos, goarch:$goarch}')"
 
-# The repository's own pin is a CGO build, so no pinned checksum exists for this build.
+# The oracle build is not byte-reproducible: upstream's make build has no -trimpath. So the manifest
+# records that fact and no comparison with the baseline artifact checksum.
+manifest_keys='["build","builtAt","identity","reason","reproducible","schemaVersion","sha256","source"]'
 /bin/cp -f "$repository_root/engdocs/beadshx/program/upstream-build-baseline.json" "$baseline"
 /bin/cp -f "$repository_root/.beads-toolchain" "$toolchain_pin"
 "$manifest_tool" write "$oracle" "$locked_commit" >"$test_root/write.stdout" 2>"$test_root/write.stderr" ||
-	fail 'the writer failed for an unpinned build' "$test_root/write.stderr"
+	fail 'the writer failed' "$test_root/write.stderr"
 [[ -f "$manifest" ]] || fail 'the writer did not write the manifest next to the binary'
 jq -e \
 	--arg sha256 "$oracle_sha" \
@@ -116,7 +118,8 @@ jq -e \
 	--arg go "$go_version" \
 	--arg goos "$goos" \
 	--arg goarch "$goarch" \
-	--slurpfile pin "$repository_root/engdocs/beadshx/program/upstream-build-baseline.json" '
+	--argjson keys "$manifest_keys" '
+	(keys == $keys) and
 	.schemaVersion == 1 and
 	.sha256 == $sha256 and
 	.identity == "bd version 1.2.1 (634cbbc4b)" and
@@ -133,14 +136,11 @@ jq -e \
 		buildTags: ["gms_pure_go"],
 		ldflags: "-X main.Build=634cbbc4b"
 	} and
-	.pinnedChecksum.status == "unpinned" and
-	(.pinnedChecksum.detail | contains("no pinned checksum exists")) and
-	.pinnedChecksum.pin.sha256 == $pin[0].binary.sha256 and
-	.pinnedChecksum.pin.go == ("go" + $pin[0].profile.go) and
-	.pinnedChecksum.pin.cgoEnabled == $pin[0].profile.cgoEnabled
-' "$manifest" >/dev/null || fail 'the unpinned manifest does not record the build' "$manifest"
+	.reproducible == false and
+	(.reason | contains("-trimpath"))
+' "$manifest" >/dev/null || fail 'the manifest does not record the build' "$manifest"
 if [[ -s "$test_root/write.stderr" ]]; then
-	fail 'the writer warned about an unpinned build' "$test_root/write.stderr"
+	fail 'the writer warned about a build' "$test_root/write.stderr"
 fi
 
 # The check accepts the binary that its manifest describes.
@@ -173,38 +173,27 @@ fi
 grep -Fq 'manifest is missing' "$test_root/check.stderr" ||
 	fail 'the check did not name the missing manifest' "$test_root/check.stderr"
 
-# The same platform and toolchain as the pin: the writer compares the checksums.
-write_pins "$oracle_sha" "$fake_profile"
-"$manifest_tool" write "$oracle" "$locked_commit" >"$test_root/write.stdout" 2>"$test_root/write.stderr" ||
-	fail 'the writer failed for a pinned build' "$test_root/write.stderr"
-jq -e --arg sha256 "$oracle_sha" '
-	.pinnedChecksum.status == "match" and .pinnedChecksum.pin.sha256 == $sha256
-' "$manifest" >/dev/null || fail 'the manifest does not record the matching pinned checksum' "$manifest"
-if [[ -s "$test_root/write.stderr" ]]; then
-	fail 'the writer warned about a build that matches its pin' "$test_root/write.stderr"
-fi
-
-# A different checksum for the same platform and toolchain is recorded and reported, but the build
-# stays usable: the oracle build is not byte-reproducible.
+# The baseline artifact checksum identifies one artifact, not the expected checksum of a new build. So
+# the writer compares no build with it, even a build with the platform and toolchain of that artifact:
+# it neither records a match nor warns about a difference.
 zero_sha="0000000000000000000000000000000000000000000000000000000000000000"
-write_pins "$zero_sha" "$fake_profile"
-"$manifest_tool" write "$oracle" "$locked_commit" >"$test_root/write.stdout" 2>"$test_root/write.stderr" ||
-	fail 'the writer failed for a build that differs from its pin' "$test_root/write.stderr"
-jq -e --arg sha256 "$oracle_sha" '
-	.sha256 == $sha256 and .pinnedChecksum.status == "mismatch" and
-	(.pinnedChecksum.detail | contains("not byte-reproducible"))
-' "$manifest" >/dev/null || fail 'the manifest does not record the pinned checksum difference' "$manifest"
-grep -Fq 'differs from the pinned checksum' "$test_root/write.stderr" ||
-	fail 'the writer did not warn about the pinned checksum difference' "$test_root/write.stderr"
-"$manifest_tool" check "$oracle" 2>"$test_root/check.stderr" ||
-	fail 'the check refused a build that differs only from its pin' "$test_root/check.stderr"
-
-# Another build tag is another toolchain profile.
-write_pins "$oracle_sha" "$(jq -c '.buildTags = ["gms_pure_go", "other"]' <<<"$fake_profile")"
-"$manifest_tool" write "$oracle" "$locked_commit" >"$test_root/write.stdout" 2>"$test_root/write.stderr" ||
-	fail 'the writer failed for a build with other tags than its pin' "$test_root/write.stderr"
-jq -e '.pinnedChecksum.status == "unpinned"' "$manifest" >/dev/null ||
-	fail 'the writer compared checksums of different build tags' "$manifest"
+for pinned_sha in "$oracle_sha" "$zero_sha"; do
+	write_pins "$pinned_sha" "$fake_profile"
+	"$manifest_tool" write "$oracle" "$locked_commit" >"$test_root/write.stdout" 2>"$test_root/write.stderr" ||
+		fail "the writer failed with the baseline artifact checksum $pinned_sha" "$test_root/write.stderr"
+	jq -e --arg sha256 "$oracle_sha" --argjson keys "$manifest_keys" '
+		(keys == $keys) and .sha256 == $sha256 and .reproducible == false
+	' "$manifest" >/dev/null ||
+		fail "the manifest compares the build with the baseline artifact checksum $pinned_sha" "$manifest"
+	if [[ -s "$test_root/write.stderr" ]]; then
+		fail "the writer warned about the baseline artifact checksum $pinned_sha" "$test_root/write.stderr"
+	fi
+	if grep -Fq 'pinned checksum' "$test_root/write.stdout"; then
+		fail "the writer reported a comparison with the baseline artifact checksum $pinned_sha" "$test_root/write.stdout"
+	fi
+	"$manifest_tool" check "$oracle" 2>"$test_root/check.stderr" ||
+		fail "the check refused a build with the baseline artifact checksum $pinned_sha" "$test_root/check.stderr"
+done
 
 # The two pin files must name the same checksum; the writer then leaves no manifest.
 write_pins "$oracle_sha" "$fake_profile"
