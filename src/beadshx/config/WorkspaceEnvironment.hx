@@ -49,6 +49,9 @@ final class WorkspaceEnvironment {
 	/** Whether the first step set BEADS_DIR, which was then unset or empty for upstream's process-start config. */
 	static var callerBeadsDirReplaced = false;
 
+	/** The variables that loadFile added to the process environment, in the order that it set them. */
+	static final fileVariables = new Array<String>();
+
 	/**
 		Loads the `.env` variables for one command's -C and --db selection, and
 		returns what BEADS_DB or BD_DB selects for that command. `lookups`
@@ -130,8 +133,28 @@ final class WorkspaceEnvironment {
 		if (variables == null)
 			return;
 		for (name in variables.keys())
-			if (name != "BEADS_DIR" && Sys.getEnv(name) == null && (skipped == null || !skipped.contains(name)))
+			if (name != "BEADS_DIR" && Sys.getEnv(name) == null && (skipped == null || !skipped.contains(name))) {
 				Sys.putEnv(name, variables.get(name));
+				fileVariables.push(name);
+			}
+	}
+
+	/**
+		Runs `read` with the process environment as upstream's pre-run has it
+		when it logs its config overrides under --verbose (cmd/bd/main.go:
+		1034-1040): after the first step, which may set BEADS_DIR, BEADS_DB or
+		BD_DB, but before any `.env` file loads in full. The variables that
+		loadFile added are unset while `read` runs, and then get their values
+		back.
+	**/
+	public static function beforeEnvironmentFiles(read:() -> String):String {
+		final values = [for (name in fileVariables) Sys.getEnv(name)];
+		for (name in fileVariables)
+			Sys.putEnv(name, null);
+		final result = read();
+		for (index in 0...fileVariables.length)
+			Sys.putEnv(fileVariables[index], values[index]);
+		return result;
 	}
 
 	/**
@@ -356,7 +379,7 @@ final class WorkspaceEnvironment {
 		accepts it (at most 64 letters, digits and underscores, not starting
 		with a digit) that names no file.
 	**/
-	static function namesDatabase(value:String):Bool {
+	public static function namesDatabase(value:String):Bool {
 		return value.length <= 64 && isEmbeddedDatabaseIdentifier(value) && ConfigProbes.statMissing(value);
 	}
 

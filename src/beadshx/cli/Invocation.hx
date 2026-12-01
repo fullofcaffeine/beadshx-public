@@ -52,6 +52,26 @@ typedef Invocation = {
 	**/
 	final sandbox:Bool;
 
+	/**
+		The --verbose (-v) value, which pflag reads as a bool. Upstream's pre-run
+		then turns on the debug lines that BD_DEBUG turns on, after the config
+		load at the start, and logs the config overrides (see ConfigOverrides).
+	**/
+	final verbose:Bool;
+
+	/**
+		The `json` value of the root flags that upstream's pre-run records when
+		the command line sets them: the --json value, or true after a root
+		--format json; null when neither flag was given.
+	**/
+	final jsonFlag:Null<Bool>;
+
+	/** The last --db value as typed, or null without the flag; `databasePath` can come from BEADS_DB instead. */
+	final databaseFlag:Null<String>;
+
+	/** The last --actor value, or null when the flag was not given. */
+	final actorFlag:Null<String>;
+
 	final cpuProfile:Bool;
 	final memProfilePath:String;
 	final showHelp:Bool;

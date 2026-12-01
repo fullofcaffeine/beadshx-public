@@ -130,6 +130,37 @@ in `.beads/.env` does not count. The lines are:
 
 For the debug lines that are still different, see [Limits](limits.md).
 
+## Verbose mode
+
+`--verbose` (`-v`) turns on the same debug lines as `BD_DEBUG`, in upstream
+and in `bdhx`. The flag takes effect when the command starts to run, so the
+lines of the config load at the start do not print. The lines of each setup
+and of each later step print. A `--help` flag, a command group such as
+`bd label`, a flag error and a failed argument check do not run the command,
+so they print no lines. `bd help <command>` and the root command do.
+
+Before the debug lines of the setups, the command prints a line for each
+setting that a flag or a variable overrides:
+
+- For `--json` (and `--format` of the root command), `--readonly`, `--db`,
+  `--actor` and `--dolt-auto-commit`, when a config file or a `BD_` or
+  `BEADS_` variable also sets the setting:
+  `Config: json overridden by command-line flag (was: false from config file,
+  now: true)`. A `--db` value that names a database, not a path, shows as
+  an empty value.
+- For each key that a config file sets and a `BD_` or `BEADS_` variable also
+  sets: `Config: list.limit overridden by environment variable (was: <nil>
+  from config file, now: 3)`. The value is the value that the setting then
+  has. Only a `BD_` variable changes it, except for `identity` and
+  `node_id`, which `BEADS_IDENTITY` and `BEADS_NODE_ID` also change.
+
+These lines use the config of the load at the start. A variable that only
+the workspace's `.beads/.env` sets does not count, because that file loads
+later. The lines do not print when the `-C` directory fails or when
+`BD_BACKEND` stops the command. Upstream prints the lines of each list in
+an order that changes from run to run. `bdhx` prints the flags in the order
+above and the keys in alphabetical order, which is one of those orders.
+
 ## Permission warning
 
 Like upstream, each setup also prints `Warning: <dir> has permissions 0755

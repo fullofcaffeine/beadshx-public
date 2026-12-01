@@ -93,13 +93,20 @@ normalize_output() {
 }
 
 # Usage: is_build_output_command ARGUMENT...
-# Succeeds when the arguments, after leading -C DIRECTORY and --db PATH pairs, are those of a command
-# that prints only the build's own name, version, commit or command list: version, version --json,
-# --version, --help, or none (the root help). Only such a case may compare its stdout with the
-# build-output normalizer.
+# Succeeds when the arguments, after leading -C DIRECTORY and --db PATH pairs and -v or --verbose
+# flags, are those of a command that prints only the build's own name, version, commit or command
+# list: version, version --json, --version, --help, or none (the root help). Only such a case may
+# compare its stdout with the build-output normalizer.
 is_build_output_command() {
-	while [[ $# -ge 2 && ("$1" == -C || "$1" == --db) ]]; do
-		shift 2
+	while [[ $# -ge 1 ]]; do
+		case "$1" in
+		-C | --db)
+			[[ $# -ge 2 ]] || break
+			shift 2
+			;;
+		-v | --verbose) shift ;;
+		*) break ;;
+		esac
 	done
 	case "$*" in
 	'' | version | 'version --json' | --version | --help) return 0 ;;
@@ -9645,6 +9652,132 @@ expect_candidate_failure debug-list-format-go-types-facade "" \
 	$'Debug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml' \
 	"" list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}'
 candidate_only_exit=1
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+
+# --verbose (-v) is a root flag. Upstream's pre-run turns on the debug lines that BD_DEBUG turns on
+# (debug.SetVerbose, cmd/bd/main.go:941-943), after the config load at the start, so the lines of that
+# load never print, and the lines of each setup and each later step do. Cobra runs no pre-run for a
+# --help flag, a command group, an argument check that fails, an unknown command or a flag error.
+compare_real_database verbose-version stderr-only --verbose version
+compare_real_database verbose-root stderr-only -v
+compare_real_database verbose-help-command exact help list -v
+compare_real_database verbose-help-flag exact list --help --verbose
+compare_real_database verbose-group-help exact label -v
+compare_real_database verbose-unknown-command exact frobnicate -v
+compare_real_database verbose-unknown-flag exact count --frobnicate -v
+compare_real_database verbose-children-without-argument exact children -v
+compare_real_database verbose-where exact where -v
+compare_real_database verbose-where-json exact --verbose where --json
+compare_real_database verbose-list exact -v list
+compare_real_database verbose-list-json exact list --json --verbose
+compare_real_database verbose-list-format exact list --format '{{.ID}} {{.Title}}' -v
+# A template that needs upstream's Go types runs in the Go facade, whose own config load logs only under
+# BD_DEBUG (see debug-list-format-go-types-facade), so --verbose prints upstream's lines alone.
+compare_real_database verbose-list-format-go-types exact \
+	list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}' -v
+compare_real_database verbose-show exact show "$real_database_bug_id" -v
+compare_real_database verbose-show-json exact show "$real_database_bug_id" --json -v
+compare_real_database verbose-show-missing exact show test-missing -v
+compare_real_database verbose-count exact --verbose count
+compare_real_database verbose-ready exact ready -v
+compare_real_database verbose-ready-json exact ready --json -v
+compare_real_database verbose-search exact search parity -v
+compare_real_database verbose-query-json exact query status=open --json -v
+compare_real_database verbose-status exact status -v
+compare_real_database verbose-info-json exact info --json -v
+compare_real_database verbose-ping ping-human ping -v
+compare_real_database verbose-stale exact stale -v
+compare_real_database verbose-orphans exact orphans -v
+compare_real_database verbose-blocked exact blocked -v
+compare_real_database verbose-children exact children "$real_database_epic_id" -v
+compare_real_database verbose-dep-list exact dep list "$real_database_issue_id" -v
+compare_real_database verbose-dep-tree exact dep tree "$real_database_issue_id" -v
+compare_real_database verbose-dep-cycles exact dep cycles -v
+compare_real_database verbose-graph exact graph "$real_database_issue_id" -v
+compare_real_database verbose-graph-check exact graph check -v
+compare_real_database verbose-comments exact comments "$real_database_issue_id" -v
+compare_real_database verbose-comments-list exact comments list "$real_database_issue_id" -v
+compare_real_database verbose-history exact history "$real_database_issue_id" -v
+compare_real_database verbose-events-tail exact events tail --json -v
+compare_real_database verbose-events-export exact events export --json -v
+compare_real_database verbose-label-list exact label list "$real_database_issue_id" -v
+compare_real_database verbose-label-list-all exact label list-all -v
+compare_real_database verbose-types exact types -v
+compare_real_database verbose-statuses exact statuses -v
+compare_real_database verbose-config-get exact config get issue_prefix -v
+compare_real_database verbose-config-list exact config list -v
+compare_real_database verbose-config-show exact config show -v
+compare_real_database verbose-config-validate exact config validate -v
+compare_real_database verbose-config-drift exact config drift -v
+compare_real_database verbose-db-path-count exact --db .beads count -v
+compare_real_database verbose-directory-list exact -C . list -v
+compare_real_database_sql verbose-read-failure-ready-explain-records exact "$read_failure_thread_id_sql" \
+	ready --explain -v
+compare_real_database_env verbose-git-hook-list exact BD_GIT_HOOK=1 list -v
+compare_real_database verbose-sandbox-status exact --sandbox status -v
+compare_real_database_config verbose-local-only-list exact 'dolt.local-only: true' list -v
+compare_no_workspace verbose_no_workspace_list list -v
+compare_root_help verbose_no_workspace_root -v
+# Right after its -C check and its .env selector step, the pre-run logs each setting that a root flag
+# or a variable overrides, for the config of the load at the start (config.CheckOverrides and
+# LogOverride, internal/config/config.go:535-627; cmd/bd/main.go:960-1040). First come the flags
+# --json (also a root --format), --readonly, --db, --actor and --dolt-auto-commit whose setting a
+# config file or a BD_ or BEADS_ variable sets, then each key that a config file sets and a variable
+# overrides. Go ranges over a map for each list, so each case has at most one line of each list.
+compare_real_database_config verbose-json-flag exact 'json: false' count --json -v
+compare_real_database_config verbose-json-false-flag exact 'json: true' count --json=false --verbose
+compare_real_database_config verbose-format-json-flag exact 'json: false' --format json count -v
+compare_real_database_config verbose-format-text-flag exact 'json: true' --format text count -v
+# The --format of list is its own flag.
+compare_real_database_config verbose-list-format-flag exact 'json: false' list --format '{{.ID}}' -v
+compare_real_database_config verbose-readonly-flag exact 'readonly: false' --readonly count -v
+compare_real_database_env verbose-readonly-variable-flag exact BD_READONLY=true --readonly=false count -v
+compare_real_database_config verbose-db-flag exact 'db: ""' --db .beads count -v
+# A --db value that names a database rather than a path is logged as "".
+compare_real_database_config verbose-db-name-flag exact 'db: ""' --db beads count -v
+# The suite sets BEADS_ACTOR, so --actor overrides that variable.
+compare_real_database verbose-actor-flag exact --actor parity count -v
+compare_real_database_config verbose-dolt-auto-commit-flag exact 'dolt-auto-commit: "on"' \
+	--dolt-auto-commit=off count -v
+compare_real_database_env verbose-json-variable-flag exact BD_JSON=true count --json -v
+compare_real_database_config_env verbose-json-variable exact 'json: false' BD_JSON=1 count -v
+# Viper reads only the BD_ variable, so a BEADS_ one logs the file's value.
+compare_real_database_config_env verbose-legacy-json-variable exact 'json: false' BEADS_JSON=1 count -v
+compare_real_database_config_env verbose-empty-json-variable exact 'json: true' BD_JSON= count -v
+compare_real_database_config_env verbose-list-limit-variable exact $'list:\n  limit: 7' BD_LIST_LIMIT=2 list -v
+compare_real_database_config verbose-actor-setting exact 'actor: parity' count -v
+compare_real_database_config verbose-flag-and-setting exact $'json: false\nactor: parity' count --json -v
+# The pre-run sets BD_IGNORE_SCHEMA_SKEW for --ignore-schema-skew before it logs.
+compare_real_database_config verbose-ignore-schema-skew-setting exact 'ignore-schema-skew: false' \
+	--ignore-schema-skew count -v
+# The variables of .beads/.env load only after the log.
+real_database_extra_config='json: false'
+compare_real_database_dotenv verbose-dotenv-json-variable exact $'BD_JSON=1\n' count -v
+compare_real_database_dotenv verbose-dotenv-json-flag exact $'BD_JSON=1\n' count --json -v
+real_database_extra_config=""
+compare_real_database_config_env verbose-beads-dir-json-flag exact 'json: false' 'BEADS_DIR=<work>/.beads' \
+	--json count -v
+compare_real_database_config verbose-directory-json-flag exact 'json: false' -C . --json count -v
+# A -C directory that fails, or a blocked variable, stops the pre-run before the log.
+compare_real_database_config verbose-missing-directory exact 'json: false' -C missing --json count -v
+compare_real_database_config_env verbose-backend-variable exact 'json: false' BD_BACKEND=sqlite --json count -v
+write_verbose_user_config() {
+	mkdir -p "$1/user-home/.config/bd"
+	printf 'json: false\n' >"$1/user-home/.config/bd/config.yaml"
+}
+real_database_setup=write_verbose_user_config
+compare_real_database verbose-user-config-json-flag debug-home count --json -v
+real_database_setup=""
+compare_no_workspace_env verbose_no_workspace_json_variable_flag BD_JSON=1 --json count -v
+# A false --verbose changes nothing; -v also works in a group of shorthands.
+compare_real_database_config verbose-false exact 'json: false' count --json --verbose=false
+compare_real_database_config verbose-shorthand-false exact 'json: false' count --json -v=false
+compare_real_database_config verbose-shorthand-group exact 'json: false' count --json -qv
+# With BD_DEBUG set too, the lines of the load at the start come first.
+real_database_extra_env=(BD_DEBUG=1)
+compare_real_database verbose-debug-version stderr-only -v version
+compare_real_database verbose-debug-list exact list -v
+compare_real_database_config verbose-debug-json-flag exact 'json: false' --verbose count --json
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 
 # A server-mode workspace checks the schema only through its server, which does not answer here. An

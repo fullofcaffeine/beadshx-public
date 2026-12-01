@@ -197,8 +197,11 @@ final class Parser {
 		var formatFlagValue = "";
 		var versionFlag = false;
 		var actor = "";
+		// Whether --actor was given, and the last --db value: upstream's pre-run logs their overrides under --verbose.
+		var actorSet = false;
 		var directory = "";
 		var databasePath = "";
+		var databaseFlag:Null<String> = null;
 		var databaseName = "";
 		var global = false;
 		// Null while --readonly is absent: upstream then takes the readonly setting.
@@ -207,6 +210,7 @@ final class Parser {
 		var quiet = false;
 		var noColor = false;
 		var sandbox = false;
+		var verbose = false;
 		var cpuProfile = false;
 		var memProfilePath = "";
 		var expectedValue:Null<ExpectedValue> = null;
@@ -418,7 +422,7 @@ final class Parser {
 		function readIntegerValue(flag:IntegerFlag, typed:String, raw:String):Void {
 			flagUses.push({typed: typed, argument: flagArgument, check: IntegerArgument(flag, raw)});
 		}
-		// A bool shorthand that a group sets with "=", such as -r=false. -q and -v change nothing here.
+		// A bool shorthand that a group sets with "=", such as -r=false.
 		function setShorthandBoolean(letter:String, enabled:Bool):Void {
 			switch letter {
 				case "r":
@@ -433,6 +437,8 @@ final class Parser {
 					versionFlag = enabled;
 				case "q":
 					quiet = enabled;
+				case "v":
+					verbose = enabled;
 				case "a":
 					listAll = enabled;
 				case "h":
@@ -463,10 +469,12 @@ final class Parser {
 				switch expectedValue {
 					case Actor:
 						actor = argument;
+						actorSet = true;
 					case ShortDirectory | LongDirectory:
 						directory = argument;
 					case DatabasePath:
 						databasePath = argument;
+						databaseFlag = argument;
 					case DatabaseName:
 						databaseName = argument;
 					case OutputFormat:
@@ -585,6 +593,7 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--actor=")) {
 				actor = argument.substr(8);
+				actorSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--directory=")) {
@@ -597,6 +606,7 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--db=")) {
 				databasePath = argument.substr(5);
+				databaseFlag = databasePath;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--format=")) {
@@ -1035,7 +1045,9 @@ final class Parser {
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--verbose=")) {
-				booleanValue("--verbose", argument.substr(10));
+				final value = booleanValue("--verbose", argument.substr(10));
+				if (value != null)
+					verbose = value;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--quiet=")) {
@@ -1402,7 +1414,7 @@ final class Parser {
 				case "--sandbox":
 					sandbox = true;
 				case "--verbose" | "-v":
-					// This command profile is already read-only and synchronous.
+					verbose = true;
 				case "--version" | "-V":
 					// The root's own flag; the root prints the version when it runs with it.
 					useCommandFlag(argument);
@@ -1500,23 +1512,26 @@ final class Parser {
 			listFormat = formatFlagValue;
 		var selectedOutput = OutputMode.Human;
 		var outputSelected = false;
+		// Whether a --format is the root's: the --format of list and dep tree is their own flag.
+		function rootFormatSet():Bool {
+			return formatFlagSet
+				&& !(positional.length > 0
+					&& (positional[0] == "list" || (positional[0] == "dep" && positional.length > 1 && positional[1] == "tree")));
+		}
 		// Upstream's JSON switch, decided once the first parsed command or command check needs it.
 		// --version prints text before anything reads the switch, and --format json always selects
-		// JSON. Otherwise the last --json value or a root --format decides; the --format of list and
-		// dep tree is their own flag and does not count. Help prints text. Only then does the `json`
-		// setting of the selected workspace's config apply.
+		// JSON. Otherwise the last --json value or a root --format decides. Help prints text. Only
+		// then does the `json` setting of the selected workspace's config apply.
 		function outputMode():OutputMode {
 			if (outputSelected)
 				return selectedOutput;
 			outputSelected = true;
-			final ownFormat = positional.length > 0
-				&& (positional[0] == "list" || (positional[0] == "dep" && positional.length > 1 && positional[1] == "tree"));
 			final helpPage = showHelp || positional.length == 0 || positional[0] == "help";
 			selectedOutput = if (versionFlag) {
 				OutputMode.Human;
 			} else if (formatJson || (jsonFlagSet && jsonFlagValue)) {
 				OutputMode.Json;
-			} else if (jsonFlagSet || (formatFlagSet && !ownFormat) || helpPage) {
+			} else if (jsonFlagSet || rootFormatSet() || helpPage) {
 				OutputMode.Human;
 			} else if (jsonSetting.enabled({directory: directory, databasePath: databasePath}, variableUse)) {
 				OutputMode.Json;
@@ -1524,6 +1539,14 @@ final class Parser {
 				OutputMode.Human;
 			}
 			return selectedOutput;
+		}
+
+		// Upstream's pre-run records the --json value, true after a root --format json, when either
+		// flag was given (cmd/bd/main.go:966-980); null otherwise.
+		function jsonFlag():Null<Bool> {
+			if (!jsonFlagSet && !rootFormatSet())
+				return null;
+			return (jsonFlagSet && jsonFlagValue) || (rootFormatSet() && formatJson);
 		}
 
 		// Cobra checks a command's arguments before the pre-run reads the switch or --format, so an
@@ -1723,6 +1746,10 @@ final class Parser {
 				quiet: quiet,
 				noColor: noColor,
 				sandbox: sandbox,
+				verbose: verbose,
+				jsonFlag: jsonFlag(),
+				databaseFlag: databaseFlag,
+				actorFlag: actorSet ? actor : null,
 				cpuProfile: cpuProfile,
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
@@ -2145,6 +2172,10 @@ final class Parser {
 				quiet: quiet,
 				noColor: noColor,
 				sandbox: sandbox,
+				verbose: verbose,
+				jsonFlag: jsonFlag(),
+				databaseFlag: databaseFlag,
+				actorFlag: actorSet ? actor : null,
 				cpuProfile: cpuProfile,
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,

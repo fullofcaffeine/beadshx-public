@@ -39,6 +39,9 @@ extern class Viper {
 	/** The value through cast.ToStringSlice: a YAML sequence item by item, a scalar split at white space. */
 	@:go.name("GetStringSlice") public function getStringSlice(key:String):go.NativeStringSlice;
 
+	/** The value as Viper finds it, unconverted: a variable's text or the value that YAML decoded. */
+	@:go.name("Get") public function get(key:String):go.NativeAny;
+
 	@:go.name("InConfig") public function inConfig(key:String):Bool;
 
 	/** Whether a file, default or bound variable gives the key a non-null value. */

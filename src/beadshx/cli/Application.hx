@@ -103,6 +103,9 @@ import beadshx.config.ConfigShow.layeredEntries;
 import beadshx.config.ConfigShow.readWorkspaceMetadata;
 import beadshx.config.ConfigShow.sortConfigShowEntries;
 import beadshx.config.ConfigKeys.ConfigSource;
+import beadshx.config.ConfigOverrides.FlagOverride;
+import beadshx.config.ConfigOverrides.FlagOverrideValue;
+import beadshx.config.ConfigOverrides.overrideLines;
 import beadshx.store.CustomConfig.effectiveCustomStatuses;
 import beadshx.store.CustomConfig.effectiveCustomTypes;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -597,9 +600,13 @@ final class Application {
 	/**
 		Whether upstream's internal/debug prints its lines (see `debugLog`).
 		`run` reads BD_DEBUG before anything else, as upstream's package
-		variable does, so a `.beads/.env` value never counts.
+		variable does, so a `.beads/.env` value never counts. --verbose turns
+		it on in the pre-run (see `logConfigOverrides`).
 	**/
 	var debugLogging = false;
+
+	/** The config that `run` loaded at the start, as upstream's process-start config.Initialize does; null before. */
+	var startupConfig:Null<LayeredConfig> = null;
 
 	/** The stored config values that the command read (storedConfigValue), by workspace, database and key. */
 	final storedConfigReads = new Map<String, String>();
@@ -650,6 +657,7 @@ final class Application {
 		if (colors)
 			darkBackground = output.hasDarkBackground();
 		final startup = LayeredConfig.atStartup();
+		startupConfig = startup;
 		debugLog(startup.debugText);
 		if (startup.failure != null)
 			output.writeStderr('Warning: failed to initialize config: ${startup.failure}\n');
@@ -908,6 +916,7 @@ final class Application {
 		// Upstream's pre-run sets the escape hatch for every store open, before it opens any.
 		if (invocation.ignoreSchemaSkew)
 			SchemaSkewBoundary.ignoreForProcess();
+		logConfigOverrides(invocation);
 		SchemaSkewBoundary.useOpenIntent(() -> embeddedOpenIntent(invocation));
 		final metadataExit = checkWorkspaceMetadata(invocation);
 		if (metadataExit != null)
@@ -1323,13 +1332,70 @@ final class Application {
 
 	/**
 		Upstream debug.Logf (internal/debug/debug.go): `text` on stderr, as it
-		is, when BD_DEBUG was set when the process started. Upstream's lines
-		mostly end with a line feed; those that do not run on into the next
-		output on stderr, here as there.
+		is, when BD_DEBUG was set when the process started, or once the pre-run
+		saw --verbose. Upstream's lines mostly end with a line feed; those that
+		do not run on into the next output on stderr, here as there.
 	**/
 	function debugLog(text:String):Void {
 		if (debugLogging && text != "")
 			output.writeStderr(text);
+	}
+
+	/**
+		Upstream's pre-run under --verbose (cmd/bd/main.go:941-1040): it turns
+		the debug lines on (debug.SetVerbose) before its -C check, so they print
+		after the config load at the start. After the -C check and the `.env`
+		selector step, it logs the config overrides (see
+		ConfigOverrides.overrideLines) of the process-start config, with the
+		environment of that point (see
+		WorkspaceEnvironment.beforeEnvironmentFiles). Cobra runs no pre-run for
+		a help flag or a command group (see `runsPreRun`).
+	**/
+	function logConfigOverrides(invocation:Invocation):Void {
+		if (!invocation.verbose || !runsPreRun(invocation))
+			return;
+		debugLogging = true;
+		final config = startupConfig;
+		if (config == null || changeDirectoryFails(invocation))
+			return;
+		final flags = flagOverrides(invocation);
+		output.writeStderr(WorkspaceEnvironment.beforeEnvironmentFiles(() -> overrideLines(config, flags)));
+	}
+
+	/**
+		Upstream's flagOverrides (cmd/bd/main.go:960-1022): the root flags that
+		the command line set, in the order that the pre-run records them. A --db
+		value that names a database rather than a path (see
+		WorkspaceEnvironment.namesDatabase) is recorded as "".
+	**/
+	static function flagOverrides(invocation:Invocation):Array<FlagOverride> {
+		final flags = new Array<FlagOverride>();
+		switch invocation.jsonFlag {
+			case null:
+			case value:
+				flags.push({key: "json", value: BoolFlagValue(value)});
+		}
+		switch invocation.readonly {
+			case null:
+			case value:
+				flags.push({key: "readonly", value: BoolFlagValue(value)});
+		}
+		switch invocation.databaseFlag {
+			case null:
+			case path:
+				flags.push({key: "db", value: StringFlagValue(path != "" && WorkspaceEnvironment.namesDatabase(path) ? "" : path)});
+		}
+		switch invocation.actorFlag {
+			case null:
+			case actor:
+				flags.push({key: "actor", value: StringFlagValue(actor)});
+		}
+		switch invocation.doltAutoCommit {
+			case null:
+			case policy:
+				flags.push({key: "dolt-auto-commit", value: StringFlagValue(policy)});
+		}
+		return flags;
 	}
 
 	/**

@@ -7,6 +7,7 @@ import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.exec.Cmd;
 import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
+import beadshx.nativeextern.fmt.FmtPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.os.PathResult;
 import beadshx.nativeextern.strconv.StrconvPkg;
@@ -239,7 +240,17 @@ final class LayeredConfig {
 	public function source(key:String):ConfigSource {
 		if (environmentName(key) != "")
 			return EnvironmentSource;
-		return registry.inConfig(key) ? ConfigFileSource : DefaultSource;
+		return inConfig(key) ? ConfigFileSource : DefaultSource;
+	}
+
+	/** Viper's InConfig: whether a config file that loaded sets the key. */
+	public function inConfig(key:String):Bool {
+		return registry.inConfig(key);
+	}
+
+	/** Viper's Get as Go's `%v` prints it: a variable's text, or the value that YAML decoded; `<nil>` for none. */
+	public function valueText(key:String):String {
+		return FmtPkg.sprint(registry.get(key));
 	}
 
 	/** Upstream EnvVarName: the first of the key's variables that is set, even to "". */
