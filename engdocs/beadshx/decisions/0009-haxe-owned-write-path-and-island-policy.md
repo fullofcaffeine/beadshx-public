@@ -1,7 +1,7 @@
 # ADR 0009: Haxe-owned write path and Go island policy
 
 Status: accepted for implementation. The owner, fullofcaffeine, made this
-decision on 2026-11-22.
+decision on 2026-11-22. The Island policy section is superseded by ADR 0010.
 
 ## Context
 
@@ -43,11 +43,11 @@ This is the owner's standing rule for the handwritten Go islands
 `scripts/beadshx/island-guard` enforces the ratchet and rule 4
 (beadshx-m08.13). It compares the islands with
 `compatibility/native-islands/baseline.json`. The baseline recorded 3,179
-non-test lines when the guard landed and records 3,047 now. After a shrink,
+non-test lines when the guard landed. At 2026-11-26 it recorded 3,047 lines;
+see ADR 0010 and `baseline.json` for the current state. After a shrink,
 the guard fails until the same commit lowers the baseline. Its `--update`
 option never raises the baseline. The ratchet covers every non-test Go file
-under `internal/beadshx/`, which also holds `gitfacade`, `profilefacade` and
-`watchfacade`.
+under `internal/beadshx/`.
 
 This rule is about the existing islands. AGENTS.md and ADR 0008 still say
 when new handwritten Go is allowed.
