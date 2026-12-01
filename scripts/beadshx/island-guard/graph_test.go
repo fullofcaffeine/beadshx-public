@@ -150,7 +150,7 @@ extern class NativeInfo {}
 @:go.name("DB")
 extern class DB {}
 
-final hint = "go install github.com/steveyegge/beads/cmd/bd@latest";
+final hint = "see github.com/steveyegge/beads/cmd/bd in the upstream tree";
 `)
 	return &graphFixture{repository: repository, streams: [][]listedPackage{withoutCgo, withCgo}}
 }
