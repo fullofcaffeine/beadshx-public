@@ -23,7 +23,7 @@ returns that same exit code to the caller.
 | `npm run bootstrap` | Verify locks and policy, generate Go, build the development binary, and run the bootstrap checks. |
 | `npm run generate` | Generate disposable Go source from authored Haxe. |
 | `npm run build` | Format, test, and compile the generated Go module. |
-| `npm run build:oracle` | Build the pinned upstream `bd` oracle in a temporary Git worktree. |
+| `npm run build:oracle` | Build the pinned upstream `bd` oracle in a temporary Git worktree and write its [build manifest](#upstream-oracle-build-manifest). |
 | `npm run inventory:commands` | Regenerate the complete pinned v1.2.1 command, flag, and source-obligation inventory. |
 | `npm run test:inventory` | Rebuild the inventory in clean Linux profiles and reject drift or incomplete coverage. |
 | `npm run test:output-contracts` | Validate the pinned command inventory, inherited upstream JSON corpus, and explicit compatibility gaps. |
@@ -73,3 +73,56 @@ they cannot enter package discovery or the committed inventory.
 Equivalent `make beadshx-*` targets exist for contributors who use Make. Use
 `make beadshx-ci-local` for the local CI path. The `npm` names are the canonical
 documented surface.
+
+## Upstream oracle build manifest
+
+`npm run build:oracle` builds the oracle with upstream's `make build`. Then it
+writes `build/bin/bd-upstream.manifest.json` next to the binary. The manifest
+records these values:
+
+| Field | Value |
+| --- | --- |
+| `sha256` | The SHA-256 checksum of the binary. |
+| `identity` | The line that `bd-upstream version` prints. |
+| `builtAt` | The build time, in UTC. |
+| `source.commit` | The upstream commit that the build used. |
+| `source.lock` | The path, commit, and version of the upstream lock file. |
+| `build.go` | The Go version that compiled the binary. |
+| `build.goos`, `build.goarch` | The target platform. |
+| `build.cgoEnabled` | The `CGO_ENABLED` setting. |
+| `build.buildTags`, `build.ldflags` | The build tags and linker flags that upstream's `make build` passed. |
+| `pinnedChecksum` | The result of the comparison with the pinned checksum. |
+
+The `build` values come from the build information in the binary
+(`go version -m`). Thus they show the toolchain that actually built the oracle.
+Upstream's Makefile sets `GOTOOLCHAIN` from the Go version in upstream's
+`go.mod`. Thus this Go version can be different from the Go version that
+builds `bdhx`.
+
+Before the parity suite uses the oracle, it runs
+`scripts/beadshx/oracle-manifest.sh check`. The check fails if the manifest is
+missing, or if the manifest names a commit that is not the locked commit. It
+also fails if the checksum of the binary is not the checksum in the manifest.
+To correct a failure, run `npm run build:oracle`. `npm run test:parity` builds
+the oracle first if the binary or its manifest is missing. If you copy the
+oracle to a different location, copy its manifest with it. The manifest has the
+name of the binary followed by `.manifest.json`. The hosted upstream-oracle lane
+keeps the manifest next to the binary in its evidence artifact.
+
+### Pinned checksum
+
+`engdocs/beadshx/program/upstream-build-baseline.json` and `.beads-toolchain`
+pin one checksum. It comes from one Go 1.26.5 build for darwin/arm64, with CGO
+and the `gms_pure_go` tag. The build compares its checksum with the pin only if
+its Go version, platform, CGO setting, and tags are the same as those of the
+pin. Then `pinnedChecksum.status` is `match` or `mismatch`. A mismatch gives a
+warning, but the build does not fail. For all other platforms and toolchains,
+the status is `unpinned`, because no pinned checksum exists for them. The build
+fails if the two pin files have different checksums.
+
+BeadsHX does not claim that the oracle build is byte-reproducible across
+toolchains. A build with the same toolchain is not byte-reproducible either.
+Upstream's `make build` does not use `-trimpath`, so the binary contains the
+path of the temporary worktree, and this path changes for each build. The
+manifest identifies the binary that the tests used. It does not prove that a
+different build gives the same bytes.

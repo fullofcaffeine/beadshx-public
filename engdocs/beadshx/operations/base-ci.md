@@ -7,7 +7,7 @@ seven days and includes the Git commit for the run.
 | Job | What it proves | What it does not prove |
 | --- | --- | --- |
 | Haxe and Go bootstrap | The locked compiler generates, checks, builds, and runs the empty BeadsHX binary. | No Beads command is compatible yet. |
-| Pinned upstream oracle | The exact Beads v1.2.1 commit builds and its focused native test passes. | This does not retest the complete upstream suite. |
+| Pinned upstream oracle | The exact Beads v1.2.1 commit builds and its focused native test passes. The evidence keeps the binary and its [build manifest](build-commands.md#upstream-oracle-build-manifest). | This does not retest the complete upstream suite. It does not prove a byte-reproducible build. |
 | Identity parity smoke | Both binaries have the expected, distinct bootstrap identities. | This is not behavior parity. |
 | License boundaries | Generated output contains the two approved notice files with exact hashes. | Later release work owns full SBOM and archive checks. |
 | Output compatibility plan | The command inventory and inherited upstream JSON corpus match the pinned Beads v1.2.1 source. | Explicit text, terminal, mixed-stream, server, signal, and post-state gaps remain unresolved. |

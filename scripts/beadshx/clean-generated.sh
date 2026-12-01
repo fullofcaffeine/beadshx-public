@@ -41,6 +41,7 @@ fi
 for path in \
 	"$repository_root/build/bin/bdhx" \
 	"$repository_root/build/bin/bd-upstream" \
+	"$repository_root/build/bin/bd-upstream.manifest.json" \
 	"$repository_root/build/packages/beadshx-development-bootstrap.zip"; do
 	if [[ -f "$path" ]]; then
 		rm -f -- "$path"

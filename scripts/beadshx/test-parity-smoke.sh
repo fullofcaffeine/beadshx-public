@@ -46,6 +46,9 @@ if ! command -v script >/dev/null 2>&1; then
 	printf 'pseudo-terminal runner is missing: script\n' >&2
 	exit 1
 fi
+# Trust the oracle only when it is the build of the locked commit that its manifest describes. Copy
+# the manifest with the binary: see engdocs/beadshx/operations/build-commands.md.
+"$repository_root/scripts/beadshx/oracle-manifest.sh" check "$oracle"
 
 oracle_identity="$("$oracle" version)"
 candidate_identity="$("$candidate" version)"

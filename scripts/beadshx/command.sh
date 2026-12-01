@@ -45,6 +45,7 @@ run_command() {
 	test-focused)
 		"$repository_root/scripts/beadshx/test-data-safety.sh" &&
 			"$repository_root/scripts/beadshx/test-toolchain-locks.sh" &&
+			"$repository_root/scripts/beadshx/test-oracle-manifest.sh" &&
 			"$repository_root/scripts/beadshx/test-bdhx-entrypoint.sh" &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/query/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/stored_metadata/compile.hxml) &&
@@ -85,7 +86,8 @@ run_command() {
 	caf-intent) "$repository_root/scripts/beadshx/test-caf-provider-intent.sh" ;;
 	parity)
 		{ [[ -x "$repository_root/build/bin/bdhx" ]] || "$repository_root/scripts/beadshx/generate-bootstrap.sh"; } &&
-			{ [[ -x "$repository_root/build/bin/bd-upstream" ]] || "$repository_root/scripts/beadshx/build-upstream-oracle.sh"; } &&
+			{ [[ -x "$repository_root/build/bin/bd-upstream" && -f "$repository_root/build/bin/bd-upstream.manifest.json" ]] ||
+				"$repository_root/scripts/beadshx/build-upstream-oracle.sh"; } &&
 		"$repository_root/scripts/beadshx/test-parity-smoke.sh"
 		;;
 	test)

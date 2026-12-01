@@ -68,6 +68,7 @@ cp -f "$repository_root/generated/go/.gitignore" "$clean_root/generated/go/.giti
 seeded_outputs=(
 	build/bin/bdhx
 	build/bin/bd-upstream
+	build/bin/bd-upstream.manifest.json
 	build/packages/beadshx-development-bootstrap.zip
 	generated/go/bdhx/.reflaxe-go-owned.json
 	generated/go/hxrt/hxrt.go

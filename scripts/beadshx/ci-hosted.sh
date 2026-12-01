@@ -68,6 +68,10 @@ case "$lane" in
         if [[ -f "$repository_root/build/bin/bd-upstream" ]]; then
             cp "$repository_root/build/bin/bd-upstream" "$evidence_root/bd-upstream"
         fi
+        # The parity lanes check the oracle against this manifest, next to the downloaded binary.
+        if [[ -f "$repository_root/build/bin/bd-upstream.manifest.json" ]]; then
+            cp "$repository_root/build/bin/bd-upstream.manifest.json" "$evidence_root/bd-upstream.manifest.json"
+        fi
         ;;
     license)
         if [[ -f "$repository_root/build/evidence/bootstrap/SHA256SUMS" ]]; then
