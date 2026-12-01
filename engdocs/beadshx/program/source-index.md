@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `ff2b50cfb3c85c1e3a31e5523b3e2223ccbfe313`.
+Required BeadsHX compiler revision: `69bcdd49637e3770e760cf54530b15447aea4ac2`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -248,6 +248,17 @@ target, `exists` and `get` on the map, and `asString` and `asMap` on
 `MapKeyValueIterator` module is gone, with its structural view and nominal
 type test in `main.go`; the other `main.go` changes are renumbered temporary
 names.
+
+Compiler task haxe_go-c5st makes `haxe.Json.parse` throw Haxe's JsonParser
+errors for invalid JSON: `hxrt/json.go` is a port of Haxe 4.3.7's
+`JsonParser.hx`, recorded as Haxe-derived in the compiler's license policy.
+haxe_go-qaso adds `go.NativeUintptr.syscallAddress`, which passes a native byte
+buffer's address to a raw `Syscall` in the call's argument list, for the macOS
+path-case fast path of beadshx-m08.55. haxe_go-uq4h keeps bytes that are not
+valid UTF-8 as one character in every String method, and haxe_go-88um shares
+class reads between the type-usage tracker and ledger, which makes the
+per-type compile pass about 11% faster. BeadsHX Go output changes only in the
+copied `hxrt/json.go` and `hxrt/string.go`.
 
 Reviewed current authority:
 

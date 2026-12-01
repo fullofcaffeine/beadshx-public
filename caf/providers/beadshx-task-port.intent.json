@@ -24,7 +24,7 @@
     },
     "compiler": {
       "project": "haxe.go",
-      "commit": "ff2b50cfb3c85c1e3a31e5523b3e2223ccbfe313"
+      "commit": "69bcdd49637e3770e760cf54530b15447aea4ac2"
     }
   },
   "proposedTaskPortCapabilities": [

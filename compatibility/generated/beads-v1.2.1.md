@@ -303,7 +303,7 @@ No command uses the `development_fallback` lane.
 | `inv:daily-workflow` | beadshx-m02-09 | `compatibility/daily-workflow/profile.json` | `fd9899ff3a728682fb61855c714c1ef6978227143402f1c3d5571ad25625ba25` |
 | `inv:effect-contracts` | beadshx-m02-06 | `compatibility/effect-contracts/plan.json` | `d194a4cac587b2cfb05e15e5333fe6d8731ac318798bd53c9eb38c8a8c40d0b1` |
 | `inv:error-contracts` | beadshx-m02-03 | `compatibility/error-contracts/plan.json` | `7636a3fedc016e2604633fa00e4a7246e710025d4ee891fb3790f89ca7a36c4c` |
-| `inv:native-pressure-policy` | beadshx-m02-07 | `compatibility/native-pressure/policy.json` | `1733f59c0270b90b8d40174caac31be1545ca7d3f6b4b95bdc3525c5ad0a0f99` |
+| `inv:native-pressure-policy` | beadshx-m02-07 | `compatibility/native-pressure/policy.json` | `bd8c58fbc773d7764e01f5ce7ccfac6c8ac07ce9235bb7d5921fedf510fd8c82` |
 | `inv:output-contracts` | beadshx-m02-02 | `compatibility/output-contracts/plan.json` | `776d6255ddc67cc752f4374b0b2fe449304b492028aa079c128d2496ee42f508` |
 | `inv:performance-comparison` | beadshx-m02-08 | `compatibility/performance-baseline/comparison.json` | `8d97045c3ab793df904ddbcb701b5d3f8060cad8b072c3d0a487518cd7a78500` |
 | `inv:performance-policy` | beadshx-m02-08 | `compatibility/performance-baseline/policy.json` | `f8e73e68628e56d20da2d2a434b347f839699fd716281d46e2c4a30a590a0297` |
