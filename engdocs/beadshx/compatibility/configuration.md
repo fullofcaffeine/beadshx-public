@@ -84,6 +84,46 @@ Upstream then runs the command with the settings that loaded, and so does
 `bdhx`, for every command that reads the database too. `where` still prints
 the issue prefix from the embedded database, as upstream does.
 
+## Debug lines
+
+When `BD_DEBUG` is set to a value that is not empty when the process starts,
+upstream prints debug lines on stderr, and so does `bdhx`. A `BD_DEBUG` value
+in `.beads/.env` does not count. The lines are:
+
+- Each config load prints a line for each file that it reads:
+  `Debug: loaded config from <path>` for the first file,
+  `Debug: merged config from <path>` for each other file, and
+  `Debug: merged local config from <path>` for `config.local.yaml`. Without
+  a `config.yaml` file, the load prints
+  `Debug: no config.yaml found; using defaults and environment variables`. A
+  file that does not parse ends the lines of its load, before the config
+  warning. Every command loads at its start, also a command that does not
+  parse. Each setup of the selected workspace loads again, so these lines
+  come at the same points as the config warnings above. A path has the name
+  that the setup gives the directory, so a relative `--db` path or
+  `BEADS_DIR` gives relative paths.
+- Before the store opens, one line tells how the database was chosen:
+  `Debug: config discovery at <dir> -> metadata=false (...), config.yaml=...`
+  before the warning for a workspace without `.beads/metadata.json`, and
+  `Debug: metadata loaded without dolt_database; using default database
+  name "beads" at <dir> -> ...` when `.beads/metadata.json` has no
+  `dolt_database` and `BEADS_DOLT_SERVER_DATABASE` is not set. The line
+  gives Go's error of the check of each file, or `<nil>`.
+- After a command that succeeds, outside strict read-only mode, the
+  maintenance steps log what they skip. With `BD_GIT_HOOK=1`, the backup
+  prints `backup: skipping — running as git hook`. A command that is not one
+  of upstream's read-only commands, such as `version`, `where`, `status` or
+  `bd help`, also prints `auto-export: skipping — running as git hook` with
+  `BD_GIT_HOOK=1`. Such a command prints
+  `dolt auto-push: skipped (sandbox mode)` after `--sandbox`, but only when
+  it opened the store, or else `dolt auto-push: skipped (dolt.local-only=true)`
+  when that setting is on.
+- When a read of `ready --explain` after its blocked list fails, it prints
+  `warning: failed to get dependency counts: <error>` or a similar line for
+  that read. As in upstream, these lines have no line feed at the end.
+
+For the debug lines that are still different, see [Limits](limits.md).
+
 ## Permission warning
 
 Like upstream, each setup also prints `Warning: <dir> has permissions 0755

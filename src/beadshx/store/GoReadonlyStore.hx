@@ -1715,7 +1715,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			counts: new Map(),
 			dependencies: new Map(),
 			cycles: [],
-			blockers: []
+			blockers: [],
+			failures: [null, null, null, null]
 		};
 	}
 

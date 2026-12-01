@@ -206,6 +206,7 @@ final class Parser {
 		var ignoreSchemaSkew = false;
 		var quiet = false;
 		var noColor = false;
+		var sandbox = false;
 		var cpuProfile = false;
 		var memProfilePath = "";
 		var expectedValue:Null<ExpectedValue> = null;
@@ -968,6 +969,12 @@ final class Parser {
 					noColor = value;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--sandbox=")) {
+				final value = booleanValue("--sandbox", argument.substr(10));
+				if (value != null)
+					sandbox = value;
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--watch=")
 				|| StringTools.startsWith(argument, "--thread=")
 				|| StringTools.startsWith(argument, "--refs=")
@@ -1392,7 +1399,9 @@ final class Parser {
 					quiet = true;
 				case "--no-color":
 					noColor = true;
-				case "--sandbox" | "--verbose" | "-v":
+				case "--sandbox":
+					sandbox = true;
+				case "--verbose" | "-v":
 					// This command profile is already read-only and synchronous.
 				case "--version" | "-V":
 					// The root's own flag; the root prints the version when it runs with it.
@@ -1713,6 +1722,7 @@ final class Parser {
 				ignoreSchemaSkew: ignoreSchemaSkew,
 				quiet: quiet,
 				noColor: noColor,
+				sandbox: sandbox,
 				cpuProfile: cpuProfile,
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
@@ -2134,6 +2144,7 @@ final class Parser {
 				ignoreSchemaSkew: ignoreSchemaSkew,
 				quiet: quiet,
 				noColor: noColor,
+				sandbox: sandbox,
 				cpuProfile: cpuProfile,
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,

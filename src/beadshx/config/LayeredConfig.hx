@@ -44,6 +44,16 @@ final class LayeredConfig {
 	/** Upstream Initialize's error; the registry keeps what loaded before it, as upstream's does. */
 	public final failure:Null<String>;
 
+	/**
+		The lines that upstream Initialize logs with debug.Logf while it loads
+		(internal/config/config.go:363-391), which upstream prints on stderr
+		when BD_DEBUG is set: one for the first file that it reads, one for each
+		file that it merges over it and one for config.local.yaml, each after
+		its load, or one line when no config.yaml exists. A file that does not
+		load ends the lines there, as it ends the load.
+	**/
+	public final debugText:String;
+
 	/** Upstream's process-start initialization: the current directory and the caller's BEADS_DIR, before any `.beads/.env`. */
 	public static function atStartup():LayeredConfig {
 		return new LayeredConfig(Sys.getCwd(), WorkspaceEnvironment.callerBeadsDir());
@@ -134,7 +144,9 @@ final class LayeredConfig {
 		registry.setEnvKeyReplacer(StringsPkg.newReplacer(".", "_", "-", "_"));
 		registry.automaticEnv();
 		setDefaults(registry);
-		failure = readFiles(registry, paths, primaryPath);
+		final log = new StringBuf();
+		failure = readFiles(registry, paths, primaryPath, log);
+		debugText = log.toString();
 	}
 
 	/** Upstream doltserver.IsSharedServerMode, which makes an unset backup.enabled read as off. */
@@ -322,19 +334,26 @@ private function commaEntries(entries:Array<String>):Array<String> {
 	return parts;
 }
 
-/** Reads the lowest file and merges the others over it, then config.local.yaml beside the primary file. */
-private function readFiles(registry:Viper, paths:Array<String>, primaryPath:String):Null<String> {
-	if (paths.length == 0)
+/**
+	Reads the lowest file and merges the others over it, then config.local.yaml
+	beside the primary file. Adds upstream's debug line for each load to `log`.
+**/
+private function readFiles(registry:Viper, paths:Array<String>, primaryPath:String, log:StringBuf):Null<String> {
+	if (paths.length == 0) {
+		log.add("Debug: no config.yaml found; using defaults and environment variables\n");
 		return null;
+	}
 	registry.setConfigFile(paths[0]);
 	final readError = registry.readInConfig();
 	if (readError != null)
 		return 'error reading config file: ${readError.toString()}';
+	log.add('Debug: loaded config from ${paths[0]}\n');
 	for (index in 1...paths.length) {
 		registry.setConfigFile(paths[index]);
 		final mergeError = registry.mergeInConfig();
 		if (mergeError != null)
 			return 'error merging config file ${paths[index]}: ${mergeError.toString()}';
+		log.add('Debug: merged config from ${paths[index]}\n');
 	}
 	// Viper ignores an empty path, so with only user files the last one stays current.
 	registry.setConfigFile(primaryPath);
@@ -344,6 +363,7 @@ private function readFiles(registry:Viper, paths:Array<String>, primaryPath:Stri
 		final localError = registry.mergeInConfig();
 		if (localError != null)
 			return 'error merging local config file: ${localError.toString()}';
+		log.add('Debug: merged local config from ${localPath}\n');
 		registry.setConfigFile(primaryPath);
 	}
 	return null;

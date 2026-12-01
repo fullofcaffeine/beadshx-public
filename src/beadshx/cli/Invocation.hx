@@ -45,6 +45,13 @@ typedef Invocation = {
 	**/
 	final noColor:Bool;
 
+	/**
+		The --sandbox value, which pflag reads as a bool. Upstream's sandbox
+		mode only skips the Dolt auto-push after a command, which this build
+		never runs; its post-run logs that skip under BD_DEBUG.
+	**/
+	final sandbox:Bool;
+
 	final cpuProfile:Bool;
 	final memProfilePath:String;
 	final showHelp:Bool;

@@ -1704,6 +1704,12 @@ compare_real_database() {
 	# A pre-run error of the root command, and an unknown topic of cobra's help command, end with the root usage,
 	# which names each build and lists its commands.
 	root-usage-error) stderr_rules=work-path,log-time,root-usage ;;
+	# Upstream's BD_DEBUG lines name the user config.yaml under each side's own HOME, which Go prints cleaned.
+	debug-home | debug-home-stderr-only)
+		stderr_rules=work-path,log-time,home-path
+		oracle_values+=(--home "$(cd "$oracle_root/user-home" && pwd -L)")
+		candidate_values+=(--home "$(cd "$candidate_root/user-home" && pwd -L)")
+		;;
 	esac
 	record_normalizers "$case_root" stderr "$stderr_rules"
 	normalize_output "$name" "$case_root/oracle.stderr" "$case_root/oracle.stderr.normalized" "$stderr_rules" \
@@ -1745,8 +1751,9 @@ compare_real_database() {
 		oracle_values+=(--thanks-source "$repository_root/cmd/bd/thanks.go")
 		candidate_values+=(--thanks-source "$repository_root/cmd/bd/thanks.go")
 		;;
+	debug-home) stdout_rules=work-path ;;
 	# version, --version and the root help print this build's own name, identity and commands.
-	stderr-only)
+	stderr-only | debug-home-stderr-only)
 		if ! is_build_output_command "$@"; then
 			printf '%s: stderr-only compares only version, version --json, --version, --help and the root command\n' \
 				"$name" >&2
@@ -9410,43 +9417,195 @@ compare_real_database_sql read-failure-show-thread-json exact "$read_failure_dep
 compare_real_database_sql read-failure-show-dependents-json exact "$read_failure_dependency_type_sql" \
 	show "$real_database_issue_id" "$real_database_bug_id" --include-dependents --json
 
-# An embedded list reads its page, and the blocking notes of the flat view, with Haxe-owned SQL, so it
-# never opens the native store. That open would run upstream's config package, which logs its load of
-# config.yaml under BD_DEBUG. bdhx prints no debug lines itself, so an empty stderr shows no native open.
+# With BD_DEBUG set to anything when the process starts, upstream's internal/debug prints its lines on
+# stderr. Each config load logs the files that it reads, after each read: "loaded" for the first,
+# "merged" for each other one and for config.local.yaml, or one line when no config.yaml exists
+# (internal/config/config.go:363-391). A file that does not parse ends the lines of its load, before the
+# warning. The package init loads for every command, even one that fails to parse, and each setup of the
+# selected workspace loads again, with BEADS_DIR as that setup names the directory (see the reinitialize
+# warnings above): once more for version, the root help and bd help <command>, never for --help, and twice
+# for where and for the commands that open a store.
 real_database_extra_env=(BD_DEBUG=1)
-candidate_only_exit=0
-# The two abbreviation issues share a priority, so list, search and query order them by creation time,
-# newest first, and then by ID. The seed creates them one after the other, often within one second, so
-# these exact expectations pin their creation times: test-abcd22 is the newer one.
-abbreviation_order_sql="UPDATE issues SET created_at = '2026-08-21 10:00:00', updated_at = updated_at WHERE id = 'test-abcd11';
-UPDATE issues SET created_at = '2026-08-21 10:00:01', updated_at = updated_at WHERE id = 'test-abcd22';"
-expect_candidate_failure embedded-list-flat-without-native-open \
-	$'○ test-abcd22 [P2] [task] - Ambiguous abbreviation issue (blocks: test-abcd11)\n● test-abcd11 [P2] [task] - Unique abbreviation issue (blocked by: test-abcd22)' \
-	"" "$abbreviation_order_sql" --readonly list --flat --id test-abcd11,test-abcd22
+compare_real_database debug-version stderr-only version
+compare_real_database debug-root stderr-only
+compare_real_database debug-help-command exact help list
+compare_real_database debug-help-flag exact list --help
+compare_real_database debug-unknown-command exact frobnicate
+compare_real_database debug-unknown-flag exact count --frobnicate
+compare_real_database debug-where exact where
+compare_real_database debug-where-json exact where --json
+compare_real_database debug-list exact list
+compare_real_database debug-list-json exact list --json
+compare_real_database debug-list-format exact list --format '{{.ID}} {{.Title}}'
+compare_real_database debug-show exact show "$real_database_bug_id"
+compare_real_database debug-show-json exact show "$real_database_bug_id" --json
+compare_real_database debug-show-missing exact show test-missing
+compare_real_database debug-count exact count
+compare_real_database debug-ready exact ready
+compare_real_database debug-ready-json exact ready --json
+compare_real_database debug-search exact search parity
+compare_real_database debug-query-json exact query status=open --json
+compare_real_database debug-status exact status
+compare_real_database debug-info-json exact info --json
+compare_real_database debug-ping ping-human ping
+compare_real_database debug-stale exact stale
+compare_real_database debug-orphans exact orphans
+compare_real_database debug-blocked exact blocked
+compare_real_database debug-children exact children "$real_database_epic_id"
+compare_real_database debug-dep-list exact dep list "$real_database_issue_id"
+compare_real_database debug-dep-tree exact dep tree "$real_database_issue_id"
+compare_real_database debug-dep-cycles exact dep cycles
+compare_real_database debug-graph exact graph "$real_database_issue_id"
+compare_real_database debug-graph-check exact graph check
+compare_real_database debug-comments exact comments "$real_database_issue_id"
+compare_real_database debug-history exact history "$real_database_issue_id"
+compare_real_database debug-events-export exact events export --json
+compare_real_database debug-label-list exact label list "$real_database_issue_id"
+compare_real_database debug-label-list-all exact label list-all
+compare_real_database debug-types exact types
+compare_real_database debug-statuses exact statuses
+compare_real_database debug-config-get exact config get issue_prefix
+compare_real_database debug-config-get-yaml exact config get export.auto
+compare_real_database debug-config-list exact config list
+compare_real_database debug-config-show exact config show
+compare_real_database debug-config-validate exact config validate
+compare_real_database debug-config-drift exact config drift
+compare_real_database debug-readonly-count exact --readonly count
+# A --db path sets up the directory once, as upstream derives it from the path as given, so a relative
+# path gives relative file names; so does a relative BEADS_DIR, which keeps the startup load from the
+# config.yaml that the current directory's walk finds. -C changes the directory of the setups only.
+compare_real_database debug-db-path-count exact --db .beads count
+compare_real_database debug-db-path-where exact --db .beads where
+compare_real_database debug-db-path-version stderr-only --db .beads/embeddeddolt version
+compare_real_database debug-directory-list exact -C . list
+real_database_extra_env=(BD_DEBUG=1 "BEADS_DIR=<work>/.beads")
+compare_real_database debug-beads-dir-count exact count
+real_database_extra_env=(BD_DEBUG=1 BEADS_DIR=.beads)
+compare_real_database debug-relative-beads-dir-count exact count
+compare_real_database debug-relative-beads-dir-where exact where
+real_database_extra_env=(BD_DEBUG=1)
+make_debug_start_directory() {
+	mkdir -p "$1/work/sub"
+}
+real_database_setup=make_debug_start_directory
+real_database_directory=sub
+compare_real_database debug-parent-directory-count exact -C .. count
+real_database_directory=""
+real_database_setup=""
+compare_real_database_local_config debug-local-config-count exact "" "parity: true" count
+compare_real_database_local_config debug-local-config-where exact "" "parity: true" where
+real_database_setup=break_workspace_config
+compare_real_database debug-broken-config-count exact count
+compare_real_database debug-broken-config-where exact where
+real_database_setup=write_broken_local_config
+compare_real_database debug-broken-local-config-count exact count
+real_database_setup=write_user_config_and_break_workspace_config
+compare_real_database debug-user-config-broken-config-count debug-home count
+write_debug_user_config() {
+	mkdir -p "$1/user-home/.config/bd"
+	printf 'parity: true\n' >"$1/user-home/.config/bd/config.yaml"
+}
+real_database_setup=write_debug_user_config
+compare_real_database debug-user-config-count debug-home count
+compare_real_database debug-user-config-version debug-home-stderr-only version
+real_database_setup=""
+# Before the store opens, upstream logs how it chose the database (cmd/bd/main.go:360-366, :1449-1486):
+# for a workspace without metadata.json, right before its warning, and for a metadata.json without a
+# dolt_database while BEADS_DOLT_SERVER_DATABASE is unset. Each line says whether os.Stat finds
+# metadata.json and config.yaml, with Go's error for each.
+real_database_setup=no_metadata_default_database
+compare_real_database debug-no-metadata-count exact count
+compare_real_database debug-no-metadata-where exact where
+debug_default_database_without_config() {
+	no_metadata_default_database "$1"
+	rm -f "$1/work/.beads/config.yaml"
+}
+real_database_setup=debug_default_database_without_config
+compare_real_database debug-no-metadata-no-config-count exact count
+debug_metadata_default_database() {
+	mv -f "$1/work/.beads/embeddeddolt/test" "$1/work/.beads/embeddeddolt/beads"
+}
+real_database_setup=debug_metadata_default_database
+real_database_extra_metadata='del(.dolt_database)'
+compare_real_database debug-metadata-default-database-count exact count
+compare_real_database debug-metadata-default-database-list-json exact list --json
+compare_real_database debug-metadata-default-database-db-path-count exact --db .beads count
+real_database_extra_env=(BD_DEBUG=1 BEADS_DOLT_SERVER_DATABASE=beads)
+compare_real_database debug-metadata-default-database-variable-count exact count
+real_database_extra_env=(BD_DEBUG=1)
+real_database_extra_metadata=""
+real_database_setup=""
+# After a command that succeeds, outside strict read-only mode, upstream's post-run maintenance logs
+# the steps that it skips: the backup while BD_GIT_HOOK is 1 (cmd/bd/backup_auto.go:96-99), and for a
+# command that is not one of its read-only commands by cobra's leaf name, the JSONL export while
+# BD_GIT_HOOK is 1 (export_auto.go:43-46) and the Dolt auto-push in sandbox mode or with the
+# dolt.local-only setting (dolt_autopush.go:105-112). Its help command is named `help`. The post-run sees
+# --sandbox only after the pre-run opened the store and copied its flags (syncCommandContext), so where,
+# version, help pages and a config command that runs without a store never log the sandbox skip.
+real_database_extra_env=(BD_DEBUG=1 BD_GIT_HOOK=1)
+compare_real_database debug-git-hook-list exact list
+compare_real_database debug-git-hook-label-list exact label list "$real_database_issue_id"
+compare_real_database debug-git-hook-status exact status
+compare_real_database debug-git-hook-where exact where
+compare_real_database debug-git-hook-version stderr-only version
+compare_real_database debug-git-hook-help-command exact help list
+compare_real_database debug-git-hook-config-get exact config get issue_prefix
+compare_real_database debug-git-hook-readonly-status exact --readonly status
+compare_real_database debug-git-hook-failure exact show test-missing
+real_database_extra_env=(BD_DEBUG=1)
+compare_real_database debug-sandbox-status exact --sandbox status
+compare_real_database debug-sandbox-types exact types --sandbox
+compare_real_database debug-sandbox-config-get-yaml exact config get export.auto --sandbox
+compare_real_database debug-sandbox-config-validate-json exact config validate --json --sandbox
+compare_real_database debug-sandbox-where exact where --sandbox=true
+compare_real_database debug-sandbox-help-command exact help list --sandbox
+compare_real_database debug-sandbox-list exact list --sandbox
+compare_real_database debug-sandbox-ping ping-human ping --sandbox
+compare_real_database debug-sandbox-false-status exact status --sandbox=false
+compare_real_database debug-sandbox-bad-value exact status --sandbox=bogus
+compare_real_database_config debug-local-only-status exact 'dolt.local-only: true' status
+# Without a database, upstream's pre-run lets a config command run without a store, so it never sees --sandbox.
+compare_no_workspace_env debug_no_workspace_sandbox_config_get BD_DEBUG=1 config get export.auto --sandbox
+compare_no_workspace_env debug_no_workspace_list BD_DEBUG=1 list
+compare_no_workspace_env debug_no_workspace_unknown_command BD_DEBUG=1 frobnicate
+compare_real_database_config debug-local-only-sandbox-where exact 'dolt.local-only: true' where --sandbox
+compare_real_database_config debug-local-only-list exact 'dolt.local-only: true' list
+real_database_extra_env=(BD_DEBUG=1 BD_DOLT_LOCAL_ONLY=true)
+compare_real_database debug-local-only-variable-stale exact stale
+real_database_extra_env=(BD_DEBUG=1)
+# ready --explain logs a failure of each read after GetBlockedIssues, with no line feed after it
+# (cmd/bd/ready.go:474-505). Without thread_id the dependency records fail; without the type column
+# every read of the dependency tables fails.
+compare_real_database_sql debug-read-failure-ready-explain-records exact "$read_failure_thread_id_sql" ready --explain
+compare_real_database_sql debug-read-failure-ready-explain-records-json exact "$read_failure_thread_id_sql" \
+	ready --explain --json
+compare_real_database_sql debug-read-failure-ready-explain-dependency-type exact \
+	"$read_failure_search_dependency_type_sql" ready --explain
+# An embedded list reads its page, and the blocking notes of the flat view, with Haxe-owned SQL, so it
+# never opens the native store. That open would run upstream's config package once more, which logs one
+# more load of config.yaml under BD_DEBUG, so the same stderr as upstream's shows that no native open ran.
+compare_real_database embedded-list-flat-without-native-open exact --readonly list --flat --id test-abcd11,test-abcd22
 # So does ready, also for an empty page, which then reads whether any issue is open, and a list --ready page.
-expect_candidate_failure embedded-ready-empty-without-native-open \
-	$'\n✨ No ready work found (all issues have blocking dependencies)' "" "" --readonly ready --assignee nobody
-expect_candidate_failure embedded-list-ready-without-native-open "[]" "" "" --readonly list --ready --assignee nobody --json
+compare_real_database embedded-ready-empty-without-native-open exact --readonly ready --assignee nobody
+compare_real_database embedded-list-ready-without-native-open exact --readonly list --ready --assignee nobody --json
 # So do count, also grouped, search, and query, which reads every issue and wisp as its candidates.
-expect_candidate_failure embedded-count-without-native-open "2" "" "" --readonly count --id test-abcd11,test-abcd22
-expect_candidate_failure embedded-count-by-label-without-native-open \
-	'{"groups":[{"count":2,"group":"(no labels)"}],"schema_version":1,"total":2}' "" "" \
+compare_real_database embedded-count-without-native-open exact --readonly count --id test-abcd11,test-abcd22
+compare_real_database embedded-count-by-label-without-native-open exact \
 	--readonly count --id test-abcd11,test-abcd22 --by-label --json
-expect_candidate_failure embedded-search-without-native-open \
-	$'Found 2 issues matching \'abbreviation\':\ntest-abcd22 [P2] [task] open - Ambiguous abbreviation issue\ntest-abcd11 [P2] [task] open - Unique abbreviation issue' \
-	"" "$abbreviation_order_sql" --readonly search abbreviation
-expect_candidate_failure embedded-query-without-native-open \
-	$'Found 2 issues:\n○ test-abcd22 [P2] [task] - Ambiguous abbreviation issue\n○ test-abcd11 [P2] [task] - Unique abbreviation issue' \
-	"" "$abbreviation_order_sql" --readonly query title=abbreviation
+compare_real_database embedded-search-without-native-open exact --readonly search abbreviation
+compare_real_database embedded-query-without-native-open exact --readonly query title=abbreviation
 # So do the reads that follow.
-expect_candidate_failure embedded-status-without-native-open \
-	'{"schema_version":1,"summary":{"average_lead_time_hours":0,"blocked_issues":2,"closed_issues":3,"deferred_issues":0,"epics_eligible_for_closure":0,"in_progress_issues":1,"open_issues":21,"pinned_issues":0,"ready_issues":19,"total_issues":26}}' \
-	"" "" --readonly status --json
-expect_candidate_failure embedded-orphans-without-native-open "null" "" "" --readonly orphans --label absent-orphan-label --json
+compare_real_database embedded-status-without-native-open exact --readonly status --json
+compare_real_database embedded-orphans-without-native-open exact --readonly orphans --label absent-orphan-label --json
 # The only store use of types --sections is the pre-run's open.
-expect_candidate_failure embedded-types-sections-without-native-open \
-	'[{"name":"task","sections":["## Acceptance Criteria"]},{"name":"bug","sections":["## Steps to Reproduce","## Acceptance Criteria"]},{"name":"feature","sections":["## Acceptance Criteria"]},{"name":"chore","hint":"no required sections"},{"name":"epic","sections":["## Success Criteria"]},{"name":"decision","sections":["## Decision","## Rationale","## Alternatives Considered"]},{"name":"spike","sections":["## Goal","## Findings"]},{"name":"story","sections":["## Acceptance Criteria"]},{"name":"milestone","hint":"no required sections"}]' \
-	"" "" --readonly types --sections --json
+compare_real_database embedded-types-sections-without-native-open exact --readonly types --sections --json
+# A list --format template that needs upstream's Go types runs in the Go facade (see the list --format
+# cases), whose store open loads config.yaml once more and logs it. The template renders once for each
+# dependency row, and the bug has none, so stdout stays empty.
+candidate_only_exit=0
+expect_candidate_failure debug-list-format-go-types-facade "" \
+	$'Debug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml' \
+	"" list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}'
 candidate_only_exit=1
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 

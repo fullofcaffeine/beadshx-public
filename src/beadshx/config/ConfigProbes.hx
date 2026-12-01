@@ -148,6 +148,22 @@ final class ConfigProbes {
 	}
 
 	/**
+		Upstream logConfigDiscovery (cmd/bd/main.go:360-366): the debug line
+		for the `.beads` directory `beadsDir`, as upstream names it, with
+		`reason`. It says whether os.Stat finds metadata.json and config.yaml
+		there, each with its error as Go's `%v` prints it, `<nil>` for none.
+	**/
+	public static function configDiscoveryLine(beadsDir:String, reason:String):String {
+		final metadataError = OsPkg.stat(FilepathPkg.join(beadsDir, "metadata.json")).value2;
+		final yamlError = OsPkg.stat(FilepathPkg.join(beadsDir, "config.yaml")).value2;
+		final metadataText = metadataError == null ? "<nil>" : metadataError.text();
+		final yamlText = yamlError == null ? "<nil>" : yamlError.text();
+		final metadataFound = metadataError == null;
+		final yamlFound = yamlError == null;
+		return 'Debug: ${reason} at ${beadsDir} -> metadata=${metadataFound} (${metadataText}), config.yaml=${yamlFound} (${yamlText})\n';
+	}
+
+	/**
 		Upstream config.CheckBeadsDirPermissions: the warning for the directory
 		`path`, as upstream names it, when group or others have a permission
 		bit on it (see beadsDirPermissionWarning). The bits come from os.Stat,

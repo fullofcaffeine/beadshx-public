@@ -21,4 +21,11 @@ typedef ReadyExplainReads = {
 
 	/** GetIssuesByIDs of the blockers of the blocked issues. */
 	final blockers:Array<RelatedIssue>;
+
+	/**
+		The error of each of the four reads, in that order, as upstream's store
+		call returns it, or null for a read that did not fail. Upstream logs
+		each error under BD_DEBUG.
+	**/
+	final failures:Array<Null<String>>;
 }

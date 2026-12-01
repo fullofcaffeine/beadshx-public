@@ -65,28 +65,34 @@ final class EmbeddedReadyReader {
 		DetectCycles, and GetIssuesByIDs of the blockers. Upstream only logs a
 		failure of each, so a failed read leaves its part empty. When only a
 		release step fails, upstream's withConn has already set the result, and
-		the command keeps it, so this keeps it too.
+		the command keeps it, so this keeps it too. Each read's error, as
+		upstream's withConn returns it, goes with the reads for upstream's log.
 	**/
 	public static function explainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
 		final counts = new Map<String, {final dependencies:Int; final dependents:Int;}>();
-		for (id => value in kept(EmbeddedSession.withRead(beadsDir, databaseName,
-			(context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, readyIds)),
-			new Map()))
+		final countsRead = EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, readyIds));
+		for (id => value in kept(countsRead, new Map()))
 			counts.set(id, {dependencies: value.dependencies, dependents: value.dependents});
 		final dependencies = new Map<String, Array<{final dependsOnId:String; final type:String;}>>();
-		for (id => rows in kept(EmbeddedSession.withRead(beadsDir, databaseName,
-			(context, transaction) -> SqlExportReader.dependencyRecords(context, transaction, readyIds)),
-			new Map()))
+		final dependenciesRead = EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlExportReader.dependencyRecords(context, transaction, readyIds));
+		for (id => rows in kept(dependenciesRead, new Map()))
 			dependencies.set(id, [for (row in rows) {dependsOnId: row.dependsOnId, type: row.type}]);
-		final cycles = kept(EmbeddedSession.withRead(beadsDir, databaseName, SqlGraphReader.readGraphCycles), []);
-		final blockers = kept(EmbeddedSession.withRead(beadsDir, databaseName,
-			(context, transaction) -> SqlIssueBatchReader.readIssuesByIds(context, transaction, blockerIds)),
-			[]);
+		final cyclesRead = EmbeddedSession.withRead(beadsDir, databaseName, SqlGraphReader.readGraphCycles);
+		final blockersRead = EmbeddedSession.withRead(beadsDir, databaseName,
+			(context, transaction) -> SqlIssueBatchReader.readIssuesByIds(context, transaction, blockerIds));
 		return {
 			counts: counts,
 			dependencies: dependencies,
-			cycles: cycles,
-			blockers: blockers
+			cycles: kept(cyclesRead, []),
+			blockers: kept(blockersRead, []),
+			failures: [
+				failureOf(countsRead),
+				failureOf(dependenciesRead),
+				failureOf(cyclesRead),
+				failureOf(blockersRead)
+			]
 		};
 	}
 
@@ -95,6 +101,14 @@ final class EmbeddedReadyReader {
 		return switch read {
 			case EmbeddedReadFinished(Success(value), _): value;
 			case EmbeddedReadFinished(Failure(_), _) | EmbeddedReadNotStarted(_, _, _): empty;
+		};
+	}
+
+	/** The error that upstream's store call returns for a best-effort read (see EmbeddedReadWording.joinedResult), or null. */
+	static function failureOf<T>(read:EmbeddedRead<StoreResult<T>>):Null<String> {
+		return switch WORDING.joinedResult(read) {
+			case Failure(message): message;
+			case Success(_): null;
 		};
 	}
 

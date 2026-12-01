@@ -52,7 +52,22 @@ exists. Each item has a difference record in the
   temporary directory or the account's home directory, upstream asks Git for
   the workspace's repository and runs `git remote`, unless `backup.enabled`
   is set or the workspace uses a SQL server. So `bdhx` starts two Git
-  processes fewer there.
+  processes fewer there. With `BD_DEBUG` set, upstream also logs what the
+  backup step did, for example `backup: completed successfully`.
+- When `.beads/.local_version` names an older release, upstream's commands
+  outside strict read-only mode write the current version to that file, and
+  `ready` and some `list` views print `🔄 bd upgraded from v<old> to v1.2.1
+  since last use` and a hint before their output. With `BD_DEBUG` set,
+  upstream's automatic migration step then logs its result, for example
+  `auto-migrate: skipping migration, database does not exist: <dir>/dolt` for
+  an embedded workspace, with no line feed. `bdhx` does none of these
+  (beadshx-m12-03).
+- When a `molecules.jsonl` file is in the workspace's `.beads` directory, in
+  `~/.beads` or in `$GT_ROOT/.beads`, upstream's commands that open the store
+  add each template from it that the database does not have yet. With
+  `BD_DEBUG` set, they log `loaded 1 molecules from [<path>]`, or
+  `molecule <id> already exists, skipping`, with no line feed. `bdhx` does
+  not read these files.
 - Without strict read-only mode, upstream's ready reads (`ready`, also
   `--json`, and `list --ready`) first return every issue and wisp whose dated
   defer has passed to `open`, record a `status_changed` event by
@@ -319,13 +334,17 @@ exists. Each item has a difference record in the
   `ready` and `children` report that they are not available yet for
   server-mode workspaces, because `bdhx` cannot count the issues for
   upstream's note there.
-- With `BD_DEBUG` set, upstream prints its debug lines on stderr, and `bdhx`
-  does not (beadshx-m08.82). A read that still goes through upstream's code in
-  a native facade prints that code's `Debug: loaded config from ...` line,
-  for example any read of a server-mode workspace. An embedded `list`,
-  `children`, `ready`, `count`, `search`, `query`, `ping`, `info`, `status`,
-  `orphans` or `types --sections` prints none, unless it runs a
-  `list --format` template in the Go facade (see the next item).
+- With `BD_DEBUG` set, `bdhx` prints upstream's debug lines (see
+  [Configuration](configuration.md#debug-lines)). A read that a native facade
+  still serves loads the config once more, and so prints the
+  `Debug: loaded config from ...` lines of one more load after upstream's
+  lines: every read of a server-mode workspace, and a `list --format`
+  template in the Go facade (see the next item). These reads move to Haxe
+  with the facade (beadshx-93q9.6).
+- `--verbose` (`-v`) changes nothing in `bdhx`. In upstream it turns on the
+  debug lines after the config load at the start, and it logs each setting
+  that a flag or a variable overrides, as `Config: json overridden by
+  command-line flag (was: false from config file, now: true)`.
 - `bdhx` renders most `list --format` Go templates itself (see
   [Read commands](read-commands.md#list---format-templates)). Some templates
   need upstream's Go types, for example `{{printf "%T" .Type}}`,

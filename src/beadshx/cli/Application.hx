@@ -581,6 +581,26 @@ final class Application {
 	/** The styles for `colors`, built when a view first renders with them; see `terminalStyles`. */
 	var builtStyles:Null<TerminalStyles> = null;
 
+	/** The `.beads` directory as the last setup named it (see loadSelectedConfig); null before one. */
+	var lastSetupDirectory:Null<String> = null;
+
+	/**
+		Whether a config command ran without a store, as upstream's pre-run
+		lets one when it finds no database (configCommandCanRunWithoutStore,
+		cmd/bd/main.go:1258). Upstream's pre-run copies its flags into the
+		command context only after it opened the store (syncCommandContext,
+		:1576, :1706), and only then does its post-run see sandbox mode
+		(isSandboxMode, cmd/bd/context.go:254).
+	**/
+	var storeSkipped = false;
+
+	/**
+		Whether upstream's internal/debug prints its lines (see `debugLog`).
+		`run` reads BD_DEBUG before anything else, as upstream's package
+		variable does, so a `.beads/.env` value never counts.
+	**/
+	var debugLogging = false;
+
 	/** The stored config values that the command read (storedConfigValue), by workspace, database and key. */
 	final storedConfigReads = new Map<String, String>();
 
@@ -616,18 +636,21 @@ final class Application {
 		Runs one process's command. With colors on, upstream's internal/ui
 		package init first asks the terminal for its background, before any
 		output, for every command. Upstream's cmd/bd package init then loads
-		config.yaml before it parses any argument, so a file that does not parse
-		prints its warning next, once, for every command, and the command
-		continues with what loaded. That load reads the process's own directory,
-		never -C. Right after its -C check, upstream's pre-run refuses BD_BACKEND
-		and BD_DATABASE_BACKEND (see blockedEnvironmentVariable).
+		config.yaml before it parses any argument, so its debug lines (see
+		`debugLog`), and the warning for a file that does not parse, print next,
+		once, for every command, and the command continues with what loaded.
+		That load reads the process's own directory, never -C. Right after its
+		-C check, upstream's pre-run refuses BD_BACKEND and BD_DATABASE_BACKEND
+		(see blockedEnvironmentVariable).
 	**/
 	public function run(args:Array<String>):Int {
+		debugLogging = environmentValue("BD_DEBUG") != "";
 		colors = shouldUseColor(environmentValue, output.isStdoutTerminal());
 		startupColors = colors;
 		if (colors)
 			darkBackground = output.hasDarkBackground();
 		final startup = LayeredConfig.atStartup();
+		debugLog(startup.debugText);
 		if (startup.failure != null)
 			output.writeStderr('Warning: failed to initialize config: ${startup.failure}\n');
 		// Read before the parser's .env step, which loads variables that upstream loads only after its check.
@@ -726,21 +749,40 @@ final class Application {
 		(cmd/bd/prime.go:347), unless BD_GIT_HOOK is 1, backup.enabled is set
 		or the command uses a SQL server (backup_auto.go:40); then the prune
 		finds the workspace again (:1875).
+
+		Under BD_DEBUG the steps log what they skip (see `debugLog`): the
+		backup when BD_GIT_HOOK is 1 (backup_auto.go:96-99), and for a command
+		that is not one of upstream's read-only commands by cobra's leaf name,
+		the JSONL export when BD_GIT_HOOK is 1 (:1839, export_auto.go:43-46)
+		and the Dolt auto-push in sandbox mode (see `storeSkipped`) or with the
+		dolt.local-only setting (:1848, dolt_autopush.go:105-112). Upstream's
+		help command is named `help`, which is not a read-only command.
 	**/
 	function postRunLookups(invocation:Invocation):Void {
-		if (lookups.followsNothing())
+		if (lookups.followsNothing() && !debugLogging)
 			return;
 		final location = boundWorkspace;
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
 		if (strictReadonly(invocation, config))
 			return;
 		final proxied = location != null && location.proxiedServer;
-		if (!proxied
-			&& environmentValue("BD_GIT_HOOK") != "1"
-			&& config.source("backup.enabled") == DefaultSource
-			&& !config.sharedServerMode()
-			&& (location == null || !opensServerStore(location)))
-			lookups.getRepoContext();
+		if (!proxied) {
+			final gitHook = environmentValue("BD_GIT_HOOK") == "1";
+			if (gitHook)
+				debugLog("backup: skipping — running as git hook\n");
+			else if (config.source("backup.enabled") == DefaultSource
+				&& !config.sharedServerMode()
+				&& (location == null || !opensServerStore(location)))
+				lookups.getRepoContext();
+			if (invocation.helpCommand || !isReadOnlyCommand(invocation.command)) {
+				if (gitHook)
+					debugLog("auto-export: skipping — running as git hook\n");
+				if (invocation.sandbox && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped)
+					debugLog("dolt auto-push: skipped (sandbox mode)\n");
+				else if (config.getBool("dolt.local-only"))
+					debugLog("dolt auto-push: skipped (dolt.local-only=true)\n");
+			}
+		}
 		if (invocation.helpCommand || prunesEventsJournal(invocation.command))
 			lookups.findBeadsDir();
 	}
@@ -1244,7 +1286,9 @@ final class Application {
 		warning of that directory's metadata.json when it does not load
 		(loadServerModeFromBeadsDir, :612).
 		Before the reload each run binds BEADS_DIR to that directory and
-		follows its redirect (RedirectLookups.prepareSelectedContext).
+		follows its redirect (RedirectLookups.prepareSelectedContext). The
+		reload logs the files that it loads as BEADS_DIR names them, so a
+		relative name of `beadsDir` gives relative paths (see `debugLog`).
 		`afterFirstSetup` runs what upstream runs after the first setup.
 		Returns `beadsDir`'s config, which keeps what loaded before the
 		failure.
@@ -1256,6 +1300,9 @@ final class Application {
 			final own = RedirectSource.canonicalizePath(setup) == selected;
 			final setupConfig = own ? config : LayeredConfig.forWorkspace(setup);
 			lookups.prepareSelectedContext(setup);
+			lastSetupDirectory = setup;
+			if (debugLogging)
+				debugLog(own && setup != beadsDir ? LayeredConfig.forWorkspace(setup).debugText : setupConfig.debugText);
 			if (setupConfig.failure != null)
 				output.writeStderr('Warning: failed to reinitialize config for selected beads dir: ${setupConfig.failure}\n');
 			warnBeadsDirPermissions(setup);
@@ -1272,6 +1319,17 @@ final class Application {
 				afterFirstSetup();
 		}
 		return config;
+	}
+
+	/**
+		Upstream debug.Logf (internal/debug/debug.go): `text` on stderr, as it
+		is, when BD_DEBUG was set when the process started. Upstream's lines
+		mostly end with a line feed; those that do not run on into the next
+		output on stderr, here as there.
+	**/
+	function debugLog(text:String):Void {
+		if (debugLogging && text != "")
+			output.writeStderr(text);
 	}
 
 	/**
@@ -3777,6 +3835,7 @@ final class Application {
 				final stop = storeLookupsWithoutWorkspace(invocation);
 				if (stop != null)
 					return stop;
+				storeSkipped = storeFree;
 				storeFree ? action(startup, null, null) : runDatabaseNotFound(startup.sharedServerMode());
 			case Found(location):
 				boundWorkspace = location;
@@ -3795,6 +3854,7 @@ final class Application {
 						if (gateRefusal != null)
 							return runFailure(invocation.output, gateRefusal);
 						trackVersionLookup(invocation, location, config);
+						logStoreDiscovery(location, defaultDirectory);
 						warnStoreConfiguration(location, defaultDirectory, invocation.global);
 						runFailure(invocation.output, diagnostic);
 					case Accepted:
@@ -3807,6 +3867,7 @@ final class Application {
 							final refusal = preflight({config: config, location: location, reachesSharedServer: reachesServer});
 							if (refusal != null)
 								return runFailure(invocation.output, unavailableInBuild(refusal));
+							storeSkipped = storeFree;
 							storeFree ? action(config, location, null) : runDatabaseNotFound(config.sharedServerMode());
 						} else {
 							final initializations = storeInitializations(invocation, location);
@@ -3822,6 +3883,7 @@ final class Application {
 								return runFailure(invocation.output, strictRefusal);
 							trackVersionLookup(invocation, location, config);
 							// Upstream warns about a missing metadata.json before the store open that a refusal stands for.
+							logStoreDiscovery(location, defaultDirectory);
 							warnMissingMetadata(defaultDirectory);
 							final refusal = preflight({config: config, location: location, reachesSharedServer: reachesServer});
 							if (refusal != null)
@@ -4241,6 +4303,14 @@ final class Application {
 		return 0;
 	}
 
+	/** The words of upstream's debug.Logf for each failed read of ReadyExplainReads, in its order (cmd/bd/ready.go:476-504). */
+	static final READY_EXPLAIN_READS = [
+		"get dependency counts",
+		"get dependency records",
+		"detect cycles",
+		"get blocker issues"
+	];
+
 	/**
 		Upstream runReadyExplain (cmd/bd/ready.go:450-514): GetReadyWork, then
 		GetBlockedIssues, whose failures stop the command, then the ready
@@ -4252,7 +4322,8 @@ final class Application {
 		workspace, also one that keeps an embeddeddolt directory from before,
 		the counted ready read carries the counts and dependency rows, and the
 		candidates' blocking edges and records stand in for the blocked list,
-		the cycles and the blockers.
+		the cycles and the blockers. Upstream's log of a failed read under
+		BD_DEBUG ends with no line feed (see READY_EXPLAIN_READS).
 	**/
 	function runReadyExplain(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final ready = switch query.issueReady(location.path, location.databaseName, readyExplainRequest(), ReadyWorkOnly, invocation.global) {
@@ -4275,6 +4346,9 @@ final class Application {
 				final blocked:Array<BlockedEntry> = [for (entry in entries) {issue: entry.issue, blockedBy: entry.blockedBy}];
 				final reads = query.readyExplainReads(location.path, location.databaseName, [for (item in ready.page.items) item.id],
 					ReadyExplain.blockerIds(blocked), invocation.global);
+				for (index => failure in reads.failures)
+					if (failure != null)
+						debugLog('warning: failed to ${READY_EXPLAIN_READS[index]}: ${failure}');
 				ReadyExplain.build(ready.page.items, blocked, ReadyExplain.factsFromReads(reads));
 		};
 		if (invocation.output == Json)
@@ -8344,11 +8418,13 @@ final class Application {
 	function validateSelectedStore(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):DatabaseSelectionValidation {
 		final defaultDirectory = missingMetadataDirectory(invocation, location);
 		if (config.sharedServerMode() && reachesSharedServer(invocation, location)) {
+			logStoreDiscovery(location, defaultDirectory);
 			warnMissingMetadata(defaultDirectory);
 			return Refused(unavailableInBuild(sharedServerRefusal(commandPath(invocation.command))));
 		}
 		if (!findsDatabase(invocation, location))
 			return Accepted;
+		logStoreDiscovery(location, defaultDirectory);
 		warnStoreConfiguration(location, defaultDirectory, invocation.global);
 		return switch validateDatabaseSelection(invocation, location) {
 			case Accepted: validateOpenedDatabase(invocation, location, defaultDirectory);
@@ -8418,6 +8494,42 @@ final class Application {
 			return;
 		if (DeprecatedServerPort.fromMetadata(location.path, metadata, config))
 			output.writeStderr(DeprecatedServerPort.WARNING);
+	}
+
+	/**
+		Upstream's debug lines on how its pre-run chooses the database, before
+		the warnings of warnStoreConfiguration (cmd/bd/main.go:1449-1486, see
+		ConfigProbes.configDiscoveryLine). For a workspace without metadata.json
+		whose host implies server mode, it logs that inference. Then, for a
+		metadata.json that loads without a dolt_database, or that inference,
+		it logs the default database name while BEADS_DOLT_SERVER_DATABASE is
+		unset. Those lines name the directory as the last setup named it, as
+		upstream's pre-run does. For a workspace that takes the default
+		database (`defaultDirectory`, see missingMetadataDirectory) it logs the
+		discovery before its warning, with the directory that the warning names.
+	**/
+	function logStoreDiscovery(location:WorkspaceLocation, defaultDirectory:Null<String>):Void {
+		if (!debugLogging)
+			return;
+		if (defaultDirectory != null) {
+			debugLog(ConfigProbes.configDiscoveryLine(defaultDirectory, "config discovery"));
+			return;
+		}
+		final beadsDir = lastSetupDirectory != null ? lastSetupDirectory : location.path;
+		final defaultName = 'metadata loaded without dolt_database; using default database name ${goQuote(DEFAULT_EMBEDDED_DATABASE)}';
+		switch readMetadataFields(location.path) {
+			case MetadataAbsent if (LayeredConfig.forWorkspace(location.path).hostImpliesServerMode()):
+				debugLog(ConfigProbes.configDiscoveryLine(beadsDir, "no metadata.json; host inference (GH#3545) selects server mode"));
+				if (environmentValue("BEADS_DOLT_SERVER_DATABASE") == "")
+					debugLog(ConfigProbes.configDiscoveryLine(beadsDir, defaultName));
+			case MetadataFields(fields):
+				final backend = metadataField(fields, "backend");
+				if ((backend == "" || backend == "dolt")
+					&& metadataField(fields, "dolt_database") == ""
+					&& environmentValue("BEADS_DOLT_SERVER_DATABASE") == "")
+					debugLog(ConfigProbes.configDiscoveryLine(beadsDir, defaultName));
+			case MetadataAbsent | MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported | MetadataFieldsLegacyOnly:
+		}
 	}
 
 	/** Upstream's warning for a workspace without metadata.json, when `defaultDirectory` (see missingMetadataDirectory) names it. */

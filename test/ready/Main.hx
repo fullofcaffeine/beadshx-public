@@ -149,7 +149,8 @@ final class Main {
 				]
 			],
 			cycles: [],
-			blockers: []
+			blockers: [],
+			failures: [null, null, null, null]
 		});
 		final fromReads = ReadyExplain.build([first, ready], storedBlocked, facts);
 		equal(fromReads.ready[0].dependencyCount, 0);
