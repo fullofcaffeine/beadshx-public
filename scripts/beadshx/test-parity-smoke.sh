@@ -3018,16 +3018,54 @@ candidate_only_setup=remove_embedded_database
 expect_candidate_failure config-show-no-database-unported "" \
 	"Error: config show is not available yet for a workspace without a database in this build" "" config show
 candidate_only_setup=""
-# metrics.* and node_id come from the user config.yaml alone, which this build does not read yet.
+# metrics.* and node_id come from the user config.yaml alone (config.GetUserYamlConfig,
+# internal/config/yaml_config.go:337-414): a key written whole, such as `metrics.endpoint:`, before the
+# nested form, a string as it is with its spaces trimmed, any other value as fmt's %v, and nothing for a
+# null value. config get names that file; config show lists such a key, with that file as its source,
+# only when the file sets it, and leaves out what a project config.yaml sets.
 write_user_config() {
 	mkdir -p "$1/user-home/.config/bd"
 	printf 'metrics:\n  disabled: true\n' >"$1/user-home/.config/bd/config.yaml"
 }
-candidate_only_setup=write_user_config
-expect_candidate_failure config-show-user-config-unported \
-	'{"error":"config show is not available yet when a user config.yaml exists in this build","schema_version":1}' "" "" \
-	config show --json
-candidate_only_setup=""
+real_database_setup=write_user_config
+compare_real_database config-show-user-config exact-home config show
+compare_real_database config-show-user-config-json exact-home config show --json
+compare_real_database config-show-user-config-source exact-home config show --source config.yaml
+compare_real_database config-get-user-config exact-home config get metrics.disabled
+compare_real_database config-get-user-config-json exact-home config get metrics.disabled --json
+compare_real_database config-get-user-config-unset exact-home config get metrics.endpoint
+compare_real_database config-get-user-config-node-id-json exact-home config get node_id --json
+compare_real_database config-list-user-config exact-home config list
+write_user_config_values() {
+	mkdir -p "$1/user-home/.config/bd"
+	printf '%s\n' 'metrics.endpoint: "  https://flat.invalid/collect  "' 'metrics:' '  endpoint: https://nested.invalid' \
+		'  disabled: 1' '  notice_shown: ~' '  sample: [a, b]' 'node_id: 0x1F' >"$1/user-home/.config/bd/config.yaml"
+}
+real_database_setup=write_user_config_values
+compare_real_database config-show-user-config-values exact-home config show
+compare_real_database config-show-user-config-values-json exact-home config show --json
+compare_real_database config-get-user-config-flat exact-home config get metrics.endpoint
+compare_real_database config-get-user-config-number exact-home config get metrics.disabled
+compare_real_database config-get-user-config-null-json exact-home config get metrics.notice_shown --json
+compare_real_database config-get-user-config-list exact-home config get metrics.sample
+compare_real_database config-get-user-config-node-id exact-home config get node_id
+write_user_config_without_metrics() {
+	mkdir -p "$1/user-home/.config/bd"
+	printf 'node_id: laptop\n' >"$1/user-home/.config/bd/config.yaml"
+}
+real_database_setup=write_user_config_without_metrics
+real_database_extra_config=$'metrics:\n  disabled: true'
+compare_real_database config-show-project-metrics exact-home config show
+compare_real_database config-get-project-metrics exact-home config get metrics.disabled
+real_database_extra_config=""
+write_unparsed_user_config() {
+	mkdir -p "$1/user-home/.config/bd"
+	printf 'metrics:\n  disabled: [unclosed\n' >"$1/user-home/.config/bd/config.yaml"
+}
+real_database_setup=write_unparsed_user_config
+compare_real_database config-get-broken-user-config exact-home config get metrics.disabled
+compare_real_database config-show-broken-user-config-json exact-home config show --json
+real_database_setup=""
 # Upstream's root pre-run reads metadata.json, or a legacy config.json, with configfile.LoadForDiscovery.
 # When that fails it warns, and then where and every command that opens a store stop with the load
 # error, as text even under --json. version, the root help and `bd help` only warn; a --help flag and
@@ -7952,7 +7990,7 @@ compare_real_database reinit-config-warning-show-children exact show "$real_data
 # A --db path sets up the workspace once.
 compare_real_database reinit-config-warning-db-path-count exact --db .beads count
 # config show lists what loaded, also when a --db path, BEADS_DIR or -C selects the workspace
-# (beadshx-m08-02.14). Only a user config.yaml that exists makes this build refuse it (see below).
+# (beadshx-m08-02.14), and also with a user config.yaml (see below).
 compare_real_database reinit-config-warning-config-show-json exact config show --json
 compare_real_database reinit-config-warning-db-path-config-show exact --db .beads config show
 compare_real_database reinit-config-warning-directory-config-show exact -C . config show --source config.yaml
@@ -7963,14 +8001,10 @@ real_database_setup=""
 reinit_config_failure="error reading config file: While parsing config: yaml: line 1: did not find expected ',' or ']'"
 reinit_config_warning="Warning: failed to reinitialize config for selected beads dir: $reinit_config_failure"
 reinit_store_warnings="Warning: failed to initialize config: $reinit_config_failure"$'\n'"$reinit_config_warning"$'\n'"$reinit_config_warning"
-# With a user config.yaml, config show prints the same warnings and then refuses, as without a broken file.
-reinit_merged_failure="error merging config file <work>/.beads/config.yaml: While parsing config: yaml: line 1: did not find expected ',' or ']'"
-reinit_merged_warning="Warning: failed to reinitialize config for selected beads dir: $reinit_merged_failure"
-candidate_only_setup=write_user_config_and_break_workspace_config
-expect_candidate_failure reinit-merged-config-warning-config-show-unported "" \
-	"Warning: failed to initialize config: $reinit_merged_failure"$'\n'"$reinit_merged_warning"$'\n'"$reinit_merged_warning"$'\n'"Error: config show is not available yet when a user config.yaml exists in this build" \
-	"" config show
-candidate_only_setup=""
+# With a user config.yaml, config show prints the same warnings and then lists what loaded.
+real_database_setup=write_user_config_and_break_workspace_config
+compare_real_database reinit-merged-config-warning-config-show exact config show
+real_database_setup=""
 # Without metadata.json upstream creates the database "beads"; both setups warn before that.
 candidate_only_setup=break_workspace_config_without_metadata
 expect_candidate_failure reinit-config-warning-no-metadata-count-unported "" \

@@ -26,17 +26,25 @@ typedef ConfigShowEntry = {
 	BEADS_ACTOR ("" when unset), which outranks BD_ACTOR for the actor row as
 	at runtime.
 
-	User-global keys come from the user config.yaml alone, and upstream leaves
-	them out when that file does not set them. The caller refuses when a user
-	config.yaml exists, so every user-global key is left out here.
+	User-global keys take their value from the user config.yaml alone
+	(`userGlobalValue`, upstream config.GetUserYamlConfig) and name that file
+	(`userConfigSource`) as their source. Upstream leaves such a key out when
+	that file does not set it, also when a project config.yaml does.
 **/
-function layeredEntries(keys:Array<String>, facts:String->ConfigKeyFacts, beadsActor:String):Array<ConfigShowEntry> {
+function layeredEntries(keys:Array<String>, facts:String->ConfigKeyFacts, beadsActor:String, userGlobalValue:String->String,
+		userConfigSource:String):Array<ConfigShowEntry> {
 	final entries = new Array<ConfigShowEntry>();
 	final seen = new Map<String, Bool>();
 	for (key in keys) {
-		if (seen.exists(key) || isConfigContainerKey(key) || isUserGlobalKey(key))
+		if (seen.exists(key) || isConfigContainerKey(key))
 			continue;
 		seen.set(key, true);
+		if (isUserGlobalKey(key)) {
+			final value = userGlobalValue(key);
+			if (value != "")
+				entries.push({key: key, value: value, source: userConfigSource});
+			continue;
+		}
 		final known = facts(key);
 		var value = known.value;
 		var source = switch known.source {

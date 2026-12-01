@@ -3908,6 +3908,7 @@
             "database/config-get-blank-env-json",
             "database/config-get-blank-key-json",
             "database/config-get-bound-env",
+            "database/config-get-broken-user-config",
             "database/config-get-database-human",
             "database/config-get-database-ignores-env",
             "database/config-get-database-json",
@@ -3928,11 +3929,21 @@
             "database/config-get-malformed-local",
             "database/config-get-malformed-yaml",
             "database/config-get-missing-argument",
+            "database/config-get-project-metrics",
             "database/config-get-shared-server-no-database",
             "database/config-get-shared-server-no-database-backup-json",
             "database/config-get-source-flag",
             "database/config-get-unknown-human",
             "database/config-get-unknown-json",
+            "database/config-get-user-config",
+            "database/config-get-user-config-flat",
+            "database/config-get-user-config-json",
+            "database/config-get-user-config-list",
+            "database/config-get-user-config-node-id",
+            "database/config-get-user-config-node-id-json",
+            "database/config-get-user-config-null-json",
+            "database/config-get-user-config-number",
+            "database/config-get-user-config-unset",
             "database/config-get-user-key",
             "database/config-get-user-key-json",
             "database/config-get-yaml-bool",
@@ -4103,6 +4114,7 @@
             "database/config-list-rows-human",
             "database/config-list-rows-json",
             "database/config-list-unknown-flag",
+            "database/config-list-user-config",
             "database/config-list-yaml-human",
             "database/config-list-yaml-json",
             "database/debug-config-list",
@@ -4296,6 +4308,7 @@
             "database/config-show-actor-yaml",
             "database/config-show-actor-yaml-shadowed",
             "database/config-show-bound-env",
+            "database/config-show-broken-user-config-json",
             "database/config-show-db-setting-bd-db",
             "database/config-show-db-setting-flag",
             "database/config-show-empty-env",
@@ -4321,6 +4334,7 @@
             "database/config-show-metadata-zero-values",
             "database/config-show-missing-source",
             "database/config-show-other-flag",
+            "database/config-show-project-metrics",
             "database/config-show-rows-database",
             "database/config-show-rows-human",
             "database/config-show-rows-json",
@@ -4340,6 +4354,11 @@
             "database/config-show-tied-human",
             "database/config-show-tied-json",
             "database/config-show-unknown-flag",
+            "database/config-show-user-config",
+            "database/config-show-user-config-json",
+            "database/config-show-user-config-source",
+            "database/config-show-user-config-values",
+            "database/config-show-user-config-values-json",
             "database/config-show-user-key-env",
             "database/config-show-yaml-containers",
             "database/config-show-yaml-human",
@@ -4356,6 +4375,7 @@
             "database/reinit-config-warning-config-show-json",
             "database/reinit-config-warning-db-path-config-show",
             "database/reinit-config-warning-directory-config-show",
+            "database/reinit-merged-config-warning-config-show",
             "no-workspace/config_show",
             "no-workspace/config_show_help",
             "no-workspace/config_show_json",
@@ -22404,30 +22424,6 @@
         "evidence": "ev:limits",
         "section": "Workspace selection and redirects",
         "quote": "When `BEADS_DB` (or, for `where`, `BD_DB`) selects with another path"
-      }
-    },
-    {
-      "id": "diff:config-user-global-keys",
-      "summary": "config get of a user-global key and config show refuse when the user config.yaml exists.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.89",
-      "affects": [
-        "cmd:bd/config/get",
-        "cmd:bd/config/show"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "scenarios": [
-        "candidate-only/config-show-user-config-unported",
-        "candidate-only/reinit-merged-config-warning-config-show-unported"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "`config get` of a user-global key (`metrics.*`, `node_id`) and `config show` report that they are not available yet"
       }
     },
     {

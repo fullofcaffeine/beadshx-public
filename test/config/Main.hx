@@ -212,13 +212,21 @@ class Main {
 			"actor"
 		];
 		final lookup = key -> known.get(key);
-		// Unset defaults, user-global keys, map containers and repeats drop out; a set empty value stays.
-		equal(render(layeredEntries(keys, lookup, "")),
+		final noUserConfig = (key:String) -> "";
+		final userSource = "~/.config/bd/config.yaml";
+		// Unset defaults, user-global keys that the user config.yaml does not set, map containers and repeats
+		// drop out; a set empty value stays.
+		equal(render(layeredEntries(keys, lookup, "", noUserConfig, userSource)),
 			"routing.mode=Maintainer(env: BEADS_ROUTING_MODE)|actor=bd-fixture(env: BD_ACTOR)|export.path=(config.yaml)|routing.default=.(default)");
+		// A user-global key takes the user config.yaml's value and names that file, whatever its own facts say.
+		final userConfig = (key:String) -> key == "node_id" ? "laptop" : "";
+		equal(render(layeredEntries(["node_id", "metrics.endpoint", "identity"], lookup, "", userConfig, userSource)),
+			"node_id=laptop(~/.config/bd/config.yaml)");
 		// A non-empty BEADS_ACTOR replaces the actor value and its label.
-		equal(render(layeredEntries(["actor"], lookup, "fixture")), "actor=fixture(env: BEADS_ACTOR)");
-		equal(render(layeredEntries(["actor"], key -> facts("", "", DefaultSource, ""), "fixture")), "actor=fixture(env: BEADS_ACTOR)");
-		equal(render(layeredEntries(["actor"], key -> facts("", "", DefaultSource, ""), "")), "");
+		equal(render(layeredEntries(["actor"], lookup, "fixture", noUserConfig, userSource)), "actor=fixture(env: BEADS_ACTOR)");
+		equal(render(layeredEntries(["actor"], key -> facts("", "", DefaultSource, ""), "fixture", noUserConfig, userSource)),
+			"actor=fixture(env: BEADS_ACTOR)");
+		equal(render(layeredEntries(["actor"], key -> facts("", "", DefaultSource, ""), "", noUserConfig, userSource)), "");
 	}
 
 	static function showMetadataContracts():Void {

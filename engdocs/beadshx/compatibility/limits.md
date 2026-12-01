@@ -247,6 +247,8 @@ exists. Each item has a difference record in the
   and an empty `dolt_database`, which select `beads`, and to every other
   missing name, also from `BEADS_DOLT_SERVER_DATABASE`. Upstream creates that
   database (beadshx-m11.1). `where`, `version` and help pages still run.
+  `config show` also reports that it is not available yet in a workspace
+  that has no embedded database at all, where upstream creates it.
 - In a workspace without `.beads/metadata.json`, every command that reads the
   database prints upstream's warning and then reports that it is not
   available yet when the embedded store has no `beads` database. Upstream
@@ -378,11 +380,6 @@ exists. Each item has a difference record in the
   so this waits for Haxe-owned server reads (beadshx-m08.87).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
-- `config get` of a user-global key (`metrics.*`, `node_id`) and
-  `config show` report that they are not available yet when the user
-  `config.yaml` exists (beadshx-m08.89). `config show` also reports this in a
-  workspace that has no database, where upstream creates the embedded
-  database (beadshx-m11.1).
 - In a server-mode or proxied workspace, when an issue ID does not match
   exactly, `bdhx` does not read the stored `issue_prefix` and
   `allowed_prefixes`. It takes the prefix from `config.yaml` in place of the

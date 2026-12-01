@@ -115,7 +115,7 @@ import beadshx.config.LayeredConfig.gitBeadsRole;
 import beadshx.config.LayeredConfig.gitHasRemote;
 import beadshx.config.LayeredConfig.goQuote;
 import beadshx.config.LayeredConfig.userConfigYamlDisplayPath;
-import beadshx.config.LayeredConfig.userConfigYamlPresent;
+import beadshx.config.LayeredConfig.userGlobalConfigValue;
 import beadshx.config.UserRole;
 import beadshx.config.AutoRouting.AutoRoute;
 import beadshx.config.AutoRouting.autoRouteNote;
@@ -3480,13 +3480,9 @@ final class Application {
 			if (key == "backup.enabled")
 				return showBackupEnabled(invocation, config, location != null);
 			if (isYamlOnlyKey(key)) {
-				if (isUserGlobalKey(key)) {
-					// Upstream reads these from the user config.yaml alone, with its own YAML rules.
-					if (userConfigYamlPresent())
-						return runFailure(invocation.output,
-							unavailableInBuild('config get ${key} is not available yet when a user config.yaml exists in this build'));
-					return showConfigValue(invocation, key, "", userConfigYamlDisplayPath());
-				}
+				// Upstream reads these from the user config.yaml alone, which it names (config.GetUserYamlConfig).
+				if (isUserGlobalKey(key))
+					return showConfigValue(invocation, key, userGlobalConfigValue(key), userConfigYamlDisplayPath());
 				return showConfigValue(invocation, key, config.getString(key), "config.yaml");
 			}
 			if (key == "beads.role")
@@ -3555,9 +3551,9 @@ final class Application {
 		Upstream configShowCmd: the layered keys, the metadata.json fields, the
 		database config table without the kv. plane, git's beads.role and
 		BEADS_MAX_ROWS, sorted by key and kept when their source starts with
-		--source. Upstream creates an embedded database when the workspace has
-		none, and reads user-global keys from the user config.yaml; this build
-		refuses both cases.
+		--source. User-global keys come from the user config.yaml alone, which
+		is their source. Upstream creates an embedded database when the
+		workspace has none; this build refuses that case.
 	**/
 	function runConfigShow(invocation:Invocation):Int {
 		return runWithLayeredConfig(invocation, true, true, (config, location, query) -> {
@@ -3575,13 +3571,12 @@ final class Application {
 				}
 			} else if (location != null)
 				return runFailure(invocation.output, unavailableInBuild("config show is not available yet for a workspace without a database in this build"));
-			if (userConfigYamlPresent())
-				return runFailure(invocation.output, unavailableInBuild("config show is not available yet when a user config.yaml exists in this build"));
 			// Upstream's collectMetadataEntries finds the workspace for its metadata.json rows (cmd/bd/config_show.go:237).
 			lookups.findBeadsDir();
 			final metadataEntries = location == null ? [] : readWorkspaceMetadata(location.path);
 			// Upstream gathers the rows in this order before its sort, which leaves rows with one key in either order.
-			final entries = layeredEntries(config.allKeys(), config.facts, environmentValue("BEADS_ACTOR")).concat(metadataEntries).concat(databaseEntries);
+			final layered = layeredEntries(config.allKeys(), config.facts, environmentValue("BEADS_ACTOR"), userGlobalConfigValue, userConfigYamlDisplayPath());
+			final entries = layered.concat(metadataEntries).concat(databaseEntries);
 			final role = gitBeadsRole();
 			if (role != "")
 				entries.push({key: "beads.role", value: role, source: "git"});

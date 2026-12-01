@@ -4,6 +4,7 @@ import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.fmt.FmtPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.yaml.YamlPkg;
+import go.NativeAny;
 import go.NativeAnyMap;
 import go.NativePointer;
 
@@ -49,5 +50,54 @@ final class DirectoryConfigValue {
 		final value = node.get(last);
 		final text = value.asString();
 		return text != null ? text : FmtPkg.sprint(value);
+	}
+
+	/**
+		Upstream readYamlValueAtPath with yamlScalarString
+		(internal/config/yaml_config.go:367-402): one value of the YAML file at
+		`path`, which upstream reads for the user config.yaml alone.
+
+		What: a key written whole, such as `metrics.disabled: true`, wins;
+		otherwise each dotted part names a value in nested mappings. A string
+		reads as it is, Go nil (`~` or an empty value) as "", and any other
+		value as fmt's `%v` prints it. "" when the file cannot be read or
+		decoded, or lacks the key.
+		How: yaml.v3 decodes the file into a native `map[string]any`, as for
+		`read`, and the walk follows upstream's comma-ok index and map type
+		assertions.
+	**/
+	public static function readAtPath(path:String, key:String):String {
+		final content = OsPkg.readFile(path);
+		if (content.value2 != null)
+			return "";
+		final root = NativePointer.of((null : NativeAnyMap));
+		if (YamlPkg.unmarshal(content.value1, root) != null)
+			return "";
+		var node = root.get();
+		if (node.exists(key))
+			return scalarText(node.get(key));
+		final parts = key.split(".");
+		for (index in 0...parts.length) {
+			if (!node.exists(parts[index]))
+				return "";
+			final value = node.get(parts[index]);
+			if (index == parts.length - 1)
+				return scalarText(value);
+			final nested = value.asMap();
+			if (nested == null)
+				return "";
+			node = nested;
+		}
+		return "";
+	}
+
+	/** Upstream yamlScalarString: a string as it is, Go nil as "", any other value as fmt's `%v`. */
+	static function scalarText(value:NativeAny):String {
+		final text = value.asString();
+		if (text != null)
+			return text;
+		// Of the values that yaml.v3 decodes, only Go nil prints as `<nil>`, and a string never gets here.
+		final printed = FmtPkg.sprint(value);
+		return printed == "<nil>" ? "" : printed;
 	}
 }

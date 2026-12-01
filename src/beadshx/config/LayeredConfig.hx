@@ -408,10 +408,16 @@ function goQuote(value:String):String {
 	return StrconvPkg.quote(value);
 }
 
-/** Whether the user config.yaml that upstream GetUserYamlConfig would read exists. */
-function userConfigYamlPresent():Bool {
+/**
+	Upstream config.GetUserYamlConfig (internal/config/yaml_config.go:404-414):
+	the value of a dotted key in the user config.yaml alone, never in a
+	project's config.yaml, with its spaces trimmed (see
+	DirectoryConfigValue.readAtPath). "" when no user config.yaml sets it.
+	Upstream reads the user-global keys (ConfigKeys.isUserGlobalKey) so.
+**/
+function userGlobalConfigValue(key:String):String {
 	final path = userConfigYamlPath();
-	return path != null && FileSystem.exists(path);
+	return path == null ? "" : goTrimSpace(DirectoryConfigValue.readAtPath(path, key));
 }
 
 /** Upstream UserConfigYamlDisplayPath. */

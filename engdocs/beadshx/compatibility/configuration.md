@@ -46,6 +46,12 @@ value that is not valid UTF-8 as they are.
   lists the `.beads/metadata.json` fields, git's `beads.role` and
   `BEADS_MAX_ROWS`, and leaves out the `kv.` rows. Like upstream, these
   commands print secret values in full, without redaction.
+- Like upstream, `config get` and `config show` read the per-machine keys
+  `metrics.*` and `node_id` from the user `config.yaml` alone, and give that
+  file as their source. A project `config.yaml` that sets such a key does not
+  count. A key written whole, such as `metrics.endpoint: ...`, comes before
+  the nested form, and a null value reads as not set. `config show` lists
+  such a key only when the user `config.yaml` sets it.
 - `config validate` checks the values in `config.yaml` and
   `.beads/metadata.json`, and the sync settings (`federation.remote`, its URL
   and allowed patterns, and `federation.sovereignty`). In an embedded
