@@ -8,6 +8,7 @@ import beadshx.relation.DependencyTree.TreeDirection;
 import beadshx.relation.DependencyTree.TreeNode;
 import beadshx.relation.DependencyTree.parseTreeDirection;
 import beadshx.relation.DependencyRead.compareUtf8;
+import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.JsonSettingPort.WorkspaceSelection;
 import beadshx.cli.ListFormatView.renderListDigraph;
 import beadshx.cli.ListFormatView.renderListDot;
@@ -132,6 +133,7 @@ import beadshx.cli.EventsView.renderEventsRecords;
 import beadshx.cli.EventsView.renderEventsTruncatedJson;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.WorkspaceEnvironment;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.diagnostic.Diagnostic;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
 import beadshx.diagnostic.Diagnostic.commandOwnedError;
@@ -821,10 +823,8 @@ final class Application {
 		final metadataExit = checkWorkspaceMetadata(invocation);
 		if (metadataExit != null)
 			return metadataExit;
-		if (invocation.showHelp) {
-			output.writeStdout(commandHelp(invocation.command));
-			return 0;
-		}
+		if (invocation.showHelp)
+			return runHelpPage(invocation);
 		if (usesStore(invocation.command) && databaseSettingSelects(invocation)) {
 			// Upstream sets up the directory that the path selects once, as for `where`, before it opens the database there.
 			prepareNoStoreWorkspace(invocation, 1);
@@ -1633,6 +1633,33 @@ final class Application {
 			data = data.substr(0, data.length - schemaSuffix.length) + "\n}";
 		data = StringTools.replace(data, "\n", "\n  ");
 		return '{\n  "data": ${data},\n  "schema_version": 1\n}\n';
+	}
+
+	/**
+		A help page: the --help flag, or cobra's help command after upstream's
+		pre-run. For arguments that name no upstream command, cobra's help
+		command prints `Unknown help topic` with the arguments in Go's `%#q`,
+		then the root usage, both on stderr, and succeeds. For an upstream
+		command that this build does not port, it answers as for
+		`bd <name> --help` (see HelpTopic).
+	**/
+	function runHelpPage(invocation:Invocation):Int {
+		return switch invocation.helpTopic {
+			case CommandHelp:
+				output.writeStdout(commandHelp(invocation.command));
+				0;
+			case UnknownHelpTopic(arguments):
+				output.writeStderr('Unknown help topic ${goBackquotedList(arguments)}\n${rootUsage()}');
+				0;
+			case UnportedHelpTopic(name):
+				writeDiagnostic(Human, unknownCommand(name));
+		};
+	}
+
+	/** Go's `%#q` for a string slice: each string between backquotes where it can be, else quoted as `%q` does. */
+	static function goBackquotedList(values:Array<String>):String {
+		final quoted = values.map(value -> StrconvPkg.canBackquote(value) ? "`" + value + "`" : goQuote(value));
+		return '[${quoted.join(" ")}]';
 	}
 
 	/** The root help; its pre-run checked the -C directory and the --db value (see noStoreSelectionFailure). */

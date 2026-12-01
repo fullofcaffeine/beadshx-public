@@ -16,4 +16,7 @@ extern class StrconvPkg {
 
 	/** Go's `%q` for a string. */
 	@:go.name("Quote") public static function quote(value:String):String;
+
+	/** Whether `%#q` prints a string between backquotes: one line without a backquote or another control character than tab. */
+	@:go.name("CanBackquote") public static function canBackquote(value:String):Bool;
 }

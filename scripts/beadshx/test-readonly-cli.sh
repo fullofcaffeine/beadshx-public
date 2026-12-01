@@ -123,6 +123,23 @@ for unknown_command_case in unknown_command unknown_command_help; do
 		"$test_root/$unknown_command_case.stderr"
 done
 
+# `bd help` with an upstream command, or an alias, that this build does not port answers as
+# `bd <command> --help` does (the parity suite compares the unknown topics with upstream).
+for unported_command in create new completion; do
+	run_case "help_$unported_command" help "$unported_command"
+	run_case "${unported_command}_help" "$unported_command" --help
+	for stream in exit stdout stderr; do
+		cmp -s "$test_root/help_$unported_command.$stream" "$test_root/${unported_command}_help.$stream"
+	done
+	[[ "$(<"$test_root/help_$unported_command.exit")" == 1 ]]
+	grep -Fqx "Error: unknown command \"$unported_command\" for \"bd\"" "$test_root/help_$unported_command.stderr"
+done
+run_case help_help help help
+run_case help_help_flag help --help
+for stream in exit stdout stderr; do
+	cmp -s "$test_root/help_help.$stream" "$test_root/help_help_flag.$stream"
+done
+
 for verbose_case in verbose_before verbose_after verbose_short verbose_true verbose_false; do
 	case "$verbose_case" in
 		verbose_before) run_case "$verbose_case" --verbose version ;;

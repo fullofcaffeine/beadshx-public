@@ -72,18 +72,24 @@ func applyBuildOutput(input []byte, _ Options) ([]byte, error) {
 }
 
 // applyRootUsage finds the first line that is exactly "Usage:" and, when the
-// line before it starts with "Error: ", replaces it and every line after it
-// with one marker line. The lines before it stay.
+// line before it starts with "Error: " or "Unknown help topic ", replaces it
+// and every line after it up to the last line that is not empty with one
+// marker line. The lines before it and the empty lines at the end stay.
 func applyRootUsage(input []byte, _ Options) ([]byte, error) {
 	lines := splitLines(input)
 	for index, line := range lines {
 		if line != "Usage:\n" && line != "Usage:" {
 			continue
 		}
-		if index == 0 || !strings.HasPrefix(lines[index-1], "Error: ") {
+		if index == 0 || !strings.HasPrefix(lines[index-1], "Error: ") &&
+			!strings.HasPrefix(lines[index-1], "Unknown help topic ") {
 			return input, nil
 		}
-		return []byte(strings.Join(lines[:index], "") + rootUsageMarker), nil
+		end := len(lines)
+		for end > index+1 && lines[end-1] == "\n" {
+			end--
+		}
+		return []byte(strings.Join(lines[:index], "") + rootUsageMarker + strings.Join(lines[end:], "")), nil
 	}
 	return input, nil
 }

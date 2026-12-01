@@ -52,6 +52,9 @@ typedef Invocation = {
 	/** `bd help <command>`: cobra's help command, which runs upstream's root pre-run; a --help flag does not. */
 	final helpCommand:Bool;
 
+	/** What `bd help` shows when its arguments name no command of this build (see HelpTopic). */
+	final helpTopic:HelpTopic;
+
 	/**
 		Whether cobra runs the root command itself: no command was given, also
 		with --version. A pre-run error there ends with cobra's `Error: exit
@@ -225,4 +228,28 @@ typedef DepTreeInvocation = {
 
 	/** The warning for a malformed BEADS_MAX_ROWS, printed when upstream reads the cap. */
 	final maxRowsWarning:String;
+}
+
+/**
+	What cobra's help command, `bd help <arguments>`, shows after upstream's
+	pre-run, which it runs as for any other command.
+**/
+enum HelpTopic {
+	/** The help page of the command that the invocation names, or no help command. */
+	CommandHelp;
+
+	/**
+		Arguments that name no upstream command: cobra prints `Unknown help
+		topic` with all the arguments and the root usage on stderr, and
+		succeeds.
+	**/
+	UnknownHelpTopic(arguments:Array<String>);
+
+	/**
+		An upstream command, by its name or an alias, that this build does not
+		port. Upstream prints its help page, which this build does not have,
+		so it answers as for `bd <name> --help`: with cobra's unknown-command
+		error.
+	**/
+	UnportedHelpTopic(name:String);
 }

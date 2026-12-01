@@ -292,9 +292,10 @@ compare_no_workspace_user_config() {
 	no_workspace_user_config=""
 }
 
-# A flag error on the root command (no command found) prints cobra's root usage after the error.
-# The root usage lists each build's own commands, so these cases compare the exit code, stdout and
-# the error line exactly, and require the usage right after the error on both sides.
+# A flag error on the root command (no command found) prints cobra's root usage after the error, and so
+# does an error of the root's pre-run or an unknown topic of cobra's help command. The root usage lists
+# each build's own commands, so these cases compare the exit code, stdout and the lines before the usage
+# exactly, and require the usage right after the error or topic line on both sides.
 compare_root_usage_error() {
 	no_workspace_root_usage=1
 	compare_no_workspace "$@"
@@ -586,6 +587,20 @@ compare_no_workspace list_unknown_ready_molecule list --mol test-a
 compare_no_workspace list_unknown_ready_plain_before_invalid_limit list --plain -n x
 compare_no_workspace help_unknown_title help --title x
 compare_no_workspace help_count_unknown_count_flag help count --by-status
+# Cobra's help command runs upstream's pre-run first. For arguments that name no upstream command it prints
+# `Unknown help topic` with every argument (Go's %#q) and then the root usage on stderr, and succeeds. Its
+# search skips empty arguments and matches names exactly; it has no `__complete` (beadshx-m08.95).
+compare_root_usage_error help_unknown_topic help bogus
+compare_root_usage_error help_unknown_topics help bogus extra
+compare_root_usage_error help_unknown_topic_letter_case help Count
+compare_root_usage_error help_unknown_topic_json --json help bogus
+compare_root_usage_error help_unknown_topic_quoted help 'a`b' $'tab\there' $'new\nline'
+compare_root_usage_error help_unknown_topic_after_empty help '' bogus
+compare_root_usage_error help_unknown_topic_completion_request help __complete
+compare_root_help help_empty_topic help ''
+compare_no_workspace help_empty_topic_before_command help '' count
+compare_no_workspace help_unknown_topic_missing_directory -C /nonexistent-beadshx-parity help bogus
+compare_no_workspace_env help_unknown_topic_bad_auto_commit BD_DOLT_AUTO_COMMIT=x help bogus
 compare_no_workspace events_tail_invalid_since_before_unknown_flag events tail --since x --bogus
 compare_no_workspace events_unknown_limit_shorthand_before_subcommand events -n 5 tail
 compare_no_workspace dep_tree_days_shorthand_before_command -d 5 dep tree test-a
@@ -1622,7 +1637,8 @@ compare_real_database() {
 	local stderr_rules=work-path,log-time
 	case "$comparison" in
 	ping-failure) stderr_rules=work-path,log-time,ping-failure-duration ;;
-	# A pre-run error of the root command ends with the root usage, which names each build and lists its commands.
+	# A pre-run error of the root command, and an unknown topic of cobra's help command, end with the root usage,
+	# which names each build and lists its commands.
 	root-usage-error) stderr_rules=work-path,log-time,root-usage ;;
 	esac
 	record_normalizers "$case_root" stderr "$stderr_rules"
@@ -1677,7 +1693,7 @@ compare_real_database() {
 	ping-human) stdout_rules=ping-duration ;;
 	ping-json) stdout_rules=ping-timings ;;
 	# A failed ping prints nothing on stdout, and its duration on stderr (see stderr_rules above); so does a
-	# pre-run error of the root command, with its usage.
+	# pre-run error of the root command, or an unknown help topic, with the root usage.
 	ping-failure | root-usage-error) stdout_rules=work-path ;;
 	ping-failure-json) stdout_rules=ping-failure-time ;;
 	molecule-ready-json) stdout_rules=molecule-parallel-order ;;
@@ -3924,6 +3940,7 @@ real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_real_database broken-redirect-change-directory-where exact -C . where
 compare_real_database broken-redirect-show-json exact show "$real_database_issue_id" --json
 compare_real_database broken-redirect-help-command exact help count
+compare_real_database broken-redirect-help-unknown-topic root-usage-error help bogus
 # Upstream's --dolt-auto-commit check comes after the workspace lookups of its pre-run, so their warnings
 # print first; the last value counts, in any letter case and with spaces around it (beadshx-m08.86).
 compare_real_database broken-redirect-bad-auto-commit-count exact --dolt-auto-commit=x count

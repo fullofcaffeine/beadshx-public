@@ -6,6 +6,7 @@ import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
+import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
@@ -1693,6 +1694,11 @@ final class Parser {
 			};
 		}
 
+		// Cobra's help command looks its topic up without the empty arguments, and its unknown-topic line prints
+		// every argument.
+		final helpArguments = positional.length > 0 && positional[0] == "help" ? positional.slice(1) : [];
+		if (helpArguments.length > 0)
+			while (positional.remove("")) {}
 		if (positional.length == 0 || (positional.length == 1 && positional[0] == "help")) {
 			return Parsed({
 				command: Command.RootHelp,
@@ -1711,6 +1717,7 @@ final class Parser {
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
 				helpCommand: false,
+				helpTopic: CommandHelp,
 				rootCommand: rootCommand,
 				infoSchema: infoSchema,
 				infoWhatsNew: infoWhatsNew,
@@ -1784,6 +1791,7 @@ final class Parser {
 			});
 		}
 		var helpCommand = false;
+		var helpTopic = CommandHelp;
 		if (positional[0] == "help") {
 			positional.shift();
 			showHelp = true;
@@ -2130,6 +2138,7 @@ final class Parser {
 				memProfilePath: memProfilePath,
 				showHelp: showHelp,
 				helpCommand: helpCommand,
+				helpTopic: helpTopic,
 				rootCommand: rootCommand,
 				infoSchema: infoSchema,
 				infoWhatsNew: infoWhatsNew,
@@ -2330,7 +2339,12 @@ final class Parser {
 				return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command "${positional[1]}" for "bd snapshot"')));
 			return parsedCommand(Command.Snapshot);
 		}
-		return helpCommand ? UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command "${name}"'))) : UnknownCommand(name);
+		if (!helpCommand)
+			return UnknownCommand(name);
+		// `bd help help` shows what `bd help --help` shows in this build: the root help.
+		if (name != "help")
+			helpTopic = isUpstreamCommandName(name) ? UnportedHelpTopic(name) : UnknownHelpTopic(helpArguments);
+		return parsedCommand(Command.RootHelp);
 	}
 
 	/**
@@ -2619,6 +2633,30 @@ final class Parser {
 			case "help" | "version" | "where" | "info" | "ping" | "status" | "stats" | "count" | "ready" | "search" | "query" | "stale" | "orphans" |
 				"children" | "dep" | "blocked" | "types" | "statuses" | "graph" | "comments" | "label" | "events" | "config" | "history" | "list" | "show" |
 				"view" | "snapshot": true;
+			case _: false;
+		};
+	}
+
+	/**
+		Whether cobra's help command finds an upstream command for `name`: the
+		name or an alias of a command of upstream's root, hidden ones too, as
+		compatibility/upstream-v1.2.1-command-inventory.json.gz lists them for
+		both build profiles, with cobra's own `help` and `completion`. Cobra
+		adds `__complete` only when it runs it, and it matches names exactly.
+	**/
+	static function isUpstreamCommandName(name:String):Bool {
+		return switch name {
+			case "admin" | "ado" | "assign" | "audit" | "backup" | "batch" | "blocked" | "bootstrap" | "branch" | "children" | "close" | "codex-hook" |
+				"comment" | "comments" | "compact" | "completion" | "config" | "conflicts" | "context" | "cook" | "count" | "create" | "create-form" |
+				"cursor-hook" | "db-proxy-child" | "defer" | "delete" | "dep" | "diff" | "doctor" | "dolt" | "done" | "duplicate" | "duplicates" | "edit" |
+				"epic" | "events" | "export" | "federation" | "find-duplicates" | "find-dups" | "flatten" | "forget" | "formula" | "gate" | "gc" | "github" |
+				"gitlab" | "graph" | "hb" | "heartbeat" | "help" | "history" | "hooks" | "human" | "import" | "info" | "init" | "init-safety" | "jira" |
+				"kv" | "label" | "linear" | "link" | "lint" | "list" | "mail" | "memories" | "merge-slot" | "metrics" | "migrate" | "migrate-issues" |
+				"migrate-personal" | "mol" | "new" | "note" | "notion" | "onboard" | "orphans" | "ping" | "preflight" | "prime" | "priority" | "promote" |
+				"protomolecule" | "provenance" | "prune" | "purge" | "q" | "query" | "quickstart" | "ready" | "recall" | "reclaim" | "recompute-blocked" |
+				"remember" | "rename" | "rename-prefix" | "reopen" | "repo" | "restore" | "rules" | "schema" | "search" | "send-metrics" | "serve" |
+				"set-state" | "setup" | "ship" | "show" | "sql" | "stale" | "state" | "stats" | "status" | "statuses" | "supersede" | "swarm" | "sync" |
+				"tag" | "todo" | "types" | "unclaim" | "undefer" | "update" | "upgrade" | "vc" | "version" | "view" | "where" | "worktree": true;
 			case _: false;
 		};
 	}

@@ -159,6 +159,9 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 	usage := "Usage:\n  bd [flags]\n  bd [command]\n\nUse \"bd [command] --help\" for more information about a command.\n\n"
 	// A pre-run error of the root command: its warnings, its error, then cobra's.
 	preRunError := "Warning: x\nError: invalid --dolt-auto-commit=\"x\"\nError: exit code 1\n"
+	// Cobra's help command for an unknown topic prints the root usage without the empty line after it.
+	unknownTopic := "Warning: x\nUnknown help topic [`bogus`]\n"
+	topicUsage := strings.TrimSuffix(usage, "\n")
 	return map[string]normalizerTest{
 		"pty-transcript": {
 			same: []samePair{
@@ -371,11 +374,15 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 			same: []samePair{{
 				left:  plain("Error: unknown flag: --frobnicate\n" + usage),
 				right: plain("Error: unknown flag: --frobnicate\nUsage:\n  bdhx [flags]\n\nFlags:\n  -h, --help   help for bdhx\n\n"),
-				want:  "Error: unknown flag: --frobnicate\n<root usage>\n",
+				want:  "Error: unknown flag: --frobnicate\n<root usage>\n\n",
 			}, {
 				left:  plain(preRunError + usage),
 				right: plain(preRunError + "Usage:\n  bdhx [flags]\n\nFlags:\n  -h, --help   help for bdhx\n\n"),
-				want:  preRunError + "<root usage>\n",
+				want:  preRunError + "<root usage>\n\n",
+			}, {
+				left:  plain(unknownTopic + topicUsage),
+				right: plain(unknownTopic + "Usage:\n  bdhx [flags]\n\nFlags:\n  -h, --help   help for bdhx\n"),
+				want:  unknownTopic + "<root usage>\n",
 			}},
 			kept: []side{
 				plain("Error: unknown flag: --frobnicate\nhint\n" + usage),
@@ -383,12 +390,15 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 				plain("Error: unknown flag: --frobnicate\n  Usage:\n"),
 				plain("Usage:\n  bd [flags]\n"),
 				plain("Warning: x\nUsage:\n  bd [flags]\nError: exit code 1\nUsage:\n  bd [flags]\n"),
+				plain("Unknown help topics [`bogus`]\n" + usage),
 			},
 			differ: [][2]side{
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --bogus\n" + usage)},
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --frobnicate\n")},
 				{plain("Error: unknown flag: --frobnicate\n" + usage), plain("Error: unknown flag: --frobnicate\nhint\n" + usage)},
 				{plain(preRunError + usage), plain("Warning: x\nError: exit code 1\n" + usage)},
+				{plain(unknownTopic + topicUsage), plain(unknownTopic + usage)},
+				{plain(unknownTopic + topicUsage), plain("Warning: x\nUnknown help topic [`other`]\n" + topicUsage)},
 			},
 		},
 		"children-block-order": {
