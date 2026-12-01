@@ -1,6 +1,25 @@
 {
   "schemaVersion": 1,
   "root": "internal/beadshx",
+  "files": [
+    "internal/beadshx/readonlyfacade/config_warning_cgo_test.go",
+    "internal/beadshx/readonlyfacade/count.go",
+    "internal/beadshx/readonlyfacade/embedded_cgo.go",
+    "internal/beadshx/readonlyfacade/embedded_nocgo.go",
+    "internal/beadshx/readonlyfacade/facade.go",
+    "internal/beadshx/readonlyfacade/facade_test.go",
+    "internal/beadshx/readonlyfacade/list_format.go",
+    "internal/beadshx/readonlyfacade/list_format_test.go",
+    "internal/beadshx/readonlyfacade/nullable_strings_test.go",
+    "internal/beadshx/readonlyfacade/orphans.go",
+    "internal/beadshx/readonlyfacade/query.go",
+    "internal/beadshx/readonlyfacade/query_session.go",
+    "internal/beadshx/readonlyfacade/ready.go",
+    "internal/beadshx/readonlyfacade/search.go",
+    "internal/beadshx/readonlyfacade/stale.go",
+    "internal/beadshx/watchfacade/facade.go",
+    "internal/beadshx/watchfacade/facade_test.go"
+  ],
   "nonTestLines": 2667,
   "imports": [
     "bytes",

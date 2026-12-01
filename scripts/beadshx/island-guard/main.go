@@ -4,24 +4,30 @@
 // Why: the islands are frozen, removal-tracked scaffolding (ADR 0008). The
 // owner rule of 2026-11-22 says that their non-test lines and their import set
 // may only shrink, and that no island may write: no configfile.Load and no
-// writable store open. New behavior belongs in authored Haxe.
+// writable store open. ADR 0010 adds that no new Go file may appear under
+// internal/beadshx. New behavior belongs in authored Haxe.
 //
-// What: the guard parses every non-test Go file under internal/beadshx. It
-// fails when the line count is above the recorded baseline, when the files
-// import a package that the baseline does not list, when a file calls
+// What: the guard lists every Go file under internal/beadshx, test or not, and
+// parses the non-test files. It fails when a file is not in the baseline's
+// file list, when the non-test line count is above the baseline, when the
+// files import a package that the baseline does not list, when a file calls
 // configfile.Load, or when a file opens a writable store. Growth is refused;
 // a deliberate raise needs an owner decision and a hand edit of the baseline.
 // A shrink is allowed, but the ratchet is strict: the check also fails while
 // the baseline is above the islands, until --update lowers it in the same
-// commit. A stale baseline would let later code grow back into deleted lines.
+// commit. A stale baseline would let later code grow back into deleted lines,
+// or a new file take the name of a deleted one. --update never adds a file; it
+// writes the first file list only into a baseline that has none. The report
+// lists each remaining island package with its file and line counts.
 //
-// How: lines are newline counts, the same as `wc -l`. Imports are the union
-// of the import paths of all non-test files, whatever their build tags. Calls
-// are resolved through each file's own import names, so an aliased import is
-// still found. A writable store open is any reference to a function named
-// Open* or New* in internal/storage/embeddeddolt, except the strict read-only
-// openers OpenReadOnly and OpenForPreviewCommand, and any reference to a
-// function named Open* or New* in internal/storage/dolt, except a call to New,
+// How: files are repository paths. Lines are newline counts, the same as
+// `wc -l`. Imports are the union of the import paths of all non-test files,
+// whatever their build tags. Calls are resolved through each file's own
+// import names, so an aliased import is still found. A writable store open is
+// any reference to a function named Open* or New* in
+// internal/storage/embeddeddolt, except the strict read-only openers
+// OpenReadOnly and OpenForPreviewCommand, and any reference to a function
+// named Open* or New* in internal/storage/dolt, except a call to New,
 // NewFromConfigWithOptions or NewFromConfigWithCLIOptions whose argument list
 // has an inline dolt.Config literal that sets ReadOnly: true.
 //
@@ -76,18 +82,28 @@ var configuredDoltOpeners = map[string]bool{
 	"NewFromConfigWithCLIOptions": true,
 }
 
+// baseline is the recorded island remainder. Files is nil only in a baseline
+// that predates the file list.
 type baseline struct {
 	SchemaVersion int      `json:"schemaVersion"`
 	Root          string   `json:"root"`
+	Files         []string `json:"files"`
 	NonTestLines  int      `json:"nonTestLines"`
 	Imports       []string `json:"imports"`
 }
 
 type measurement struct {
-	files      int
-	lines      int
-	imports    []string
-	violations []string
+	files        []string
+	nonTestFiles int
+	lines        int
+	imports      []string
+	packages     map[string]*islandPackage
+	violations   []string
+}
+
+// islandPackage counts the Go files and lines of one island directory.
+type islandPackage struct {
+	files, lines, testFiles, testLines int
 }
 
 func main() {
@@ -116,6 +132,13 @@ func run(repository string, update bool, stdout io.Writer) error {
 	}
 
 	failures := current.violations
+	unrecorded := recorded.Files == nil
+	addedFiles, removedFiles := difference(recorded.Files, current.files)
+	if !unrecorded {
+		for _, path := range addedFiles {
+			failures = append(failures, fmt.Sprintf("new Go file %s; ADR 0010 allows no new Go file under %s", path, islandRoot))
+		}
+	}
 	if current.lines > recorded.NonTestLines {
 		failures = append(failures, fmt.Sprintf(
 			"non-test Go under %s grew from %d to %d lines", islandRoot, recorded.NonTestLines, current.lines))
@@ -130,24 +153,56 @@ func run(repository string, update bool, stdout io.Writer) error {
 			strings.Join(failures, "\n"), baselinePath)
 	}
 
-	shrunk := current.lines < recorded.NonTestLines || len(removed) > 0
-	if update && shrunk {
-		next := baseline{SchemaVersion: 1, Root: islandRoot, NonTestLines: current.lines, Imports: current.imports}
+	shrunk := current.lines < recorded.NonTestLines || len(removed) > 0 || len(removedFiles) > 0
+	if update && (shrunk || unrecorded) {
+		next := baseline{SchemaVersion: 1, Root: islandRoot, Files: current.files, NonTestLines: current.lines,
+			Imports: current.imports}
 		if err := writeBaseline(recordedPath, next); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(stdout, "native islands: baseline lowered to %d non-test lines and %d imports; commit %s with this change\n",
-			current.lines, len(current.imports), baselinePath)
-		return err
+		if _, err := fmt.Fprintf(stdout, "native islands: baseline now records %d Go files, %d non-test lines and %d imports; "+
+			"commit %s with this change\n", len(current.files), current.lines, len(current.imports), baselinePath); err != nil {
+			return err
+		}
+		return reportIslands(stdout, current.packages)
+	}
+	if unrecorded {
+		return fmt.Errorf("%s does not list the island Go files; record them in this commit: %s", baselinePath, updateCommand)
 	}
 	if shrunk {
-		return fmt.Errorf("the islands shrank (%d of %d baseline lines; %d imports no longer used); "+
+		return fmt.Errorf("the islands shrank (%s removed; %d of %d baseline lines; %d imports no longer used); "+
 			"lower the baseline in this commit: %s",
-			current.lines, recorded.NonTestLines, len(removed), updateCommand)
+			plural(len(removedFiles), "Go file"), current.lines, recorded.NonTestLines, len(removed), updateCommand)
 	}
-	_, err = fmt.Fprintf(stdout, "native islands: PASS (%d non-test lines in %d files; %d imports; no configfile.Load; no writable store open)\n",
-		current.lines, current.files, len(current.imports))
-	return err
+	if _, err := fmt.Fprintf(stdout, "native islands: PASS (%d Go files, none new; %d non-test lines; %d imports; "+
+		"no configfile.Load; no writable store open)\n", len(current.files), current.lines, len(current.imports)); err != nil {
+		return err
+	}
+	return reportIslands(stdout, current.packages)
+}
+
+// reportIslands prints each remaining island directory with its counts.
+func reportIslands(stdout io.Writer, packages map[string]*islandPackage) error {
+	directories := make([]string, 0, len(packages))
+	for directory := range packages {
+		directories = append(directories, directory)
+	}
+	sort.Strings(directories)
+	for _, directory := range directories {
+		counts := packages[directory]
+		if _, err := fmt.Fprintf(stdout, "  remaining island %s: %s (%d lines), %s (%d lines)\n", directory,
+			plural(counts.files, "non-test file"), counts.lines, plural(counts.testFiles, "test file"), counts.testLines); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func plural(count int, noun string) string {
+	if count == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
 }
 
 func loadBaseline(path string) (baseline, error) {
@@ -162,12 +217,22 @@ func loadBaseline(path string) (baseline, error) {
 	if err := decoder.Decode(&recorded); err != nil {
 		return baseline{}, fmt.Errorf("parse %s: %w", baselinePath, err)
 	}
-	if recorded.SchemaVersion != 1 || recorded.Root != islandRoot || recorded.NonTestLines <= 0 ||
-		!sort.StringsAreSorted(recorded.Imports) {
-		return baseline{}, fmt.Errorf("%s must have schemaVersion 1, root %q, positive nonTestLines and sorted imports",
-			baselinePath, islandRoot)
+	if recorded.SchemaVersion != 1 || recorded.Root != islandRoot || !validFiles(recorded.Files) ||
+		recorded.NonTestLines <= 0 || !sort.StringsAreSorted(recorded.Imports) {
+		return baseline{}, fmt.Errorf("%s must have schemaVersion 1, root %q, sorted distinct .go files under the root, "+
+			"positive nonTestLines and sorted imports", baselinePath, islandRoot)
 	}
 	return recorded, nil
+}
+
+func validFiles(files []string) bool {
+	for index, path := range files {
+		if !strings.HasPrefix(path, islandRoot+"/") || filepath.Ext(path) != ".go" ||
+			(index > 0 && files[index-1] >= path) {
+			return false
+		}
+	}
+	return true
 }
 
 func writeBaseline(path string, next any) error {
@@ -180,13 +245,13 @@ func writeBaseline(path string, next any) error {
 }
 
 func measure(root string) (measurement, error) {
-	var result measurement
+	result := measurement{packages: map[string]*islandPackage{}}
 	imports := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+		if entry.IsDir() || filepath.Ext(path) != ".go" {
 			return nil
 		}
 		relative, err := filepath.Rel(root, path)
@@ -199,16 +264,31 @@ func measure(root string) (measurement, error) {
 		if err != nil {
 			return err
 		}
+		lines := bytes.Count(source, []byte("\n"))
+		if len(source) > 0 && source[len(source)-1] != '\n' {
+			lines++
+		}
+		result.files = append(result.files, name)
+		directory := filepath.ToSlash(filepath.Dir(name))
+		counts := result.packages[directory]
+		if counts == nil {
+			counts = &islandPackage{}
+			result.packages[directory] = counts
+		}
+		if strings.HasSuffix(name, "_test.go") {
+			counts.testFiles++
+			counts.testLines += lines
+			return nil
+		}
 		fileSet := token.NewFileSet()
 		file, err := parser.ParseFile(fileSet, name, source, parser.SkipObjectResolution)
 		if err != nil {
 			return fmt.Errorf("parse %s: %w", name, err)
 		}
-		result.files++
-		result.lines += bytes.Count(source, []byte("\n"))
-		if len(source) > 0 && source[len(source)-1] != '\n' {
-			result.lines++
-		}
+		counts.files++
+		counts.lines += lines
+		result.nonTestFiles++
+		result.lines += lines
 		for _, spec := range file.Imports {
 			importPath, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -222,9 +302,10 @@ func measure(root string) (measurement, error) {
 	if err != nil {
 		return measurement{}, fmt.Errorf("scan %s: %w", islandRoot, err)
 	}
-	if result.files == 0 {
+	if result.nonTestFiles == 0 {
 		return measurement{}, errors.New("found no non-test Go files under " + islandRoot)
 	}
+	sort.Strings(result.files)
 	for importPath := range imports {
 		result.imports = append(result.imports, importPath)
 	}

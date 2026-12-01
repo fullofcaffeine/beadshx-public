@@ -133,7 +133,9 @@ difference from upstream.
   [compatibility/native-islands/baseline.json](compatibility/native-islands/baseline.json),
   or when an island calls `configfile.Load` or opens a writable store. After
   a deletion, it fails until `go run ./scripts/beadshx/island-guard --update`
-  lowers the baseline in the same commit.
+  lowers the baseline in the same commit. The baseline also lists each island
+  Go file, test or not: a file that is not in the list fails the gate, and
+  `--update` only removes files from the list.
 - The same gate checks the Go dependency graph of `bdhx`
   ([ADR 0010](engdocs/beadshx/decisions/0010-zero-handwritten-go.md)). Each
   package must be generated Go, the hxrt runtime, the Go standard library or
