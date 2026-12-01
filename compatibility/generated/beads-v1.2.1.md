@@ -75,10 +75,10 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3733 parity scenarios. Each one is a scenario that the
+Pass results cite 3734 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
-258 refusal scenarios never count as a pass: each one demonstrates one of
-20 differences below.
+262 refusal scenarios never count as a pass: each one demonstrates one of
+21 differences below.
 
 A profile with a pending lane has no lane that verifies it, so none of
 its results can pass or fail until the owner task adds one.
@@ -140,7 +140,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/label/add` | not_started | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (34 scenarios) |
 | `cmd:bd/label/remove` | not_started | unknown | unknown |
-| `cmd:bd/list` | partial | unknown | pass, sampled (584 scenarios) |
+| `cmd:bd/list` | partial | unknown | pass, sampled (585 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
 | `cmd:bd/ready` | partial | unknown | pass, sampled (306 scenarios) |
 | `cmd:bd/reopen` | not_started | unknown | unknown |
@@ -210,7 +210,7 @@ visibly non-green.
 | Disposition | Differences |
 | --- | ---: |
 | fix_planned | 47 |
-| decision_pending | 4 |
+| decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
 
@@ -237,6 +237,7 @@ visibly non-green.
 | `diff:legacy-config-refusal` | waived | waiver:legacy-config-refusal | persistent-state | 36 | 28 | A workspace with only a legacy config.json makes where and every store command refuse; with --db, version and help print the same output but write nothing. |
 | `diff:list-format-go-facade` | fix_planned | beadshx-m08.59 | output | 1 | 0 | A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output. |
 | `diff:list-gate-stop-go-template` | fix_planned | beadshx-m08.59 | behavior | 1 | 2 | At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database. |
+| `diff:list-tree-cycle-stop` | decision_pending | beadshx-m02-11 | behavior | 2 | 4 | The list tree stops at a parent-child cycle that a root reaches and warns on stderr, where upstream recurses without end. |
 | `diff:list-watch-ready-query` | fix_planned | beadshx-m08.87 | output | 1 | 0 | In a server-mode workspace, list --watch --ready reads the query of list --ready --json. |
 | `diff:macos-path-letter-case` | fix_planned | beadshx-m08.55 | platform | 37 | 0 | On macOS, bdhx takes the stored letter case of a path from directory listings, not F_GETPATH. |
 | `diff:macos-shared-folder-redirect` | fix_planned | beadshx-m08-01.13 | platform | 37 | 0 | bdhx does not trust the macOS Shared folder for redirects, so it prints the redirect warning fewer times. |
@@ -352,7 +353,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (25 scenarios) | 18 |
 | `cmd:bd/bootstrap` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/branch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (30 scenarios) | 24 |
+| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (30 scenarios) | 25 |
 | `cmd:bd/close` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -504,7 +505,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (584 scenarios) | 28 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (585 scenarios) | 29 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |

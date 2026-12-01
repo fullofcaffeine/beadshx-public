@@ -5750,6 +5750,55 @@ compare_real_database_import list-parent-diamond-human exact "$multi_parent_reco
 compare_real_database_import children-multi-parent-human exact "$multi_parent_records" children test-mpb
 # JSON names one parent: the smallest parent ID (sqlbuild.SearchCountsSQL's MIN).
 compare_real_database_import list-multi-parent-json exact "$multi_parent_records" list --label mp --sort id --json
+# bd dep add and bd import refuse a parent-child cycle (a Dolt merge of two clones can still make one), so
+# these cases write one directly: the epic's child also becomes a child of its own child. When a root
+# reaches such a cycle, upstream's tree (printPrettyTree, cmd/bd/list_tree.go:114-143) recurses without
+# end, so only the candidate runs. bdhx prints the issue that repeats on a path once more, does not go
+# below it, and warns once for it on stderr. So its stdout is upstream's, cut at the first repeat on each
+# path, and then the summary (limits.md). --deps prints the rows of the repeated issue too, as upstream
+# prints them before it goes below an issue.
+tree_cycle_edge="INSERT INTO dependencies (id, issue_id, depends_on_issue_id, type, created_at, created_by) VALUES"
+tree_cycle_sql="$tree_cycle_edge ('fixture-tree-cycle', '$real_database_child_id', '$real_database_grandchild_id', 'parent-child', '2026-08-21 10:00:00', 'fixture')"
+tree_cycle_ids="$real_database_epic_id,$real_database_child_id,$real_database_grandchild_id"
+tree_cycle_stdout="○ $real_database_epic_id P2 [epic] Epic parity issue
+└── ○ $real_database_child_id P2 Child parity issue
+    └── ○ $real_database_grandchild_id P2 Grandchild parity issue
+        └── ○ $real_database_child_id P2 Child parity issue
+
+--------------------------------------------------------------------------------
+Total: 3 issues (3 open, 0 in progress)
+
+Status: ○ open  ◐ in_progress  ● blocked  ✓ closed  ❄ deferred
+Priority: P0–P4 (label only; not a status icon)"
+tree_cycle_warning="Warning: parent-child cycle at $real_database_child_id; the tree stops there"
+candidate_only_exit=0
+expect_candidate_failure list-tree-cycle-human "$tree_cycle_stdout" "$tree_cycle_warning" "$tree_cycle_sql" \
+	list --tree --id "$tree_cycle_ids"
+expect_candidate_failure list-parent-cycle-human "$tree_cycle_stdout" "$tree_cycle_warning" "$tree_cycle_sql" \
+	list --parent "$real_database_epic_id"
+expect_candidate_failure children-cycle-human "$tree_cycle_stdout" "$tree_cycle_warning" "$tree_cycle_sql" \
+	children "$real_database_epic_id"
+expect_candidate_failure list-deps-cycle-human "○ $real_database_epic_id P2 [epic] Epic parity issue
+└── ○ $real_database_child_id P2 Child parity issue
+    ╌╌▷ ↗ 1 outside this view: $real_database_bug_id
+    └── ○ $real_database_grandchild_id P2 Grandchild parity issue
+        └── ○ $real_database_child_id P2 Child parity issue
+            ╌╌▷ ↗ 1 outside this view: $real_database_bug_id
+
+--------------------------------------------------------------------------------
+Total: 3 issues (3 open, 0 in progress)
+
+Status: ○ open  ◐ in_progress  ● blocked  ✓ closed  ❄ deferred
+Priority: P0–P4 (label only; not a status icon)
+Deps:   ╌╌▷ = depends-on / relationship (points to target); siblings ordered so dependencies come first; ↗ = target outside current view" \
+	"$tree_cycle_warning" "$tree_cycle_sql
+$tree_cycle_edge ('fixture-tree-cycle-blocker', '$real_database_child_id', '$real_database_bug_id', 'blocks', '2026-08-21 10:00:00', 'fixture')" \
+	list --id "$tree_cycle_ids" --deps
+candidate_only_exit=1
+# A cycle that no root reaches prints nothing in both, and gives no warning: its issues are children.
+compare_real_database_sql list-tree-unreached-cycle-human exact \
+	"$tree_cycle_edge ('fixture-tree-cycle', '$real_database_epic_id', '$real_database_grandchild_id', 'parent-child', '2026-08-21 10:00:00', 'fixture')" \
+	list --tree --id "$tree_cycle_ids"
 # Upstream's internal/ui decides once, when the process starts, whether to color (ShouldUseColor):
 # BD_GIT_HOOK=1, a non-empty NO_COLOR or CLICOLOR=0 turn colors off; then any non-empty CLICOLOR_FORCE
 # turns them on, also 0 and also with TERM=dumb; then TERM=dumb turns them off; otherwise stdout must

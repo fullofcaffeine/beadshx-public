@@ -98,7 +98,8 @@ the search found as upstream does.
   such parent in the list goes under the issue whose ID is its own ID
   without the last dotted part, such as `bd-a1` for `bd-a1.2`, if the list
   shows that issue. Otherwise it is a root. The `parent` field of `--json`
-  names one parent only: the smallest parent ID.
+  names one parent only: the smallest parent ID. Unlike upstream, the tree
+  stops at a parent-child cycle (see [Known limits](limits.md)).
 - When stderr is a terminal and the limit hides more issues, `list` and
   `query` print upstream's hint about `--limit` on stderr. `list` prints it
   also after `--format dot`, `--format digraph` and the templates that

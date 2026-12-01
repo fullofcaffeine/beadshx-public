@@ -376,6 +376,18 @@ exists. Each item has a difference record in the
   two or more issues at any one of them, and can list two or more cycles in
   another order. `bdhx` starts the walk at the issues in the byte order of
   their IDs, which gives one of upstream's results.
+- `bd dep add` refuses a parent-child cycle and `bd import` skips the row
+  that would close one. But a direct SQL write can make one, and so can
+  `bd dolt pull` when two clones each add one row of the cycle. When a root
+  of the `list` tree reaches such a cycle, upstream's tree recurses without
+  end. This applies also with `--parent` and `--watch`, and to `children`.
+  `bdhx` prints an issue that is already on the path from the root once
+  more, with its `--deps` rows, and does not go below it. So its tree is
+  upstream's output, cut at the first repeat on each path, and then the
+  summary. For each issue that repeated, `bdhx` prints
+  `Warning: parent-child cycle at <id>; the tree stops there` once on
+  stderr. A cycle that no root reaches prints nothing in both, because its
+  issues are children.
 - For an unknown command, `bdhx` prints no `Did you mean this?` list. Upstream
   lists every command whose name starts with the unknown name, or is at most
   two edits away from it. Most of those commands, such as `gc`, `kv`, `lint`

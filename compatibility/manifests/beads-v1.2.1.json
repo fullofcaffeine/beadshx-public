@@ -13390,6 +13390,7 @@
             "database/list-tree-multi-parent-none-in-view-human",
             "database/list-tree-multi-parent-one-in-view-human",
             "database/list-tree-multi-parent-ready-human",
+            "database/list-tree-unreached-cycle-human",
             "database/list-type-json",
             "database/list-type-shorthand-attached",
             "database/list-type-shorthand-equals-json",
@@ -23021,6 +23022,32 @@
         "evidence": "ev:limits",
         "section": "Writes and migration",
         "quote": "So `bdhx` prints the same warning and then stops with `Error: list is not available yet on a database behind the binary in this build`"
+      }
+    },
+    {
+      "id": "diff:list-tree-cycle-stop",
+      "summary": "The list tree stops at a parent-child cycle that a root reaches and warns on stderr, where upstream recurses without end.",
+      "category": "behavior",
+      "disposition": "decision_pending",
+      "trackingTask": "beadshx-m02-11",
+      "affects": [
+        "cmd:bd/children",
+        "cmd:bd/list"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "scenarios": [
+        "candidate-only/children-cycle-human",
+        "candidate-only/list-deps-cycle-human",
+        "candidate-only/list-parent-cycle-human",
+        "candidate-only/list-tree-cycle-human"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Commands and output",
+        "quote": "cut at the first repeat on each path"
       }
     },
     {
