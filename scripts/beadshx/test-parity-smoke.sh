@@ -68,14 +68,20 @@ output_normalizers="$test_root/bin/output-normalizers"
 #   TMPDIR               <case root>/<side>-tmp, an empty directory of its own, which must stay empty
 #   GIT_CONFIG_GLOBAL    parity_git_config, an empty file of the run, and GIT_CONFIG_NOSYSTEM=1, so Git reads
 #                        no config of the machine
+#   TZ                   UTC, the words of parity_clock_env
 # and then the variables that the case sets, such as HOME, XDG_CONFIG_HOME, BEADS_ACTOR, TERM for a
-# terminal case, or TZ. Each side reads /dev/null as stdin. A case that needs an actor, a terminal type
-# or a locale sets it.
+# terminal case, or another TZ. Each side reads /dev/null as stdin. A case that needs an actor, a terminal
+# type, a locale or another zone sets it.
 # The harness's own commands, such as the oracle that writes the database seed and git in a setup, use
-# the same Git config and a TMPDIR of their own in the test root. The harness also removes the caller's
-# BEADS_*, BD_*, DOLT_* and GIT_* variables from its own environment. So the run writes no temporary
-# file outside the test root, and the teardown report finds each file that a command leaves behind.
+# the same Git config and zone, and a TMPDIR of their own in the test root. The harness also removes the
+# caller's BEADS_*, BD_*, DOLT_* and GIT_* variables from its own environment. So the run writes no
+# temporary file outside the test root, and the teardown report finds each file that a command leaves
+# behind.
 parity_inherited_variables=(PATH)
+# The zone of each side and of the harness's own commands (beadshx-m06-05; "Time and the clock" in
+# engdocs/beadshx/compatibility/README.md): UTC, so the zone of the machine and the caller's TZ never
+# reach a command. A case that sets TZ among its own words wins, because env applies the later word.
+parity_clock_env=(TZ=UTC)
 # A side on a pseudo-terminal gets no TERM from the caller, so each terminal case declares the type of its
 # terminal with these words: the type that the color cases declare too.
 terminal_env=(TERM=xterm-256color)
@@ -160,8 +166,8 @@ parity_case_pass() {
 
 # Usage: parity_side_environment SIDE
 # Sets parity_side_words to the environment that each command of SIDE in the current case starts with,
-# before the variables of the case: the inherited variables, its own TMPDIR, which this makes, and the
-# run's Git config.
+# before the variables of the case: the inherited variables, its own TMPDIR, which this makes, the
+# run's Git config and the zone.
 parity_side_environment() {
 	local name
 	parity_side_words=()
@@ -169,7 +175,8 @@ parity_side_environment() {
 		parity_side_words+=("$name=${!name-}")
 	done
 	mkdir -p "$parity_case_root/$1-tmp"
-	parity_side_words+=(TMPDIR="$parity_case_root/$1-tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1)
+	parity_side_words+=(TMPDIR="$parity_case_root/$1-tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1
+		"${parity_clock_env[@]}")
 }
 
 # Usage: parity_env SIDE NAME=VALUE... PROGRAM ARGUMENT...
@@ -201,14 +208,15 @@ parity_side_run() {
 
 # Usage: parity_setup_env NAME=VALUE... PROGRAM ARGUMENT...
 # Runs a command of the harness, such as the oracle that writes the database seed or a record of a setup,
-# with env -i, the inherited variables, the harness's TMPDIR, the run's Git config and the NAME=VALUE
-# words. It keeps the harness's stdin, which a setup can pipe to it.
+# with env -i, the inherited variables, the harness's TMPDIR, the run's Git config, the zone and the
+# NAME=VALUE words. It keeps the harness's stdin, which a setup can pipe to it.
 parity_setup_env() {
 	local name words=()
 	for name in "${parity_inherited_variables[@]}"; do
 		words+=("$name=${!name-}")
 	done
-	env -i "${words[@]}" TMPDIR="$TMPDIR" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1 "$@"
+	env -i "${words[@]}" TMPDIR="$TMPDIR" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1 \
+		"${parity_clock_env[@]}" "$@"
 }
 
 # Usage: parity_family_knobs FAMILY

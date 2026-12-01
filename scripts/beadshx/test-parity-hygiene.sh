@@ -2,12 +2,13 @@
 # Tests the declared environment and the teardown report of scripts/beadshx/test-parity-smoke.sh
 # (BHX-M06-04 and BHX-M06-05). A probe candidate records what each run of it gets, then runs bdhx.
 #
-# 1. One case of each family runs with ambient BD_*, BEADS_* and other variables, a file as the
-#    suite's stdin, and a HOME whose global Git config names a template directory. No ambient
-#    variable reaches the candidate, BEADS_ACTOR included. Its stdin is /dev/null, or the terminal
-#    of a terminal case. It gets a TMPDIR of its own in the test root, and an empty global Git config
-#    with the system config off. The database seed has no file from the template. The run reports
-#    that it leaked nothing.
+# 1. One case of each family runs with ambient BD_*, BEADS_* and other variables, an ambient TZ, a
+#    file as the suite's stdin, and a HOME whose global Git config names a template directory. No
+#    ambient variable reaches the candidate, BEADS_ACTOR and TZ included. Its stdin is /dev/null, or
+#    the terminal of a terminal case. It gets a TMPDIR of its own in the test root, an empty global
+#    Git config with the system config off, and TZ=UTC, unless its case declares another TZ, which
+#    then wins. The database seed has no file from the template. The run reports that it leaked
+#    nothing.
 # 2. A candidate that leaves a process running fails the run, which names and stops that process: the
 #    one of the case, and the one of the identity check that the harness runs first.
 # 3. A candidate that leaves a file in its TMPDIR fails its case, which names that file. The file that
@@ -92,7 +93,7 @@ record="$probe/$$"
 printf '%s\n' "$*" >"$record.argv"
 compgen -e | LC_ALL=C sort >"$record.names"
 {
-	for name in BEADS_ACTOR TMPDIR GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM; do
+	for name in BEADS_ACTOR TMPDIR GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM TZ; do
 		printf '%s=%s\n' "$name" "${!name-<unset>}"
 	done
 	if [[ -n "${GIT_CONFIG_GLOBAL:-}" && -f "$GIT_CONFIG_GLOBAL" && ! -s "$GIT_CONFIG_GLOBAL" ]]; then
@@ -143,16 +144,17 @@ for mode in probe leak-process leak-file watch-stall; do
 	write_candidate "$scratch/bin/bdhx-$mode" "$mode"
 done
 
-# 1. One case of each family, with ambient variables, a file as stdin and a global Git config.
+# 1. One case of each family, with ambient variables, a file as stdin and a global Git config. The
+#    history case declares TZ=Asia/Kathmandu.
 mkdir -p "$scratch/probe-run"
 selection='no-workspace/where store-failure/missing-embedded/info database/count-json
-candidate-only/count-shared-server-unported extension/check_snapshot_extension terminal/candidate-json-legacy
-watch/show'
+database/history-local-zone-human candidate-only/count-shared-server-unported extension/check_snapshot_extension
+terminal/candidate-json-legacy watch/show'
 status=0
 run_suite "$scratch/probe.log" 1800 "$scratch/stdin" \
 	env HOME="$scratch/caller-home" "${go_environment[@]}" TMPDIR="$scratch/probe-run" BEADSHX_PARITY_CASE="$selection" \
 	BEADSHX_PARITY_EVIDENCE="$scratch/probe-evidence" BEADS_ACTOR=ambient-actor BD_HYGIENE_PROBE=ambient \
-	BEADS_HYGIENE_PROBE=ambient HYGIENE_AMBIENT_PROBE=ambient \
+	BEADS_HYGIENE_PROBE=ambient HYGIENE_AMBIENT_PROBE=ambient TZ=Pacific/Chatham \
 	"$suite" "$oracle" "$scratch/bin/bdhx-probe" || status=$?
 [[ "$status" -eq 0 ]] || problem "the probe run exited $status, want 0 (log: $scratch/probe.log)"
 grep -Fxq 'parity teardown: no leaked process or file' "$scratch/probe.log" ||
@@ -179,6 +181,10 @@ for argv_file in "$scratch/probe"/*.argv; do
 	fi
 	grep -Fxq 'GIT_CONFIG_NOSYSTEM=1' "$record.facts" ||
 		problem "the candidate running '$arguments' reads the system Git config"
+	expected_tz=UTC
+	[[ "$arguments" == 'history '*' --limit 3' ]] && expected_tz=Asia/Kathmandu
+	grep -Fxq "TZ=$expected_tz" "$record.facts" ||
+		problem "the candidate running '$arguments' did not get TZ=$expected_tz: $(grep '^TZ=' "$record.facts")"
 	grep -Fxq 'git-global=empty' "$record.facts" ||
 		problem "the candidate running '$arguments' did not get an empty global Git config"
 	expected_stdin=null
@@ -189,11 +195,14 @@ for argv_file in "$scratch/probe"/*.argv; do
 		problem "the database seed of the candidate running '$arguments' has the template file of the caller's Git config"
 	fi
 done
-# The cases run where, info, count --json, count, snapshot --help, --help, version --json and show --watch.
+# The cases run where, info, count --json, history --limit 3, count, snapshot --help, --help,
+# version --json and show --watch.
 for arguments in where info 'count --json' count 'snapshot --help' --help 'version --json'; do
 	printf '%s\n' "${seen_arguments[@]}" | grep -Fxq -- "$arguments" ||
 		problem "the probe candidate did not run '$arguments'"
 done
+printf '%s\n' "${seen_arguments[@]}" | grep -q -- '^history .* --limit 3$' ||
+	problem 'the probe candidate did not run history --limit 3'
 printf '%s\n' "${seen_arguments[@]}" | grep -q -- '^show .* --watch$' ||
 	problem 'the probe candidate did not run show --watch'
 grep -rlx 'seed=clean' "$scratch/probe" >/dev/null || problem 'no probe ran in a copy of the database seed'
@@ -260,4 +269,4 @@ if [[ "$problems" -ne 0 ]]; then
 	printf 'parity hygiene test: %s problem(s)\n' "$problems" >&2
 	exit 1
 fi
-printf 'parity environment, stdin, Git config, TMPDIR and teardown report: PASS\n'
+printf 'parity environment, zone, stdin, Git config, TMPDIR and teardown report: PASS\n'

@@ -121,15 +121,18 @@ gives each side only these values:
   `<case>/oracle-tmp`.
 - `GIT_CONFIG_GLOBAL`, an empty file of the run, and `GIT_CONFIG_NOSYSTEM=1`.
   Git reads no Git config of your machine.
+- `TZ=UTC`. Your `TZ` and the zone of your machine do not reach a side. See
+  [Time and the clock](#time-and-the-clock).
 - The variables that the case sets, such as `HOME`, `XDG_CONFIG_HOME` and
-  `BEADS_ACTOR`. A case that needs an actor, a terminal type (`TERM`) or a
-  locale sets it.
+  `BEADS_ACTOR`. A case that needs an actor, a terminal type (`TERM`), a
+  locale or another zone sets it. A `TZ` that the case sets replaces `UTC`.
 
 Each side reads `/dev/null` as stdin. A terminal case gives the side a
 pseudo-terminal instead. The suite also writes the database fixture, and
-the records that a setup adds, with `env -i` and the same Git config. The
-suite removes your `BEADS_*`, `BD_*`, `DOLT_*` and `GIT_*` variables from
-its own environment, and its own commands use a `TMPDIR` in the test root.
+the records that a setup adds, with `env -i`, the same Git config and
+`TZ=UTC`. The suite removes your `BEADS_*`, `BD_*`, `DOLT_*` and `GIT_*`
+variables from its own environment, and its own commands use a `TMPDIR` in
+the test root.
 Thus a run writes its temporary files only in the test root.
 
 At the end of each case, the suite makes sure that each side left its
@@ -143,8 +146,8 @@ too. The suite prints each leak on a `parity teardown:` line and stops each
 process. A leak fails the run. A run without a leak prints
 `parity teardown: no leaked process or file`.
 [scripts/beadshx/test-parity-hygiene.sh](../../../scripts/beadshx/test-parity-hygiene.sh)
-tests the environment, stdin, the Git config, the `TMPDIR` and the leak
-report.
+tests the environment, the zone, stdin, the Git config, the `TMPDIR` and the
+leak report.
 
 ### Time and the clock
 
