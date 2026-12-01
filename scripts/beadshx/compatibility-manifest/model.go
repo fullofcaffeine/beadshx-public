@@ -16,6 +16,7 @@ type Manifest struct {
 	NativeBoundaries  Registry          `json:"nativeBoundaries"`
 	Performance       Registry          `json:"performance"`
 	WorkflowTiers     WorkflowTiers     `json:"workflowTiers"`
+	ReadOnlyProfile   ReadOnlyProfile   `json:"readOnlyProfile"`
 	Commands          []Command         `json:"commands"`
 	Evidence          []Evidence        `json:"evidence"`
 	Differences       []Difference      `json:"differences"`
@@ -108,6 +109,31 @@ type TierRecord struct {
 	ID         string `json:"id"`
 	Source     string `json:"source"`
 	Assignment string `json:"assignment"`
+}
+
+// storageModes are the four ways to reach a Beads database, in report order.
+// The schema requires a read-only profile record for each one.
+var storageModes = []string{"embedded", "server", "shared-server", "proxied-server"}
+
+// ReadOnlyProfile is the qualification of the read-only profile in each
+// storage mode (ADR 0011). It has no state of its own.
+type ReadOnlyProfile struct {
+	StorageModes map[string]StorageModeQualification `json:"storageModes"`
+}
+
+// StorageModeQualification is green with the suites that qualify the mode,
+// or partial with the owner task and the limits that keep it partial.
+type StorageModeQualification struct {
+	State    string          `json:"state"`
+	Owner    string          `json:"owner,omitempty"`
+	Evidence []string        `json:"evidence,omitempty"`
+	Limits   *LimitsCitation `json:"limits,omitempty"`
+}
+
+// LimitsCitation names sections of the document that lists the differences.
+type LimitsCitation struct {
+	Evidence string   `json:"evidence"`
+	Sections []string `json:"sections"`
 }
 
 // Command is the coverage record of one inventory command.

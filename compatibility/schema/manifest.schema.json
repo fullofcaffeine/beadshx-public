@@ -19,6 +19,7 @@
     "nativeBoundaries",
     "performance",
     "workflowTiers",
+    "readOnlyProfile",
     "commands",
     "evidence",
     "differences",
@@ -46,6 +47,7 @@
     "nativeBoundaries": { "$ref": "#/$defs/registry", "properties": { "records": { "items": { "$ref": "#/$defs/nativeBoundaryRecord" } } } },
     "performance": { "$ref": "#/$defs/registry", "properties": { "records": { "items": { "$ref": "#/$defs/sourcedRecord" } } } },
     "workflowTiers": { "$ref": "#/$defs/workflowTiers" },
+    "readOnlyProfile": { "$ref": "#/$defs/readOnlyProfile" },
     "commands": {
       "type": "array",
       "minItems": 1,
@@ -314,6 +316,49 @@
           }
         }
       }
+    },
+    "readOnlyProfile": {
+      "description": "ADR 0011 clause 2: the qualification of the read-only profile (BHX-M08-10) in each storage mode. The profile has no state of its own, so no record can call it green without naming the mode.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["storageModes"],
+      "properties": {
+        "storageModes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["embedded", "server", "shared-server", "proxied-server"],
+          "properties": {
+            "embedded": { "$ref": "#/$defs/storageModeQualification" },
+            "server": { "$ref": "#/$defs/storageModeQualification" },
+            "shared-server": { "$ref": "#/$defs/storageModeQualification" },
+            "proxied-server": { "$ref": "#/$defs/storageModeQualification" }
+          }
+        }
+      }
+    },
+    "storageModeQualification": {
+      "description": "green: qualified in this mode; evidence names the differential suites that qualify it. partial: not qualified yet; owner is the task that qualifies the mode, limits cites the sections of the difference list that keep it partial, and evidence names what verifies the mode so far.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["partial", "green"] },
+        "owner": { "$ref": "#/$defs/taskId" },
+        "evidence": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evidenceId" } },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["evidence", "sections"],
+          "properties": {
+            "evidence": { "$ref": "#/$defs/evidenceId" },
+            "sections": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } }
+          }
+        }
+      },
+      "oneOf": [
+        { "properties": { "state": { "const": "partial" } }, "required": ["owner", "limits"] },
+        { "properties": { "state": { "const": "green" } }, "required": ["evidence"], "not": { "anyOf": [{ "required": ["owner"] }, { "required": ["limits"] }] } }
+      ]
     },
     "axis": {
       "description": "pending: not inventoried yet; known lists records already known to apply, without claiming completeness. listed: the complete list. none: proved absent by negative evidence. An empty list is never allowed.",

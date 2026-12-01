@@ -200,6 +200,31 @@ func renderReport(m Manifest, manifestPath string) string {
 	}
 	line("")
 
+	line("## Read-only profile by storage mode")
+	line("")
+	line("ADR 0011 qualifies the read-only profile (BHX-M08-10) in each storage")
+	line("mode. The profile has no state of its own: it is green only in a mode that")
+	line("this table marks green. A partial mode names the task that qualifies it")
+	line("and the sections of the difference list that keep it partial.")
+	line("")
+	line("| Storage mode | State | Owner | Evidence | Limits |")
+	line("| --- | --- | --- | --- | --- |")
+	for _, mode := range storageModes {
+		record := m.ReadOnlyProfile.StorageModes[mode]
+		owner, evidence, limits := "none", "none", "none"
+		if record.Owner != "" {
+			owner = record.Owner
+		}
+		if len(record.Evidence) > 0 {
+			evidence = "`" + strings.Join(record.Evidence, "`, `") + "`"
+		}
+		if record.Limits != nil {
+			limits = "`" + record.Limits.Evidence + "`: " + cell(strings.Join(record.Limits.Sections, "; "))
+		}
+		line("| %s | %s | %s | %s | %s |", mode, record.State, owner, evidence, limits)
+	}
+	line("")
+
 	line("## D0 view")
 	line("")
 	line("D0 is a filtered view of this manifest: the approved daily-workflow tier.")

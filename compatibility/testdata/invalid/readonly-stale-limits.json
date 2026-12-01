@@ -1,0 +1,7 @@
+{
+  "description": "Cite a limits section that the difference list does not have.",
+  "filter": ".readOnlyProfile.storageModes.server.limits.sections = [\"Server-mode workspaces\"]",
+  "expect": [
+    "stale limits citation: the read-only profile in server mode cites section \"Server-mode workspaces\", which is not a heading of engdocs/beadshx/compatibility/limits.md"
+  ]
+}

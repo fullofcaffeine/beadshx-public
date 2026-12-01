@@ -1,0 +1,7 @@
+{
+  "description": "Drop the server storage mode from the read-only profile.",
+  "filter": "del(.readOnlyProfile.storageModes.server)",
+  "expect": [
+    "schema: /readOnlyProfile/storageModes: at '/readOnlyProfile/storageModes': missing property 'server'"
+  ]
+}

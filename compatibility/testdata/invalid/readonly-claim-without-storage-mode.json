@@ -1,0 +1,9 @@
+{
+  "description": "Claim the read-only profile green as a whole, without a storage mode (ADR 0011 clause 2).",
+  "filter": ".readOnlyProfile = {\"state\": \"green\", \"evidence\": [\"ev:parity-smoke\"]}",
+  "expect": [
+    "schema: /readOnlyProfile: at '/readOnlyProfile': missing property 'storageModes'",
+    "schema: /readOnlyProfile: at '/readOnlyProfile': additional properties 'state', 'evidence' not allowed",
+    "decode: json: unknown field \"state\""
+  ]
+}

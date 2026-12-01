@@ -25,14 +25,14 @@ manifest="compatibility/manifests/beads-v1.2.1.json"
 inventory="compatibility/upstream-v1.2.1-command-inventory.json.gz"
 fixture_root="compatibility/testdata/invalid"
 # The audit's minimum negative set, then the cases of the owner's waiver policy of
-# 2026-11-30, then the command registry cases (BHX-M06-03). Each must exist and fail
-# (or warn) for its own reason.
+# 2026-11-30, then the command registry cases (BHX-M06-03), then the read-only profile
+# rule of ADR 0011. Each must exist and fail (or warn) for its own reason.
 required_fixtures=(missing-command extra-command dangling-id false-none stale-evidence
 	wildcard-waiver pending-waiver d0-full-coverage inventory-drift report-drift
 	waiver-without-review-task waiver-review-date-too-late waiver-decision-not-in-source
 	waiver-id-not-in-source waiver-past-review waiver-past-review-warns
 	registry-accepts-not-started registry-misses-started registry-misses-alias
-	registry-extension-without-waiver)
+	registry-extension-without-waiver readonly-claim-without-storage-mode)
 
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-compatibility-manifest.XXXXXX")"
 cleanup() {

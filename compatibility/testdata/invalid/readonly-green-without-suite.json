@@ -1,0 +1,7 @@
+{
+  "description": "Mark the read-only profile green in proxied-server mode with test evidence and no differential suite.",
+  "filter": ".readOnlyProfile.storageModes.\"proxied-server\" = {\"state\": \"green\", \"evidence\": [\"ev:proxied-readonly\"]}",
+  "expect": [
+    "green without a parity lane: the read-only profile is green in proxied-server mode, but none of its evidence is a differential suite"
+  ]
+}

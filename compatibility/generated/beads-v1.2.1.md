@@ -117,6 +117,20 @@ empty list never stands for either.
 | nativeBoundaries | 305 | 0 | 0 |
 | performance | 305 | 0 | 0 |
 
+## Read-only profile by storage mode
+
+ADR 0011 qualifies the read-only profile (BHX-M08-10) in each storage
+mode. The profile has no state of its own: it is green only in a mode that
+this table marks green. A partial mode names the task that qualifies it
+and the sections of the difference list that keep it partial.
+
+| Storage mode | State | Owner | Evidence | Limits |
+| --- | --- | --- | --- | --- |
+| embedded | partial | beadshx-m08-10 | `ev:parity-smoke` | `ev:limits`: Writes and migration; Workspace selection and redirects; Embedded store layouts; Commands and output |
+| server | partial | beadshx-m13-02 | none | `ev:limits`: Writes and migration; Server-mode, proxied and shared-server workspaces; Workspace selection and redirects; Commands and output |
+| shared-server | partial | beadshx-m13-02 | none | `ev:limits`: Writes and migration; Server-mode, proxied and shared-server workspaces; Workspace selection and redirects; Commands and output |
+| proxied-server | partial | beadshx-m13-09 | `ev:proxied-readonly` | `ev:limits`: Writes and migration; Server-mode, proxied and shared-server workspaces; Workspace selection and redirects; Commands and output |
+
 ## D0 view
 
 D0 is a filtered view of this manifest: the approved daily-workflow tier.
@@ -317,6 +331,7 @@ No command uses the `development_fallback` lane.
 | `ev:exceptions` | document | `engdocs/beadshx/program/exceptions.md` |
 | `ev:limits` | document | `engdocs/beadshx/compatibility/limits.md` |
 | `ev:parity-smoke` | differential-suite | `scripts/beadshx/test-parity-smoke.sh` |
+| `ev:proxied-readonly` | test | `scripts/beadshx/test-proxied-readonly.sh` |
 | `ev:test-export-read` | test | `scripts/beadshx/test-export-read.sh` |
 | `ev:test-snapshot` | test | `scripts/beadshx/test-snapshot.sh` |
 | `ev:workspace-location-contract` | test | `test/workspace_location/Main.hx` |

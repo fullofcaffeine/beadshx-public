@@ -1199,6 +1199,68 @@
       }
     ]
   },
+  "readOnlyProfile": {
+    "storageModes": {
+      "embedded": {
+        "state": "partial",
+        "owner": "beadshx-m08-10",
+        "evidence": [
+          "ev:parity-smoke"
+        ],
+        "limits": {
+          "evidence": "ev:limits",
+          "sections": [
+            "Writes and migration",
+            "Workspace selection and redirects",
+            "Embedded store layouts",
+            "Commands and output"
+          ]
+        }
+      },
+      "server": {
+        "state": "partial",
+        "owner": "beadshx-m13-02",
+        "limits": {
+          "evidence": "ev:limits",
+          "sections": [
+            "Writes and migration",
+            "Server-mode, proxied and shared-server workspaces",
+            "Workspace selection and redirects",
+            "Commands and output"
+          ]
+        }
+      },
+      "shared-server": {
+        "state": "partial",
+        "owner": "beadshx-m13-02",
+        "limits": {
+          "evidence": "ev:limits",
+          "sections": [
+            "Writes and migration",
+            "Server-mode, proxied and shared-server workspaces",
+            "Workspace selection and redirects",
+            "Commands and output"
+          ]
+        }
+      },
+      "proxied-server": {
+        "state": "partial",
+        "owner": "beadshx-m13-09",
+        "evidence": [
+          "ev:proxied-readonly"
+        ],
+        "limits": {
+          "evidence": "ev:limits",
+          "sections": [
+            "Writes and migration",
+            "Server-mode, proxied and shared-server workspaces",
+            "Workspace selection and redirects",
+            "Commands and output"
+          ]
+        }
+      }
+    }
+  },
   "commands": [
     {
       "id": "cmd:bd",
@@ -22419,6 +22481,12 @@
           "watch": 12
         }
       }
+    },
+    {
+      "id": "ev:proxied-readonly",
+      "kind": "test",
+      "path": "scripts/beadshx/test-proxied-readonly.sh",
+      "description": "Compares the JSON reads of bdhx and upstream bd in a proxied-server workspace on the Dolt server image that toolchain-locks.json locks by digest (ADR 0011). It checks that the bdhx reads leave the database and the workspace unchanged, except that upstream's proxy connection log grows."
     },
     {
       "id": "ev:test-export-read",

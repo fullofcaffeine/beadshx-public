@@ -122,6 +122,7 @@ func (c *checker) run() []string {
 	c.checkRegistries()
 	c.checkWorkflowTiers()
 	c.checkEvidence()
+	c.checkReadOnlyProfile()
 	c.checkCommands()
 	c.checkDifferences()
 	c.checkWaivers()
@@ -551,6 +552,44 @@ func (c *checker) checkWorkflowTiers() {
 	if id, ok := c.byKind["daily-workflow"]; ok {
 		if value, found := jsonPointer(c.inventories[id], "/scope/d0IsFullCompatibility"); !found || stringValue(value) != fmt.Sprint(tiers.D0IsFullCompatibility) {
 			c.fail("workflowTiers.d0IsFullCompatibility does not match %s /scope/d0IsFullCompatibility", id)
+		}
+	}
+}
+
+// checkReadOnlyProfile checks the qualification of the read-only profile in
+// each storage mode (ADR 0011). The schema requires every mode and keeps a
+// state off the profile itself. A green mode cites a differential suite; a
+// partial mode cites headings of the document that lists the differences.
+func (c *checker) checkReadOnlyProfile() {
+	for _, mode := range storageModes {
+		record, ok := c.manifest.ReadOnlyProfile.StorageModes[mode]
+		if !ok {
+			continue
+		}
+		owner := "readOnlyProfile " + mode
+		c.requireSorted(owner+" evidence", record.Evidence)
+		suites := 0
+		for _, id := range record.Evidence {
+			if c.resolve(owner, "evidence", id, kindEvidence) && c.evidence[id].Kind == "differential-suite" {
+				suites++
+			}
+		}
+		if record.State == "green" && suites == 0 {
+			c.fail("green without a parity lane: the read-only profile is green in %s mode, but none of its evidence is a differential suite", mode)
+		}
+		if record.Limits == nil || !c.resolve(owner, "limits", record.Limits.Evidence, kindEvidence) {
+			continue
+		}
+		list := c.evidence[record.Limits.Evidence]
+		if !list.ListsDifferences {
+			c.fail("wrong record kind: %s limits -> %s is not the document that lists the differences", owner, list.ID)
+			continue
+		}
+		headings := markdownHeadings(c.documents[list.ID])
+		for _, section := range record.Limits.Sections {
+			if !headings[section] {
+				c.fail("stale limits citation: the read-only profile in %s mode cites section %q, which is not a heading of %s", mode, section, list.Path)
+			}
 		}
 	}
 }

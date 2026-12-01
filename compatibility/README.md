@@ -138,6 +138,19 @@ gate with `--write-report` and commit the report. This also applies to
 changes when the haxe.go lock advances. If a parity case that the manifest
 cites changes its name, the gate fails until the manifest cites the new name.
 
+### Read-only profile by storage mode
+
+ADR 0011 records the read-only profile (BHX-M08-10) in
+`readOnlyProfile.storageModes`, with one record for each storage mode:
+`embedded`, `server`, `shared-server` and `proxied-server`. The profile has no
+state of its own, so the schema rejects a claim that does not name a mode.
+A mode is `green` or `partial`:
+
+- A green mode cites at least one differential suite.
+- A partial mode names the task that qualifies it. It cites the headings of
+  `engdocs/beadshx/compatibility/limits.md` that keep it partial, and the gate
+  checks that each heading exists.
+
 ### Waiver approval and review
 
 The owner approved these rules on 2026-11-30. The gate checks each rule

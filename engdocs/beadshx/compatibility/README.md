@@ -40,6 +40,12 @@ implemented with the command registry that the parser uses
 its path to `src/beadshx/cli/CommandRegistry.hx` and change its
 `implementationState` in the same change.
 
+The manifest also records the read-only profile for each storage mode
+(ADR 0011), and the generated report shows that table. The profile is green
+only in a mode that the table marks green. A partial mode names the sections
+of [Known limits](limits.md) that keep it partial, so rename such a section
+in the same change as the manifest.
+
 ## Words used on these pages
 
 - **Workspace:** a `.beads` directory with its configuration and its
