@@ -1,0 +1,7 @@
+{
+  "description": "Give a started command an alias that bdhx's parser does not accept.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/ready\") | .aliases) = [\"r\"]",
+  "expect": [
+    "bdhx does not accept r, the manifest's alias of cmd:bd/ready (src/beadshx/cli/CommandRegistry.hx)"
+  ]
+}

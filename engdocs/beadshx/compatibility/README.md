@@ -34,6 +34,12 @@ same change as the page. A candidate-only parity case checks a refusal or
 another BeadsHX-only result, so it is linked to the difference that it
 demonstrates and never counts as parity.
 
+The same check compares the commands that the manifest marks partial or
+implemented with the command registry that the parser uses
+([Read commands](read-commands.md#commands)). When you port a command, add
+its path to `src/beadshx/cli/CommandRegistry.hx` and change its
+`implementationState` in the same change.
+
 ## Words used on these pages
 
 - **Workspace:** a `.beads` directory with its configuration and its

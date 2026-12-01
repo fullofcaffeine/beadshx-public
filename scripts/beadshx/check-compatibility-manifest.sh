@@ -2,7 +2,10 @@
 # Validate the compatibility manifest (BHX-M02-10): its JSON Schema, the
 # semantic and drift rules, and the freshness of the generated report. Then
 # prove that the gate rejects every negative fixture in compatibility/testdata,
-# or passes with the warning that a fixture expects.
+# or passes with the warning that a fixture expects. Every run also compares
+# the started commands with the command registry that bdhx's parser accepts
+# (BHX-M06-03), which test/command_registry prints from
+# src/beadshx/cli/CommandRegistry.hx.
 #
 #   check-compatibility-manifest.sh                      check the manifest and run the fixtures; a
 #                                                        waiver past its review date only warns
@@ -22,11 +25,14 @@ manifest="compatibility/manifests/beads-v1.2.1.json"
 inventory="compatibility/upstream-v1.2.1-command-inventory.json.gz"
 fixture_root="compatibility/testdata/invalid"
 # The audit's minimum negative set, then the cases of the owner's waiver policy of
-# 2026-11-30. Each must exist and fail (or warn) for its own reason.
+# 2026-11-30, then the command registry cases (BHX-M06-03). Each must exist and fail
+# (or warn) for its own reason.
 required_fixtures=(missing-command extra-command dangling-id false-none stale-evidence
 	wildcard-waiver pending-waiver d0-full-coverage inventory-drift report-drift
 	waiver-without-review-task waiver-review-date-too-late waiver-decision-not-in-source
-	waiver-id-not-in-source waiver-past-review waiver-past-review-warns)
+	waiver-id-not-in-source waiver-past-review waiver-past-review-warns
+	registry-accepts-not-started registry-misses-started registry-misses-alias
+	registry-extension-without-waiver)
 
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-compatibility-manifest.XXXXXX")"
 cleanup() {
@@ -47,8 +53,16 @@ gate="$work_root/compatibility-manifest"
 	GOWORK=off GOTOOLCHAIN="$go_toolchain" GOFLAGS=-mod=readonly CGO_ENABLED=0 \
 		go build -tags=gms_pure_go -o "$gate" ./scripts/beadshx/compatibility-manifest
 )
+# The parser's own tables, evaluated by Haxe, so the gate reads no Haxe text.
+registry="$work_root/command-registry.json"
+(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/command_registry/compile.hxml) \
+	>"$registry" 2>"$work_root/command-registry.log" ||
+	{
+		cat "$work_root/command-registry.log" >&2
+		exit 1
+	}
 run_gate() {
-	"$gate" -repository "$repository_root" "$@"
+	"$gate" -repository "$repository_root" -command-registry "$registry" "$@"
 }
 
 case "${1:-}" in

@@ -3,8 +3,10 @@
 // It checks the manifest against its JSON Schema (draft 2020-12), then runs
 // the semantic rules that a schema cannot express: unique and sorted IDs,
 // typed references, exact set equality with the pinned M02-01 command
-// inventory, source-inventory digests, evidence freshness, waiver rules, and
-// coverage rules. It fails closed and prints every offending ID. Last, it
+// inventory, source-inventory digests, evidence freshness, waiver rules,
+// coverage rules, and exact set equality between the started commands and
+// the command registry that bdhx's parser accepts (-command-registry,
+// BHX-M06-03). It fails closed and prints every offending ID. Last, it
 // renders the Markdown report and compares it byte for byte with the
 // committed copy, or rewrites that copy with -write-report.
 //
@@ -39,6 +41,7 @@ func run(arguments []string) int {
 	schemaPath := flags.String("schema", "compatibility/schema/manifest.schema.json", "JSON Schema of the manifest")
 	reportPath := flags.String("report", "compatibility/generated/beads-v1.2.1.md", "generated report")
 	inventoryPath := flags.String("command-inventory", "", "check against this command inventory file instead of the recorded path")
+	registryPath := flags.String("command-registry", "", "the command registry (JSON) that test/command_registry prints from "+commandRegistrySource+"; required")
 	writeReport := flags.Bool("write-report", false, "rewrite the report from a valid manifest")
 	skipReport := flags.Bool("skip-report", false, "do not compare the report (fixture runs)")
 	printAttribution := flags.Bool("print-attribution", false, "print the parity scenarios that each differential suite runs for each command, as JSON")
@@ -90,6 +93,15 @@ func run(arguments []string) int {
 			}
 		}
 		checker := newChecker(manifest, repo, *asOf, *release)
+		registryFile := *registryPath
+		if registryFile != "" {
+			registryFile = absolute(root, registryFile)
+		}
+		if registry, problem := readCommandRegistry(registryFile); problem != "" {
+			problems = append(problems, problem)
+		} else {
+			checker.commandRegistry = &registry
+		}
 		problems = append(problems, checker.run()...)
 		warnings = checker.warnings
 		notes = checker.notes

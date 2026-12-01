@@ -1,0 +1,96 @@
+package beadshx.cli;
+
+/** An upstream alias of an owned command: `name` replaces the last word of `command`. */
+typedef CommandAlias = {
+	final name:String;
+	final command:String;
+}
+
+/** A BeadsHX command that upstream does not have, and the approved waiver that covers it. */
+typedef CommandExtension = {
+	final path:String;
+	final waiver:String;
+}
+
+/**
+	The command ownership registry (BHX-M06-03): the upstream command paths
+	that this build owns, which the manifest marks partial or implemented.
+
+	Why: the parser must accept exactly the commands that the compatibility
+	manifest marks started, their upstream aliases, and the BeadsHX extensions
+	that an approved waiver covers. A hand-written list in the parser had no
+	tie to the manifest.
+
+	What: with COMMAND_ALIASES and COMMAND_EXTENSIONS, the one declared set of
+	command paths that the parser accepts; the parser takes its command names
+	from it. scripts/beadshx/check-compatibility-manifest.sh prints the three
+	tables as JSON (test/command_registry) and fails when they differ from
+	compatibility/manifests/beads-v1.2.1.json.
+
+	How: a path is the words of a command, such as `dep list` for the manifest
+	command `cmd:bd/dep/list`. The root command runs without a name, so it has
+	no path here. Keep each table in byte order.
+**/
+final OWNED_COMMANDS:Array<String> = [
+	"blocked",
+	"children",
+	"comments",
+	"comments list",
+	"config",
+	"config drift",
+	"config get",
+	"config list",
+	"config show",
+	"config validate",
+	"count",
+	"dep",
+	"dep cycles",
+	"dep list",
+	"dep tree",
+	"events",
+	"events export",
+	"events prune",
+	"events tail",
+	"graph",
+	"graph check",
+	"help",
+	"history",
+	"info",
+	"label",
+	"label list",
+	"label list-all",
+	"list",
+	"orphans",
+	"ping",
+	"query",
+	"ready",
+	"search",
+	"show",
+	"stale",
+	"status",
+	"statuses",
+	"types",
+	"version",
+	"where"
+];
+
+/** The upstream aliases of owned commands. */
+final COMMAND_ALIASES:Array<CommandAlias> = [{name: "stats", command: "status"}, {name: "view", command: "show"}];
+
+/** The BeadsHX extensions. `snapshot` is hidden, so the root help stays byte-equal to upstream's. */
+final COMMAND_EXTENSIONS:Array<CommandExtension> = [{path: "snapshot", waiver: "waiver:snapshot-extension"}];
+
+/** Whether cobra finds a command of this build for the first argument `name`; any other name is an unknown command. */
+function acceptsCommandName(name:String):Bool {
+	// Only the first word of a path names a command: `bdhx "dep list"` is an unknown command.
+	for (path in OWNED_COMMANDS)
+		if (path.split(" ")[0] == name)
+			return true;
+	for (alias in COMMAND_ALIASES)
+		if (alias.name == name && alias.command.indexOf(" ") < 0)
+			return true;
+	for (extension in COMMAND_EXTENSIONS)
+		if (extension.path == name)
+			return true;
+	return false;
+}

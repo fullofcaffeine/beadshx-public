@@ -77,6 +77,9 @@ type checker struct {
 	waivers     map[string]Waiver
 	commands    map[string]Command
 	profiles    map[string]Profile
+	// commandRegistry is what bdhx's parser accepts (-command-registry);
+	// nil when the file could not be read, which main reports.
+	commandRegistry *CommandRegistry
 }
 
 func (c *checker) fail(format string, args ...any) {
@@ -122,6 +125,9 @@ func (c *checker) run() []string {
 	c.checkCommands()
 	c.checkDifferences()
 	c.checkWaivers()
+	if c.commandRegistry != nil {
+		c.checkCommandRegistry(*c.commandRegistry)
+	}
 	return c.errors
 }
 

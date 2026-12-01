@@ -1,0 +1,7 @@
+{
+  "description": "Mark a command that bdhx's parser does not accept as started.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/create\") | .implementationState) = \"partial\"",
+  "expect": [
+    "bdhx does not accept cmd:bd/create, which the manifest marks partial (src/beadshx/cli/CommandRegistry.hx)"
+  ]
+}

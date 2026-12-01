@@ -1,0 +1,7 @@
+{
+  "description": "Keep a BeadsHX command extension after its waiver loses its approval.",
+  "filter": "(.waivers[] | select(.id == \"waiver:snapshot-extension\")) |= (.status = \"pending\" | del(.decisionDate))",
+  "expect": [
+    "bdhx accepts the extension snapshot, but waiver:snapshot-extension is not an approved waiver (src/beadshx/cli/CommandRegistry.hx)"
+  ]
+}

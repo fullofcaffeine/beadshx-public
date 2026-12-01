@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.cli.AgentOutput.isAgentMode;
+import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
@@ -1437,7 +1438,7 @@ final class Parser {
 			flagUses.push({typed: flagArgument, argument: flagArgument, check: FlagFailure(missingArgument(flagArgument))});
 
 		// Cobra finds the command before pflag parses a flag, so an unknown command comes first.
-		if (positional.length > 0 && !isCommandName(positional[0]))
+		if (positional.length > 0 && !acceptsCommandName(positional[0]))
 			return UnknownCommand(positional[0]);
 		// pflag then parses the flags with those of the command found, and stops at the first problem.
 		function firstFlagFailure():Null<String> {
@@ -2667,16 +2668,6 @@ final class Parser {
 			}
 		}
 		return tokens;
-	}
-
-	/** The commands of this profile: cobra reports any other first argument as an unknown command. */
-	static function isCommandName(name:String):Bool {
-		return switch name {
-			case "help" | "version" | "where" | "info" | "ping" | "status" | "stats" | "count" | "ready" | "search" | "query" | "stale" | "orphans" |
-				"children" | "dep" | "blocked" | "types" | "statuses" | "graph" | "comments" | "label" | "events" | "config" | "history" | "list" | "show" |
-				"view" | "snapshot": true;
-			case _: false;
-		};
 	}
 
 	/**

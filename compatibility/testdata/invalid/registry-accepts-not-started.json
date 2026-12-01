@@ -1,0 +1,7 @@
+{
+  "description": "Mark a command that bdhx's parser accepts as not started.",
+  "filter": "(.commands[] | select(.id == \"cmd:bd/ready\") | .implementationState) = \"not_started\"",
+  "expect": [
+    "bdhx accepts cmd:bd/ready, which the manifest marks not_started (src/beadshx/cli/CommandRegistry.hx)"
+  ]
+}

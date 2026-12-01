@@ -39,6 +39,20 @@ disposable workspaces, and require the same stdout, stderr and exit code.
 Every other upstream command, such as `create`, `update` or `close`, is not
 ported yet (see [Limits](limits.md#writes-and-migration)).
 
+The parser takes its command names from one table,
+[src/beadshx/cli/CommandRegistry.hx](../../../src/beadshx/cli/CommandRegistry.hx):
+the command paths that this build owns, their upstream aliases, and the
+extensions. The compatibility manifest check fails unless these paths are
+exactly the commands that the
+[manifest](../../../compatibility/manifests/beads-v1.2.1.json) marks partial
+or implemented, their aliases, and `snapshot`, which an approved waiver
+covers. `scripts/beadshx/test-command-registry.sh` runs `bdhx` for every
+command path and alias of the manifest. For each command that is not
+started, `bdhx` must print upstream's unknown-command error. For each
+subcommand that is not started in a ported group, such as `label add`, it
+must print the refusal that [Limits](limits.md#writes-and-migration)
+describes. Each started path must print its help.
+
 Like upstream, each command that is not in upstream's `readOnlyCommands`,
 such as `types`, `dep tree` or `label list-all`, checks the workspace
 identity before it reads (see
