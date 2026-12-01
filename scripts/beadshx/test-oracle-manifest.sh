@@ -32,7 +32,7 @@ sha256_of() {
 parity="$repository_root/scripts/beadshx/test-parity-smoke.sh"
 check_line="$(grep -n -F '"$repository_root/scripts/beadshx/oracle-manifest.sh" check "$oracle"' \
 	"$parity" | cut -d: -f1 | head -n 1 || true)"
-identity_line="$(grep -n -F 'oracle_identity="$("$oracle" version)"' "$parity" | cut -d: -f1 || true)"
+identity_line="$(grep -n -F 'oracle_identity="$(parity_identity "$oracle")"' "$parity" | cut -d: -f1 || true)"
 if [[ -z "$check_line" || -z "$identity_line" || "$check_line" -ge "$identity_line" ]]; then
 	fail 'the parity harness does not check the oracle manifest before it reads the oracle identity'
 fi

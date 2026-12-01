@@ -103,6 +103,43 @@ parity suite does not start.
 [Read-only development preview](../operations/readonly-preview.md) describes
 the separate proxied-server qualification.
 
+### The environment of each side
+
+Each side of a case runs with `env -i`, so it gets no variable from your
+environment except `PATH`. Your `BEADS_*`, `BD_*`, `GIT_*` and terminal
+variables, such as `BEADS_ACTOR` or `TERM`, do not reach a side. The suite
+gives each side only these values:
+
+- `PATH`, from your environment.
+- `TMPDIR`, an empty directory of that side in the case, such as
+  `<case>/oracle-tmp`.
+- `GIT_CONFIG_GLOBAL`, an empty file of the run, and `GIT_CONFIG_NOSYSTEM=1`.
+  Git reads no Git config of your machine.
+- The variables that the case sets, such as `HOME`, `XDG_CONFIG_HOME` and
+  `BEADS_ACTOR`. A case that needs an actor, a terminal type (`TERM`) or a
+  locale sets it.
+
+Each side reads `/dev/null` as stdin. A terminal case gives the side a
+pseudo-terminal instead. The suite also writes the database fixture, and
+the records that a setup adds, with `env -i` and the same Git config. The
+suite removes your `BEADS_*`, `BD_*`, `DOLT_*` and `GIT_*` variables from
+its own environment, and its own commands use a `TMPDIR` in the test root.
+Thus a run writes its temporary files only in the test root.
+
+At the end of each case, the suite makes sure that each side left its
+`TMPDIR` empty. Some upstream state stays there on purpose, for example the
+circuit breaker of a server case in `beads-circuit`. The case names that
+state. Any other file fails the case. At the end of the run, the suite
+looks for leaks. A leak is a process that the run started and that still
+runs, such as a watch or a process that a side left behind. A file in the
+`TMPDIR` of the suite, or a change to the Git config of the run, is a leak
+too. The suite prints each leak on a `parity teardown:` line and stops each
+process. A leak fails the run. A run without a leak prints
+`parity teardown: no leaked process or file`.
+[scripts/beadshx/test-parity-hygiene.sh](../../../scripts/beadshx/test-parity-hygiene.sh)
+tests the environment, stdin, the Git config, the `TMPDIR` and the leak
+report.
+
 ### Run only some cases
 
 A full run takes more than an hour. To run only some cases, set
@@ -135,11 +172,11 @@ other parity evidence. To copy it to another directory, set
 
 - `case.json`: the scenario ID, the comparison, the harness variables and
   setup functions that shaped the case, and its normalizers. For each side,
-  it gives the directory, the environment that the case sets, the program
+  it gives the directory, the complete environment of the side, the program
   and the arguments. It also gives the name, identity and SHA-256 digest of
   both binaries, the commit, the suite line of the case, and the digest of
-  each file in the bundle. It lists the names, but not the values, of the
-  inherited variables that can change a run, such as `BEADS_ACTOR`.
+  each file in the bundle. It lists the variables that each side gets from
+  your environment: only `PATH`.
 - `outputs/`: each file of the case, such as the raw and normalized stdout
   and stderr of both sides and the logical state reports.
 - `diff/`: a unified diff of each output that is different on the two sides.
@@ -161,7 +198,8 @@ bundle, it replaces these values with placeholders: the test root
 (`<test-root>`), the HOME of each side (`<oracle-home>` and
 `<candidate-home>`), the paths of the two binaries (`<oracle>` and
 `<candidate>`), the repository (`<repository>`), your HOME (`<home>`), your
-TMPDIR (`<tmp>`) and the host name (`<host>`). Then it runs the privacy check,
+TMPDIR (`<tmp>`), your PATH (`<path>`) and the host name (`<host>`). Then it
+runs the privacy check,
 `scripts/beadshx/check-local-paths-staged.sh --tree`, on the bundle. If the
 check finds a machine-local path or private content, the suite does not copy
 the bundle and prints the findings without their values.

@@ -50,6 +50,8 @@ parity_evidence="${BEADSHX_PARITY_EVIDENCE:-$repository_root/build/evidence/pari
 export -n BEADSHX_PARITY_CASE BEADSHX_PARITY_EVIDENCE
 # A JSON envelope setting that the caller gave every no-workspace case, which a replay must give too.
 parity_json_envelope="${BEADSHX_TEST_JSON_ENVELOPE-}"
+# No command of the run reads the caller's stdin: each side reads /dev/null, and a setup pipes its input.
+exec </dev/null
 
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-parity-smoke.XXXXXX")"
 # Writes rows that bd refuses to create (such as dependency cycles) into marked fixtures.
@@ -60,6 +62,31 @@ logical_state="$test_root/bin/logical-state"
 output_normalizers="$test_root/bin/output-normalizers"
 (cd "$repository_root" && go build -mod=readonly -tags gms_pure_go -o "$test_root/bin/" \
 	./scripts/beadshx/fixture-sql ./scripts/beadshx/logical-state ./scripts/beadshx/output-normalizers)
+
+# The declared environment (BHX-M06-04, BHX-M06-05). Each side runs with env -i, so no variable of the
+# caller reaches it but the ones in parity_inherited_variables. parity_env then adds:
+#   TMPDIR               <case root>/<side>-tmp, an empty directory of its own, which must stay empty
+#   GIT_CONFIG_GLOBAL    parity_git_config, an empty file of the run, and GIT_CONFIG_NOSYSTEM=1, so Git reads
+#                        no config of the machine
+# and then the variables that the case sets, such as HOME, XDG_CONFIG_HOME, BEADS_ACTOR, TERM for a
+# terminal case, or TZ. Each side reads /dev/null as stdin. A case that needs an actor, a terminal type
+# or a locale sets it.
+# The harness's own commands, such as the oracle that writes the database seed and git in a setup, use
+# the same Git config and a TMPDIR of their own in the test root. The harness also removes the caller's
+# BEADS_*, BD_*, DOLT_* and GIT_* variables from its own environment. So the run writes no temporary
+# file outside the test root, and the teardown report finds each file that a command leaves behind.
+parity_inherited_variables=(PATH)
+# A side on a pseudo-terminal gets no TERM from the caller, so each terminal case declares the type of its
+# terminal with these words: the type that the color cases declare too.
+terminal_env=(TERM=xterm-256color)
+parity_caller_tmpdir="${TMPDIR:-}"
+parity_git_config="$test_root/git-config-global"
+: >"$parity_git_config"
+mkdir "$test_root/tmp"
+while IFS= read -r parity_variable; do
+	unset "$parity_variable"
+done < <(compgen -e | grep -E '^(BEADS_|BD_|DOLT_|GIT_)' || true)
+export TMPDIR="$test_root/tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1
 
 # The case that runs now, which an evidence bundle describes: its scenario ID, its root directory under
 # the test root, the prefix of its evidence files outside that root, the facts that its comparator gives
@@ -98,19 +125,59 @@ parity_case_begin() {
 	parity_case_prefix=""
 	parity_case_facts=("$@")
 	parity_case_line="${BASH_LINENO[${#BASH_LINENO[@]} - 2]}"
+	parity_case_tmp_state=()
 	printf 'parity [%ss]: START %s\n' "$SECONDS" "$parity_case_id"
 }
 
-# Prints the PASS line of the current case, which is then no longer current.
+# Names, as shell patterns, the files that the current case may leave in the TMPDIR of a side: state
+# that upstream keeps there on purpose. parity_case_begin empties it.
+parity_case_tmp_state=()
+
+# Prints the PASS line of the current case, which is then no longer current. First it reports each file
+# that a side of the case left in its TMPDIR, other than the state of parity_case_tmp_state; such a
+# file fails the case.
 parity_case_pass() {
+	local side file name pattern leaked=0
+	for side in oracle candidate; do
+		[[ -d "$parity_case_root/$side-tmp" ]] || continue
+		while IFS= read -r -d '' file; do
+			name="${file##*/}"
+			for pattern in ${parity_case_tmp_state[@]+"${parity_case_tmp_state[@]}"}; do
+				# shellcheck disable=SC2053 # A state name is a pattern.
+				[[ "$name" == $pattern ]] && continue 2
+			done
+			printf 'parity teardown: %s: %s left a file in its TMPDIR: %s\n' "$parity_case_id" "$side" \
+				"$(parity_teardown_path "$file")" >&2
+			leaked=1
+		done < <(find "$parity_case_root/$side-tmp" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+	done
+	if [[ "$leaked" -ne 0 ]]; then
+		return 1
+	fi
 	printf 'parity [%ss]: PASS %s\n' "$SECONDS" "$parity_case_id"
 	parity_case_id=""
 }
 
+# Usage: parity_side_environment SIDE
+# Sets parity_side_words to the environment that each command of SIDE in the current case starts with,
+# before the variables of the case: the inherited variables, its own TMPDIR, which this makes, and the
+# run's Git config.
+parity_side_environment() {
+	local name
+	parity_side_words=()
+	for name in "${parity_inherited_variables[@]}"; do
+		parity_side_words+=("$name=${!name-}")
+	done
+	mkdir -p "$parity_case_root/$1-tmp"
+	parity_side_words+=(TMPDIR="$parity_case_root/$1-tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1)
+}
+
 # Usage: parity_env SIDE NAME=VALUE... PROGRAM ARGUMENT...
-# Runs PROGRAM as env does, after it writes SIDE.invocation in the current case root for the evidence
-# bundle: the directory that it runs in and each word, NUL-terminated. It replaces the shell that runs
-# it, so it is the last command of a subshell.
+# Runs PROGRAM in the declared environment of SIDE: env -i, the words of parity_side_environment, and
+# then the NAME=VALUE words of the case, with /dev/null as stdin. First it writes SIDE.invocation in the
+# current case root for the evidence bundle: the directory that it runs in and each word of the
+# environment and the command, NUL-terminated. It replaces the shell that runs it, so it is the last
+# command of a subshell.
 parity_env() {
 	local side="$1"
 	shift
@@ -118,8 +185,30 @@ parity_env() {
 		printf 'parity_env must run in a subshell\n' >&2
 		return 2
 	fi
-	printf '%s\0' "$PWD" "$@" >"$parity_case_root/$side.invocation"
-	exec env "$@"
+	parity_side_environment "$side"
+	printf '%s\0' "$PWD" "${parity_side_words[@]}" "$@" >"$parity_case_root/$side.invocation"
+	exec env -i "${parity_side_words[@]}" "$@" </dev/null
+}
+
+# Usage: parity_side_run SIDE NAME=VALUE... PROGRAM ARGUMENT...
+# Runs PROGRAM as parity_env does, but writes no invocation: for another command of a side in the same case.
+parity_side_run() {
+	local side="$1"
+	shift
+	parity_side_environment "$side"
+	env -i "${parity_side_words[@]}" "$@" </dev/null
+}
+
+# Usage: parity_setup_env NAME=VALUE... PROGRAM ARGUMENT...
+# Runs a command of the harness, such as the oracle that writes the database seed or a record of a setup,
+# with env -i, the inherited variables, the harness's TMPDIR, the run's Git config and the NAME=VALUE
+# words. It keeps the harness's stdin, which a setup can pipe to it.
+parity_setup_env() {
+	local name words=()
+	for name in "${parity_inherited_variables[@]}"; do
+		words+=("$name=${!name-}")
+	done
+	env -i "${words[@]}" TMPDIR="$TMPDIR" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1 "$@"
 }
 
 # Usage: parity_family_knobs FAMILY
@@ -148,7 +237,7 @@ parity_family_knobs() {
 # Usage: parity_redactions
 # Prints, as a JSON array of [value, placeholder] pairs with the longest value first, each machine-local
 # value that an evidence bundle replaces: the paths of the binaries, each side's HOME, the test root, the
-# repository, the caller's HOME and TMPDIR, and the host name. Each side's HOME gets its own
+# repository, the caller's HOME, TMPDIR and PATH, and the host name. Each side's HOME gets its own
 # placeholder, because a path below a .../home directory fails the privacy check even after the test
 # root is replaced.
 parity_redactions() {
@@ -171,9 +260,11 @@ parity_redactions() {
 	if [[ -n "${HOME:-}" && -d "$HOME" ]]; then
 		pairs+=("$HOME" "<home>" "$(cd "$HOME" && pwd -P)" "<home>")
 	fi
-	if [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]]; then
-		pairs+=("$TMPDIR" "<tmp>" "$(cd "$TMPDIR" && pwd -P)" "<tmp>")
+	if [[ -n "$parity_caller_tmpdir" && -d "$parity_caller_tmpdir" ]]; then
+		pairs+=("$parity_caller_tmpdir" "<tmp>" "$(cd "$parity_caller_tmpdir" && pwd -P)" "<tmp>")
 	fi
+	# Each side inherits the caller's PATH.
+	pairs+=("$PATH" "<path>")
 	for name in "$(hostname 2>/dev/null || true)" "$(hostname -s 2>/dev/null || true)" "$(uname -n)"; do
 		[[ "$name" != localhost ]] && pairs+=("$name" "<host>")
 	done
@@ -333,7 +424,7 @@ REPLAY
 		--slurpfile setup "$work/setup.jsonl" --slurpfile sides <(cat "$work/sides.jsonl" 2>/dev/null) \
 		--slurpfile files "$work/files.jsonl" \
 		--rawfile normalizers <(cat "$parity_case_root/normalizers" 2>/dev/null) \
-		--rawfile inherited <(compgen -e | grep -E '^(BEADS_|BD_|BEADSHX_|DOLT_|GIT_|XDG_|LC_)|^(NO_COLOR|CLICOLOR|CLICOLOR_FORCE|TERM|COLORTERM|TZ|LANG)$' | LC_ALL=C sort || true) \
+		--rawfile inherited <(printf '%s\n' "${parity_inherited_variables[@]}") \
 		--rawfile selection <(printf '%s\n' "${parity_selection[@]}") \
 		'($ARGS.positional | map(index("=") as $i | {(.[:$i]): .[$i + 1:]}) | add // {}) as $facts
 		| {
@@ -376,12 +467,141 @@ REPLAY
 	printf 'parity: evidence bundle of %s: %s\n' "$id" "${parity_evidence#"$repository_root"/}/bundle/$id" >&2
 }
 
+# Usage: parity_process_alive PID
+# Succeeds while the process PID runs: it exists and is not a zombie.
+parity_process_alive() {
+	local state
+	state="$(ps -o state= -p "$1" 2>/dev/null)" || return 1
+	[[ -n "$state" && "$state" != Z* ]]
+}
+
+# Usage: parity_stop_process PID
+# Stops the process PID with TERM, or with KILL when it still runs 5 seconds later, and reaps it when it
+# is a child of this shell.
+parity_stop_process() {
+	local pid="$1"
+	kill -TERM "$pid" 2>/dev/null || true
+	for _ in {1..50}; do
+		parity_process_alive "$pid" || break
+		sleep 0.1
+	done
+	if parity_process_alive "$pid"; then
+		kill -KILL "$pid" 2>/dev/null || true
+	fi
+	wait "$pid" 2>/dev/null || true
+}
+
+# Usage: parity_teardown_path PATH
+# Prints PATH with the test root replaced by <test-root>, or "a directory outside the test root".
+parity_teardown_path() {
+	local physical
+	physical="$(cd "$test_root" && pwd -P)"
+	case "$1" in
+	"$test_root" | "$test_root"/*) printf '<test-root>%s' "${1#"$test_root"}" ;;
+	"$physical" | "$physical"/*) printf '<test-root>%s' "${1#"$physical"}" ;;
+	*) printf 'a directory outside the test root' ;;
+	esac
+}
+
+# Usage: parity_teardown_processes LEAKS-FILE
+# Reports and stops each process that the run started and that still runs, other than this shell and
+# the commands of this check, and adds a line to LEAKS-FILE for each one: each process that descends
+# from this shell, and each process of this user whose directory is in the test root. A process that a
+# side starts and leaves running loses its parent when the side exits, but keeps that directory.
+parity_teardown_processes() {
+	local leaks="$1" table="$test_root/teardown.processes" directories="$test_root/teardown.directories"
+	local physical listing pid directory command
+	physical="$(cd "$test_root" && pwd -P)"
+	# The directory of each process of this user, as PID<TAB>DIRECTORY.
+	if [[ -d /proc/self ]]; then
+		for directory in /proc/[0-9]*; do
+			pid="${directory#/proc/}"
+			directory="$(readlink "$directory/cwd" 2>/dev/null)" || continue
+			printf '%s\t%s\n' "$pid" "$directory"
+		done >"$directories"
+	else
+		lsof -n -P -a -u "$(id -u)" -d cwd -F pn 2>/dev/null | while IFS= read -r directory; do
+			case "$directory" in
+			p*) pid="${directory#p}" ;;
+			n*) printf '%s\t%s\n' "$pid" "${directory#n}" ;;
+			esac
+		done >"$directories" || true
+	fi
+	# The state and parent of each process, from a listing that this shell starts last.
+	ps -A -o pid=,ppid=,state= >"$table" &
+	listing=$!
+	wait "$listing"
+	while IFS= read -r pid; do
+		directory="$(awk -F '\t' -v pid="$pid" '$1 == pid { print $2; exit }' "$directories")"
+		command="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+		parity_process_alive "$pid" || continue
+		printf 'parity teardown: process %s is still running: %s (in %s)\n' "$pid" "$command" \
+			"$(parity_teardown_path "$directory")" >&2
+		printf 'process %s\n' "$pid" >>"$leaks"
+		parity_stop_process "$pid"
+	done < <(
+		awk -v shell="$$" -v listing="$listing" -v root="$physical" '
+			FILENAME == ARGV[1] {
+				split($0, field, "\t")
+				if (field[2] == root || index(field[2], root "/") == 1) inside[field[1]] = 1
+				next
+			}
+			$3 !~ /^Z/ { parent[$1] = $2 }
+			END {
+				mark[shell] = 1
+				for (changed = 1; changed;) {
+					changed = 0
+					for (pid in parent) if (!(pid in mark) && (parent[pid] in mark)) { mark[pid] = 1; changed = 1 }
+				}
+				for (pid in parent) if (pid != shell && pid != listing && ((pid in mark) || (pid in inside))) print pid
+			}' "$directories" "$table" | LC_ALL=C sort -n
+	)
+}
+
+# Usage: parity_teardown STATUS
+# Reports what the run leaves behind, which fails a run that would otherwise pass: each helper with a
+# *.watch.pid file that still runs (a watch side or a gate holder), which it stops, each other process
+# of parity_teardown_processes, each file in the harness's TMPDIR, and a changed Git config of the run.
+# A case reports the files in the TMPDIR of its sides itself (parity_case_pass). Prints one summary line,
+# and returns STATUS, or 1 for a leak after a run that passed.
+parity_teardown() {
+	local status="$1" leaks="$test_root/teardown.leaks" pid_file pid file count
+	: >"$leaks"
+	while IFS= read -r pid_file; do
+		pid="$(cat "$pid_file")"
+		if parity_process_alive "$pid"; then
+			printf 'parity teardown: watch helper %s of %s is still running; stopping it\n' "$pid" \
+				"$(parity_teardown_path "$pid_file")" >&2
+			printf 'helper %s\n' "$pid" >>"$leaks"
+			parity_stop_process "$pid"
+		fi
+	done < <(find "$test_root" -name '*.watch.pid' -type f)
+	parity_teardown_processes "$leaks"
+	while IFS= read -r -d '' file; do
+		printf 'parity teardown: a command left a file in the TMPDIR of the harness: %s\n' \
+			"$(parity_teardown_path "$file")" >&2
+		printf 'file %s\n' "$file" >>"$leaks"
+	done < <(find "$test_root/tmp" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+	if [[ -s "$parity_git_config" ]]; then
+		printf 'parity teardown: a command wrote the global Git config of the run: %s\n' \
+			"$(parity_teardown_path "$parity_git_config")" >&2
+		printf 'file %s\n' "$parity_git_config" >>"$leaks"
+	fi
+	count="$(wc -l <"$leaks" | tr -d ' ')"
+	if [[ "$count" -eq 0 ]]; then
+		printf 'parity teardown: no leaked process or file\n'
+		return "$status"
+	fi
+	printf 'parity teardown: FAIL (%s leak%s)\n' "$count" "$([[ "$count" -eq 1 ]] || printf s)" >&2
+	if [[ "$status" -eq 0 ]]; then
+		return 1
+	fi
+	return "$status"
+}
+
 cleanup() {
 	local status=$?
-	while IFS= read -r pid_file; do
-		watch_pid="$(cat "$pid_file")"
-		kill -TERM "$watch_pid" 2>/dev/null || true
-	done < <(find "$test_root" -name '*.watch.pid' -type f)
+	parity_teardown "$status" || status=$?
 	if [[ "$status" -ne 0 ]]; then
 		# A failure inside a case writes its evidence bundle; an interrupt (130 or 143) does not.
 		if [[ -n "$parity_case_id" && "$status" -ne 130 && "$status" -ne 143 ]]; then
@@ -421,8 +641,20 @@ fi
 # the manifest with the binary: see engdocs/beadshx/operations/build-commands.md.
 "$repository_root/scripts/beadshx/oracle-manifest.sh" check "$oracle"
 
-oracle_identity="$("$oracle" version)"
-candidate_identity="$("$candidate" version)"
+# Usage: parity_identity BINARY
+# Prints the identity of BINARY, which runs in the declared environment too, in a directory of the test
+# root, where the teardown report finds a process that it leaves running. Like each case, it turns off
+# the metrics and telemetry, or upstream's version starts a send-metrics process that outlives it.
+parity_identity() {
+	mkdir -p "$test_root/identity/home" "$test_root/identity/config"
+	(
+		cd "$test_root/identity"
+		parity_setup_env HOME="$test_root/identity/home" XDG_CONFIG_HOME="$test_root/identity/config" \
+			BEADS_TELEMETRY_DISABLED=1 BEADS_NO_AUTO_FLUSH=1 BD_DISABLE_METRICS=1 BD_DISABLE_EVENT_FLUSH=1 "$1" version
+	)
+}
+oracle_identity="$(parity_identity "$oracle")"
+candidate_identity="$(parity_identity "$candidate")"
 
 if [[ "$oracle_identity" != *'1.2.1'* || "$oracle_identity" != *'634cbbc4b'* ]]; then
 	printf 'unexpected upstream identity: %s\n' "$oracle_identity" >&2
@@ -605,7 +837,7 @@ compare_no_workspace() {
 			[[ "$side" == candidate ]] && side_binary="$candidate"
 			(
 				cd "$case_root/$side/work"
-				env HOME="$case_root/$side/home" \
+				parity_side_run "$side" HOME="$case_root/$side/home" \
 					XDG_CONFIG_HOME="$case_root/$side/config" \
 					BEADS_TELEMETRY_DISABLED=1 \
 					BEADS_NO_AUTO_FLUSH=1 \
@@ -817,7 +1049,8 @@ check_snapshot_extension() {
 		printf 'bdhx snapshot --help does not describe the extension\n' >&2
 		return 1
 	fi
-	(cd "$case_root/work" && env "${extension_env[@]}" "$candidate" --help) >"$case_root/root-help.stdout"
+	(cd "$case_root/work" && parity_side_run candidate "${extension_env[@]}" "$candidate" --help) \
+		>"$case_root/root-help.stdout"
 	if grep -Fq snapshot "$case_root/root-help.stdout"; then
 		printf 'the bdhx root help lists the hidden snapshot command\n' >&2
 		return 1
@@ -1266,8 +1499,6 @@ compare_store_failure() {
 	local oracle_before oracle_after candidate_before candidate_after
 	local oracle_exit candidate_exit
 	local metadata config_yaml
-	local oracle_tmpdir="${TMPDIR:-/tmp}"
-	local candidate_tmpdir="${TMPDIR:-/tmp}"
 	case "$scenario" in
 	missing-embedded)
 		metadata='{"backend":"dolt","dolt_mode":"embedded","dolt_database":"beads"}'
@@ -1291,11 +1522,10 @@ compare_store_failure() {
 		# Upstream counts each failed server connection in a circuit breaker file under
 		# $TMPDIR/beads-circuit, which every process on the machine shares. Five failures in a
 		# minute trip it: that process logs a "[circuit-breaker] ... closed → open" line, and later
-		# opens fail fast with another error. A fresh TMPDIR outside the fingerprinted fixture
-		# keeps each command independent of the other cases and of parity runs in other checkouts.
-		oracle_tmpdir="$case_root/oracle-tmp"
-		candidate_tmpdir="$case_root/candidate-tmp"
-		mkdir -p "$oracle_tmpdir" "$candidate_tmpdir"
+		# opens fail fast with another error. The fresh TMPDIR of each side, outside the fingerprinted
+		# fixture, keeps each command independent of the other cases and of parity runs in other
+		# checkouts, and the breaker state that it keeps there is no leak.
+		parity_case_tmp_state=(beads-circuit)
 		;;
 	*)
 		printf 'unknown store-failure scenario: %s\n' "$scenario" >&2
@@ -1341,7 +1571,6 @@ compare_store_failure() {
 		cd "$oracle_root/work"
 		parity_env oracle HOME="$oracle_root/home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
-			TMPDIR="$oracle_tmpdir" \
 			BEADS_DOLT_AUTO_START=0 \
 			BEADS_DOLT_PORT=1 \
 			BEADS_TELEMETRY_DISABLED=1 \
@@ -1357,7 +1586,6 @@ compare_store_failure() {
 		cd "$candidate_root/work"
 		parity_env candidate HOME="$candidate_root/home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
-			TMPDIR="$candidate_tmpdir" \
 			BEADS_DOLT_AUTO_START=0 \
 			BEADS_DOLT_PORT=1 \
 			BEADS_TELEMETRY_DISABLED=1 \
@@ -1664,10 +1892,13 @@ real_database_env=(
 )
 (
 	cd "$real_database_seed/work"
-	git init -q
-	git config user.name fixture
-	git config user.email fixture@example.invalid
-	seed_command=(env HOME="$real_database_seed/home" \
+	# The seed's Git repository and records come from the declared environment too, so the caller's
+	# global Git config, such as an init template, and the caller's variables change none of them.
+	seed_git=(parity_setup_env HOME="$real_database_seed/home" XDG_CONFIG_HOME="$real_database_seed/config" git)
+	"${seed_git[@]}" init -q
+	"${seed_git[@]}" config user.name fixture
+	"${seed_git[@]}" config user.email fixture@example.invalid
+	seed_command=(parity_setup_env HOME="$real_database_seed/home" \
 		XDG_CONFIG_HOME="$real_database_seed/config" \
 		"${real_database_env[@]}" "$oracle")
 	"${seed_command[@]}" init --prefix test --non-interactive --skip-agents --skip-hooks --quiet
@@ -1749,8 +1980,8 @@ real_database_env=(
 	"${seed_command[@]}" comments add "$open_id" "Parity comment" --json >/dev/null
 	closed_id="$(jq -er '.id' "$real_database_seed/closed.json")"
 	"${seed_command[@]}" close "$closed_id" --reason done --json >/dev/null
-	git commit -q --allow-empty -m "baseline"
-	git commit -q --allow-empty -m "feat: implement ($open_id)"
+	"${seed_git[@]}" commit -q --allow-empty -m "baseline"
+	"${seed_git[@]}" commit -q --allow-empty -m "feat: implement ($open_id)"
 )
 real_database_issue_id="$(jq -er '.id' "$real_database_seed/issue.json")"
 real_database_bug_id="$(jq -er '.id' "$real_database_seed/bug.json")"
@@ -1778,7 +2009,7 @@ real_database_directory=""
 # The mode of the work/.beads directory of each database and candidate-only case, set before its setup.
 real_database_beads_mode=700
 # When set, a database case also requires the upstream command to leave its task state unchanged,
-# and gives each side an empty TMPDIR that must stay empty.
+# and each side to leave its TMPDIR empty.
 real_database_read_only=""
 # When set, a database case also compares the logical Dolt state of both sides after the run, with
 # scripts/beadshx/logical-state: every table row for row, the schema objects, and the revision state
@@ -1961,7 +2192,7 @@ compare_real_database() {
 			(
 				cd "$state_root/work"
 				printf '%s\n' "$real_database_extra_import" |
-					env HOME="$state_root/user-home" \
+					parity_setup_env HOME="$state_root/user-home" \
 						XDG_CONFIG_HOME="$state_root/config" \
 						"${real_database_env[@]}" \
 						"$oracle" import - --json >/dev/null 2>&1
@@ -1980,7 +2211,7 @@ compare_real_database() {
 		"$logical_state" export "$case_root/before-work" >"$case_root/before.state.json"
 	fi
 	candidate_before="$(fingerprint_tree "$candidate_root")"
-	local oracle_before="" oracle_temporary=(BEADSHX_PARITY_TMP=inherited) candidate_temporary=(BEADSHX_PARITY_TMP=inherited)
+	local oracle_before=""
 	local oracle_profile=(BEADSHX_PARITY_PROFILE=off) candidate_profile=(BEADSHX_PARITY_PROFILE=off)
 	if [[ -n "$real_database_profile" ]]; then
 		mkdir -p "$case_root/oracle-profile" "$case_root/candidate-profile"
@@ -1999,9 +2230,6 @@ compare_real_database() {
 	fi
 	if [[ -n "$real_database_read_only" ]]; then
 		oracle_before="$(fingerprint_task_state_tree "$oracle_root")"
-		mkdir -p "$case_root/oracle-tmp" "$case_root/candidate-tmp"
-		oracle_temporary=(TMPDIR="$case_root/oracle-tmp")
-		candidate_temporary=(TMPDIR="$case_root/candidate-tmp")
 	fi
 
 	local oracle_work candidate_work oracle_work_logical candidate_work_logical
@@ -2010,9 +2238,11 @@ compare_real_database() {
 	# Go's Getwd keeps the logical path that the run starts in, which filepath.Abs extends.
 	oracle_work_logical="$(cd "$oracle_root/work" && pwd -L)"
 	candidate_work_logical="$(cd "$candidate_root/work" && pwd -L)"
-	# An extra variable names each side's own work directory as <work>.
+	# An extra variable names each side's own work directory as <work>, and its own HOME as <home>.
 	local oracle_extra_env=("${real_database_extra_env[@]//<work>/$oracle_work}")
 	local candidate_extra_env=("${real_database_extra_env[@]//<work>/$candidate_work}")
+	oracle_extra_env=("${oracle_extra_env[@]//<home>/$oracle_root/user-home}")
+	candidate_extra_env=("${candidate_extra_env[@]//<home>/$candidate_root/user-home}")
 
 	local state_since state_until
 	state_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2021,7 +2251,6 @@ compare_real_database() {
 		cd "$oracle_root/work${real_database_directory:+/$real_database_directory}"
 		parity_env oracle HOME="$oracle_root/user-home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
-			"${oracle_temporary[@]}" \
 			"${oracle_profile[@]}" \
 			"${oracle_git_trace[@]}" \
 			"${real_database_env[@]}" \
@@ -2033,7 +2262,6 @@ compare_real_database() {
 		cd "$candidate_root/work${real_database_directory:+/$real_database_directory}"
 		parity_env candidate HOME="$candidate_root/user-home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
-			"${candidate_temporary[@]}" \
 			"${candidate_profile[@]}" \
 			"${candidate_git_trace[@]}" \
 			"${real_database_env[@]}" \
@@ -2295,7 +2523,6 @@ expect_candidate_failure() {
 	if [[ -n "$candidate_only_setup" ]]; then
 		"$candidate_only_setup" "$state_root"
 	fi
-	mkdir -p "$case_root/candidate-tmp"
 	candidate_before="$(fingerprint_tree "$state_root")"
 	local candidate_work candidate_work_logical actual_stderr
 	candidate_work="$(cd "$state_root/work" && pwd -P)"
@@ -2306,7 +2533,6 @@ expect_candidate_failure() {
 		cd "$state_root/work"
 		parity_env candidate HOME="$state_root/user-home" \
 			XDG_CONFIG_HOME="$state_root/config" \
-			TMPDIR="$case_root/candidate-tmp" \
 			"${real_database_env[@]}" \
 			"${candidate_extra_env[@]}" \
 			"$candidate" "$@"
@@ -2941,13 +3167,16 @@ compare_real_database role-warning-none-count exact count
 compare_real_database role-warning-none-graph-missing exact graph test-missing
 compare_real_database role-warning-none-label-missing exact label list test-missing
 compare_real_database role-warning-none-ready-explain exact ready --explain
-# The role counts from any config that Git reads: here the user's global config.
+# The role counts from any config that Git reads: here the user's global config, which the case names
+# for Git in place of the run's empty one.
 set_global_role() {
 	remove_git_checkout "$1"
 	printf '[beads]\n\trole = contributor\n' >"$1/user-home/.gitconfig"
 }
 real_database_setup=set_global_role
+real_database_extra_env=(GIT_CONFIG_GLOBAL='<home>/.gitconfig')
 compare_real_database role-global-config-list exact list
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 # Upstream accepts only maintainer and contributor.
 set_unknown_role() {
 	git -C "$1/work" config beads.role admin
@@ -8714,7 +8943,7 @@ import_terminal_issue() {
 	(
 		cd "$1/work"
 		printf '%s\n' '{"id":"test-terminal","title":"Twenty-first parity issue","status":"open","priority":4,"issue_type":"task","created_at":"2026-08-20T10:00:00Z","updated_at":"2026-08-20T10:00:00Z"}' |
-			env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
+			parity_setup_env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
 				"$pipe_oracle" import - --json >/dev/null
 	)
 }
@@ -8722,7 +8951,7 @@ oracle="$test_root/bin/terminal-oracle"
 candidate="$test_root/bin/terminal-candidate"
 real_database_transport_rules=pty-transcript
 real_database_setup=import_terminal_issue
-real_database_extra_env=(BD_AGENT_MODE=1)
+real_database_extra_env=(BD_AGENT_MODE=1 "${terminal_env[@]}")
 compare_real_database agent-mode-terminal-list-flat exact list --flat
 compare_real_database agent-mode-terminal-list-flat-all exact list --flat --all
 compare_real_database agent-mode-terminal-list-tree exact list --skip-labels
@@ -8730,12 +8959,13 @@ compare_real_database agent-mode-terminal-list-json exact list --json --limit 2
 compare_real_database agent-mode-terminal-list-parent exact list --parent "$real_database_epic_id" --limit 1
 compare_real_database agent-mode-terminal-list-format-digraph exact list --format digraph
 compare_real_database agent-mode-terminal-list-format-template exact list --format '{{.IssueID}} -> {{.DependsOnID}}'
-real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+real_database_extra_env=("${terminal_env[@]}")
 compare_real_database terminal-list-tree-limit exact list --limit 2
 compare_real_database terminal-list-format-digraph-limit exact list --format digraph --limit 15
 compare_real_database terminal-list-format-dot-limit exact list --format dot --limit 2
 compare_real_database terminal-list-format-template-limit exact list --format '{{.IssueID}} {{.DependsOnID}} {{.Type}}' --limit 15
 compare_real_database terminal-list-format-digraph-all exact list --format digraph --limit 0
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 real_database_setup=""
 real_database_transport_rules=""
 oracle="$pipe_oracle"
@@ -8748,7 +8978,7 @@ import_wide_close_reason() {
 	(
 		cd "$1/work"
 		printf '%s\n' "$wide_close_reason" |
-			env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
+			parity_setup_env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
 				"$pipe_oracle" import - --json >/dev/null
 	)
 }
@@ -8756,6 +8986,7 @@ oracle="$test_root/bin/terminal-wide-oracle"
 candidate="$test_root/bin/terminal-wide-candidate"
 real_database_transport_rules=pty-transcript
 real_database_setup=import_wide_close_reason
+real_database_extra_env=("${terminal_env[@]}")
 wide_close_reason="$close_reason_long"
 compare_real_database terminal-wide-show-close-reason-long exact show test-reason
 wide_close_reason="$(close_reason_record "$(printf '%086d' 0 | tr 0 r)")"
@@ -8786,7 +9017,7 @@ import_terminal_link_issue() {
 	(
 		cd "$1/work"
 		printf '%s\n' '{"id":"test-link","title":"Linked parity issue","description":"See [the docs](https://example.com/docs) and **bold** <text>.","status":"open","priority":2,"issue_type":"task","created_at":"2026-08-20T10:00:00Z","updated_at":"2026-08-20T10:00:00Z"}' |
-			env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
+			parity_setup_env HOME="$1/user-home" XDG_CONFIG_HOME="$1/config" "${real_database_env[@]}" \
 				"$pipe_oracle" import - --json >/dev/null
 	)
 }
@@ -10464,7 +10695,7 @@ compare_watch_refresh() {
 			(
 				cd "$state_root/work"
 				printf '%s\n' "$watch_extra_import" |
-					env HOME="$state_root/user-home" \
+					parity_setup_env HOME="$state_root/user-home" \
 						XDG_CONFIG_HOME="$state_root/config" \
 						"${real_database_env[@]}" \
 						"$oracle" import - --json >/dev/null 2>&1
@@ -10510,11 +10741,11 @@ compare_watch_refresh() {
 		row-cap)
 			(
 				cd "$state_root/work"
-				cap_id="$(env HOME="$state_root/user-home" \
+				cap_id="$(parity_setup_env HOME="$state_root/user-home" \
 					XDG_CONFIG_HOME="$state_root/config" \
 					"${real_database_env[@]}" \
 					"$oracle" create 'Second alpha watch issue' --json | jq -er '.id')"
-				env HOME="$state_root/user-home" \
+				parity_setup_env HOME="$state_root/user-home" \
 					XDG_CONFIG_HOME="$state_root/config" \
 					"${real_database_env[@]}" \
 					"$oracle" label add "$cap_id" alpha --json >/dev/null
@@ -10663,6 +10894,7 @@ run_json_stderr_terminal() {
 				BD_DISABLE_EVENT_FLUSH=1 \
 				BD_JSON_ENVELOPE="$envelope" \
 				NO_COLOR=1 \
+				"${terminal_env[@]}" \
 				script -q /dev/null /bin/sh -c \
 				'exec "$1" version --json >"$2"' _ "$binary" "$stdout" </dev/null
 		) >"$output" 2>&1
@@ -10677,6 +10909,7 @@ run_json_stderr_terminal() {
 				BD_DISABLE_EVENT_FLUSH=1 \
 				BD_JSON_ENVELOPE="$envelope" \
 				NO_COLOR=1 \
+				"${terminal_env[@]}" \
 				script -qec "$invocation" /dev/null </dev/null
 		) >"$output" 2>&1
 		;;
