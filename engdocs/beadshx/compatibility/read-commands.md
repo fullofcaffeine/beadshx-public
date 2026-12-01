@@ -261,6 +261,12 @@ database checks it only once it found a database, at its workspace gates.
 `--help` and the help of a command group do not check it. Without a
 command, `Error: exit code 1` and the root usage follow the error.
 
+When the flag is not given, `bdhx` checks the `dolt.auto-commit` setting in
+the same way. The setting comes from the config of the workspace that the
+command selects: `BD_DOLT_AUTO_COMMIT`, also from `.beads/.env`, then
+`config.yaml`, then the user `config.yaml`. The error shows the value as it
+is. The flag overrides the setting, also when the flag is empty.
+
 ### Profiling
 
 The profiling flags and variables write the same files as upstream

@@ -103,11 +103,11 @@ typedef Invocation = {
 	final readyFilterCheck:DeferredCheck;
 
 	/**
-		The --dolt-auto-commit check, which upstream's pre-run makes after its
-		workspace lookups, at its workspace gates (cmd/bd/main.go:1345), or at
-		the end for `where`, `version` and help pages (:1175).
+		The last --dolt-auto-commit value, or null when the flag was not given:
+		then upstream's pre-run takes the `dolt.auto-commit` setting of the
+		config that it loaded last (see Application.checkDoltAutoCommit).
 	**/
-	final doltAutoCommitCheck:DeferredCheck;
+	final doltAutoCommit:Null<String>;
 
 	final listFlat:Bool;
 	final listLong:Bool;

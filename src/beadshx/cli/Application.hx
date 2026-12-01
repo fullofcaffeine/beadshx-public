@@ -130,6 +130,7 @@ import beadshx.cli.EventsView.eventsTailHelp;
 import beadshx.cli.EventsView.eventsTruncatedHint;
 import beadshx.cli.EventsView.renderEventsRecords;
 import beadshx.cli.EventsView.renderEventsTruncatedJson;
+import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.WorkspaceEnvironment;
 import beadshx.diagnostic.Diagnostic;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
@@ -502,6 +503,9 @@ final class Application {
 	/** Upstream list's store calls before it routes: the pre-run's store open, then LoadStoreListConfig's. */
 	static inline final LIST_STORE_CALLS_BEFORE_ROUTING = 1 + LIST_CONFIG_STORE_CALLS;
 
+	/** The config key that upstream's pre-run reads when no --dolt-auto-commit flag is given. */
+	static inline final DOLT_AUTO_COMMIT_SETTING = "dolt.auto-commit";
+
 	static final jsonDeprecation = "NOTE: bd --json output format will change in v2.0. Set BD_JSON_ENVELOPE=1 to opt in early. See docs/reference/json-schema.md for migration details.";
 
 	final parser:Parser;
@@ -533,6 +537,14 @@ final class Application {
 
 	var jsonDeprecationEmitted = false;
 	var sharedServerNoticeEmitted = false;
+
+	/**
+		The --dolt-auto-commit check of `where`, `version` and help pages (see
+		noStoreAutoCommitCheck). It is made before their setups, which decide
+		by it whether `where` gets to its body, and which can load a `.env`
+		file that upstream loads only after its check.
+	**/
+	var noStoreAutoCommit:DeferredCheck = ChecksPassed;
 
 	/**
 		Whether upstream's internal/ui colors this process's output. `run`
@@ -958,6 +970,7 @@ final class Application {
 		if (opensStore && databaseSettingSelects(invocation))
 			return null;
 		if (!opensStore) {
+			noStoreAutoCommit = noStoreAutoCommitCheck(invocation);
 			final stop = checkNoStoreMetadata(invocation, stops);
 			return stop != null ? stop : checkNoStoreAutoCommit(invocation);
 		}
@@ -1376,21 +1389,60 @@ final class Application {
 		body; `version` and help pages only in the pre-run. An invalid
 		--dolt-auto-commit value stops `where` before its body.
 	**/
-	static function noStoreInitializations(invocation:Invocation):Int {
-		return invocation.command == Where && !invocation.helpCommand && invocation.doltAutoCommitCheck.match(ChecksPassed) ? 2 : 1;
+	function noStoreInitializations(invocation:Invocation):Int {
+		return invocation.command == Where && !invocation.helpCommand && noStoreAutoCommit.match(ChecksPassed) ? 2 : 1;
+	}
+
+	/**
+		Upstream getDoltAutoCommitMode (cmd/bd/dolt_autocommit_config.go:16-33)
+		for the value that its pre-run checks: the last --dolt-auto-commit
+		value `flag`, or without the flag (`Changed`), the `dolt.auto-commit`
+		setting that refreshBoundCommandConfig rereads from the config that
+		the pre-run loaded last (cmd/bd/main.go:642), which `setting` reads:
+		BD_DOLT_AUTO_COMMIT, config.yaml or the default `on`. Off, on, batch
+		or empty, in any letter case and with surrounding white space, pass;
+		the pre-run reports any other value, as it is, with HandleError.
+	**/
+	static function checkDoltAutoCommit(flag:Null<String>, setting:() -> String):DeferredCheck {
+		final value = flag != null ? flag : setting();
+		return switch goTrimSpace(value).toLowerCase() {
+			case "" | "off" | "on" | "batch": ChecksPassed;
+			case _: CheckFailed(handleError(UsageInvalidArguments, CauseMessage('invalid --dolt-auto-commit=${goQuote(value)} (valid: off, on, batch)')));
+		};
+	}
+
+	/**
+		checkDoltAutoCommit for `where`, `version` and help pages. Upstream's
+		setup for them rereads the setting from the config of the directory
+		that it selects, as it rereads the JSON switch (see
+		WorkspaceEnvironment.settingsBeadsDir), or from the process-start
+		config when it selects none (cmd/bd/main.go:1157-1158).
+	**/
+	function noStoreAutoCommitCheck(invocation:Invocation):DeferredCheck {
+		return checkDoltAutoCommit(invocation.doltAutoCommit, () -> {
+			final selection:WorkspaceSelection = {directory: invocation.directory, databasePath: invocation.databasePath};
+			final beadsDir = switch workspace.discover(selection.directory, selection.databasePath) {
+				case Found(location): WorkspaceEnvironment.settingsBeadsDir(selection, BeforeWorkspace, location);
+				case NotFound: WorkspaceEnvironment.settingsBeadsDir(selection, BeforeWorkspace, null);
+				// A -C directory or --db path that fails stops the pre-run before the check.
+				case InvalidSelection(_): null;
+			};
+			final config = beadsDir != null ? LayeredConfig.forWorkspace(beadsDir) : LayeredConfig.atStartup();
+			return config.getString(DOLT_AUTO_COMMIT_SETTING);
+		});
 	}
 
 	/**
 		Upstream's --dolt-auto-commit check at the end of its pre-run for
 		`where`, `version` and help pages (cmd/bd/main.go:1175), after their
-		lookups, setup and legacy-workspace guard: `Error: <message>` on
-		stderr in every mode. A -C directory or --db path that fails stops the
-		pre-run before it. Without a command, cobra then reports the root
-		command's error, `Error: exit code 1`, with the root usage. Returns
-		the exit code when the check fails.
+		lookups, setup and legacy-workspace guard (see noStoreAutoCommit):
+		`Error: <message>` on stderr in every mode. A -C directory or --db
+		path that fails stops the pre-run before it. Without a command, cobra
+		then reports the root command's error, `Error: exit code 1`, with the
+		root usage. Returns the exit code when the check fails.
 	**/
 	function checkNoStoreAutoCommit(invocation:Invocation):Null<Int> {
-		final diagnostic = switch invocation.doltAutoCommitCheck {
+		final diagnostic = switch noStoreAutoCommit {
 			case ChecksPassed: return null;
 			case CheckFailed(diagnostic): diagnostic;
 		};
@@ -7649,9 +7701,10 @@ final class Application {
 		build creates no missing one. A warning prints on stderr unless
 		--quiet. Returns upstream's refusal while a maintenance operation
 		holds a gate, which comes before every later pre-run warning. Right
-		after the gates upstream checks the --dolt-auto-commit value
-		(:1345), so an invalid value stops the command here too, after the
-		workspace lookups and their redirect warnings.
+		after the gates upstream checks the --dolt-auto-commit value, or
+		without the flag the `dolt.auto-commit` setting of `config` (:1345),
+		so an invalid value stops the command here too, after the workspace
+		lookups and their redirect warnings.
 	**/
 	function holdWorkspaceGates(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<Diagnostic> {
 		if (!reachesSharedServer(invocation, location))
@@ -7664,7 +7717,7 @@ final class Application {
 			case GatesBusy(message):
 				return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
 		}
-		return switch invocation.doltAutoCommitCheck {
+		return switch checkDoltAutoCommit(invocation.doltAutoCommit, () -> config.getString(DOLT_AUTO_COMMIT_SETTING)) {
 			case ChecksPassed: null;
 			case CheckFailed(diagnostic): diagnostic;
 		};

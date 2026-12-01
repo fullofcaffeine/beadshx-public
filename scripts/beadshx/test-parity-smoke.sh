@@ -629,6 +629,21 @@ compare_no_workspace bad_auto_commit_missing_directory --dolt-auto-commit=x -C /
 compare_no_workspace bad_auto_commit_without_database --dolt-auto-commit=x count
 compare_no_workspace bad_auto_commit_where --dolt-auto-commit=x where
 compare_no_workspace bad_auto_commit_group_help --dolt-auto-commit=x label
+# Without the flag, the pre-run checks the dolt.auto-commit setting of the config that it loaded last:
+# BD_DOLT_AUTO_COMMIT, then config.yaml and the user config.yaml (cmd/bd/main.go:1019, :642). The flag
+# overrides the setting, also when it is empty (beadshx-m08.92).
+compare_no_workspace_env bad_auto_commit_variable_where BD_DOLT_AUTO_COMMIT=x where
+compare_no_workspace_env bad_auto_commit_variable_where_json BD_DOLT_AUTO_COMMIT=x where --json
+compare_no_workspace_env bad_auto_commit_variable_version BD_DOLT_AUTO_COMMIT=Bogus version
+compare_no_workspace_env bad_auto_commit_variable_help_command BD_DOLT_AUTO_COMMIT=x help count
+compare_no_workspace_env bad_auto_commit_variable_help BD_DOLT_AUTO_COMMIT=x help
+compare_no_workspace_env bad_auto_commit_variable_without_database BD_DOLT_AUTO_COMMIT=x count
+compare_no_workspace_env bad_auto_commit_variable_group_help BD_DOLT_AUTO_COMMIT=x label
+compare_no_workspace_env bad_auto_commit_variable_flag_override BD_DOLT_AUTO_COMMIT=x --dolt-auto-commit=on where
+compare_no_workspace_env bad_auto_commit_variable_empty_flag_override BD_DOLT_AUTO_COMMIT=x --dolt-auto-commit= where
+compare_no_workspace_env auto_commit_variable_any_case 'BD_DOLT_AUTO_COMMIT= Batch ' where
+compare_no_workspace_user_config bad_auto_commit_user_config_where $'dolt:\n  auto-commit: x' where
+compare_no_workspace_user_config bad_auto_commit_user_config_version $'dolt:\n  auto-commit: " X "' version
 # Without a command, a flag error comes from the root command, which prints its usage after it.
 compare_root_usage_error root_bad_readonly_help --readonly=maybe --help
 compare_root_usage_error root_empty_global_help --global= --help
@@ -636,6 +651,11 @@ compare_root_usage_error root_bad_readonly --readonly=maybe
 # A pre-run error of the root command prints the error, then cobra's `Error: exit code 1` and the usage.
 compare_root_usage_error root_bad_auto_commit --dolt-auto-commit=x
 compare_root_usage_error root_bad_auto_commit_version_flag --dolt-auto-commit=x --version
+no_workspace_extra_env=(BD_DOLT_AUTO_COMMIT=x)
+compare_root_usage_error root_bad_auto_commit_variable
+compare_root_usage_error root_bad_auto_commit_variable_version_flag --version
+compare_root_usage_error root_bad_auto_commit_variable_json --json
+no_workspace_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_root_usage_error root_bad_schema_skew_help --ignore-schema-skew=x --help
 compare_root_usage_error root_unknown_flag_after_json --json --bogus
 compare_root_usage_error root_unknown_limit_shorthand_attached -n5
@@ -3904,6 +3924,13 @@ compare_real_database broken-redirect-bad-auto-commit-version exact --dolt-auto-
 compare_real_database broken-redirect-bad-auto-commit-help-command exact --dolt-auto-commit=x help count
 compare_real_database broken-redirect-bad-auto-commit-root root-usage-error --dolt-auto-commit=x
 compare_real_database broken-redirect-last-auto-commit-count exact --dolt-auto-commit=x '--dolt-auto-commit= ON ' count
+# Without the flag the same check reads the dolt.auto-commit setting of the workspace's config (beadshx-m08.92).
+broken_redirect_bad_auto_commit=$'dolt:\n  auto-commit: x'
+compare_real_database_config broken-redirect-bad-auto-commit-setting-count exact "$broken_redirect_bad_auto_commit" count
+compare_real_database_config broken-redirect-bad-auto-commit-setting-where exact "$broken_redirect_bad_auto_commit" where
+compare_real_database_config broken-redirect-bad-auto-commit-setting-help-command exact "$broken_redirect_bad_auto_commit" \
+	help count
+compare_real_database_config broken-redirect-bad-auto-commit-setting-root root-usage-error "$broken_redirect_bad_auto_commit"
 # A strict read-only run skips the version tracking and post-run lookups. The read-only check gives each side
 # its own TMPDIR, which leaves the workspace outside upstream's safe boundary on macOS, so the post-run
 # GetRepoContext there skips its GetRedirectInfo.
@@ -3935,6 +3962,9 @@ compare_real_database routed-redirect-db-flag-count exact --db sub/.beads/embedd
 real_database_extra_env=(BD_DEBUG_ROUTING=1 'BEADS_DB=<work>/sub/.beads/embeddeddolt')
 compare_real_database routed-redirect-beads-db-count exact count
 real_database_extra_env=(BD_DEBUG_ROUTING=1)
+# The config.yaml of the redirect target gives the dolt.auto-commit setting (beadshx-m08.92).
+compare_real_database_config routed-redirect-bad-auto-commit-setting-count exact $'dolt:\n  auto-commit: x' count
+compare_real_database_config routed-redirect-bad-auto-commit-setting-where exact $'dolt:\n  auto-commit: x' where
 real_database_setup=redirect_chain_to_missing_target
 compare_real_database routed-chained-redirect-count exact count
 real_database_setup=redirect_with_existing_source_database
@@ -7787,6 +7817,30 @@ real_database_extra_config='json: true'
 compare_real_database_dotenv dotenv-json-over-yaml exact $'BD_JSON=0\n' count
 compare_real_database_dotenv dotenv-json-empty-keeps-yaml exact $'BD_JSON=\n' count
 real_database_extra_config=""
+# Without the --dolt-auto-commit flag, upstream's pre-run checks the dolt.auto-commit setting from the same
+# layers: BD_DOLT_AUTO_COMMIT, also from .env, over config.yaml. Viper reads the YAML value as a string, so
+# `true` fails and a list reads as empty. The check ignores letter case and the spaces around the value, and
+# the error quotes the value as it is. The flag overrides the setting, also when it is empty (beadshx-m08.92).
+bad_auto_commit_setting=$'dolt:\n  auto-commit: x'
+compare_real_database_config bad-auto-commit-setting-count exact "$bad_auto_commit_setting" count
+compare_real_database_config bad-auto-commit-setting-list-json exact "$bad_auto_commit_setting" list --json
+compare_real_database_config bad-auto-commit-setting-config-get exact "$bad_auto_commit_setting" config get dolt.auto-commit
+compare_real_database_config bad-auto-commit-setting-where exact "$bad_auto_commit_setting" where
+compare_real_database_config bad-auto-commit-setting-version exact "$bad_auto_commit_setting" version
+compare_real_database_config bad-auto-commit-setting-version-flag root-usage-error "$bad_auto_commit_setting" --version
+compare_real_database_config bad-auto-commit-setting-flag-override exact "$bad_auto_commit_setting" --dolt-auto-commit=on count
+compare_real_database_config bad-auto-commit-setting-empty-flag-override exact "$bad_auto_commit_setting" --dolt-auto-commit= count
+compare_real_database_config bad-auto-commit-setting-spaces exact $'dolt:\n  auto-commit: " X "' count
+compare_real_database_config bad-auto-commit-setting-yaml-bool exact $'dolt:\n  auto-commit: true' count
+compare_real_database_config auto-commit-setting-any-case exact $'dolt:\n  auto-commit: " Batch "' count
+compare_real_database_config auto-commit-setting-list exact $'dolt:\n  auto-commit: [x]' count
+compare_real_database_env bad-auto-commit-variable-count exact BD_DOLT_AUTO_COMMIT=x count
+compare_real_database_config_env bad-auto-commit-variable-over-setting exact $'dolt:\n  auto-commit: on' \
+	BD_DOLT_AUTO_COMMIT=x count
+compare_real_database_config_env auto-commit-variable-over-bad-setting exact "$bad_auto_commit_setting" \
+	BD_DOLT_AUTO_COMMIT=off count
+compare_real_database_dotenv dotenv-bad-auto-commit-count exact $'BD_DOLT_AUTO_COMMIT=x\n' count
+compare_real_database_dotenv dotenv-bad-auto-commit-where exact $'BD_DOLT_AUTO_COMMIT=x\n' where
 # gotenv's line rules: comments, blank lines, `export`, `=` or `: `, quotes, inline comments,
 # multi-line quoted values, escapes in double quotes, $VAR expansion (the environment first, then
 # the file's earlier lines) and CR, LF or CRLF line ends after an optional UTF-8 or UTF-16 BOM.

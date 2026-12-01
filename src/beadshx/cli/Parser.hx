@@ -232,7 +232,7 @@ final class Parser {
 			rejectValue(typed, PflagValue.invalidBoolean(pflagName(typed, positional), value));
 			return null;
 		}
-		// The last --dolt-auto-commit value, which upstream's pre-run checks after its workspace lookups.
+		// The last --dolt-auto-commit value; upstream's pre-run checks it, or the setting, after its workspace lookups.
 		var doltAutoCommit:Null<String> = null;
 		// The last value of each --by-* flag; upstream's count groups by the flags that end up true.
 		final countGroupFlags = new Map<String, Bool>();
@@ -1453,7 +1453,6 @@ final class Parser {
 		}
 		// Cobra runs the root command itself without a command, also for --version.
 		final rootCommand = positional.length == 0;
-		final doltAutoCommitCheck = checkDoltAutoCommit(doltAutoCommit);
 		// The root runs with a true --version and prints the version, unless it shows its help.
 		if (positional.length == 0 && versionFlag && !showHelp)
 			positional.push("version");
@@ -1755,7 +1754,7 @@ final class Parser {
 				readyModeCheck: readyModeCheck,
 				maxRowsCheck: maxRowsCheck,
 				readyFilterCheck: readyFilterCheck,
-				doltAutoCommitCheck: doltAutoCommitCheck,
+				doltAutoCommit: doltAutoCommit,
 				listFlat: !(listPretty || watchMode || listDepsMode != "" || (listTree && !listFlat)),
 				listLong: listLong,
 				listNoPager: listNoPager,
@@ -2174,7 +2173,7 @@ final class Parser {
 				readyModeCheck: readyModeCheck,
 				maxRowsCheck: maxRowsCheck,
 				readyFilterCheck: readyFilterCheck,
-				doltAutoCommitCheck: doltAutoCommitCheck,
+				doltAutoCommit: doltAutoCommit,
 				listFlat: !(listPretty || watchMode || listDepsMode != "" || (listTree && !listFlat)),
 				listLong: listLong,
 				listNoPager: listNoPager,
@@ -2815,22 +2814,6 @@ final class Parser {
 		return switch value {
 			case "1" | "t" | "T" | "true" | "TRUE" | "True": true;
 			case _: false;
-		};
-	}
-
-	/**
-		Upstream getDoltAutoCommitMode (cmd/bd/dolt_autocommit_config.go:16-33)
-		for the last --dolt-auto-commit value, null when none was given: off,
-		on, batch or empty, in any letter case and with surrounding white
-		space, pass; upstream's pre-run reports any other value with
-		HandleError.
-	**/
-	static function checkDoltAutoCommit(value:Null<String>):DeferredCheck {
-		if (value == null)
-			return ChecksPassed;
-		return switch goTrimSpace(value).toLowerCase() {
-			case "" | "off" | "on" | "batch": ChecksPassed;
-			case _: plainCheck(UsageInvalidArguments, 'invalid --dolt-auto-commit=${goQuote(value)} (valid: off, on, batch)');
 		};
 	}
 
