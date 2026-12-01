@@ -53,14 +53,17 @@ final class BeadsDirSearch {
 		that root up to the repository root, or the main one. "" for none.
 	**/
 	public static function findBeadsDir():String {
-		return findBeadsDirFollowing(environmentValue("BEADS_DIR"), RedirectSource.followRedirect);
+		return findBeadsDirFollowing(environmentValue("BEADS_DIR"), RedirectSource.reusedCanonicalBeadsDir, RedirectSource.followRedirect);
 	}
 
-	/** findBeadsDir with BEADS_DIR as `beadsDirVariable` and FollowRedirect as `follow`. */
-	public static function findBeadsDirFollowing(beadsDirVariable:String, follow:String->String):String {
+	/**
+		findBeadsDir with BEADS_DIR as `beadsDirVariable`, canonicalizeBeadsDirPath
+		as `canonical` and FollowRedirect as `follow`.
+	**/
+	public static function findBeadsDirFollowing(beadsDirVariable:String, canonical:String->String, follow:String->String):String {
 		final variable = beadsDirVariable;
 		if (variable != "") {
-			final followed = follow(RedirectSource.canonicalBeadsDir(variable));
+			final followed = follow(canonical(variable));
 			if (RedirectSource.isDirectory(followed) && RedirectSource.hasBeadsProjectFiles(followed))
 				return followed;
 		}
@@ -317,7 +320,7 @@ final class BeadsDirSearch {
 		IsDoltServerMode reads for the same BEADS_DIR.
 	**/
 	public static function findDatabasePath(beadsDir:String, config:LayeredConfig):String {
-		return findDatabaseInBeadsDir(RedirectSource.followRedirect(RedirectSource.canonicalBeadsDir(beadsDir)), config);
+		return findDatabaseInBeadsDir(RedirectSource.followRedirect(RedirectSource.reusedCanonicalBeadsDir(beadsDir)), config);
 	}
 
 	/**

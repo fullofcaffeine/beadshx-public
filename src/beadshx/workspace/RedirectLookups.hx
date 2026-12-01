@@ -151,7 +151,7 @@ final class RedirectLookups {
 		directory it finds, or "".
 	**/
 	public function findBeadsDir():String {
-		return BeadsDirSearch.findBeadsDirFollowing(beadsDirVariable(), follow);
+		return BeadsDirSearch.findBeadsDirFollowing(beadsDirVariable(), RedirectSource.canonicalBeadsDir, follow);
 	}
 
 	/**
@@ -358,7 +358,7 @@ final class RedirectLookups {
 			return false;
 		final variable = beadsDirVariable();
 		if (variable != "") {
-			final beadsDir = RedirectSource.canonicalBeadsDir(variable);
+			final beadsDir = RedirectSource.reusedCanonicalBeadsDir(variable);
 			if (hasRedirectFile(beadsDir))
 				return false;
 			if (RedirectSource.isDirectory(beadsDir) && RedirectSource.hasBeadsProjectFiles(beadsDir))

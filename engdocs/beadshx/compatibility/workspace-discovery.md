@@ -137,7 +137,9 @@ branch worktree of the same repository that has the same commit checked out.
 Upstream and `bdhx` take the first such worktree, those outside
 `/refs/commits/` first and then by path, and only when its `.beads` is a
 directory. Otherwise the path stays as it is. Both stop each Git command of
-this choice after 5 seconds, and the path then stays as it is too.
+this choice after 5 seconds, and the path then stays as it is too. Both make
+the choice at each of upstream's lookups, so they start the same Git commands
+and wait as long for a Git command that does not answer.
 
 ## Redirect chains
 

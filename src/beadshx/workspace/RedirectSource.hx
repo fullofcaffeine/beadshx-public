@@ -109,7 +109,7 @@ final class RedirectSource {
 	/** Upstream findLocalBeadsDir, then checkRedirectInDir on the directory it finds. */
 	static function localRedirect(beadsDirVariable:String):RedirectSourceLookup {
 		if (beadsDirVariable != "")
-			return checkRedirect(canonicalBeadsDir(beadsDirVariable));
+			return checkRedirect(reusedCanonicalBeadsDir(beadsDirVariable));
 		final local = localBeadsDir();
 		return local == "" ? NotRedirected : checkRedirect(local);
 	}
@@ -156,10 +156,12 @@ final class RedirectSource {
 		redirect file that is not empty or a comment, relative to the directory
 		above `beadsDir`. It is `beadsDir` itself when that target is no
 		directory or has no Beads project files. RedirectLookups.follow prints
-		the warnings where upstream's steps print them.
+		the warnings where upstream's steps print them. This build's own
+		lookups follow redirects here, so the target takes the branch-worktree
+		choice that a lookup already made (see reusedCanonicalBeadsDir).
 	**/
 	public static function followRedirect(beadsDir:String):String {
-		return switch redirectTarget(beadsDir) {
+		return switch redirectTargetThrough(beadsDir, reusedCanonicalBeadsDir) {
 			case NoTarget: beadsDir;
 			case Target(target): isDirectory(target) && hasBeadsProjectFiles(target) ? target : beadsDir;
 		};
@@ -177,10 +179,16 @@ final class RedirectSource {
 
 	/**
 		The target of `beadsDir`'s redirect file, as upstream FollowRedirect
-		reads it: the first line that is not empty or a comment, relative to
-		the directory above `beadsDir`, made canonical (see canonicalBeadsDir).
+		reads it at one of its lookups: the first line that is not empty or a
+		comment, relative to the directory above `beadsDir`, made canonical
+		(see canonicalBeadsDir).
 	**/
 	public static function redirectTarget(beadsDir:String):RedirectTarget {
+		return redirectTargetThrough(beadsDir, canonicalBeadsDir);
+	}
+
+	/** redirectTarget with `canonical` in place of canonicalBeadsDir. */
+	static function redirectTargetThrough(beadsDir:String, canonical:String->String):RedirectTarget {
 		final content:Null<String> = try File.getContent(FilepathPkg.join(beadsDir, "redirect")) catch (_:haxe.Exception) null;
 		if (content == null)
 			return NoTarget;
@@ -196,18 +204,64 @@ final class RedirectSource {
 			return NoTarget;
 		if (!FilepathPkg.isAbs(target))
 			target = FilepathPkg.join(FilepathPkg.dir(beadsDir), target);
-		return Target(canonicalBeadsDir(target));
+		return Target(canonical(target));
 	}
 
 	/**
+		The branch-worktree choice (see stableBranchWorktreeBeadsDir) that Git
+		last gave in this process for each canonical path.
+
+		Why: each of upstream's lookups that canonicalizes a redirect target or
+		a BEADS_DIR path makes the choice again (canonicalizeBeadsDirPath), with
+		up to three git commands that each wait up to 5 seconds. This build also
+		looks up the workspace where upstream does not, for example in its
+		discovery, and such a lookup must not start more git commands than
+		upstream. What: the branch worktree's `.beads` directory, or "" for
+		none, by canonical path. How: canonicalBeadsDir, which upstream's
+		lookups use, asks Git each time and keeps the answer;
+		reusedCanonicalBeadsDir, for this build's own lookups, takes it. When
+		this build's lookup comes first and asks Git itself, the next of
+		upstream's lookups for that path takes that answer instead of asking
+		(see unclaimedChoices). Git answers the same during one command,
+		which changes no worktree.
+	**/
+	static final branchWorktreeChoices = new Map<String, String>();
+
+	/** The paths of branchWorktreeChoices whose answer reusedCanonicalBeadsDir asked for, until one of upstream's lookups takes it. */
+	static final unclaimedChoices = new Map<String, Bool>();
+
+	/**
 		Upstream canonicalizeBeadsDirPath (internal/beads/beads.go:205-211),
-		which canonicalizes a BEADS_DIR path and a redirect target: the
-		canonical path, or the `.beads` directory of a branch worktree that
-		upstream prefers to it (see stableBranchWorktreeBeadsDir).
+		which canonicalizes a BEADS_DIR path and a redirect target at each of
+		upstream's lookups: the canonical path, or the `.beads` directory of a
+		branch worktree that upstream prefers to it (see
+		stableBranchWorktreeBeadsDir). It asks Git each time, as upstream does,
+		and keeps the answer, unless a lookup of this build asked for the path
+		first (see branchWorktreeChoices).
 	**/
 	public static function canonicalBeadsDir(path:String):String {
 		final canonical = canonicalizePath(path);
+		final known = branchWorktreeChoices.get(canonical);
+		final stable = known != null && unclaimedChoices.remove(canonical) ? known : stableBranchWorktreeBeadsDir(canonical);
+		branchWorktreeChoices.set(canonical, stable);
+		return stable != "" ? stable : canonical;
+	}
+
+	/**
+		canonicalBeadsDir for a lookup of this build that upstream does not
+		make: the branch-worktree choice that Git last gave for the path in
+		this process, so that the lookup starts no git command of its own.
+		Only a path that no lookup has asked about yet asks Git, and the next
+		of upstream's lookups for it then takes that answer.
+	**/
+	public static function reusedCanonicalBeadsDir(path:String):String {
+		final canonical = canonicalizePath(path);
+		final known = branchWorktreeChoices.get(canonical);
+		if (known != null)
+			return known != "" ? known : canonical;
 		final stable = stableBranchWorktreeBeadsDir(canonical);
+		branchWorktreeChoices.set(canonical, stable);
+		unclaimedChoices.set(canonical, true);
 		return stable != "" ? stable : canonical;
 	}
 

@@ -4350,6 +4350,26 @@ redirect_to_detached_commit_worktree_of_head() {
 real_database_setup=redirect_to_detached_commit_worktree_of_head
 compare_real_database routed-detached-worktree-of-head-count exact count
 compare_real_database routed-detached-worktree-of-head-where exact where
+# Upstream makes the branch-worktree choice again at each of its lookups that canonicalizes such a path: up to three
+# git commands. The lookups of bdhx that upstream does not make, such as its discovery, take the choice that one of
+# upstream's lookups made, so both start the same git commands. BD_BACKUP_ENABLED=false turns off the post-run's
+# auto-backup check, as in the git-process cases above (beadshx-m08.94).
+real_database_git_processes=1
+real_database_extra_env=(BD_BACKUP_ENABLED=false)
+real_database_setup=redirect_to_detached_commit_worktree
+compare_real_database git-processes-detached-worktree-target-where exact where
+compare_real_database git-processes-detached-worktree-target-count exact count
+compare_real_database git-processes-detached-worktree-target-list-json exact list --json
+compare_real_database git-processes-detached-worktree-target-change-directory-where exact -C . where
+real_database_setup=redirect_inside_detached_commit_worktree
+compare_real_database git-processes-detached-worktree-change-directory-count exact -C refs/commits/snapshot count
+real_database_extra_env=(BD_BACKUP_ENABLED=false 'BEADS_DIR=<work>/refs/commits/snapshot/.beads')
+compare_real_database git-processes-detached-worktree-beads-dir-count exact count
+real_database_extra_env=(BD_BACKUP_ENABLED=false)
+real_database_directory=refs/commits/snapshot
+compare_real_database git-processes-inside-detached-worktree-where exact where
+real_database_directory=""
+real_database_git_processes=""
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 real_database_setup=""
 # In a linked worktree, upstream's lookups stop their walk at the worktree root, then follow the worktree's own
