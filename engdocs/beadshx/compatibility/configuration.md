@@ -34,7 +34,8 @@ Which file loads follows upstream:
 The file has the same format as upstream's `gotenv`: `KEY=value` or
 `KEY: value` lines, an optional `export`, `#` comments, single or double
 quotes and `$VAR` expansion. If one line is not valid, `bdhx` ignores the
-full file, and prints no warning.
+full file, and prints no warning. Like upstream, `bdhx` keeps the bytes of a
+value that is not valid UTF-8 as they are.
 
 ## Config commands
 

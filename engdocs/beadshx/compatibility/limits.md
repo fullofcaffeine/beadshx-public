@@ -221,8 +221,6 @@ exists. Each item has a difference record in the
   read a workspace's redirect after a command. `bdhx` does not, so for a
   workspace in that folder it prints the redirect warning two times fewer than
   upstream (beadshx-m08-01.13).
-- In a `.beads/.env` file that is not valid UTF-8, `bdhx` changes each
-  invalid byte to U+FFFD. Upstream keeps the byte (beadshx-m08.83).
 
 ## Embedded store layouts
 

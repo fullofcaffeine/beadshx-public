@@ -16,9 +16,10 @@ import sys.io.File;
 	steps as gotenv's strictParse with override off. Go's regexp, through a
 	precise extern, matches each logical line with gotenv's exact pattern; the
 	decoding, line splitting, quote scan, unescaping and expansion are ported
-	here. A .env file is expected to be valid UTF-8 (or UTF-16 with a byte
-	order mark); Haxe strings hold Unicode scalars, so an ill-formed UTF-8
-	byte can reach the environment as U+FFFD where Go would keep the byte.
+	here. Like a Go string, the text keeps the bytes of a file that is not
+	valid UTF-8, and each such byte counts as one character. So the steps copy
+	characters with substr, which keeps such a byte, and never with charAt,
+	which gives U+FFFD for it.
 **/
 @:goNative
 final class DotEnv {
@@ -124,9 +125,9 @@ final class DotEnv {
 		final result = new StringBuf();
 		var index = 0;
 		while (index < value.length) {
-			final character = value.charAt(index);
+			final character = value.substr(index, 1);
 			if (character == "\\" && index + 1 < value.length && value.charAt(index + 1) != "$") {
-				result.add(value.charAt(index + 1));
+				result.add(value.substr(index + 1, 1));
 				index += 2;
 			} else {
 				result.add(character);
@@ -146,7 +147,7 @@ final class DotEnv {
 		final result = new StringBuf();
 		var index = 0;
 		while (index < value.length) {
-			final character = value.charAt(index);
+			final character = value.substr(index, 1);
 			final escaped = character == "\\" && index + 1 < value.length && value.charAt(index + 1) == "$";
 			if (!escaped && character != "$") {
 				result.add(character);

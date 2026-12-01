@@ -8086,6 +8086,14 @@ write_utf16_dotenv() {
 real_database_setup=write_utf16_dotenv
 compare_real_database dotenv-parse-utf16 exact count
 real_database_setup=""
+# gotenv keeps the bytes of a value that is not valid UTF-8: in a bare value with an expansion and a valid
+# multibyte character, in a double-quoted value with an escape that continues on the next line, and in
+# config show (beadshx-m08.83).
+compare_real_database_dotenv dotenv-parse-invalid-utf8 exact $'A=1\nBD_ROUTING_PROBE=a\xffb\xfe$A caf\xc3\xa9\n' \
+	config get routing.probe
+compare_real_database_dotenv dotenv-parse-invalid-utf8-escape exact $'BD_ROUTING_PROBE="a\xff\\q\xe2\x82\n\xffb"\n' \
+	config get routing.probe
+compare_real_database_dotenv dotenv-parse-invalid-utf8-config-show exact $'BD_ROUTING_DEFAULT=c\xffd\n' config show
 # One rejected line, an unclosed quote or a line longer than bufio.Scanner's 64 KiB limit makes
 # gotenv take nothing from the file.
 compare_real_database_dotenv dotenv-malformed-line exact $'BD_JSON=1\nnot a valid line\n' count
