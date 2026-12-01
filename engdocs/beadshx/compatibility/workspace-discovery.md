@@ -27,6 +27,16 @@ current directory upward. A database path can also select the workspace:
 `--db`, the `BEADS_DB` and `BD_DB` variables, and the `db` setting in a
 `config.yaml` file.
 
+Like upstream, every command that runs the pre-run, also `where`, `version`
+and `bd help <command>`, stops first when it cannot use the `-C` directory.
+It stops next when the `--db` value is a database name (at most 64 letters,
+digits and underscores, not starting with a digit) and checking that name in
+the current directory fails for another reason than a missing file, such as
+a loop of symbolic links. Both
+errors print as `Error: <message>` on stderr, also with `--json`. Without a
+command, also with `--version`, `Error: exit code 1` and the root usage
+follow.
+
 Like upstream, a command that reads the database uses `BEADS_DB` only when no
 `--db`, `-C` or `BEADS_DIR` is set and no workspace is found from the current
 directory. These commands ignore `BD_DB`. For `where`, `version` and help

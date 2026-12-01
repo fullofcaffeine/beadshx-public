@@ -656,6 +656,18 @@ compare_root_usage_error root_bad_auto_commit_variable
 compare_root_usage_error root_bad_auto_commit_variable_version_flag --version
 compare_root_usage_error root_bad_auto_commit_variable_json --json
 no_workspace_extra_env=(BEADSHX_PARITY_EXTRA=1)
+# So does a -C directory that the pre-run cannot use, its first check (cmd/bd/main.go:945), also before an
+# invalid --dolt-auto-commit value. With a command, also `bd help`, only the error prints (beadshx-m08.93).
+compare_root_usage_error root_missing_directory -C /nonexistent-beadshx-parity
+compare_root_usage_error root_missing_directory_version_flag -C /nonexistent-beadshx-parity --version
+compare_root_usage_error root_missing_directory_json -C /nonexistent-beadshx-parity --json
+compare_root_usage_error root_missing_directory_bad_auto_commit -C /nonexistent-beadshx-parity --dolt-auto-commit=x
+compare_root_usage_error root_change_directory_without_project -C .
+compare_no_workspace change_directory_without_project_help_command -C . help count
+compare_no_workspace missing_directory_help -C /nonexistent-beadshx-parity help
+compare_no_workspace missing_directory_help_command -C /nonexistent-beadshx-parity help count
+compare_no_workspace missing_directory_help_command_json -C /nonexistent-beadshx-parity --json help where
+compare_no_workspace missing_directory_version -C /nonexistent-beadshx-parity version
 compare_root_usage_error root_bad_schema_skew_help --ignore-schema-skew=x --help
 compare_root_usage_error root_unknown_flag_after_json --json --bogus
 compare_root_usage_error root_unknown_limit_shorthand_attached -n5
@@ -8260,6 +8272,24 @@ no_workspace_setup=write_stray_dotenv
 compare_no_workspace dotenv_without_workspace_where where
 compare_no_workspace dotenv_without_workspace_count count
 compare_no_workspace dotenv_without_workspace_config_get config get json
+no_workspace_setup=""
+# A --db value that is a database identifier names a database unless a file or directory has that name.
+# When os.Stat fails for it for another reason, as for a loop of symbolic links, upstream's pre-run stops
+# every command with that error (cmd/bd/main.go:991-996). Without a command, also with --version, cobra's
+# `Error: exit code 1` and the root usage follow (beadshx-m08.93).
+make_symbolic_link_loop() {
+	ln -s loop "$1/work/loop"
+}
+no_workspace_setup=make_symbolic_link_loop
+compare_root_usage_error root_db_symbolic_link_loop --db loop
+compare_root_usage_error root_db_symbolic_link_loop_version_flag --db loop --version
+compare_root_usage_error root_db_symbolic_link_loop_bad_auto_commit --db loop --dolt-auto-commit=x
+compare_no_workspace db_symbolic_link_loop_version --db loop version
+compare_no_workspace db_symbolic_link_loop_version_json --db loop version --json
+compare_no_workspace db_symbolic_link_loop_help --db loop help
+compare_no_workspace db_symbolic_link_loop_help_command --db loop help count
+compare_no_workspace db_symbolic_link_loop_where --db loop where
+compare_no_workspace db_symbolic_link_loop_count --db loop count
 no_workspace_setup=""
 
 # Upstream's commands that open the store take BEADS_DB, never BD_DB, only when no --db, -C or

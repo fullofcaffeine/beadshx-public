@@ -970,6 +970,9 @@ final class Application {
 		if (opensStore && databaseSettingSelects(invocation))
 			return null;
 		if (!opensStore) {
+			final selectionFailure = noStoreSelectionFailure(invocation);
+			if (selectionFailure != null)
+				return writeNoStorePreRunFailure(invocation, selectionFailure);
 			noStoreAutoCommit = noStoreAutoCommitCheck(invocation);
 			final stop = checkNoStoreMetadata(invocation, stops);
 			return stop != null ? stop : checkNoStoreAutoCommit(invocation);
@@ -1448,12 +1451,52 @@ final class Application {
 		};
 		if (workspace.discover(invocation.directory, invocation.databasePath).match(InvalidSelection(_)))
 			return null;
+		return writeNoStorePreRunFailure(invocation, diagnostic);
+	}
+
+	/**
+		Upstream's pre-run errors before the setup of `where`, `version` and
+		help pages: a -C directory that it cannot use (applyChangeDirSelection,
+		cmd/bd/main.go:945), then a --db flag value that is a database
+		identifier and that os.Stat fails for another reason than a missing
+		file (:991-996). A BEADS_DB or BD_DB path is not checked there. This
+		build's discovery also refuses a --db path that is not an identifier,
+		where upstream goes on; `where` reports that one in its body as
+		before (see runWhere).
+	**/
+	function noStoreSelectionFailure(invocation:Invocation):Null<Diagnostic> {
+		switch workspace.discover(invocation.directory, "") {
+			case InvalidSelection(diagnostic):
+				return diagnostic;
+			case Found(_) | NotFound:
+		}
+		final flag = invocation.databaseVariable.match(VariablePath(_, _, _)) ? "" : invocation.databasePath;
+		if (flag.length > 64 || !isEmbeddedDatabaseIdentifier(flag))
+			return null;
+		return switch workspace.discover(invocation.directory, flag) {
+			case InvalidSelection(diagnostic): diagnostic;
+			case Found(_) | NotFound: null;
+		};
+	}
+
+	/**
+		Writes an error of upstream's pre-run for `where`, `version` and help
+		pages: `Error: <message>` on stderr in every mode (HandleError).
+		Without a command, also with --version, cobra then reports the root
+		command's error, `Error: exit code 1`, with the root usage. Returns
+		the exit code.
+	**/
+	function writeNoStorePreRunFailure(invocation:Invocation, diagnostic:Diagnostic):Int {
 		final exitCode = writeDiagnostic(invocation.output, diagnostic);
 		if (!invocation.rootCommand)
 			return exitCode;
+		return writeDiagnostic(Human, withDetail(handleError(UsageInvalidArguments, CauseMessage("exit code 1")), '${rootUsage()}\n'));
+	}
+
+	/** Cobra's usage of the root command: the root help from its `Usage:` line. */
+	function rootUsage():String {
 		final help = commandHelp(RootHelp);
-		return writeDiagnostic(Human,
-			withDetail(handleError(UsageInvalidArguments, CauseMessage("exit code 1")), '${help.substr(help.indexOf("Usage:\n"))}\n'));
+		return help.substr(help.indexOf("Usage:\n"));
 	}
 
 	/**
@@ -1592,26 +1635,14 @@ final class Application {
 		return '{\n  "data": ${data},\n  "schema_version": 1\n}\n';
 	}
 
+	/** The root help; its pre-run checked the -C directory and the --db value (see noStoreSelectionFailure). */
 	function runRootHelp(invocation:Invocation):Int {
-		if (StringTools.trim(invocation.directory) != "") {
-			switch workspace.discover(invocation.directory, "") {
-				case InvalidSelection(diagnostic):
-					return runFailure(invocation.output, diagnostic);
-				case Found(_) | NotFound:
-			}
-		}
 		output.writeStdout(rootHelp());
 		return 0;
 	}
 
+	/** `version`; its pre-run checked the -C directory and the --db value (see noStoreSelectionFailure). */
 	function runVersion(invocation:Invocation):Int {
-		if (StringTools.trim(invocation.directory) != "") {
-			switch workspace.discover(invocation.directory, "") {
-				case InvalidSelection(diagnostic):
-					return runFailure(invocation.output, diagnostic);
-				case Found(_) | NotFound:
-			}
-		}
 		// Upstream's resolveBranch asks GetRepoContext for the branch (cmd/bd/version.go:41, :123).
 		lookups.getRepoContext();
 		switch invocation.output {
