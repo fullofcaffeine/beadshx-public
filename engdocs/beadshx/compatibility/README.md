@@ -140,6 +140,26 @@ process. A leak fails the run. A run without a leak prints
 tests the environment, stdin, the Git config, the `TMPDIR` and the leak
 report.
 
+### Time and the clock
+
+BHX-M06-05 asks the runner to control the clock. The runner does not change
+the clock of either binary. No clock tool is admitted, and `bdhx` gets no
+clock variable that upstream lacks. The owner, fullofcaffeine, decided this
+on 2026-12-01 (beadshx-m06-05).
+
+The runner controls time in three ways:
+
+1. It sets `TZ` on every case: `UTC`, unless the case declares another zone.
+2. A case that depends on an age or a date sets the timestamps in its fixture
+   data, far from each threshold. To test another time, change the data, not
+   the clock.
+3. Output that prints the wall time or the duration of the run itself passes
+   through a declared normalizer in the tested registry, with its upstream
+   source line.
+
+A case that these three means cannot make stable is an owner question. This
+record does not edit the PRD; it governs over the word "clock" in BHX-M06-05.
+
 ### Run only some cases
 
 A full run takes more than an hour. To run only some cases, set
