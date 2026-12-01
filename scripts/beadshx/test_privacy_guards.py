@@ -223,6 +223,76 @@ class PrivacyGuards(unittest.TestCase):
                 self.assertNotIn(value, result.stdout + result.stderr)
 
 
+class EvidenceTreeGuards(unittest.TestCase):
+    """--tree checks evidence files outside Git, such as a parity bundle, before an upload."""
+
+    setUp = PrivacyGuards.setUp
+    git = PrivacyGuards.git
+    write = PrivacyGuards.write
+
+    def evidence(self, name, data):
+        path = self.root / "evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def scan_tree(self):
+        return subprocess.run(
+            ["python3", str(ROOT / "scripts/beadshx/check_local_paths_staged.py"),
+             "--repository", str(self.root), "--tree", str(self.root / "evidence")],
+            capture_output=True, text=True,
+        )
+
+    def test_safe_tree_passes(self):
+        self.evidence("case.json", b'{"cwd": "<test-root>/where/oracle/work"}\n')
+        self.evidence("outputs/oracle.stderr", b"Error: no beads database found\n../relative/path\n")
+        result = self.scan_tree()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("privacy guard: PASS", result.stdout)
+
+    def test_machine_local_path_is_rejected_without_its_value(self):
+        for value in ["/" + "Users/fixture-person/work", "/" + "home/runner/work/x",
+                      "/private/var/" + "folders/ab/cd/T/x", "C:\\" + "Users\\fixture"]:
+            with self.subTest(value=value):
+                self.evidence("outputs/candidate.stdout", b"line one\nsee " + value.encode() + b"\n")
+                result = self.scan_tree()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("'outputs/candidate.stdout':2: machine-local path", result.stderr)
+                self.assertNotIn(value, result.stdout + result.stderr)
+
+    def test_private_content_and_name_are_rejected_without_the_value(self):
+        value = "private fixture identity"
+        self.write(".git/info/private-content-patterns.json", json.dumps({"patterns": [value]}))
+        self.evidence("case.json", b'{"actor": "Private Fixture Identity"}\n')
+        result = self.scan_tree()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("matches local private-content policy", result.stderr)
+        (self.root / "evidence/case.json").unlink()
+        self.evidence("outputs/" + value, b"safe\n")
+        result = self.scan_tree()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[private filename]", result.stderr)
+        self.assertNotIn(value, (result.stdout + result.stderr).casefold())
+
+    def test_runtime_files_and_links_are_rejected(self):
+        for name in [".env", "work/.beads/issues.jsonl", "state/.dolt/noms/manifest"]:
+            with self.subTest(name=name):
+                path = self.evidence(name, b"safe\n")
+                result = self.scan_tree()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("private runtime or credential file", result.stderr)
+                path.unlink()
+        (self.root / "evidence/outputs").mkdir(parents=True, exist_ok=True)
+        (self.root / "evidence/outputs/link").symlink_to(self.root)
+        result = self.scan_tree()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'outputs/link': symbolic link", result.stderr)
+
+    def test_missing_tree_fails_closed(self):
+        result = self.scan_tree()
+        self.assertEqual(result.returncode, 2)
+
+
 class CommitIdentityGuards(unittest.TestCase):
     """Metadata-only contracts need Git, not the separate secret scanner."""
 

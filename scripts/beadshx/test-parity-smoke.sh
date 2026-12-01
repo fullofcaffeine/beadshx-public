@@ -8,6 +8,49 @@ umask 022
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 oracle="${1:-$repository_root/build/bin/bd-upstream}"
 candidate="${2:-$repository_root/build/bin/bdhx}"
+# The binaries that the run compares. Some cases run them through terminal runners, which replace
+# oracle and candidate for a while; an evidence bundle names these two.
+parity_oracle_binary="$oracle"
+parity_candidate_binary="$candidate"
+
+# BEADSHX_PARITY_CASE selects the cases to run: scenario IDs such as database/count-json, the ID that
+# each START line prints and the compatibility manifest cites, or shell patterns such as
+# 'no-workspace/count_*'. Commas, spaces and line feeds separate the entries. The run builds the
+# database seed as always and then runs only the cases that an entry matches. An entry that names an
+# unknown family stops the run at once, and an entry that matches no case fails it at the end.
+parity_families=(no-workspace extension store-failure database candidate-only watch terminal)
+parity_selection=()
+# How many cases each entry of parity_selection matched.
+parity_selection_hits=()
+if [[ -n "${BEADSHX_PARITY_CASE:-}" ]]; then
+	IFS=$', \t\n' read -r -d '' -a parity_selection_words <<<"$BEADSHX_PARITY_CASE" || true
+	for parity_entry in "${parity_selection_words[@]}"; do
+		[[ -n "$parity_entry" ]] || continue
+		parity_family="${parity_entry%%/*}"
+		if [[ "$parity_entry" != */?* ]]; then
+			printf 'BEADSHX_PARITY_CASE entry is not a scenario ID (family/name): %s\n' "$parity_entry" >&2
+			exit 2
+		fi
+		if [[ "$parity_family" != *[\*\?\[]* && " ${parity_families[*]} " != *" $parity_family "* ]]; then
+			printf 'BEADSHX_PARITY_CASE names an unknown family: %s (families: %s)\n' \
+				"$parity_entry" "${parity_families[*]}" >&2
+			exit 2
+		fi
+		parity_selection+=("$parity_entry")
+		parity_selection_hits+=(0)
+	done
+	if [[ ${#parity_selection[@]} -eq 0 ]]; then
+		printf 'BEADSHX_PARITY_CASE selects no case\n' >&2
+		exit 2
+	fi
+fi
+# Failure evidence bundles are copied here (see write_parity_bundle); CI uploads this directory.
+parity_evidence="${BEADSHX_PARITY_EVIDENCE:-$repository_root/build/evidence/parity}"
+# Only the harness reads these two; the cases run with the environment of a full run.
+export -n BEADSHX_PARITY_CASE BEADSHX_PARITY_EVIDENCE
+# A JSON envelope setting that the caller gave every no-workspace case, which a replay must give too.
+parity_json_envelope="${BEADSHX_TEST_JSON_ENVELOPE-}"
+
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-parity-smoke.XXXXXX")"
 # Writes rows that bd refuses to create (such as dependency cycles) into marked fixtures.
 fixture_sql="$test_root/bin/fixture-sql"
@@ -17,6 +60,322 @@ logical_state="$test_root/bin/logical-state"
 output_normalizers="$test_root/bin/output-normalizers"
 (cd "$repository_root" && go build -mod=readonly -tags gms_pure_go -o "$test_root/bin/" \
 	./scripts/beadshx/fixture-sql ./scripts/beadshx/logical-state ./scripts/beadshx/output-normalizers)
+
+# The case that runs now, which an evidence bundle describes: its scenario ID, its root directory under
+# the test root, the prefix of its evidence files outside that root, the facts that its comparator gives
+# (NAME=VALUE), and the line of the top-level command that runs it.
+parity_case_id=""
+parity_case_root=""
+parity_case_prefix=""
+parity_case_facts=()
+parity_case_line=0
+
+# Usage: parity_case_selected ID
+# Succeeds when the run takes the case ID: always without BEADSHX_PARITY_CASE, and otherwise when an
+# entry matches ID, which it then counts. Each comparator asks once, before it prepares anything.
+parity_case_selected() {
+	local index selected=1
+	if [[ ${#parity_selection[@]} -eq 0 ]]; then
+		return 0
+	fi
+	for index in "${!parity_selection[@]}"; do
+		# shellcheck disable=SC2053 # An entry is a pattern.
+		if [[ "$1" == ${parity_selection[index]} ]]; then
+			parity_selection_hits[index]=$((parity_selection_hits[index] + 1))
+			selected=0
+		fi
+	done
+	return "$selected"
+}
+
+# Usage: parity_case_begin ID CASE-ROOT [FACT=VALUE...]
+# Prints the START line of the case ID and makes it the current case until parity_case_pass. A failure
+# in the meantime writes its evidence bundle.
+parity_case_begin() {
+	parity_case_id="$1"
+	parity_case_root="$2"
+	shift 2
+	parity_case_prefix=""
+	parity_case_facts=("$@")
+	parity_case_line="${BASH_LINENO[${#BASH_LINENO[@]} - 2]}"
+	printf 'parity [%ss]: START %s\n' "$SECONDS" "$parity_case_id"
+}
+
+# Prints the PASS line of the current case, which is then no longer current.
+parity_case_pass() {
+	printf 'parity [%ss]: PASS %s\n' "$SECONDS" "$parity_case_id"
+	parity_case_id=""
+}
+
+# Usage: parity_env SIDE NAME=VALUE... PROGRAM ARGUMENT...
+# Runs PROGRAM as env does, after it writes SIDE.invocation in the current case root for the evidence
+# bundle: the directory that it runs in and each word, NUL-terminated. It replaces the shell that runs
+# it, so it is the last command of a subshell.
+parity_env() {
+	local side="$1"
+	shift
+	if [[ "$BASH_SUBSHELL" -eq 0 ]]; then
+		printf 'parity_env must run in a subshell\n' >&2
+		return 2
+	fi
+	printf '%s\0' "$PWD" "$@" >"$parity_case_root/$side.invocation"
+	exec env "$@"
+}
+
+# Usage: parity_family_knobs FAMILY
+# The harness variables that shape a case of FAMILY, which its evidence bundle records with the values
+# that the case ran with.
+parity_family_knobs() {
+	case "$1" in
+	no-workspace)
+		printf '%s\n' no_workspace_extra_env no_workspace_user_config no_workspace_setup version_expected_stderr \
+			no_workspace_root_usage no_workspace_root_help
+		;;
+	store-failure) printf '%s\n' store_failure_beads_mode store_failure_extra_env store_failure_setup ;;
+	database)
+		printf '%s\n' real_database_extra_env real_database_extra_config real_database_extra_local_config \
+			real_database_extra_metadata real_database_extra_import real_database_extra_sql real_database_setup \
+			real_database_directory real_database_beads_mode real_database_read_only real_database_logical_state \
+			real_database_transport_rules real_database_profile real_database_git_processes
+		;;
+	candidate-only)
+		printf '%s\n' real_database_extra_env real_database_beads_mode candidate_only_setup candidate_only_exit
+		;;
+	watch) printf '%s\n' watch_extra_import watch_extra_sql watch_extra_env ;;
+	esac
+}
+
+# Usage: parity_redactions
+# Prints, as a JSON array of [value, placeholder] pairs with the longest value first, each machine-local
+# value that an evidence bundle replaces: the paths of the binaries, each side's HOME, the test root, the
+# repository, the caller's HOME and TMPDIR, and the host name. Each side's HOME gets its own
+# placeholder, because a path below a .../home directory fails the privacy check even after the test
+# root is replaced.
+parity_redactions() {
+	local pairs=() side home binary index name
+	for side in oracle candidate; do
+		[[ -f "$parity_case_root/$side.invocation" ]] || continue
+		home="$(jq -Rr 'split("\u0000") | map(select(startswith("HOME="))) | first // "" | .[5:]' \
+			"$parity_case_root/$side.invocation")"
+		if [[ -n "$home" && -d "$home" ]]; then
+			pairs+=("$home" "<$side-home>" "$(cd "$home" && pwd -P)" "<$side-home>")
+		fi
+	done
+	for side in oracle candidate; do
+		binary="$parity_oracle_binary"
+		[[ "$side" == candidate ]] && binary="$parity_candidate_binary"
+		pairs+=("$binary" "<$side>" "$(cd "$(dirname "$binary")" && pwd -P)/$(basename "$binary")" "<$side>")
+	done
+	pairs+=("$test_root" "<test-root>" "$(cd "$test_root" && pwd -L)" "<test-root>"
+		"$(cd "$test_root" && pwd -P)" "<test-root>" "$repository_root" "<repository>")
+	if [[ -n "${HOME:-}" && -d "$HOME" ]]; then
+		pairs+=("$HOME" "<home>" "$(cd "$HOME" && pwd -P)" "<home>")
+	fi
+	if [[ -n "${TMPDIR:-}" && -d "$TMPDIR" ]]; then
+		pairs+=("$TMPDIR" "<tmp>" "$(cd "$TMPDIR" && pwd -P)" "<tmp>")
+	fi
+	for name in "$(hostname 2>/dev/null || true)" "$(hostname -s 2>/dev/null || true)" "$(uname -n)"; do
+		[[ "$name" != localhost ]] && pairs+=("$name" "<host>")
+	done
+	for index in "${!pairs[@]}"; do
+		# A trailing slash would keep a value from matching where it ends a path.
+		if [[ $((index % 2)) -eq 0 && "${pairs[index]}" == ?*/ ]]; then
+			pairs[index]="${pairs[index]%/}"
+		fi
+	done
+	jq -cn '$ARGS.positional as $words
+		| [range(0; $words | length; 2) | [$words[.], $words[. + 1]]]
+		| map(select((.[0] | length) >= 4)) | unique_by(.[0]) | sort_by(-(.[0] | length))' --args "${pairs[@]}"
+}
+
+# Usage: write_parity_bundle STATUS
+# Writes the evidence bundle of the current case, which failed with STATUS, to bundle/<case ID>/ under the
+# test root, then copies it to parity_evidence when the privacy check accepts it. The bundle holds:
+#   case.json   the case: its ID, comparison and other facts, the harness variables that shaped it, its
+#               normalizers, each side's directory, environment, program and arguments, both binaries'
+#               names, identities and sha256 digests, the commit, the suite line, and each file's digest
+#   locks.json  the source and toolchain locks (scripts/beadshx/report-locks.sh), and upstream-locks/
+#   outputs/    every file of the case root: each side's raw and normalized output and state reports
+#   diff/       a unified diff of each output that differs between the two sides
+#   setup.sh    the setup functions that the case named, for reading
+#   replay.sh   runs this one case again through BEADSHX_PARITY_CASE
+# Every file replaces the machine-local values of parity_redactions with their placeholders.
+write_parity_bundle() {
+	local status="$1" id="$parity_case_id" family="${parity_case_id%%/*}"
+	local work="$test_root/bundle-work/$id" bundle="$test_root/bundle/$id" file name side knob value commit
+	if [[ "$id" == */../* || "$id" == ../* || "$id" == */.. || "$id" == *[!A-Za-z0-9._/-]* ]]; then
+		printf 'parity: no evidence bundle for an unusual case ID: %s\n' "$id" >&2
+		return 1
+	fi
+	rm -rf "$work" "$bundle"
+	mkdir -p "$work/outputs" "$work/diff" "$work/upstream-locks" "$bundle"
+	for file in "$parity_case_root"/* ${parity_case_prefix:+"$parity_case_prefix"*}; do
+		name="${file##*/}"
+		[[ -f "$file" && ! -L "$file" && "$name" != *.invocation && "$name" != *.pid ]] || continue
+		cp "$file" "$work/outputs/$name"
+	done
+	(
+		cd "$work/outputs"
+		for file in oracle.*; do
+			[[ -f "$file" && -f "candidate.${file#oracle.}" ]] || continue
+			cmp -s "$file" "candidate.${file#oracle.}" && continue
+			diff -u -L "$file" -L "candidate.${file#oracle.}" "$file" "candidate.${file#oracle.}" \
+				>"$work/diff/${file#oracle.}.diff" || true
+		done
+	)
+	"$repository_root/scripts/beadshx/report-locks.sh" parity-smoke "$work/locks.json" >/dev/null
+	cp "$repository_root"/upstream/locks/*.json "$work/upstream-locks/"
+	: >"$work/setup.jsonl"
+	while IFS= read -r knob; do
+		if [[ "$(declare -p "$knob" 2>/dev/null)" == 'declare -a'* ]]; then
+			value="$knob[@]"
+			jq -cn --arg name "$knob" '{($name): $ARGS.positional}' --args "${!value}" >>"$work/setup.jsonl"
+		elif [[ -n "${!knob:-}" ]]; then
+			jq -cn --arg name "$knob" --arg value "${!knob}" '{($name): $value}' >>"$work/setup.jsonl"
+			if [[ "$knob" == *_setup ]] && declare -F "${!knob}" >/dev/null; then
+				declare -f "${!knob}" >>"$work/setup.sh"
+			fi
+		fi
+	done < <(parity_family_knobs "$family")
+	for side in oracle candidate; do
+		[[ -f "$parity_case_root/$side.invocation" ]] || continue
+		jq -Rs --arg side "$side" '
+			split("\u0000")[:-1] as $words
+			| ($words[1:] | map(contains("=")) | index(false) // ($words | length)) as $program
+			| {($side): {cwd: $words[0], environment: $words[1:$program + 1], program: $words[$program + 1],
+				argv: $words[$program + 2:]}}' "$parity_case_root/$side.invocation" >>"$work/sides.jsonl"
+	done
+	commit="$(git -C "$repository_root" rev-parse HEAD 2>/dev/null || printf unknown)"
+	{
+		printf '#!/usr/bin/env bash\n'
+		printf '# Replays the parity case %s from its evidence bundle (BHX-M06-08).\n' "$id"
+		cat <<'REPLAY'
+#
+# Usage: replay.sh [ORACLE] [CANDIDATE]
+# Run it in a checkout of the BeadsHX repository at the commit that case.json names, or set
+# BEADSHX_REPOSITORY to one. The binaries default to the checkout's build/bin/bd-upstream and
+# build/bin/bdhx; a binary that is not the one that the bundle records gets a note. The replay runs
+# scripts/beadshx/test-parity-smoke.sh with BEADSHX_PARITY_CASE set to this case, so the suite builds
+# its seed and runs this case only. It exits with the status of that run: 0 when the case passes now.
+set -euo pipefail
+REPLAY
+		printf 'case_id=%q\ncommit=%q\n' "$id" "$commit"
+		printf 'oracle_sha256=%q\n' "$(shasum -a 256 "$parity_oracle_binary" | cut -d ' ' -f 1)"
+		printf 'candidate_sha256=%q\n' "$(shasum -a 256 "$parity_candidate_binary" | cut -d ' ' -f 1)"
+		if [[ -n "${parity_json_envelope:+set}" ]]; then
+			printf 'export BEADSHX_TEST_JSON_ENVELOPE=%q\n' "$parity_json_envelope"
+		fi
+		cat <<'REPLAY'
+main() {
+	local repository oracle candidate side binary recorded actual status=0
+	repository="${BEADSHX_REPOSITORY:-$(git rev-parse --show-toplevel)}"
+	unset BEADSHX_REPOSITORY
+	oracle="${1:-$repository/build/bin/bd-upstream}"
+	candidate="${2:-$repository/build/bin/bdhx}"
+	if [[ "$(git -C "$repository" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]]; then
+		printf 'replay: note: the checkout is not at commit %s, where the case failed\n' "$commit" >&2
+	fi
+	for side in oracle candidate; do
+		binary="$oracle"
+		recorded="$oracle_sha256"
+		if [[ "$side" == candidate ]]; then
+			binary="$candidate"
+			recorded="$candidate_sha256"
+		fi
+		actual="$(shasum -a 256 "$binary" 2>/dev/null | cut -d ' ' -f 1 || true)"
+		if [[ "$actual" != "$recorded" ]]; then
+			printf 'replay: the %s is not the binary that the bundle records (sha256 %s, recorded %s)\n' \
+				"$side" "${actual:-missing}" "$recorded" >&2
+		fi
+	done
+	BEADSHX_PARITY_CASE="$case_id" "$repository/scripts/beadshx/test-parity-smoke.sh" "$oracle" "$candidate" ||
+		status=$?
+	if [[ "$status" -eq 0 ]]; then
+		printf 'replay: %s passes; the mismatch does not reproduce\n' "$case_id"
+	else
+		printf 'replay: %s failed again (exit %s); the mismatch reproduces\n' "$case_id" "$status"
+	fi
+	return "$status"
+}
+main "$@"
+exit
+REPLAY
+	} >"$work/replay.sh"
+	# Every file, case.json last, with the machine-local values replaced.
+	local redactions
+	redactions="$(parity_redactions)"
+	while IFS= read -r -d '' file; do
+		name="${file#"$work"/}"
+		case "$name" in
+		setup.jsonl | sides.jsonl) continue ;;
+		esac
+		mkdir -p "$(dirname "$bundle/$name")"
+		jq -Rjs --argjson pairs "$redactions" 'reduce $pairs[] as $pair (.; split($pair[0]) | join($pair[1]))' \
+			<"$file" >"$bundle/$name"
+	done < <(find "$work" -type f -print0)
+	chmod +x "$bundle/replay.sh"
+	find "$bundle" -type f ! -name case.json -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' file; do
+		jq -cn --arg path "${file#"$bundle"/}" --arg sha256 "$(shasum -a 256 "$file" | cut -d ' ' -f 1)" \
+			--argjson bytes "$(wc -c <"$file" | tr -d ' ')" '{path: $path, sha256: $sha256, bytes: $bytes}'
+	done >"$work/files.jsonl"
+	jq -n \
+		--arg id "$id" --arg family "$family" --argjson status "$status" \
+		--arg site "$(sed -n "${parity_case_line}p" "${BASH_SOURCE[0]}" | sed 's/^[[:space:]]*//')" \
+		--argjson line "$parity_case_line" --arg suiteSha256 "$(shasum -a 256 "${BASH_SOURCE[0]}" | cut -d ' ' -f 1)" \
+		--arg commit "$commit" \
+		--arg dirty "$(git -C "$repository_root" status --porcelain --untracked-files=no 2>/dev/null | head -n 1)" \
+		--arg oracleName "$(basename "$parity_oracle_binary")" --arg oracleIdentity "$oracle_identity" \
+		--arg oracleSha256 "$(shasum -a 256 "$parity_oracle_binary" | cut -d ' ' -f 1)" \
+		--arg candidateName "$(basename "$parity_candidate_binary")" --arg candidateIdentity "$candidate_identity" \
+		--arg candidateSha256 "$(shasum -a 256 "$parity_candidate_binary" | cut -d ' ' -f 1)" \
+		--arg jsonEnvelope "${parity_json_envelope-}" \
+		--argjson redactions "$redactions" \
+		--slurpfile setup "$work/setup.jsonl" --slurpfile sides <(cat "$work/sides.jsonl" 2>/dev/null) \
+		--slurpfile files "$work/files.jsonl" \
+		--rawfile normalizers <(cat "$parity_case_root/normalizers" 2>/dev/null) \
+		--rawfile inherited <(compgen -e | grep -E '^(BEADS_|BD_|BEADSHX_|DOLT_|GIT_|XDG_|LC_)|^(NO_COLOR|CLICOLOR|CLICOLOR_FORCE|TERM|COLORTERM|TZ|LANG)$' | LC_ALL=C sort || true) \
+		--rawfile selection <(printf '%s\n' "${parity_selection[@]}") \
+		'($ARGS.positional | map(index("=") as $i | {(.[:$i]): .[$i + 1:]}) | add // {}) as $facts
+		| {
+			schemaVersion: 1,
+			id: $id,
+			family: $family,
+			exitStatus: $status,
+			comparison: ($facts.comparison // null),
+			facts: ($facts | del(.comparison)),
+			setup: ($setup | add // {}),
+			normalizers: ($normalizers | split("\n") | map(select(length > 0) | index(": ") as $i
+				| {(.[:$i]): .[$i + 2:]}) | add // {}),
+			sides: ($sides | add // {}),
+			binaries: {
+				oracle: {name: $oracleName, identity: $oracleIdentity, sha256: $oracleSha256},
+				candidate: {name: $candidateName, identity: $candidateIdentity, sha256: $candidateSha256}
+			},
+			repository: {commit: $commit, dirty: ($dirty != "")},
+			suite: {path: "scripts/beadshx/test-parity-smoke.sh", sha256: $suiteSha256, line: $line, site: $site},
+			harness: {
+				selection: ($selection | split("\n") | map(select(length > 0))),
+				jsonEnvelope: (if $jsonEnvelope == "" then null else $jsonEnvelope end),
+				inheritedVariables: ($inherited | split("\n") | map(select(length > 0)))
+			},
+			redactions: ($redactions | map(.[1]) | unique),
+			files: $files
+		}' --args "${parity_case_facts[@]}" >"$work/case.json"
+	jq -Rjs --argjson pairs "$redactions" 'reduce $pairs[] as $pair (.; split($pair[0]) | join($pair[1]))' \
+		<"$work/case.json" >"$bundle/case.json"
+	printf 'parity: wrote the evidence bundle of %s in the test root: bundle/%s\n' "$id" "$id" >&2
+	if ! python3 "$repository_root/scripts/beadshx/check_local_paths_staged.py" --repository "$repository_root" \
+		--tree "$bundle" >"$work/privacy.log" 2>&1; then
+		printf 'parity: the privacy check keeps the evidence bundle of %s out of %s:\n' "$id" "$parity_evidence" >&2
+		cat "$work/privacy.log" >&2
+		return 0
+	fi
+	rm -rf "${parity_evidence:?}/bundle/$id"
+	mkdir -p "$(dirname "$parity_evidence/bundle/$id")"
+	cp -R "$bundle" "$parity_evidence/bundle/$id"
+	printf 'parity: evidence bundle of %s: %s\n' "$id" "${parity_evidence#"$repository_root"/}/bundle/$id" >&2
+}
+
 cleanup() {
 	local status=$?
 	while IFS= read -r pid_file; do
@@ -24,6 +383,18 @@ cleanup() {
 		kill -TERM "$watch_pid" 2>/dev/null || true
 	done < <(find "$test_root" -name '*.watch.pid' -type f)
 	if [[ "$status" -ne 0 ]]; then
+		# A failure inside a case writes its evidence bundle; an interrupt (130 or 143) does not.
+		if [[ -n "$parity_case_id" && "$status" -ne 130 && "$status" -ne 143 ]]; then
+			set +e
+			(
+				set -e
+				write_parity_bundle "$status"
+			)
+			# shellcheck disable=SC2181 # The subshell keeps errexit, which a condition would turn off.
+			if [[ $? -ne 0 ]]; then
+				printf 'parity: could not write the evidence bundle of %s\n' "$parity_case_id" >&2
+			fi
+		fi
 		printf 'parity failed (exit %s); disposable evidence retained: %s\n' "$status" "$test_root" >&2
 		return "$status"
 	fi
@@ -148,8 +519,15 @@ remove_no_workspace_user_config() {
 
 compare_no_workspace() {
 	local name="$1"
+	parity_case_selected "no-workspace/$name" || return 0
 	no_workspace_case_count=$((no_workspace_case_count + 1))
-	printf 'parity [%ss]: START no-workspace/%s\n' "$SECONDS" "$name"
+	local comparison=exact
+	if [[ -n "$no_workspace_root_usage" ]]; then
+		comparison=root-usage-error
+	elif [[ -n "$no_workspace_root_help" ]]; then
+		comparison=root-help
+	fi
+	parity_case_begin "no-workspace/$name" "$test_root/$name" "comparison=$comparison"
 	shift
 	local case_root="$test_root/$name"
 	local oracle_root="$case_root/oracle"
@@ -173,7 +551,7 @@ compare_no_workspace() {
 	set +e
 	(
 		cd "$oracle_root/work"
-		env HOME="$oracle_root/home" \
+		parity_env oracle HOME="$oracle_root/home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
 			BEADS_TELEMETRY_DISABLED=1 \
 			BEADS_NO_AUTO_FLUSH=1 \
@@ -187,7 +565,7 @@ compare_no_workspace() {
 	oracle_exit=$?
 	(
 		cd "$candidate_root/work"
-		env HOME="$candidate_root/home" \
+		parity_env candidate HOME="$candidate_root/home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
 			BEADS_TELEMETRY_DISABLED=1 \
 			BEADS_NO_AUTO_FLUSH=1 \
@@ -281,7 +659,7 @@ compare_no_workspace() {
 		printf '%s candidate command persisted files in an empty workspace\n' "$name" >&2
 		return 1
 	fi
-	printf 'parity [%ss]: PASS no-workspace/%s\n' "$SECONDS" "$name"
+	parity_case_pass
 }
 
 compare_no_workspace_env() {
@@ -328,8 +706,9 @@ compare_version_mode() {
 	local name="$1"
 	local mode="$2"
 	shift 2
+	parity_case_selected "no-workspace/$name" || return 0
 	no_workspace_case_count=$((no_workspace_case_count + 1))
-	printf 'parity [%ss]: START no-workspace/%s\n' "$SECONDS" "$name"
+	parity_case_begin "no-workspace/$name" "$test_root/$name" "comparison=version-$mode"
 	local case_root="$test_root/$name"
 	local side side_root binary side_exit
 	for side in oracle candidate; do
@@ -343,7 +722,7 @@ compare_version_mode() {
 		set +e
 		(
 			cd "$side_root/work"
-			env HOME="$side_root/home" \
+			parity_env "$side" HOME="$side_root/home" \
 				XDG_CONFIG_HOME="$side_root/config" \
 				BD_DISABLE_METRICS=1 \
 				BD_DISABLE_EVENT_FLUSH=1 \
@@ -388,7 +767,7 @@ compare_version_mode() {
 			return 1
 		fi
 	done
-	printf 'parity [%ss]: PASS no-workspace/%s\n' "$SECONDS" "$name"
+	parity_case_pass
 }
 
 compare_no_workspace where where
@@ -419,23 +798,26 @@ compare_no_workspace unknown_command_help frobnicate --help
 # print the same root help, which does not list it. scripts/beadshx/test-snapshot.sh tests the artifact.
 check_snapshot_extension() {
 	local case_root="$test_root/snapshot-extension" status=0
-	printf 'parity [%ss]: START extension/snapshot\n' "$SECONDS"
+	# The scenario ID is the one that the compatibility manifest cites for this helper.
+	parity_case_selected extension/check_snapshot_extension || return 0
+	parity_case_begin extension/check_snapshot_extension "$case_root" comparison=extension
 	mkdir -p "$case_root/home" "$case_root/config" "$case_root/work"
-	local extension_env=(env HOME="$case_root/home" XDG_CONFIG_HOME="$case_root/config" BEADS_TELEMETRY_DISABLED=1
+	local extension_env=(HOME="$case_root/home" XDG_CONFIG_HOME="$case_root/config" BEADS_TELEMETRY_DISABLED=1
 		BEADS_NO_AUTO_FLUSH=1 BD_DISABLE_METRICS=1 BD_DISABLE_EVENT_FLUSH=1 NO_COLOR=1)
-	(cd "$case_root/work" && "${extension_env[@]}" "$oracle" snapshot) >"$case_root/oracle.stdout" 2>"$case_root/oracle.stderr" ||
-		status=$?
+	(cd "$case_root/work" && parity_env oracle "${extension_env[@]}" "$oracle" snapshot) >"$case_root/oracle.stdout" \
+		2>"$case_root/oracle.stderr" || status=$?
 	if [[ "$status" -ne 1 || -s "$case_root/oracle.stdout" ||
 		"$(cat "$case_root/oracle.stderr")" != $'Error: unknown command "snapshot" for "bd"\nRun \'bd --help\' for usage.' ]]; then
 		printf 'upstream no longer reports snapshot as an unknown command; review the extension\n' >&2
 		return 1
 	fi
-	(cd "$case_root/work" && "${extension_env[@]}" "$candidate" snapshot --help) >"$case_root/candidate.stdout" 2>"$case_root/candidate.stderr"
+	(cd "$case_root/work" && parity_env candidate "${extension_env[@]}" "$candidate" snapshot --help) \
+		>"$case_root/candidate.stdout" 2>"$case_root/candidate.stderr"
 	if [[ -s "$case_root/candidate.stderr" || "$(head -n 1 "$case_root/candidate.stdout")" != 'Print a read-only snapshot of every issue in the embedded workspace.' ]]; then
 		printf 'bdhx snapshot --help does not describe the extension\n' >&2
 		return 1
 	fi
-	(cd "$case_root/work" && "${extension_env[@]}" "$candidate" --help) >"$case_root/root-help.stdout"
+	(cd "$case_root/work" && env "${extension_env[@]}" "$candidate" --help) >"$case_root/root-help.stdout"
 	if grep -Fq snapshot "$case_root/root-help.stdout"; then
 		printf 'the bdhx root help lists the hidden snapshot command\n' >&2
 		return 1
@@ -444,7 +826,7 @@ check_snapshot_extension() {
 		printf 'the snapshot extension check wrote files\n' >&2
 		return 1
 	fi
-	printf 'parity [%ss]: PASS extension/snapshot\n' "$SECONDS"
+	parity_case_pass
 }
 check_snapshot_extension
 compare_no_workspace list_help list --help
@@ -873,8 +1255,10 @@ store_failure_setup=""
 compare_store_failure() {
 	local scenario="$1"
 	local case_name="$2"
+	parity_case_selected "store-failure/$scenario/$case_name" || return 0
 	store_failure_case_count=$((store_failure_case_count + 1))
-	printf 'parity [%ss]: START store-failure/%s/%s\n' "$SECONDS" "$scenario" "$case_name"
+	parity_case_begin "store-failure/$scenario/$case_name" "$test_root/$scenario-$case_name" comparison=exact \
+		"scenario=$scenario"
 	shift 2
 	local case_root="$test_root/$scenario-$case_name"
 	local oracle_root="$case_root/oracle"
@@ -955,7 +1339,7 @@ compare_store_failure() {
 	set +e
 	(
 		cd "$oracle_root/work"
-		env HOME="$oracle_root/home" \
+		parity_env oracle HOME="$oracle_root/home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
 			TMPDIR="$oracle_tmpdir" \
 			BEADS_DOLT_AUTO_START=0 \
@@ -971,7 +1355,7 @@ compare_store_failure() {
 	oracle_exit=$?
 	(
 		cd "$candidate_root/work"
-		env HOME="$candidate_root/home" \
+		parity_env candidate HOME="$candidate_root/home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
 			TMPDIR="$candidate_tmpdir" \
 			BEADS_DOLT_AUTO_START=0 \
@@ -1024,7 +1408,7 @@ compare_store_failure() {
 		find "$candidate_root" -type f -exec shasum -a 256 {} + | LC_ALL=C sort >&2
 		return 1
 	fi
-	printf 'parity [%ss]: PASS store-failure/%s/%s\n' "$SECONDS" "$scenario" "$case_name"
+	parity_case_pass
 }
 
 for command in info ping status; do
@@ -1547,7 +1931,8 @@ compare_git_processes() {
 
 compare_real_database() {
 	local name="$1"
-	printf 'parity [%ss]: START database/%s\n' "$SECONDS" "$name"
+	parity_case_selected "database/$name" || return 0
+	parity_case_begin "database/$name" "$test_root/real-database-$name" "comparison=$2"
 	local comparison="$2"
 	shift 2
 	real_database_case_count=$((real_database_case_count + 1))
@@ -1634,7 +2019,7 @@ compare_real_database() {
 	set +e
 	(
 		cd "$oracle_root/work${real_database_directory:+/$real_database_directory}"
-		env HOME="$oracle_root/user-home" \
+		parity_env oracle HOME="$oracle_root/user-home" \
 			XDG_CONFIG_HOME="$oracle_root/config" \
 			"${oracle_temporary[@]}" \
 			"${oracle_profile[@]}" \
@@ -1646,7 +2031,7 @@ compare_real_database() {
 	oracle_exit=$?
 	(
 		cd "$candidate_root/work${real_database_directory:+/$real_database_directory}"
-		env HOME="$candidate_root/user-home" \
+		parity_env candidate HOME="$candidate_root/user-home" \
 			XDG_CONFIG_HOME="$candidate_root/config" \
 			"${candidate_temporary[@]}" \
 			"${candidate_profile[@]}" \
@@ -1687,6 +2072,7 @@ compare_real_database() {
 		grep -q '^fatal error: runtime: out of memory' "$case_root/candidate.stderr"; then
 		real_database_out_of_memory_count=$((real_database_out_of_memory_count + 1))
 		printf 'parity [%ss]: SKIP database/%s (upstream and candidate both ran out of memory)\n' "$SECONDS" "$name"
+		parity_case_id=""
 		return 0
 	fi
 
@@ -1802,7 +2188,7 @@ compare_real_database() {
 	if [[ -n "$real_database_git_processes" ]]; then
 		compare_git_processes "$name" "$case_root" || return 1
 	fi
-	printf 'parity [%ss]: PASS database/%s\n' "$SECONDS" "$name"
+	parity_case_pass
 }
 
 compare_real_database_config() {
@@ -1892,7 +2278,9 @@ expect_candidate_failure() {
 	local expected_stderr="$3"
 	local statements="$4"
 	shift 4
-	printf 'parity [%ss]: START candidate-only/%s\n' "$SECONDS" "$name"
+	parity_case_selected "candidate-only/$name" || return 0
+	parity_case_begin "candidate-only/$name" "$test_root/candidate-only-$name" comparison=candidate-only \
+		"expected-stdout=$expected_stdout" "expected-stderr=$expected_stderr" "statements=$statements"
 	candidate_only_case_count=$((candidate_only_case_count + 1))
 	local case_root="$test_root/candidate-only-$name"
 	local state_root="$case_root/candidate-state"
@@ -1916,7 +2304,7 @@ expect_candidate_failure() {
 	set +e
 	(
 		cd "$state_root/work"
-		env HOME="$state_root/user-home" \
+		parity_env candidate HOME="$state_root/user-home" \
 			XDG_CONFIG_HOME="$state_root/config" \
 			TMPDIR="$case_root/candidate-tmp" \
 			"${real_database_env[@]}" \
@@ -1954,7 +2342,7 @@ expect_candidate_failure() {
 			"$actual_stdout" "$actual_stderr" >&2
 		return 1
 	fi
-	printf 'parity [%ss]: PASS candidate-only/%s\n' "$SECONDS" "$name"
+	parity_case_pass
 }
 
 compare_real_database_import() {
@@ -10055,7 +10443,8 @@ watch_extra_env=(BEADSHX_PARITY_EXTRA=1)
 
 compare_watch_refresh() {
 	local name="$1"
-	printf 'parity [%ss]: START watch/%s\n' "$SECONDS" "$name"
+	parity_case_selected "watch/$name" || return 0
+	parity_case_begin "watch/$name" "$test_root/real-database-$name-watch-refresh" comparison=watch "mutation=$2"
 	local mutation="$2"
 	shift 2
 	watch_case_count=$((watch_case_count + 1))
@@ -10092,7 +10481,7 @@ compare_watch_refresh() {
 		before="$(fingerprint_task_state_tree "$state_root")"
 		(
 			cd "$state_root/work"
-			exec env HOME="$state_root/user-home" \
+			parity_env "$side" HOME="$state_root/user-home" \
 				XDG_CONFIG_HOME="$state_root/config" \
 				"${real_database_env[@]}" \
 				"${watch_extra_env[@]}" \
@@ -10195,7 +10584,7 @@ compare_watch_refresh() {
 		diff -u "$case_root/oracle.stderr.normalized" "$case_root/candidate.stderr.normalized" >&2 || true
 		return 1
 	fi
-	printf 'parity [%ss]: PASS watch/%s\n' "$SECONDS" "$name"
+	parity_case_pass
 }
 
 compare_watch_refresh show update show "$real_database_content_id" --watch
@@ -10251,9 +10640,11 @@ watch_extra_sql=""
 
 json_deprecation='NOTE: bd --json output format will change in v2.0. Set BD_JSON_ENVELOPE=1 to opt in early. See docs/reference/json-schema.md for migration details.'
 
+# A terminal case runs one binary, so its own selector check and PASS line come from the loop below.
 run_json_stderr_terminal() {
 	local name="$1"
-	printf 'parity [%ss]: START terminal/%s\n' "$SECONDS" "$name"
+	parity_case_begin "terminal/$name" "$test_root/$name-root" comparison=json-notice "envelope=$3"
+	parity_case_prefix="$test_root/$name."
 	local binary="$2"
 	local envelope="$3"
 	local output="$test_root/$name.terminal"
@@ -10266,7 +10657,7 @@ run_json_stderr_terminal() {
 	Darwin)
 		(
 			cd "$command_root/work"
-			env HOME="$command_root/home" \
+			parity_env "${name%%-*}" HOME="$command_root/home" \
 				XDG_CONFIG_HOME="$command_root/config" \
 				BD_DISABLE_METRICS=1 \
 				BD_DISABLE_EVENT_FLUSH=1 \
@@ -10280,7 +10671,7 @@ run_json_stderr_terminal() {
 		printf -v invocation '%q version --json >%q' "$binary" "$stdout"
 		(
 			cd "$command_root/work"
-			env HOME="$command_root/home" \
+			parity_env "${name%%-*}" HOME="$command_root/home" \
 				XDG_CONFIG_HOME="$command_root/config" \
 				BD_DISABLE_METRICS=1 \
 				BD_DISABLE_EVENT_FLUSH=1 \
@@ -10310,31 +10701,35 @@ for implementation in oracle candidate; do
 		oracle) binary="$oracle" ;;
 		candidate) binary="$candidate" ;;
 	esac
-	run_json_stderr_terminal "$implementation-json-legacy" "$binary" 0
-	jq -e '.schema_version == 1' \
-		"$test_root/$implementation-json-legacy.stdout" >/dev/null
-	# The terminal adds a carriage return before each line feed of the transcript.
-	record_normalizers "$test_root/$implementation-json-legacy-root" terminal pty-transcript
-	normalize_output "$implementation-json-legacy" "$test_root/$implementation-json-legacy.terminal" \
-		"$test_root/$implementation-json-legacy.terminal.normalized" pty-transcript
-	note_count="$(grep -Foc "$json_deprecation" "$test_root/$implementation-json-legacy.terminal.normalized" || true)"
-	if [[ "$note_count" -ne 1 ]]; then
-		printf '%s emitted %s JSON terminal notices, want 1\n' \
-			"$implementation" "$note_count" >&2
-		exit 1
+	if parity_case_selected "terminal/$implementation-json-legacy"; then
+		run_json_stderr_terminal "$implementation-json-legacy" "$binary" 0
+		jq -e '.schema_version == 1' \
+			"$test_root/$implementation-json-legacy.stdout" >/dev/null
+		# The terminal adds a carriage return before each line feed of the transcript.
+		record_normalizers "$test_root/$implementation-json-legacy-root" terminal pty-transcript
+		normalize_output "$implementation-json-legacy" "$test_root/$implementation-json-legacy.terminal" \
+			"$test_root/$implementation-json-legacy.terminal.normalized" pty-transcript
+		note_count="$(grep -Foc "$json_deprecation" "$test_root/$implementation-json-legacy.terminal.normalized" || true)"
+		if [[ "$note_count" -ne 1 ]]; then
+			printf '%s emitted %s JSON terminal notices, want 1\n' \
+				"$implementation" "$note_count" >&2
+			exit 1
+		fi
+		parity_case_pass
 	fi
-	printf 'parity [%ss]: PASS terminal/%s-json-legacy\n' "$SECONDS" "$implementation"
 
-	run_json_stderr_terminal "$implementation-json-envelope" "$binary" 1
-	record_normalizers "$test_root/$implementation-json-envelope-root" terminal pty-transcript
-	normalize_output "$implementation-json-envelope" "$test_root/$implementation-json-envelope.terminal" \
-		"$test_root/$implementation-json-envelope.terminal.normalized" pty-transcript
-	if grep -Fq "$json_deprecation" "$test_root/$implementation-json-envelope.terminal.normalized"; then
-		printf '%s emitted the legacy JSON notice with BD_JSON_ENVELOPE=1\n' \
-			"$implementation" >&2
-		exit 1
+	if parity_case_selected "terminal/$implementation-json-envelope"; then
+		run_json_stderr_terminal "$implementation-json-envelope" "$binary" 1
+		record_normalizers "$test_root/$implementation-json-envelope-root" terminal pty-transcript
+		normalize_output "$implementation-json-envelope" "$test_root/$implementation-json-envelope.terminal" \
+			"$test_root/$implementation-json-envelope.terminal.normalized" pty-transcript
+		if grep -Fq "$json_deprecation" "$test_root/$implementation-json-envelope.terminal.normalized"; then
+			printf '%s emitted the legacy JSON notice with BD_JSON_ENVELOPE=1\n' \
+				"$implementation" >&2
+			exit 1
+		fi
+		parity_case_pass
 	fi
-	printf 'parity [%ss]: PASS terminal/%s-json-envelope\n' "$SECONDS" "$implementation"
 done
 
 printf 'oracle: %s\n' "$oracle_identity"
@@ -10350,3 +10745,18 @@ fi
 printf 'candidate-only checks: PASS (%s cases; views not ported yet fail the same way)\n' "$candidate_only_case_count"
 printf 'watch differentials: PASS (%s cases; poll change, refresh error, and signal lifecycle)\n' "$watch_case_count"
 printf 'JSON terminal notice differential: PASS\n'
+if [[ ${#parity_selection[@]} -gt 0 ]]; then
+	parity_unmatched=0
+	for parity_index in "${!parity_selection[@]}"; do
+		if [[ "${parity_selection_hits[parity_index]}" -eq 0 ]]; then
+			printf 'parity selection: no case matches %s\n' "${parity_selection[parity_index]}" >&2
+			parity_unmatched=1
+		else
+			printf 'parity selection: %s ran %s case(s)\n' "${parity_selection[parity_index]}" \
+				"${parity_selection_hits[parity_index]}"
+		fi
+	done
+	if [[ "$parity_unmatched" -ne 0 ]]; then
+		exit 1
+	fi
+fi

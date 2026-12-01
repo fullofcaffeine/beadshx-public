@@ -102,3 +102,71 @@ Server-mode and proxied workspaces need a running Dolt server, which the
 parity suite does not start.
 [Read-only development preview](../operations/readonly-preview.md) describes
 the separate proxied-server qualification.
+
+### Run only some cases
+
+A full run takes more than an hour. To run only some cases, set
+`BEADSHX_PARITY_CASE` to their scenario IDs. A scenario ID is the text after
+`START` in the log of a run, for example `database/count-json` or
+`store-failure/missing-embedded/info`. The compatibility manifest cites the
+same IDs. Separate the IDs with commas, spaces or line feeds. An entry can
+also be a shell pattern, such as `no-workspace/count_*`. Put quotes around a
+pattern, so that your shell does not expand it.
+
+```sh
+BEADSHX_PARITY_CASE=database/count-json scripts/beadshx/test-parity-smoke.sh
+BEADSHX_PARITY_CASE='no-workspace/where database/list-*' make beadshx-parity
+```
+
+The run always builds the database fixture that the database cases copy.
+Then it runs only the selected cases, and the summary counts only these
+cases. A run of a few cases takes about one minute. If an entry names an
+unknown family, the run stops before it builds anything. If an entry selects
+no case, the run fails at the end and names that entry.
+
+### Failure evidence bundles
+
+When a case fails, the suite writes an evidence bundle for that case. The
+bundle is in `bundle/<scenario ID>/` in the test root that the failed run
+keeps. The suite also copies it to
+`build/evidence/parity/bundle/<scenario ID>/`, which CI uploads with the
+other parity evidence. To copy it to another directory, set
+`BEADSHX_PARITY_EVIDENCE`. A bundle holds these files:
+
+- `case.json`: the scenario ID, the comparison, the harness variables and
+  setup functions that shaped the case, and its normalizers. For each side,
+  it gives the directory, the environment that the case sets, the program
+  and the arguments. It also gives the name, identity and SHA-256 digest of
+  both binaries, the commit, the suite line of the case, and the digest of
+  each file in the bundle. It lists the names, but not the values, of the
+  inherited variables that can change a run, such as `BEADS_ACTOR`.
+- `outputs/`: each file of the case, such as the raw and normalized stdout
+  and stderr of both sides and the logical state reports.
+- `diff/`: a unified diff of each output that is different on the two sides.
+- `locks.json` and `upstream-locks/`: the source and toolchain locks.
+- `setup.sh`: the setup functions of the case, if it has some.
+- `replay.sh`: runs this case again.
+
+To replay a case, check out the commit that `case.json` gives, build the two
+binaries, and run `replay.sh [ORACLE] [CANDIDATE]` from the bundle. Without
+arguments, it uses the binaries in `build/bin`. If it runs outside the
+checkout, set `BEADSHX_REPOSITORY` to the checkout. The replay runs the suite
+with `BEADSHX_PARITY_CASE` set to this case only. It exits with the status of
+that run: 0 if the case passes now, and the failure status if the mismatch
+occurs again. It writes a note if a binary or the commit is not the one that
+the bundle gives.
+
+A bundle must not contain machine-local data. Before the suite copies a
+bundle, it replaces these values with placeholders: the test root
+(`<test-root>`), the HOME of each side (`<oracle-home>` and
+`<candidate-home>`), the paths of the two binaries (`<oracle>` and
+`<candidate>`), the repository (`<repository>`), your HOME (`<home>`), your
+TMPDIR (`<tmp>`) and the host name (`<host>`). Then it runs the privacy check,
+`scripts/beadshx/check-local-paths-staged.sh --tree`, on the bundle. If the
+check finds a machine-local path or private content, the suite does not copy
+the bundle and prints the findings without their values.
+
+A failure outside a case, for example in the database fixture, writes no
+bundle. An interrupted run (exit 130 or 143) writes no bundle either.
+[scripts/beadshx/test-parity-bundle.sh](../../../scripts/beadshx/test-parity-bundle.sh)
+tests the selector, the bundles and the replay.

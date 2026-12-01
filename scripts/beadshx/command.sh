@@ -78,6 +78,9 @@ run_command() {
 			"$repository_root/scripts/beadshx/check-compatibility-manifest.sh" &&
 			"$repository_root/scripts/beadshx/test-command-registry.sh" "${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-logical-state.sh" &&
+			"$repository_root/scripts/beadshx/test-parity-bundle.sh" \
+				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
+				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			(cd "$repository_root" && go test -tags gms_pure_go \
 				./internal/beadshx/... ./generated/go/bdhx ./scripts/beadshx/output-normalizers)
 		;;

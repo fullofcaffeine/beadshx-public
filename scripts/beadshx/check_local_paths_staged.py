@@ -288,6 +288,30 @@ def outgoing_identities(root: Path, ref_input: bytes, destination: str) -> list[
     return list(dict.fromkeys(findings))
 
 
+def private_runtime_file(path: bytes) -> bool:
+    """A Beads or Dolt runtime file or a credential file, which must never be published."""
+    parts = Path(os.fsdecode(path)).parts
+    return (
+        (".beads" in parts and not (
+            len(parts) > 2 and parts[:2] == (".beads", "formulas")
+            and ".beads" not in parts[2:]
+        ))
+        or ".dolt" in parts
+        or any(part in {".env", ".beads-credential-key", "id_rsa", "id_ed25519"} for part in parts)
+        or (parts and parts[-1].startswith(".env.") and not parts[-1].endswith((".example", ".sample", ".template")))
+        or path == b"issues.jsonl"
+    )
+
+
+def local_path_findings(display_path: str, line_number: int, line: bytes) -> list[str]:
+    """One finding for each machine-local path in a line, without the path itself."""
+    return [
+        f"{display_path}:{line_number}: machine-local path (value redacted)"
+        for pattern in (UNIX_PATH, WINDOWS_PATH)
+        for _match in pattern.finditer(line)
+    ]
+
+
 def scan(root: Path, revision_range: str | None) -> list[str]:
     findings: list[str] = []
     patterns = private_patterns(root)
@@ -303,31 +327,53 @@ def scan(root: Path, revision_range: str | None) -> list[str]:
         old = blob(root, old_oid)
         new = blob(root, new_oid)
         display_path = "[private filename]" if has_private_value(path, patterns) else repr(os.fsdecode(path))
-        parts = Path(os.fsdecode(path)).parts
-        if (
-            (".beads" in parts and not (
-                len(parts) > 2 and parts[:2] == (".beads", "formulas")
-                and ".beads" not in parts[2:]
-            ))
-            or ".dolt" in parts
-            or any(part in {".env", ".beads-credential-key", "id_rsa", "id_ed25519"} for part in parts)
-            or (parts and parts[-1].startswith(".env.") and not parts[-1].endswith((".example", ".sample", ".template")))
-            or path == b"issues.jsonl"
-        ):
+        if private_runtime_file(path):
             findings.append(f"{display_path}: private runtime or credential file")
         if has_private_value(path, patterns) or has_private_value(new, patterns):
             findings.append(f"{display_path}: matches local private-content policy (value redacted)")
         for line_number, line in added_lines(old, new):
-            for match in UNIX_PATH.finditer(line):
-                findings.append(f"{display_path}:{line_number}: machine-local path (value redacted)")
-            for match in WINDOWS_PATH.finditer(line):
-                findings.append(f"{display_path}:{line_number}: machine-local path (value redacted)")
+            findings.extend(local_path_findings(display_path, line_number, line))
             for match in RELATIVE_PATH.finditer(line):
                 reference = match.group(1)
                 if outside_reference(root, path, reference):
                     findings.append(
                         f"{display_path}:{line_number}: relative path escapes repository (value redacted)"
                     )
+    return findings
+
+
+def scan_tree(root: Path, tree: Path) -> list[str]:
+    """Check every file of an evidence directory, such as a parity bundle, before an upload.
+
+    The files are not in Git, so every line of every file counts as added. A relative path in
+    evidence names a place in a test's own workspace, not in this repository, so the escape rule
+    of staged files does not apply. A link fails, because an upload would copy its target.
+    """
+    if tree.is_symlink() or not tree.is_dir():
+        raise ScanError("the evidence tree is not a directory")
+    patterns = private_patterns(root)
+    findings: list[str] = []
+    for current, directories, files in os.walk(tree):
+        directories.sort()
+        for name in sorted(directories + files):
+            full = Path(current) / name
+            path = os.fsencode(full.relative_to(tree))
+            display_path = "[private filename]" if has_private_value(path, patterns) else repr(os.fsdecode(path))
+            if full.is_symlink():
+                findings.append(f"{display_path}: symbolic link; evidence holds regular files only")
+                continue
+            if full.is_dir():
+                continue
+            if not full.is_file():
+                findings.append(f"{display_path}: not a regular file; evidence holds regular files only")
+                continue
+            data = full.read_bytes()
+            if private_runtime_file(path):
+                findings.append(f"{display_path}: private runtime or credential file")
+            if has_private_value(path, patterns) or has_private_value(data, patterns):
+                findings.append(f"{display_path}: matches local private-content policy (value redacted)")
+            for line_number, line in enumerate(data.splitlines(), start=1):
+                findings.extend(local_path_findings(display_path, line_number, line))
     return findings
 
 
@@ -338,11 +384,17 @@ def main() -> int:
     mode.add_argument("--range", dest="revision_range")
     mode.add_argument("--pre-push", metavar="DESTINATION", dest="push_destination",
                       help="check push tuples on stdin against this push destination URL")
+    mode.add_argument("--tree", metavar="DIRECTORY", type=Path,
+                      help="check every file under this evidence directory, which is not in Git")
     arguments = parser.parse_args()
     root = arguments.repository.resolve(strict=True)
     try:
-        findings = outgoing_identities(root, sys.stdin.buffer.read(), arguments.push_destination) \
-            if arguments.push_destination is not None else scan(root, arguments.revision_range)
+        if arguments.tree is not None:
+            findings = scan_tree(root, arguments.tree)
+        elif arguments.push_destination is not None:
+            findings = outgoing_identities(root, sys.stdin.buffer.read(), arguments.push_destination)
+        else:
+            findings = scan(root, arguments.revision_range)
     except (OSError, ValueError, ScanError, subprocess.SubprocessError):
         print("privacy guard could not complete; check Git and the local privacy policy", file=sys.stderr)
         return 2
