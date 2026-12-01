@@ -5429,12 +5429,15 @@ final class Application {
 		annotation makes that call itself (EmbeddedIssueListReader). Where this
 		build draws the view from the page's own rows, or prints no annotation
 		(`--long`), it opens the store as that call does. A template that the
-		Go facade renders opened its own store.
+		Go facade renders opened its own store. An empty `--parent` tree makes
+		no such call: upstream prints "Issue 'X' has no children" before it
+		(cmd/bd/list.go:303-311).
 	**/
 	function openForListViewRead(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort, listed:IssueListResult):Void {
 		if (invocation.output != Human || location.proxiedServer || invocation.listRequest.blockingAnnotations)
 			return;
 		switch listed {
+			case ListSuccess(page) if (page.items.length == 0 && isListHierarchy(invocation)):
 			case ListSuccess(page) if (page.formatted == ""):
 				query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
 			case ListSuccess(_) | ListFailure(_) | ListRowLimitExceeded(_, _, _):

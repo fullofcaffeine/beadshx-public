@@ -2847,6 +2847,7 @@
             "database/schema-ahead-ignored-children",
             "database/schema-behind-ignored-children",
             "database/unfinished-marked-database-beside-children",
+            "database/unfinished-marked-database-beside-children-no-children",
             "no-workspace/bad_auto_commit_missing_argument",
             "no-workspace/children_extra_argument",
             "no-workspace/children_help",
@@ -13596,6 +13597,7 @@
             "database/unfinished-marked-database-beside-list-json",
             "database/unfinished-marked-database-beside-list-long",
             "database/unfinished-marked-database-beside-list-parent",
+            "database/unfinished-marked-database-beside-list-parent-no-children",
             "database/unfinished-marked-database-beside-list-ready",
             "database/unfinished-marked-database-beside-readonly-list-ready-json",
             "database/unfinished-unstarted-database-list-json",
@@ -22635,26 +22637,6 @@
         "evidence": "ev:limits",
         "section": "Embedded store layouts",
         "quote": "skipping in-progress database directory"
-      }
-    },
-    {
-      "id": "diff:dolt-warning-line-count-empty-parent-tree",
-      "summary": "The --parent tree of an issue without children opens the store once more than upstream, so it prints Dolt's in-progress directory warning once more.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.77",
-      "affects": [
-        "cmd:bd/children",
-        "cmd:bd/list"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Embedded store layouts",
-        "quote": "tree of an issue without children, also for `children`, opens it once more"
       }
     },
     {

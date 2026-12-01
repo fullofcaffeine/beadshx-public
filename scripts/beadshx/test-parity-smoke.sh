@@ -3849,9 +3849,11 @@ compare_real_database unfinished-marked-database-beside-label-list-all exact lab
 compare_real_database unfinished-marked-database-beside-readonly-label-list-all-json exact --readonly label list-all --json
 # list loads its configuration before it routes, and again for the page; the human view then reads the
 # dependency records or the blocking notes, and the --parent tree reads the parent and each level first.
-# A ready read first wakes expired defers in a write transaction of its own, except in strict read-only
-# mode. The human ready view then reads each issue's dependency rows and each parent, or for an empty
-# page the statistics; a full page also counts the ready work, after another defer wake.
+# For an issue without children, the tree (also of children) prints "Issue '<id>' has no children" and
+# stops before the dependency records (cmd/bd/list.go:303-311). A ready read first wakes expired defers in
+# a write transaction of its own, except in strict read-only mode. The human ready view then reads each
+# issue's dependency rows and each parent, or for an empty page the statistics; a full page also counts
+# the ready work, after another defer wake.
 compare_real_database unfinished-marked-database-beside-list exact list
 compare_real_database unfinished-marked-database-beside-list-json exact list --json
 compare_real_database unfinished-marked-database-beside-list-flat exact list --flat
@@ -3860,6 +3862,7 @@ compare_real_database unfinished-marked-database-beside-list-format exact list -
 compare_real_database unfinished-marked-database-beside-list-ready exact list --ready
 compare_real_database unfinished-marked-database-beside-readonly-list-ready-json exact --readonly list --ready --json
 compare_real_database unfinished-marked-database-beside-list-parent exact list --parent "$real_database_epic_id"
+compare_real_database unfinished-marked-database-beside-list-parent-no-children exact list --parent "$real_database_grandchild_id"
 compare_real_database unfinished-marked-database-beside-ready exact ready
 compare_real_database unfinished-marked-database-beside-ready-plain exact ready --plain
 compare_real_database unfinished-marked-database-beside-ready-json exact ready --json
@@ -3879,6 +3882,7 @@ compare_real_database unfinished-marked-database-beside-info-thanks thanks-page 
 compare_real_database unfinished-marked-database-beside-info-whats-new-json exact info --whats-new --json
 compare_real_database unfinished-marked-database-beside-readonly-info-whats-new exact --readonly info --whats-new
 compare_real_database unfinished-marked-database-beside-children exact children "$real_database_epic_id"
+compare_real_database unfinished-marked-database-beside-children-no-children exact children "$real_database_grandchild_id"
 compare_real_database unfinished-marked-database-beside-status exact status
 compare_real_database unfinished-marked-database-beside-orphans-json exact orphans --json
 # info --schema also reads the local bd_version and the stored issue_prefix.

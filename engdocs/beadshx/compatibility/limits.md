@@ -272,14 +272,14 @@ exists. Each item has a difference record in the
   `--ready` and the `--parent` tree), `children`, `ready`, `search`,
   `label list-all`, `count`, `query`, `ping`, `info`, `status`, `orphans`,
   `types --sections`, `config validate` and `config drift` open it as often
-  as upstream, so they print these lines as often. So does each command that
-  the workspace identity check stops. For a store call whose data `bdhx`
-  reads elsewhere, or that writes, such as the defer wake before each ready
-  read, `bdhx` opens and closes the store without that call. Other reads,
-  such as `show`, `dep list`, `dep tree`, `types`, `ready --explain`,
-  `--gated` and `--mol`, open it fewer times, so they print fewer of these
-  lines. The `--parent` tree of an issue without children, also for
-  `children`, opens it once more than upstream (beadshx-m08.77).
+  as upstream, so they print these lines as often. This includes the
+  `--parent` tree of an issue without children, which stops before the
+  dependency read, as upstream does. So does each command that the
+  workspace identity check stops. For a store call whose data `bdhx` reads
+  elsewhere, or that writes, such as the defer wake before each ready read,
+  `bdhx` opens and closes the store without that call. Other reads, such as
+  `show`, `dep list`, `dep tree`, `types`, `ready --explain`, `--gated` and
+  `--mol`, open it fewer times, so they print fewer of these lines.
   `list --watch` can open it a different number of times (beadshx-m08.73).
 - After a read, the embedded store rolls back the read and closes. When one
   of these steps fails, `bdhx` prints the errors as upstream does: the error

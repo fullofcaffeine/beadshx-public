@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 3877 parity scenarios. Each one is a scenario that the
+Pass results cite 3879 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 251 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
@@ -125,7 +125,7 @@ D0 success never changes the full-compatibility denominator above.
 | Command | Implementation | `portable-nocgo` | `release-cgo` |
 | --- | --- | --- | --- |
 | `cmd:bd/blocked` | partial | unknown | pass, sampled (26 scenarios) |
-| `cmd:bd/children` | partial | unknown | pass, sampled (31 scenarios) |
+| `cmd:bd/children` | partial | unknown | pass, sampled (32 scenarios) |
 | `cmd:bd/close` | not_started | unknown | unknown |
 | `cmd:bd/comments/add` | not_started | unknown | unknown |
 | `cmd:bd/comments/list` | partial | unknown | pass, sampled (3 scenarios) |
@@ -140,7 +140,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/label/add` | not_started | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (36 scenarios) |
 | `cmd:bd/label/remove` | not_started | unknown | unknown |
-| `cmd:bd/list` | partial | unknown | pass, sampled (599 scenarios) |
+| `cmd:bd/list` | partial | unknown | pass, sampled (600 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
 | `cmd:bd/ready` | partial | unknown | pass, sampled (312 scenarios) |
 | `cmd:bd/reopen` | not_started | unknown | unknown |
@@ -209,7 +209,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 47 |
+| fix_planned | 46 |
 | decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
@@ -222,7 +222,6 @@ visibly non-green.
 | `diff:data-dir-without-embeddeddolt` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 4 | A BEADS_DOLT_DATA_DIR or dolt_data_dir without .beads/embeddeddolt makes store commands refuse. |
 | `diff:db-path-unreadable-metadata` | fix_planned | beadshx-m11.1 | behavior | 34 | 1 | A --db workspace whose metadata.json cannot be read or decoded makes store commands refuse when upstream derives another directory from the path. |
 | `diff:dolt-warning-line-count` | fix_planned | beadshx-m08.73 | output | 33 | 0 | Some reads open the store fewer times than upstream, so they print Dolt's in-progress directory warning fewer times. |
-| `diff:dolt-warning-line-count-empty-parent-tree` | fix_planned | beadshx-m08.77 | output | 2 | 0 | The --parent tree of an issue without children opens the store once more than upstream, so it prints Dolt's in-progress directory warning once more. |
 | `diff:events-follow-and-prune` | fix_planned | beadshx-m09.3 | behavior | 2 | 2 | events tail --follow and events prune report that they are not available yet. |
 | `diff:facade-debug-config-load` | fix_planned | beadshx-93q9.6 | output | 15 | 1 | With BD_DEBUG set, a read that a native facade serves logs one more config load after upstream's debug lines. |
 | `diff:fixed-order-for-random-output` | decision_pending | beadshx-m02-11 | output | 3 | 0 | Where upstream output order is random (Go map order), bdhx prints one fixed order. |
@@ -353,7 +352,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (26 scenarios) | 19 |
 | `cmd:bd/bootstrap` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/branch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (31 scenarios) | 27 |
+| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (32 scenarios) | 26 |
 | `cmd:bd/close` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -505,7 +504,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (599 scenarios) | 31 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (600 scenarios) | 30 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |
