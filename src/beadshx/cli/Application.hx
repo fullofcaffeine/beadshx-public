@@ -613,7 +613,8 @@ final class Application {
 		config.yaml before it parses any argument, so a file that does not parse
 		prints its warning next, once, for every command, and the command
 		continues with what loaded. That load reads the process's own directory,
-		never -C.
+		never -C. Right after its -C check, upstream's pre-run refuses BD_BACKEND
+		and BD_DATABASE_BACKEND (see blockedEnvironmentVariable).
 	**/
 	public function run(args:Array<String>):Int {
 		colors = shouldUseColor(environmentValue, output.isStdoutTerminal());
@@ -623,10 +624,13 @@ final class Application {
 		final startup = LayeredConfig.atStartup();
 		if (startup.failure != null)
 			output.writeStderr('Warning: failed to initialize config: ${startup.failure}\n');
+		// Read before the parser's .env step, which loads variables that upstream loads only after its check.
+		final blockedVariable = blockedEnvironmentVariable();
 		final parsed = parser.parse(args);
 		// The parser's -C and .env steps ran upstream's first lookups; upstream prints them only when its pre-run runs.
+		// A blocked variable stops that pre-run before its .env step, so then only the lookups of a -C directory print.
 		switch parsed {
-			case Parsed(invocation) if (runsPreRun(invocation)):
+			case Parsed(invocation) if (runsPreRun(invocation) && (blockedVariable == null || goTrimSpace(invocation.directory) != "")):
 				lookups.release(text -> output.writeStderr(text));
 			case Parsed(_) | UsageFailure(_) | GroupUsageFailure(_, _) | OutputFailure(_, _) | UnknownCommand(_):
 				lookups.discard();
@@ -641,6 +645,8 @@ final class Application {
 				runFailure(mode, diagnostic);
 			case UnknownCommand(name):
 				writeDiagnostic(Human, unknownCommand(name));
+			case Parsed(invocation) if (blockedVariable != null && runsPreRun(invocation) && !changeDirectoryFails(invocation)):
+				writeNoStorePreRunFailure(invocation, blockedVariableError(blockedVariable));
 			case Parsed(invocation):
 				if (invocation.cpuProfile && !invocation.showHelp && usesStore(invocation.command))
 					profiler.startCpu(commandName(invocation.command));
@@ -668,6 +674,41 @@ final class Application {
 			case Label | Events | Config: false;
 			case _: true;
 		};
+	}
+
+	/** Upstream blockedEnvVars (cmd/bd/main.go:2009-2012), in the order that its check reads them. */
+	static final BLOCKED_ENVIRONMENT_VARIABLES = ["BD_BACKEND", "BD_DATABASE_BACKEND"];
+
+	/**
+		Upstream checkBlockedEnvVars (cmd/bd/main.go:2015-2026): the first of
+		upstream's blocked variables that the process environment sets to a
+		value that is not empty, or null for none. Upstream's pre-run checks
+		them right after the -C selection (:945-953), before it loads any
+		`.beads/.env` file, so a value from such a file never counts.
+	**/
+	static function blockedEnvironmentVariable():Null<String> {
+		for (name in BLOCKED_ENVIRONMENT_VARIABLES)
+			if (environmentValue(name) != "")
+				return name;
+		return null;
+	}
+
+	/** Upstream checkBlockedEnvVars' error for the variable `name`, which the pre-run prints with HandleError: text in every mode. */
+	static function blockedVariableError(name:String):Diagnostic {
+		return handleError(UsageInvalidArguments,
+			CauseMessage('${name} env var is not supported and has been removed to prevent data fragmentation.\n'
+				+ 'Unset ${name}; storage selection comes from .beads/metadata.json. '
+				+ "To choose a different supported backend, follow 'bd help init-safety'; do not edit metadata.json by hand"));
+	}
+
+	/**
+		Whether the -C directory fails upstream's applyChangeDirSelection
+		(cmd/bd/main.go:945-947), the check of the pre-run before the blocked
+		variables. The command then reports that error as without them (see
+		noStoreSelectionFailure).
+	**/
+	function changeDirectoryFails(invocation:Invocation):Bool {
+		return goTrimSpace(invocation.directory) != "" && workspace.discover(invocation.directory, "").match(InvalidSelection(_));
 	}
 
 	/**
@@ -1481,7 +1522,9 @@ final class Application {
 
 	/**
 		Writes an error of upstream's pre-run for `where`, `version` and help
-		pages: `Error: <message>` on stderr in every mode (HandleError).
+		pages, or for any command before its store setup (see
+		blockedEnvironmentVariable): `Error: <message>` on stderr in every
+		mode (HandleError).
 		Without a command, also with --version, cobra then reports the root
 		command's error, `Error: exit code 1`, with the root usage. Returns
 		the exit code.

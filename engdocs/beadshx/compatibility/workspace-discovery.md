@@ -29,10 +29,13 @@ current directory upward. A database path can also select the workspace:
 
 Like upstream, every command that runs the pre-run, also `where`, `version`
 and `bd help <command>`, stops first when it cannot use the `-C` directory.
-It stops next when the `--db` value is a database name (at most 64 letters,
-digits and underscores, not starting with a digit) and checking that name in
-the current directory fails for another reason than a missing file, such as
-a loop of symbolic links. Both
+It stops next when `BD_BACKEND`, or else `BD_DATABASE_BACKEND`, is set to a
+value, because storage selection comes from `.beads/metadata.json`. A value
+in `.beads/.env` does not count: that file loads after this check. It stops
+then when the `--db` value is a database name (at most 64 letters, digits
+and underscores, not starting with a digit) and checking that name in the
+current directory fails for another reason than a missing file, such as a
+loop of symbolic links. These
 errors print as `Error: <message>` on stderr, also with `--json`. Without a
 command, also with `--version`, `Error: exit code 1` and the root usage
 follow.

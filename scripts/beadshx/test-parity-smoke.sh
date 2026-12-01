@@ -683,6 +683,38 @@ compare_no_workspace missing_directory_help -C /nonexistent-beadshx-parity help
 compare_no_workspace missing_directory_help_command -C /nonexistent-beadshx-parity help count
 compare_no_workspace missing_directory_help_command_json -C /nonexistent-beadshx-parity --json help where
 compare_no_workspace missing_directory_version -C /nonexistent-beadshx-parity version
+# Right after the -C check, the pre-run refuses BD_BACKEND, then BD_DATABASE_BACKEND, when either is set to a
+# value (checkBlockedEnvVars, cmd/bd/main.go:950-953 and 2015-2026), for every command that runs it, `version`
+# and `bd help` too. The error is text in every mode. Without a command, cobra then prints `Error: exit code 1`
+# and the root usage. Flag errors and help pages without the pre-run come first, as for a group (beadshx-m08.98).
+compare_no_workspace_env backend_variable_count BD_BACKEND=sqlite count
+compare_no_workspace_env backend_variable_count_json BD_BACKEND=dolt count --json
+compare_no_workspace_env backend_variable_where BD_BACKEND=sqlite where
+compare_no_workspace_env backend_variable_version BD_BACKEND=sqlite version
+compare_no_workspace_env backend_variable_help_command BD_BACKEND=sqlite help count
+compare_no_workspace_env backend_variable_help BD_BACKEND=sqlite help
+compare_no_workspace_env backend_variable_help_unknown_topic BD_BACKEND=sqlite help bogus
+compare_no_workspace_env backend_variable_help_flag BD_BACKEND=sqlite count --help
+compare_no_workspace_env backend_variable_group_help BD_BACKEND=sqlite label
+compare_no_workspace_env backend_variable_unknown_flag BD_BACKEND=sqlite count --bogus
+compare_no_workspace_env backend_variable_missing_directory BD_BACKEND=sqlite -C /nonexistent-beadshx-parity count
+compare_no_workspace_env backend_variable_bad_auto_commit BD_BACKEND=sqlite --dolt-auto-commit=x where
+compare_no_workspace_env backend_variable_space BD_BACKEND=' ' count
+compare_no_workspace_env empty_backend_variable BD_BACKEND= count
+compare_no_workspace_env database_backend_variable_count BD_DATABASE_BACKEND=dolt count
+compare_no_workspace_env database_backend_variable_where BD_DATABASE_BACKEND=dolt where
+compare_no_workspace_env database_backend_variable_help_command BD_DATABASE_BACKEND=dolt help count
+no_workspace_extra_env=(BD_DATABASE_BACKEND=dolt BD_BACKEND=sqlite)
+compare_no_workspace backend_variables_count count
+no_workspace_extra_env=(BD_BACKEND=sqlite)
+compare_root_usage_error root_backend_variable
+compare_root_usage_error root_backend_variable_version_flag --version
+compare_root_usage_error root_backend_variable_json --json
+compare_root_usage_error root_backend_variable_missing_directory -C /nonexistent-beadshx-parity
+no_workspace_extra_env=(BD_DATABASE_BACKEND=dolt)
+compare_root_usage_error root_database_backend_variable
+compare_root_usage_error root_database_backend_variable_version_flag --version
+no_workspace_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_root_usage_error root_bad_schema_skew_help --ignore-schema-skew=x --help
 compare_root_usage_error root_unknown_flag_after_json --json --bogus
 compare_root_usage_error root_unknown_limit_shorthand_attached -n5
@@ -3967,6 +3999,19 @@ real_database_read_only=1
 compare_real_database broken-redirect-readonly-flag-count exact --readonly count
 compare_real_database broken-redirect-readonly-where exact where
 real_database_read_only=""
+# Upstream refuses BD_BACKEND and BD_DATABASE_BACKEND after its -C step and before the lookup of its .env step,
+# so only the warnings of a -C lookup print first. A value in .beads/.env loads after that check, and nothing
+# else reads it (beadshx-m08.98).
+compare_real_database_env broken-redirect-backend-variable-count exact BD_BACKEND=sqlite count
+compare_real_database_env broken-redirect-backend-variable-change-directory-where exact BD_BACKEND=sqlite -C . where
+compare_real_database_env broken-redirect-database-backend-variable-root root-usage-error BD_DATABASE_BACKEND=dolt
+backend_variables_in_env_file() {
+	printf 'BD_BACKEND=sqlite\nBD_DATABASE_BACKEND=dolt\n' >"$1/work/.beads/.env"
+}
+real_database_setup=backend_variables_in_env_file
+compare_real_database backend-variables-env-file-count exact count
+compare_real_database backend-variables-env-file-where exact where
+compare_real_database backend-variables-env-file-change-directory-count exact -C . count
 real_database_setup=redirect_chain_to_missing_target
 compare_real_database chained-redirect-where exact where
 compare_real_database chained-redirect-list exact list
