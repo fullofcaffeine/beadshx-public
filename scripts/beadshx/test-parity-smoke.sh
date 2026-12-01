@@ -2006,6 +2006,9 @@ real_database_extra_sql=""
 real_database_setup=""
 # A directory below the work directory that a database case starts in instead of the work directory.
 real_database_directory=""
+# A directory below the work directory that no side of a database case can list while it runs: its mode is 0311
+# during the two runs. Before and after them it is 0755, so that the fingerprints and the cleanup can read it.
+real_database_unlisted_directory=""
 # The mode of the work/.beads directory of each database and candidate-only case, set before its setup.
 real_database_beads_mode=700
 # When set, a database case also requires the upstream command to leave its task state unchanged,
@@ -2245,6 +2248,10 @@ compare_real_database() {
 	candidate_extra_env=("${candidate_extra_env[@]//<home>/$candidate_root/user-home}")
 
 	local state_since state_until
+	if [[ -n "$real_database_unlisted_directory" ]]; then
+		chmod 311 "$oracle_root/work/$real_database_unlisted_directory" \
+			"$candidate_root/work/$real_database_unlisted_directory"
+	fi
 	state_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	set +e
 	(
@@ -2270,6 +2277,10 @@ compare_real_database() {
 	) >"$case_root/candidate.stdout" 2>"$case_root/candidate.stderr"
 	candidate_exit=$?
 	state_until="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	if [[ -n "$real_database_unlisted_directory" ]]; then
+		chmod 755 "$oracle_root/work/$real_database_unlisted_directory" \
+			"$candidate_root/work/$real_database_unlisted_directory" || return 1
+	fi
 	if [[ -n "$real_database_profile" ]]; then
 		collect_profile_artifacts "$oracle_root/work${real_database_directory:+/$real_database_directory}" \
 			"$case_root/oracle-profile"
@@ -9591,6 +9602,59 @@ if [[ -d "$real_database_seed/WORK" ]]; then
 	compare_beads_db beads-db-case-legacy-file-count exact BEADS_DB=DB/.BEADS/beads.db count
 	compare_beads_db beads-db-case-legacy-file-info-json exact BEADS_DB=DB/.BEADS/beads.db info --json
 	real_database_setup=""
+fi
+# On macOS upstream's CanonicalizePath first asks the kernel for the stored path of a directory or file (fcntl
+# F_GETPATH), and lists the directories of the path only when that fails (internal/utils/path.go:75-97). A listing
+# finds no name below a directory that cannot be listed, and no name stored in another Unicode normalization,
+# because strings.EqualFold compares the bytes. The kernel names the directory as stored in both cases
+# (beadshx-m08.55). Here the name café is stored in NFD (e and U+0301) and typed in NFC (U+00E9). These cases need
+# a file system that matches the two forms, such as APFS.
+nfd_name=$'cafe\xcc\x81'
+nfc_name=$'caf\xc3\xa9'
+mkdir "$test_root/$nfd_name"
+if [[ -d "$test_root/$nfc_name" ]]; then
+	move_workspace_to_nfd_directory() {
+		mkdir "$1/work/$nfd_name"
+		mv -f "$1/work/.beads" "$1/work/$nfd_name/.beads"
+	}
+	redirect_to_nfd_directory() {
+		move_workspace_to_nfd_directory "$1"
+		mkdir -m 700 "$1/work/.beads"
+		printf '%s/.beads\n' "$nfc_name" >"$1/work/.beads/redirect"
+	}
+	real_database_read_only=1
+	real_database_setup=move_workspace_to_nfd_directory
+	compare_beads_db beads-db-nfd-info-json exact "BEADS_DB=$nfc_name/.beads" info --json
+	compare_beads_db beads-db-nfd-database-where exact "BEADS_DB=$nfc_name/.beads/embeddeddolt" where
+	compare_beads_db beads-dir-nfd-where exact "BEADS_DIR=<work>/$nfc_name/.beads" where
+	real_database_read_only=""
+	real_database_setup=redirect_to_nfd_directory
+	real_database_extra_env=(BD_DEBUG_ROUTING=1)
+	compare_real_database routed-nfd-redirect-count exact count
+	real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+	real_database_setup=""
+fi
+rmdir "$test_root/$nfd_name"
+# Here the directory work/db, or work/sub, cannot be listed while each side runs. A path below it typed in another
+# case then names the directory as stored, as the kernel names it. These cases need a case-insensitive file system.
+if [[ -d "$real_database_seed/WORK" ]]; then
+	redirect_to_sub_in_upper_case() {
+		redirect_to_sub "$1"
+		printf 'SUB/.BEADS\n' >"$1/work/.beads/redirect"
+	}
+	real_database_read_only=1
+	real_database_unlisted_directory=db
+	real_database_setup=move_workspace_to_db
+	compare_beads_db beads-db-unlisted-case-info-json exact BEADS_DB=DB/.BEADS info --json
+	compare_beads_db beads-db-unlisted-case-database-where exact BEADS_DB=DB/.BEADS/embeddeddolt where
+	real_database_read_only=""
+	real_database_unlisted_directory=sub
+	real_database_setup=redirect_to_sub_in_upper_case
+	real_database_extra_env=(BD_DEBUG_ROUTING=1)
+	compare_real_database routed-unlisted-case-redirect-count exact count
+	real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+	real_database_setup=""
+	real_database_unlisted_directory=""
 fi
 
 # Each setup of the selected directory (upstream prepareSelectedCommandContext) runs

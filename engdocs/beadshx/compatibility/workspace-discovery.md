@@ -60,6 +60,15 @@ selects, so such a path prints as stored. `where` prints it so for a `--db`
 path too. For a missing file the names keep the case as typed, as in
 upstream.
 
+Like upstream, `bdhx` first asks the macOS kernel for the stored path of an
+existing directory or regular file (`fcntl` with `F_GETPATH`). It reads the
+names that the directories list only when the kernel gives no path, for
+example for another file type or a directory that does not open. So a path
+names the directory as stored also below a directory that cannot be listed,
+and for a name stored in another Unicode normalization, such as `café` stored
+in NFD and typed in NFC. This applies wherever upstream canonicalizes a
+path, such as a `BEADS_DB` or `BEADS_DIR` path and a redirect target.
+
 Like upstream, `bdhx` ignores the `db` setting when `--db`, `-C`,
 `BEADS_DB`, `BD_DB` or `BEADS_DIR` selects the workspace. Otherwise `where`
 reports the workspace that the `db` setting selects. This can be another

@@ -14,6 +14,9 @@ extern class SyscallPkg {
 	/** "Is a directory": what Go's `os.OpenFile` returns for a directory opened for writing. */
 	@:go.name("EISDIR") public static var eisdir(default, never):go.NativeError;
 
+	/** "Not a directory": a name inside a path names a file, not a directory. */
+	@:go.name("ENOTDIR") public static var enotdir(default, never):go.NativeError;
+
 	/** On Windows, the error that upstream's lockfile also counts as a held lock. */
 	@:go.name("EWOULDBLOCK") public static var ewouldblock(default, never):go.NativeError;
 }

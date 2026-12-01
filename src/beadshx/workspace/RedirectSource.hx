@@ -5,6 +5,7 @@ import beadshx.config.ConfigValidate.PathStat;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.strings.StringsPkg;
 import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.workspace.KernelPaths;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -351,10 +352,13 @@ final class RedirectSource {
 		takes each name's case from the file system, so a path typed in another
 		case names the directory as stored, which upstream prints: a redirect
 		target in FollowRedirect's routing line and warnings, a BEADS_DIR path,
-		a database path. What: on macOS the resolved path with the names that
-		its directories list (see storedCasePath) when they are all found, else
-		the resolved path. Windows keeps the resolved path, as upstream does.
-		How: it only reads.
+		a database path. What: on macOS upstream resolveCanonicalCase
+		(internal/utils/path.go:75-97). The kernel's path for a directory or
+		regular file (see DarwinKernelPaths) comes first. Without a kernel
+		answer, the names that the directories of the path list (see
+		storedCasePath) when they are all found. Else, and when a name does
+		not exist, the resolved path. Windows keeps the resolved path, as
+		upstream does. How: it only reads.
 	**/
 	public static function canonicalizePath(path:String):String {
 		final absolute = FilepathPkg.isAbs(path) ? FilepathPkg.clean(path) : FilepathPkg.join(Sys.getCwd(), path);
@@ -362,9 +366,15 @@ final class RedirectSource {
 		if (resolved.value2 != null)
 			return absolute;
 		if (Sys.systemName() == "Mac") {
-			final stored = storedCasePath(resolved.value1);
-			if (stored != "")
-				return stored;
+			switch KernelPathAccess.storedPath(resolved.value1) {
+				case KernelPathFound(stored):
+					return stored;
+				case KernelPathMissing:
+				case KernelPathUnanswered:
+					final stored = storedCasePath(resolved.value1);
+					if (stored != "")
+						return stored;
+			}
 		}
 		return resolved.value1;
 	}
@@ -375,17 +385,16 @@ final class RedirectSource {
 		order, that equals it under strings.EqualFold; "" when a directory
 		cannot be read or has no such entry.
 
-		Upstream first asks the kernel for the path (fcntl F_GETPATH) and walks
-		only when that fails. Both give the stored names of a directory or file
-		whose ancestors can be listed. They can differ for an ancestor that
-		cannot be listed, a hard link, or a name stored in another Unicode
-		normalization.
+		Upstream walks only when the kernel gives no path (fcntl F_GETPATH, see
+		DarwinKernelPaths): for a path that is no directory or regular file,
+		or one that does not open. The walk finds no name below a directory
+		that cannot be listed, and no name stored in another Unicode
+		normalization, where the kernel names both.
 
-		The F_GETPATH call costs one system call, but each step of the walk
-		lists a whole directory, and a command canonicalizes the same paths
-		many times. So the walk keeps the stored form of each path whose names
-		it found (storedPrefixes): a name keeps its stored case while a command
-		runs.
+		Each step of the walk lists a whole directory, and a command
+		canonicalizes the same paths many times. So the walk keeps the stored
+		form of each path whose names it found (storedPrefixes): a name keeps
+		its stored case while a command runs.
 	**/
 	static function storedCasePath(path:String):String {
 		var typed = "/";

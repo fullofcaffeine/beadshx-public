@@ -343,6 +343,16 @@ linters:
         text: 'G404'
         linters:
           - gosec
+      # Upstream's macOS path query passes a buffer's address to the raw
+      # fcntl(F_GETPATH) call, which has no typed wrapper, and marks that line
+      # `#nosec G103` (internal/utils/path_case_darwin.go). haxe.go writes the
+      # same conversion, `uintptr(unsafe.Pointer(unsafe.SliceData(buffer)))`,
+      # inside the Syscall argument list (go.NativeUintptr.syscallAddress),
+      # where Go keeps the MAXPATHLEN buffer alive during the call.
+      - path: '^generated/go/bdhx/haxego_generated_module_beadshx_workspace_darwinkernelpaths\.go$'
+        text: 'G103'
+        linters:
+          - gosec
       # These parameters are part of the Haxe standard-library ABI even when
       # the Go target does not need their values. Generated callers must keep
       # the stable signatures.

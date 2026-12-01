@@ -10,4 +10,7 @@ extern class Buffer {
 	public function new();
 	@:go.name("Bytes") public function bytes():go.NativeSlice<go.NativeByte>;
 	@:go.name("String") public function stringValue():String;
+
+	/** `Buffer.Truncate`: keeps only the first `length` unread bytes. */
+	@:go.name("Truncate") public function truncate(length:Int):Void;
 }

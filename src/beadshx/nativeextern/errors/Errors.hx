@@ -10,6 +10,14 @@ extern class Errors {
 	/** `errors.Is`: whether `error` or an error it wraps matches `target`. */
 	@:go.name("Is")
 	public static function matches(error:go.NativeError, target:go.NativeError):Bool;
+
+	/**
+		`errors.Is` for the `syscall.Errno` of a raw system call, which Go passes
+		as an `error` holding the number. Errno 0 matches no error target.
+	**/
+	@:go.name("Is")
+	@:go.valueArgs("0")
+	public static function errnoMatches(errno:beadshx.nativeextern.syscall.Errno, target:go.NativeError):Bool;
 }
 
 /** The bool distinguishes a matched typed nil from an unmatched error. */

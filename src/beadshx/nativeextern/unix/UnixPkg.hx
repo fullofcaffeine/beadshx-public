@@ -3,12 +3,13 @@ package beadshx.nativeextern.unix;
 /**
 	The `golang.org/x/sys/unix` calls of upstream's internal/lockfile for a
 	shared workspace gate (lock_shared_unix.go, lock_unix.go), with a
-	read-only open in place of its `O_CREATE|O_RDWR` open.
+	read-only open in place of its `O_CREATE|O_RDWR` open, and the open and
+	close of upstream's macOS path query (see DarwinUnixPkg).
 
 	The descriptor is a raw `int`, which no Go finalizer closes, so a lock
-	stays held until `close` or the end of the process. Only the
-	`@:goBuildConstraint("unix")` module may use this class: the package has
-	no files on other platforms.
+	stays held until `close` or the end of the process. Only a
+	`@:goBuildConstraint("unix")` or `("darwin")` module may use this class:
+	the package has no files on other platforms.
 **/
 @:go.import("golang.org/x/sys/unix")
 @:go.package("unix")
@@ -18,6 +19,9 @@ extern class UnixPkg {
 
 	/** Keeps the descriptor out of child processes, as Go's `os.OpenFile` does. */
 	@:go.name("O_CLOEXEC") public static var oCloexec(default, never):Int;
+
+	/** Opens a FIFO without waiting for a writer. */
+	@:go.name("O_NONBLOCK") public static var oNonblock(default, never):Int;
 
 	@:go.name("LOCK_SH") public static var lockSh(default, never):Int;
 	@:go.name("LOCK_NB") public static var lockNb(default, never):Int;
