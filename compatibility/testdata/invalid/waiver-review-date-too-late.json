@@ -1,0 +1,7 @@
+{
+  "description": "Set a waiver's review date more than 12 months after its decision date.",
+  "filter": "(.waivers[] | select(.id == \"waiver:snapshot-extension\") | .reviewDate) = \"2027-11-23\"",
+  "expect": [
+    "waiver review date out of range: waiver:snapshot-extension review date 2027-11-23 must be after its decision date 2026-11-22 and no later than 2027-11-22"
+  ]
+}

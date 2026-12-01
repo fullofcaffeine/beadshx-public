@@ -1,0 +1,7 @@
+{
+  "description": "Cite the approval record of another exception, which has the same decision date but does not name the waiver.",
+  "filter": "(.waivers[] | select(.id == \"waiver:legacy-config-refusal\") | .source.section) = \"`bdhx snapshot` is a hidden BeadsHX extension\"",
+  "expect": [
+    "waiver approval record does not name the waiver: section \"`bdhx snapshot` is a hidden BeadsHX extension\" of engdocs/beadshx/program/exceptions.md does not name waiver:legacy-config-refusal"
+  ]
+}

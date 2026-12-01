@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Validate the compatibility manifest (BHX-M02-10): its JSON Schema, the
 # semantic and drift rules, and the freshness of the generated report. Then
-# prove that the gate rejects every negative fixture in compatibility/testdata.
+# prove that the gate rejects every negative fixture in compatibility/testdata,
+# or passes with the warning that a fixture expects.
 #
-#   check-compatibility-manifest.sh                      check the manifest and run the fixtures
+#   check-compatibility-manifest.sh                      check the manifest and run the fixtures; a
+#                                                        waiver past its review date only warns
+#   check-compatibility-manifest.sh --release            the same for release qualification, where
+#                                                        a waiver past its review date fails
 #   check-compatibility-manifest.sh --write-report       regenerate the report, then check
 #   check-compatibility-manifest.sh --write-attribution  rewrite the parity scenarios that each
 #                                                        command cites from the differential
@@ -17,9 +21,12 @@ go_toolchain="$(jq -er '.common.go' "$repository_root/engdocs/beadshx/program/to
 manifest="compatibility/manifests/beads-v1.2.1.json"
 inventory="compatibility/upstream-v1.2.1-command-inventory.json.gz"
 fixture_root="compatibility/testdata/invalid"
-# The audit's minimum negative set. Each must exist and fail for its own reason.
+# The audit's minimum negative set, then the cases of the owner's waiver policy of
+# 2026-11-30. Each must exist and fail (or warn) for its own reason.
 required_fixtures=(missing-command extra-command dangling-id false-none stale-evidence
-	wildcard-waiver pending-waiver d0-full-coverage inventory-drift report-drift)
+	wildcard-waiver pending-waiver d0-full-coverage inventory-drift report-drift
+	waiver-without-review-task waiver-review-date-too-late waiver-decision-not-in-source
+	waiver-id-not-in-source waiver-past-review waiver-past-review-warns)
 
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-compatibility-manifest.XXXXXX")"
 cleanup() {
@@ -52,6 +59,7 @@ case "${1:-}" in
 	;;
 --write-report)
 	run_gate -write-report
+	run_gate
 	;;
 --write-attribution)
 	# A command cites exactly the parity scenarios that the suite runs for it. A command that gains
@@ -75,15 +83,19 @@ case "${1:-}" in
 			else $result end))' "$repository_root/$manifest" >"$work_root/attributed.json"
 	/bin/cp -f "$work_root/attributed.json" "$repository_root/$manifest"
 	run_gate -write-report
+	run_gate
 	;;
-"") ;;
+--release)
+	run_gate -release
+	;;
+"")
+	run_gate
+	;;
 *)
-	printf 'usage: %s [--write-report | --write-attribution | -- <gate flags>]\n' "$0" >&2
+	printf 'usage: %s [--release | --write-report | --write-attribution | -- <gate flags>]\n' "$0" >&2
 	exit 2
 	;;
 esac
-
-run_gate
 
 for name in "${required_fixtures[@]}"; do
 	if [[ ! -f "$repository_root/$fixture_root/$name.json" ]]; then
@@ -95,12 +107,13 @@ done
 # A fixture filter can use $suite_sha256, the digest of the differential suite as checked out.
 suite_path="$(jq -er '[.evidence[] | select(.kind == "differential-suite") | .path] | first' "$repository_root/$manifest")"
 suite_sha256="$(shasum -a 256 "$repository_root/$suite_path" | cut -d ' ' -f 1)"
-fixture_count=0
+rejected_count=0
+warned_count=0
 for fixture in "$repository_root/$fixture_root"/*.json; do
 	name="$(basename "$fixture" .json)"
 	case_manifest="$work_root/$name.manifest.json"
 	jq --arg suite_sha256 "$suite_sha256" "$(jq -er '.filter' "$fixture")" "$repository_root/$manifest" >"$case_manifest"
-	arguments=(-manifest "$case_manifest")
+	arguments=(-manifest "$case_manifest" -fixture "$fixture")
 	changed=0
 	if ! cmp -s "$case_manifest" <(jq . "$repository_root/$manifest"); then
 		changed=1
@@ -115,21 +128,20 @@ for fixture in "$repository_root/$fixture_root"/*.json; do
 		printf 'compatibility manifest fixture changes nothing: %s\n' "$name" >&2
 		exit 1
 	fi
-	if [[ "$(jq -r '.checkReport // false' "$fixture")" != true ]]; then
-		arguments+=(-skip-report)
-	fi
-	if run_gate "${arguments[@]}" >"$work_root/$name.stdout" 2>"$work_root/$name.stderr"; then
-		printf 'compatibility manifest gate accepted the invalid fixture %s\n' "$name" >&2
+	# The gate reads the fixture's own options (checkReport, release, outcome) and
+	# prints rejected or warned only when the run matches the fixture's expect list.
+	if ! outcome="$(run_gate "${arguments[@]}" 2>"$work_root/$name.stderr")"; then
+		cat "$work_root/$name.stderr" >&2
 		exit 1
 	fi
-	while IFS= read -r expected; do
-		if ! grep -Fq -- "$expected" "$work_root/$name.stderr"; then
-			printf 'compatibility manifest fixture %s failed without: %s\n' "$name" "$expected" >&2
-			cat "$work_root/$name.stderr" >&2
-			exit 1
-		fi
-	done < <(jq -r '.expect[]' "$fixture")
-	fixture_count=$((fixture_count + 1))
+	case "$outcome" in
+	rejected) rejected_count=$((rejected_count + 1)) ;;
+	warned) warned_count=$((warned_count + 1)) ;;
+	*)
+		printf 'compatibility manifest fixture %s has an unknown outcome: %s\n' "$name" "$outcome" >&2
+		exit 1
+		;;
+	esac
 done
 
-printf 'compatibility manifest fixtures: PASS (%d rejected)\n' "$fixture_count"
+printf 'compatibility manifest fixtures: PASS (%d rejected, %d warned)\n' "$rejected_count" "$warned_count"

@@ -52,7 +52,10 @@ point at the M02 inventories by ID.
   Never edit it by hand.
 - `testdata/invalid/` holds the negative fixtures. Each one is a `jq` filter
   over the manifest (or over the command inventory) and the errors that the
-  gate must print.
+  gate must print. A fixture can also set `"checkReport": true` to compare
+  the report, `"release": true` to run the gate in release mode, or
+  `"outcome": "warn"` when the gate must pass and print the expected
+  warnings. The gate reads these options itself and rejects an unknown one.
 
 Run the gate with:
 
@@ -134,3 +137,29 @@ gate with `--write-report` and commit the report. This also applies to
 `native-pressure/policy.json`, which records the compiler commit and so
 changes when the haxe.go lock advances. If a parity case that the manifest
 cites changes its name, the gate fails until the manifest cites the new name.
+
+### Waiver approval and review
+
+The owner approved these rules on 2026-11-30. The gate checks each rule
+except two that need a person: the scope of a waiver, and whether a waiver
+needs a review date.
+
+- An approved waiver cites its approval record: a section of
+  `engdocs/beadshx/program/exceptions.md` (`source.section`). That section
+  must name the waiver ID and give its `decisionDate`.
+- The scope sentence of the approval record is the authority. A waiver must
+  not be wider than that sentence. The reviewer of the change checks this,
+  because the gate cannot.
+- Every waiver names a `reviewTask`: the task or milestone that brings it
+  back for review. The schema requires it.
+- A waiver has a `reviewDate` only when no task or milestone brings it back;
+  the reviewer checks this. The gate checks that the date is after the
+  `decisionDate` and at most 12 months after it.
+- When the `reviewDate` is before today (in UTC, or the date that `-as-of`
+  gives), the normal check prints a warning and passes. Pull-request CI runs
+  the normal check. Release qualification must run the gate with
+  `--release`, which fails on that waiver instead:
+
+```sh
+scripts/beadshx/check-compatibility-manifest.sh --release
+```

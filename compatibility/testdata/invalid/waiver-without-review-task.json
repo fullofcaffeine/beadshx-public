@@ -1,0 +1,7 @@
+{
+  "description": "Approve a waiver that names no task that brings it back for review.",
+  "filter": "(.waivers[] | select(.id == \"waiver:legacy-config-refusal\")) |= del(.reviewTask)",
+  "expect": [
+    "schema: /waivers/0 (waiver:legacy-config-refusal): at '/waivers/0': missing property 'reviewTask'"
+  ]
+}

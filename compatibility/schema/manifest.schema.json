@@ -630,6 +630,7 @@
         "requesterDisposition",
         "ownerRole",
         "reviewTrigger",
+        "reviewTask",
         "removalCondition",
         "rollback",
         "upstreamFallback",

@@ -7,6 +7,10 @@
 // coverage rules. It fails closed and prints every offending ID. Last, it
 // renders the Markdown report and compares it byte for byte with the
 // committed copy, or rewrites that copy with -write-report.
+//
+// A waiver past its review date only warns, unless -release asks for
+// release qualification, which fails on it. With -fixture, the gate checks
+// that a negative fixture holds for the -manifest run instead.
 package main
 
 import (
@@ -39,6 +43,8 @@ func run(arguments []string) int {
 	skipReport := flags.Bool("skip-report", false, "do not compare the report (fixture runs)")
 	printAttribution := flags.Bool("print-attribution", false, "print the parity scenarios that each differential suite runs for each command, as JSON")
 	asOf := flags.String("as-of", "", "date (YYYY-MM-DD) for waiver review dates; default: today in UTC")
+	release := flags.Bool("release", false, "release qualification: a waiver past its review date fails instead of warning")
+	fixturePath := flags.String("fixture", "", "check that this negative fixture holds for the -manifest run; on success print rejected or warned and exit 0")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
@@ -48,7 +54,19 @@ func run(arguments []string) int {
 		return 2
 	}
 	if *asOf == "" {
-		*asOf = time.Now().UTC().Format("2006-01-02")
+		*asOf = time.Now().UTC().Format(time.DateOnly)
+	} else if _, err := time.Parse(time.DateOnly, *asOf); err != nil {
+		fmt.Fprintf(os.Stderr, "compatibility manifest: -as-of %s is not a date (YYYY-MM-DD)\n", *asOf)
+		return 2
+	}
+	var fixture Fixture
+	if *fixturePath != "" {
+		if fixture, err = loadFixture(absolute(root, *fixturePath)); err != nil {
+			fmt.Fprintf(os.Stderr, "compatibility manifest: %v\n", err)
+			return 2
+		}
+		*release = *release || fixture.Release
+		*skipReport = !fixture.CheckReport
 	}
 	repo := repository{root: root, overrides: map[string]string{}}
 	manifestFile := absolute(root, *manifestPath)
@@ -58,7 +76,7 @@ func run(arguments []string) int {
 		return 1
 	}
 
-	var problems, notes []string
+	var problems, warnings, notes []string
 	problems = append(problems, validateSchema(absolute(root, *schemaPath), content)...)
 	manifest, decodeErr := decodeManifest(content)
 	if decodeErr != nil {
@@ -71,8 +89,9 @@ func run(arguments []string) int {
 				}
 			}
 		}
-		checker := newChecker(manifest, repo, *asOf)
+		checker := newChecker(manifest, repo, *asOf, *release)
 		problems = append(problems, checker.run()...)
+		warnings = checker.warnings
 		notes = checker.notes
 		if *printAttribution {
 			attribution, ok := checker.attribution()
@@ -110,11 +129,21 @@ func run(arguments []string) int {
 		}
 	}
 
-	if len(problems) > 0 {
-		fmt.Fprintf(os.Stderr, "compatibility manifest: FAIL (%d problems)\n", len(problems))
-		for _, problem := range problems {
-			fmt.Fprintf(os.Stderr, "  %s\n", problem)
+	if *fixturePath != "" {
+		name := strings.TrimSuffix(filepath.Base(*fixturePath), ".json")
+		outcome, failures := fixture.verdict(name, problems, warnings)
+		if len(failures) == 0 {
+			fmt.Println(outcome)
+			return 0
 		}
+		for _, failure := range failures {
+			fmt.Fprintln(os.Stderr, failure)
+		}
+		printFindings(problems, warnings)
+		return 1
+	}
+	if len(problems) > 0 {
+		printFindings(problems, warnings)
 		return 1
 	}
 	profiles := 0
@@ -126,7 +155,22 @@ func run(arguments []string) int {
 	for _, note := range notes {
 		fmt.Printf("compatibility manifest: note: %s\n", note)
 	}
+	printFindings(nil, warnings)
 	return 0
+}
+
+// printFindings prints the problems, if any, and then the warnings, all on
+// standard error.
+func printFindings(problems, warnings []string) {
+	if len(problems) > 0 {
+		fmt.Fprintf(os.Stderr, "compatibility manifest: FAIL (%d problems)\n", len(problems))
+		for _, problem := range problems {
+			fmt.Fprintf(os.Stderr, "  %s\n", problem)
+		}
+	}
+	for _, warning := range warnings {
+		fmt.Fprintf(os.Stderr, "compatibility manifest: warning: %s\n", warning)
+	}
 }
 
 func absolute(root, path string) string {

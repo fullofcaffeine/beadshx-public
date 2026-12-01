@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Record kinds that references must resolve to.
@@ -54,14 +55,14 @@ var nonWaivable = map[string]bool{
 	"recovery":               true,
 }
 
-var isoDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
-
 // checker runs the semantic rules that JSON Schema cannot express.
 type checker struct {
 	manifest    Manifest
 	repo        repository
 	asOf        string
+	release     bool // release qualification: a past waiver review date fails
 	errors      []string
+	warnings    []string
 	notes       []string
 	kinds       map[string]string
 	inventories map[string]any
@@ -82,11 +83,18 @@ func (c *checker) fail(format string, args ...any) {
 	c.errors = append(c.errors, fmt.Sprintf(format, args...))
 }
 
-func newChecker(manifest Manifest, repo repository, asOf string) *checker {
+// warn records a problem that the normal check prints but that fails only
+// release qualification.
+func (c *checker) warn(format string, args ...any) {
+	c.warnings = append(c.warnings, fmt.Sprintf(format, args...))
+}
+
+func newChecker(manifest Manifest, repo repository, asOf string, release bool) *checker {
 	return &checker{
 		manifest:    manifest,
 		repo:        repo,
 		asOf:        asOf,
+		release:     release,
 		kinds:       map[string]string{},
 		inventories: map[string]any{},
 		byKind:      map[string]string{},
@@ -100,7 +108,8 @@ func newChecker(manifest Manifest, repo repository, asOf string) *checker {
 	}
 }
 
-// run checks the manifest and returns its problems. Notes, which never fail
+// run checks the manifest and returns its problems. Warnings, which fail
+// only release qualification, stay in c.warnings; notes, which never fail
 // the gate, stay in c.notes.
 func (c *checker) run() []string {
 	c.indexIDs()
@@ -1240,14 +1249,80 @@ func (c *checker) checkWaivers() {
 				c.fail("stale evidence: %s cites scenario %s, which no differential suite defines", waiver.ID, scenario)
 			}
 		}
-		if waiver.ReviewDate != "" && isoDate.MatchString(c.asOf) && waiver.ReviewDate < c.asOf {
-			c.fail("waiver outlives its review condition: %s review date %s is before %s", waiver.ID, waiver.ReviewDate, c.asOf)
-		}
+		c.checkReviewDate(waiver)
 		if c.resolve(waiver.ID, "source", waiver.Source.Evidence, kindEvidence) {
 			text, ok := c.documents[waiver.Source.Evidence]
-			if !ok || !markdownHeadings(text)[waiver.Source.Section] {
+			switch {
+			case !ok || !markdownHeadings(text)[waiver.Source.Section]:
 				c.fail("stale waiver source: %s section %q is not a heading of %s", waiver.ID, waiver.Source.Section, waiver.Source.Evidence)
+			case waiver.Status == waiverApproved:
+				c.checkApprovalRecord(waiver, text, c.evidence[waiver.Source.Evidence].Path)
 			}
 		}
 	}
+}
+
+// checkApprovalRecord applies the owner's waiver policy of 2026-11-30 (Q1):
+// the exceptions.md section that an approved waiver cites is its short
+// approval record, so it must name the waiver and give its decision date.
+// The scope sentence of that record is the authority, and a waiver may not
+// be wider than it; a reviewer, not the gate, compares the two.
+func (c *checker) checkApprovalRecord(waiver Waiver, text, path string) {
+	section, ok := markdownSection(text, waiver.Source.Section)
+	if !ok {
+		return
+	}
+	if !containsToken(section, waiver.ID) {
+		c.fail("waiver approval record does not name the waiver: section %q of %s does not name %s", waiver.Source.Section, path, waiver.ID)
+	}
+	if waiver.DecisionDate != "" && !containsToken(section, waiver.DecisionDate) {
+		c.fail("waiver approval record lacks the decision date: section %q of %s does not give %s, the decision date of %s",
+			waiver.Source.Section, path, waiver.DecisionDate, waiver.ID)
+	}
+}
+
+// checkReviewDate applies the owner's waiver policy of 2026-11-30 (Q2). A
+// waiver has a review date only when no task or milestone brings it back,
+// and that date falls after the decision and at most 12 months after it.
+// Once the date has passed, the normal check (pull-request CI) warns and
+// release qualification fails.
+func (c *checker) checkReviewDate(waiver Waiver) {
+	decision, decisionErr := time.Parse(time.DateOnly, waiver.DecisionDate)
+	if waiver.DecisionDate != "" && decisionErr != nil {
+		c.fail("invalid date: %s decision date %s is not a calendar date", waiver.ID, waiver.DecisionDate)
+	}
+	if waiver.ReviewDate == "" {
+		return
+	}
+	review, err := time.Parse(time.DateOnly, waiver.ReviewDate)
+	if err != nil {
+		c.fail("invalid date: %s review date %s is not a calendar date", waiver.ID, waiver.ReviewDate)
+		return
+	}
+	if waiver.DecisionDate != "" && decisionErr == nil {
+		latest := twelveMonthsAfter(decision)
+		if !review.After(decision) || review.After(latest) {
+			c.fail("waiver review date out of range: %s review date %s must be after its decision date %s and no later than %s",
+				waiver.ID, waiver.ReviewDate, waiver.DecisionDate, latest.Format(time.DateOnly))
+		}
+	}
+	if waiver.ReviewDate < c.asOf {
+		expired := fmt.Sprintf("waiver outlives its review condition: %s review date %s is before %s", waiver.ID, waiver.ReviewDate, c.asOf)
+		if c.release {
+			c.fail("%s", expired)
+		} else {
+			c.warn("%s; review it with %s, because release qualification fails on it", expired, waiver.ReviewTask)
+		}
+	}
+}
+
+// twelveMonthsAfter returns the same day one year later, or the last day of
+// that month when it is shorter (29 February).
+func twelveMonthsAfter(date time.Time) time.Time {
+	year, month, day := date.Date()
+	later := time.Date(year+1, month, day, 0, 0, 0, 0, time.UTC)
+	if later.Month() != month {
+		later = later.AddDate(0, 0, -later.Day())
+	}
+	return later
 }

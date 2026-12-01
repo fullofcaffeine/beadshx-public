@@ -1,0 +1,7 @@
+{
+  "description": "Record a waiver decision date that its approval record in exceptions.md does not give.",
+  "filter": "(.waivers[] | select(.id == \"waiver:legacy-config-refusal\") | .decisionDate) = \"2026-11-23\"",
+  "expect": [
+    "waiver approval record lacks the decision date: section \"Legacy-only workspaces refuse store commands\" of engdocs/beadshx/program/exceptions.md does not give 2026-11-23, the decision date of waiver:legacy-config-refusal"
+  ]
+}

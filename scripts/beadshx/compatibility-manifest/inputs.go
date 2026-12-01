@@ -304,6 +304,57 @@ func markdownHeadings(text string) map[string]bool {
 	return headings
 }
 
+// markdownSection returns the body of the first heading with this text, up
+// to the next heading of the same or a higher level. Like markdownHeadings,
+// it takes every line that starts with "#" as a heading.
+func markdownSection(text, heading string) (string, bool) {
+	lines := strings.Split(text, "\n")
+	for start, line := range lines {
+		level := headingLevel(line)
+		if level == 0 || strings.TrimSpace(strings.TrimLeft(line, "#")) != heading {
+			continue
+		}
+		end := start + 1
+		for end < len(lines) {
+			if next := headingLevel(lines[end]); next > 0 && next <= level {
+				break
+			}
+			end++
+		}
+		return strings.Join(lines[start+1:end], "\n"), true
+	}
+	return "", false
+}
+
+func headingLevel(line string) int {
+	return len(line) - len(strings.TrimLeft(line, "#"))
+}
+
+// containsToken reports whether token occurs in text with no ID character
+// (a letter, a digit, '-', '_' or ':') right before or after it, so that
+// waiver:a does not match inside waiver:a-b.
+func containsToken(text, token string) bool {
+	if token == "" {
+		return false
+	}
+	for offset := 0; ; {
+		index := strings.Index(text[offset:], token)
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		end := start + len(token)
+		if (start == 0 || !isIDByte(text[start-1])) && (end == len(text) || !isIDByte(text[end])) {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func isIDByte(b byte) bool {
+	return b == '-' || b == '_' || b == ':' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
 var taskReference = regexp.MustCompile(`beadshx-[a-z0-9]+(?:[.-][a-z0-9]+)*`)
 
 func taskReferences(text string) []string {

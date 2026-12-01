@@ -1,0 +1,8 @@
+{
+  "description": "Keep a waiver past its review date in a normal check, as pull-request CI runs it: the gate passes and warns.",
+  "filter": "(.waivers[] | select(.id == \"waiver:snapshot-extension\") | .reviewDate) = \"2026-11-23\"",
+  "outcome": "warn",
+  "expect": [
+    "waiver outlives its review condition: waiver:snapshot-extension review date 2026-11-23 is before"
+  ]
+}
