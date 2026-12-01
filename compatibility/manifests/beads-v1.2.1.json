@@ -22020,7 +22020,7 @@
       "kind": "document",
       "path": "engdocs/beadshx/program/exceptions.md",
       "description": "The owner-approved exception records. The approved waivers depend on its exact text.",
-      "sha256": "f54c764069d47471fcfa068ed66e581a9b2d7f1f83fbf94aaaecf8a5a2bdfa0c"
+      "sha256": "cf90ea60fd25246039a6f1c5b6e19b494a72a8aadb6ea60083a088c48cf5c324"
     },
     {
       "id": "ev:limits",
@@ -24231,7 +24231,7 @@
       "source": {
         "evidence": "ev:exceptions",
         "section": "`bdhx snapshot` is a hidden BeadsHX extension",
-        "quote": "Upstream bd v1.2.1 has no such command"
+        "quote": "that upstream bd v1.2.1 does"
       }
     },
     {
@@ -24437,6 +24437,8 @@
       "decisionDate": "2026-11-22",
       "ownerRole": "repository owner",
       "reviewTrigger": "When upstream adds a snapshot command, when the Caf consumers (M10-11, M19-03, M19-05) start to read the artifact, and before any change to the header keys, the record set, the record encoding or the order.",
+      "reviewTask": "beadshx-q6fn",
+      "reviewDate": "2027-11-22",
       "removalCondition": "Rename the command if upstream takes the name. A change to the header keys, the record set, the record encoding or the order needs a new _schema number.",
       "rollback": "Stop using the command; nothing reads the artifact yet.",
       "upstreamFallback": "Upstream bd export --all prints the same issue lines, in another order and with memory lines; bd-upstream import restores a workspace from the artifact.",
