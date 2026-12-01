@@ -97,5 +97,16 @@
       "linux_arm64": "00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b",
       "linux_x64": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509"
     }
+  },
+  "testFixtures": {
+    "doltSqlServer": {
+      "image": "dolthub/dolt-sql-server",
+      "tag": "2.2.0",
+      "indexDigest": "sha256:baf9449a54dc6572dc5d688386e6f45ecb9f76e5bc4869be429f450b90ffecb0",
+      "linuxAmd64Digest": "sha256:85232ce3343b1a8bcf409dd7bd97bb500690d37ba07115ece75ec0102fe2b268",
+      "linuxArm64Digest": "sha256:f2e4401b0a07d1f1f785f5b9cc90cd338f59079993441c8e4d0c92118ad48fbb",
+      "reviewedAt": "2026-12-01",
+      "source": "internal/testutil/testdoltcommon.go:14"
+    }
   }
 }

@@ -15,9 +15,9 @@ if ! command -v docker >/dev/null 2>&1; then
 	printf 'proxied read tracer requires Docker\n' >&2
 	exit 1
 fi
-if ! docker image inspect dolthub/dolt-sql-server:2.2.0 >/dev/null 2>&1; then
-	"$repository_root/scripts/ci/pull-dolt-image.sh"
-fi
+# Upstream's tests start the Dolt server image by its tag. Start them only
+# when the local image has a digest that toolchain-locks.json locks (ADR 0011).
+"$repository_root/scripts/beadshx/check-dolt-server-image.sh"
 
 cd "$repository_root"
 result="$(mktemp "${TMPDIR:-/tmp}/beadshx-proxied-result.XXXXXX")"

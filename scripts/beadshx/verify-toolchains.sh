@@ -44,6 +44,9 @@ expect_file_text() {
 
 cd "$repository_root"
 
+# The Dolt server test image is a lock entry, not a host tool (ADR 0011).
+"$repository_root/scripts/beadshx/check-dolt-server-image.sh" --lock-only
+
 ambient_gowork="$(go env GOWORK)"
 if [[ -n "$ambient_gowork" && "$ambient_gowork" != off ]]; then
     printf 'an ambient Go workspace is active: %s\nSet GOWORK=off for BeadsHX commands.\n' \

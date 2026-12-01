@@ -9,6 +9,10 @@ Run `npm run setup:haxe` on a clean checkout. Then run
 Haxe, Haxe Formatter, Lix, Go, GolangCI-Lint, pre-commit, Gitleaks, haxe.go,
 and Dolt module inputs.
 
+The `testFixtures.doltSqlServer` entry locks upstream's Dolt server test image,
+`dolthub/dolt-sql-server:2.2.0`, by its index and platform digests (ADR 0011),
+and the proxied lane refuses a local image whose digest is not locked.
+
 The setup command always runs `npm ci`. The haxe.go checkout must be clean and
 must not depend on another Git object store. Go commands use `GOWORK=off` and
 reject module replacements. The repository checks the installed Gitleaks

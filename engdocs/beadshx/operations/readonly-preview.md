@@ -48,6 +48,12 @@ scripts/beadshx/test-proxied-readonly-contract.sh
 scripts/beadshx/test-proxied-readonly.sh
 ```
 
+The server tracer pulls `dolthub/dolt-sql-server:2.2.0` when it is missing.
+It stops before the tests when the local image has no digest that
+`testFixtures.doltSqlServer` in `engdocs/beadshx/program/toolchain-locks.json`
+locks. Remove such an image and run the tracer again; a changed digest is an
+owner question (ADR 0011).
+
 Rebuild both binaries before qualification. A binary left in `build/bin` from
 an earlier checkout is not evidence for the current source. Record the source
 commit, toolchain lock, binary hashes, host, and command logs with each run.
