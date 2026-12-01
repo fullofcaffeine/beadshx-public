@@ -221,10 +221,6 @@ exists. Each item has a difference record in the
   upstream (beadshx-m08-01.13).
 - In a `.beads/.env` file that is not valid UTF-8, `bdhx` changes each
   invalid byte to U+FFFD. Upstream keeps the byte (beadshx-m08.83).
-- For a redirect into a detached commit worktree, `bdhx` makes upstream's
-  branch-worktree choice one more time per command than upstream, because
-  its workspace discovery repeats one lookup. The output is the same, but
-  each extra choice can run up to three more Git commands (beadshx-m08.94).
 
 ## Embedded store layouts
 
@@ -386,23 +382,16 @@ exists. Each item has a difference record in the
   and `sql`, are not ported yet, so `bdhx` cannot print the same list until
   they are. The parity tests use unknown names that upstream has no
   suggestion for (beadshx-m08.34).
-- For `bd help <topic>` with a topic that names no upstream command, such as
-  `bd help bogus`, upstream runs its pre-run, with its redirect warnings. It
-  then prints cobra's `Unknown help topic` line and the root usage on stderr,
-  and exits with 0. `bdhx` prints no redirect warning, prints
-  `Error: unknown command "bogus"` and exits with 1. A topic that names an
-  upstream command that `bdhx` does not port, such as `bd help create`, fails
-  in the same way, where upstream prints the help of that command
-  (beadshx-m08.95).
-- Without a command, also with `--version`, upstream prints
-  `Error: exit code 1` and the root usage on stderr after an error of its
-  pre-run, such as `-C` with a missing directory. `bdhx` prints only the
-  error line, unless the error is an invalid `--dolt-auto-commit` value that
-  it checks after the workspace lookups, as upstream does (beadshx-m08.93).
-- When the `--dolt-auto-commit` flag is not given, upstream checks the
-  `dolt.auto-commit` setting from `config.yaml` or `BD_DOLT_AUTO_COMMIT` in
-  its pre-run. Unless the value is `off`, `on`, `batch` or empty, in any
-  letter case, it stops every command that `bdhx` ports, also `where`,
-  `version`, `bd help <command>` and `bd` without a command, with
-  `Error: invalid --dolt-auto-commit="<value>" (valid: off, on, batch)`.
-  `bdhx` checks only the flag, so it runs the command (beadshx-m08.92).
+- For `bd help <command>` with an upstream command that `bdhx` does not
+  port, such as `bd help create`, upstream prints the help of that command.
+  `bdhx` runs the same pre-run, then prints
+  `Error: unknown command "create" for "bd"`, as it does for
+  `bd create --help`, and exits with 1 (beadshx-m08.95).
+- For a `--db` path that is not a database name and that `bdhx` cannot stat
+  for a reason other than a missing file, such as `/dev/null/x`, upstream's
+  pre-run goes on: it prints a permissions warning and a `metadata.json` load
+  warning, then `where` and the store commands stop with
+  `Error: loading config: ...`, and `version` and help pages print their
+  output and exit with 0. `bdhx` stops `where` and the store commands with
+  `Error: --db "<path>": stat <path>: not a directory`, and prints no warning
+  for `version` and help pages (beadshx-m08.99).
