@@ -134,6 +134,14 @@ difference from upstream.
   or when an island calls `configfile.Load` or opens a writable store. After
   a deletion, it fails until `go run ./scripts/beadshx/island-guard --update`
   lowers the baseline in the same commit.
+- The same gate checks the Go dependency graph of `bdhx`
+  ([ADR 0010](engdocs/beadshx/decisions/0010-zero-handwritten-go.md)). Each
+  package must be generated Go, the hxrt runtime, the Go standard library or
+  an independent third-party module. Only the islands and the Haxe externs in
+  [compatibility/native-islands/dependency-graph.json](compatibility/native-islands/dependency-graph.json)
+  may reach upstream Beads packages. That reach and the count of externs over
+  upstream packages may only shrink; the same `--update` lowers them. The
+  check reads the generated Go, so run `make beadshx-generate` first.
 
 ## Upstream Beads overview
 

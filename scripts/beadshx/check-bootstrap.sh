@@ -33,10 +33,11 @@ baseline="$(jq -er '.compatibilityTarget.commit' \
 ./scripts/beadshx/test-storage-contracts.sh
 ./scripts/beadshx/test-effect-contracts.sh
 ./scripts/beadshx/test-daily-workflow.sh --require-approved
+# The native-pressure gate checks the dependency graph of the generated Go.
+./scripts/beadshx/generate-source.sh
 ./scripts/beadshx/test-native-pressure.sh
 ./scripts/beadshx/schema-migration-graph.sh check
 ./scripts/beadshx/check-compatibility-manifest.sh
-./scripts/beadshx/generate-source.sh
 ./scripts/beadshx/build-generated.sh
 ./scripts/beadshx/check-license-plan.sh
 git diff --check

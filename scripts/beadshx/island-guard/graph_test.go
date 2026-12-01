@@ -1,0 +1,537 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	fakeBeads     = "github.com/steveyegge/beads"
+	fakeMain      = fakeBeads + "/generated/go/bdhx"
+	fakeRuntime   = fakeBeads + "/generated/go/hxrt"
+	fakeReadonly  = fakeBeads + "/internal/beadshx/readonlyfacade"
+	fakeWatch     = fakeBeads + "/internal/beadshx/watchfacade"
+	fakeIssueops  = fakeBeads + "/issueops"
+	fakeStorage   = fakeBeads + "/internal/storage"
+	fakeEmbedded  = fakeBeads + "/internal/storage/embeddeddolt"
+	fakeTypes     = fakeBeads + "/internal/types"
+	fakeConfig    = fakeBeads + "/internal/config"
+	fakeCobra     = "github.com/spf13/cobra"
+	upstreamHaxe  = "src/beadshx/nativeextern/issueops/Reader.hx"
+	updateMessage = "lower the baseline in this commit: go run ./scripts/beadshx/island-guard --update"
+)
+
+// listedPackage is one package of a synthetic `go list -deps -json` stream.
+// It renders with the field names that go list prints.
+type listedPackage struct {
+	path     string
+	standard bool
+	module   map[string]any
+	imports  []string
+	files    []string
+	cgoFiles []string
+	err      string
+}
+
+func (p listedPackage) object() map[string]any {
+	object := map[string]any{"ImportPath": p.path, "Dir": "/ignored/" + p.path}
+	if p.standard {
+		object["Standard"] = true
+	}
+	if p.module != nil {
+		object["Module"] = p.module
+	}
+	if len(p.imports) > 0 {
+		object["Imports"] = p.imports
+	}
+	if len(p.files) > 0 {
+		object["GoFiles"] = p.files
+	}
+	if len(p.cgoFiles) > 0 {
+		object["CgoFiles"] = p.cgoFiles
+	}
+	if p.err != "" {
+		object["Error"] = map[string]any{"Err": p.err}
+	}
+	return object
+}
+
+func mainModule() map[string]any {
+	return map[string]any{"Path": fakeBeads, "Main": true, "GoVersion": "1.26"}
+}
+
+func standard(path string, imports ...string) listedPackage {
+	return listedPackage{path: path, standard: true, imports: imports}
+}
+
+func beadsPackage(path string, imports ...string) listedPackage {
+	return listedPackage{path: path, module: mainModule(), imports: imports, files: []string{"package.go"}}
+}
+
+// graphFixture is a small repository and two go list streams, one without
+// and one with CGO, as the real lister merges several build targets.
+type graphFixture struct {
+	repository string
+	streams    [][]listedPackage
+}
+
+func newGraphFixture(t *testing.T) *graphFixture {
+	t.Helper()
+	// Each stream gets its own slices, so a change to one never aliases another.
+	common := func() []listedPackage {
+		return []listedPackage{
+			standard("fmt"),
+			{path: fakeRuntime, module: mainModule(), imports: []string{"fmt"}, files: []string{"hxrt.go"}},
+			beadsPackage(fakeTypes, "fmt"),
+			beadsPackage(fakeStorage, fakeTypes),
+			beadsPackage(fakeIssueops, fakeTypes),
+			beadsPackage(fakeWatch, "fmt"),
+			{path: fakeCobra, module: map[string]any{"Path": fakeCobra, "Version": "v1.10.1"}, imports: []string{"fmt"},
+				files: []string{"cobra.go"}},
+			{path: fakeMain, module: mainModule(),
+				imports: []string{"fmt", fakeCobra, fakeRuntime, fakeReadonly, fakeWatch, fakeIssueops},
+				files:   []string{"haxego_generated_main.go"}},
+		}
+	}
+	withoutCgo := append(common(), beadsPackage(fakeReadonly, "fmt", fakeStorage))
+	readonlyCgo := beadsPackage(fakeReadonly, "C", "fmt", fakeEmbedded, fakeStorage)
+	readonlyCgo.cgoFiles = []string{"embedded_cgo.go"}
+	withCgo := append(common(), beadsPackage(fakeEmbedded, fakeStorage), readonlyCgo)
+
+	repository := t.TempDir()
+	writeFile(t, repository, graphBaselinePath, `{
+  "schemaVersion": 1,
+  "mainPackage": "github.com/steveyegge/beads/generated/go/bdhx",
+  "islands": {
+    "github.com/steveyegge/beads/internal/beadshx/readonlyfacade": [
+      "github.com/steveyegge/beads/internal/storage",
+      "github.com/steveyegge/beads/internal/storage/embeddeddolt",
+      "github.com/steveyegge/beads/internal/types"
+    ],
+    "github.com/steveyegge/beads/internal/beadshx/watchfacade": []
+  },
+  "externPackages": {
+    "github.com/steveyegge/beads/issueops": [
+      "github.com/steveyegge/beads/internal/types"
+    ]
+  },
+  "upstreamExterns": 1
+}
+`)
+	writeFile(t, repository, "generated/go/bdhx/.reflaxe-go-owned.json", `{
+  "schemaVersion": 1,
+  "packageDir": "generated/go/bdhx",
+  "files": [
+    {"path": "generated/go/bdhx/haxego_generated_main.go", "sha256": "0"},
+    {"path": "generated/go/hxrt/hxrt.go", "sha256": "0"}
+  ]
+}
+`)
+	writeFile(t, repository, upstreamHaxe, `package beadshx.nativeextern.issueops;
+
+/** Reads issues through @:go.import("github.com/steveyegge/beads/internal/types"). */
+@:go.import("github.com/steveyegge/beads/issueops")
+@:go.name("Reader")
+extern interface Reader {}
+`)
+	writeFile(t, repository, "src/beadshx/store/Store.hx", `package beadshx.store;
+
+// @:go.import("github.com/steveyegge/beads/internal/storage")
+@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
+@:go.name("Info")
+extern class NativeInfo {}
+
+@:go.import("database/sql")
+@:go.name("DB")
+extern class DB {}
+
+final hint = "go install github.com/steveyegge/beads/cmd/bd@latest";
+`)
+	return &graphFixture{repository: repository, streams: [][]listedPackage{withoutCgo, withCgo}}
+}
+
+func writeFile(t *testing.T, repository, relative, content string) {
+	t.Helper()
+	path := filepath.Join(repository, relative)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatalf("create %s: %v", filepath.Dir(relative), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", relative, err)
+	}
+}
+
+// lister renders each stream as go list prints it and decodes it again.
+func (f *graphFixture) lister(t *testing.T) packageLister {
+	t.Helper()
+	return func(string) ([]goPackage, error) {
+		var listed []goPackage
+		for _, stream := range f.streams {
+			var text bytes.Buffer
+			for _, pkg := range stream {
+				encoded, err := json.MarshalIndent(pkg.object(), "", "\t")
+				if err != nil {
+					t.Fatalf("encode %s: %v", pkg.path, err)
+				}
+				text.Write(encoded)
+				text.WriteByte('\n')
+			}
+			decoded, err := decodePackages(&text)
+			if err != nil {
+				return nil, err
+			}
+			listed = append(listed, decoded...)
+		}
+		return listed, nil
+	}
+}
+
+func (f *graphFixture) run(t *testing.T, update bool) (string, error) {
+	t.Helper()
+	var stdout bytes.Buffer
+	err := runGraph(f.repository, update, &stdout, f.lister(t))
+	return stdout.String(), err
+}
+
+func (f *graphFixture) requireFailure(t *testing.T, wants ...string) {
+	t.Helper()
+	_, err := f.run(t, false)
+	if err == nil {
+		t.Fatal("dependency-graph check accepted the changed graph")
+	}
+	for _, want := range wants {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %q:\n%v", want, err)
+		}
+	}
+}
+
+func (f *graphFixture) requirePass(t *testing.T) string {
+	t.Helper()
+	stdout, err := f.run(t, false)
+	if err != nil {
+		t.Fatalf("dependency-graph check rejected the graph: %v", err)
+	}
+	return stdout
+}
+
+// change applies edit to path in every stream and fails when no stream has it.
+func (f *graphFixture) change(t *testing.T, path string, edit func(*listedPackage)) {
+	t.Helper()
+	found := false
+	for _, stream := range f.streams {
+		for index := range stream {
+			if stream[index].path == path {
+				edit(&stream[index])
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no stream lists %s", path)
+	}
+}
+
+func (f *graphFixture) add(pkg listedPackage, importers ...string) {
+	for index := range f.streams {
+		copied := pkg
+		copied.imports = slices.Clone(pkg.imports)
+		f.streams[index] = append(f.streams[index], copied)
+	}
+	for _, importer := range importers {
+		for _, stream := range f.streams {
+			for position := range stream {
+				if stream[position].path == importer {
+					stream[position].imports = append(stream[position].imports, pkg.path)
+				}
+			}
+		}
+	}
+}
+
+// remove drops path from every stream and from every import list.
+func (f *graphFixture) remove(path string) {
+	for index, stream := range f.streams {
+		kept := stream[:0]
+		for _, pkg := range stream {
+			if pkg.path == path {
+				continue
+			}
+			pkg.imports = slices.DeleteFunc(slices.Clone(pkg.imports), func(imported string) bool { return imported == path })
+			kept = append(kept, pkg)
+		}
+		f.streams[index] = kept
+	}
+}
+
+func (f *graphFixture) baseline(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.repository, graphBaselinePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestDecodePackagesReadsAGoListStream(t *testing.T) {
+	stream := `{
+	"Dir": "/root/issueops",
+	"ImportPath": "github.com/steveyegge/beads/issueops",
+	"Module": {"Path": "github.com/steveyegge/beads", "Main": true, "GoVersion": "1.26.11"},
+	"GoFiles": ["reader.go"],
+	"Imports": ["fmt", "github.com/steveyegge/beads/internal/types"]
+}
+{
+	"ImportPath": "fmt",
+	"Standard": true,
+	"Imports": ["errors"]
+}
+`
+	packages, err := decodePackages(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(packages) != 2 {
+		t.Fatalf("decoded %d packages, want 2", len(packages))
+	}
+	first := packages[0]
+	if first.ImportPath != fakeIssueops || first.Module == nil || first.Module.Path != fakeBeads ||
+		!slices.Equal(first.Imports, []string{"fmt", fakeTypes}) || !slices.Equal(first.GoFiles, []string{"reader.go"}) {
+		t.Errorf("first package decoded as %+v", first)
+	}
+	if !packages[1].Standard {
+		t.Error("fmt did not decode as a standard package")
+	}
+}
+
+func TestGraphCleanPasses(t *testing.T) {
+	f := newGraphFixture(t)
+	stdout := f.requirePass(t)
+	for _, want := range []string{
+		"dependency graph: PASS",
+		"10 packages",
+		"1 generated, 1 runtime, 1 standard, 1 third-party, 2 island, 4 upstream",
+		"1 externs over upstream Beads packages",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("summary does not mention %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestGraphUnexpectedUpstreamPackageFails(t *testing.T) {
+	t.Run("imported by generated Go", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeMain, func(pkg *listedPackage) { pkg.imports = append(pkg.imports, fakeStorage) })
+		f.requireFailure(t, "generated Go imports upstream Beads package "+fakeStorage+" directly")
+	})
+	t.Run("imported by the runtime", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeRuntime, func(pkg *listedPackage) { pkg.imports = append(pkg.imports, fakeTypes) })
+		f.requireFailure(t, "generated Go imports upstream Beads package "+fakeTypes+" directly")
+	})
+	t.Run("through a third-party module", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.add(beadsPackage(fakeConfig, "fmt"), fakeCobra)
+		f.requireFailure(t, fakeConfig+" is reached outside the islands and extern packages")
+	})
+	t.Run("through a new island", func(t *testing.T) {
+		f := newGraphFixture(t)
+		island := fakeBeads + "/internal/beadshx/newfacade"
+		f.add(beadsPackage(island, fakeTypes), fakeMain)
+		f.requireFailure(t, "island "+island+" is not in the baseline")
+	})
+}
+
+func TestGraphBaselineGrowthFails(t *testing.T) {
+	t.Run("an island reaches a new upstream package", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.add(beadsPackage(fakeConfig, "fmt"), fakeStorage)
+		f.requireFailure(t, "island "+fakeReadonly+" now reaches upstream Beads package "+fakeConfig)
+	})
+	t.Run("an extern package reaches a new upstream package", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.add(beadsPackage(fakeConfig, "fmt"), fakeIssueops)
+		f.requireFailure(t, "extern package "+fakeIssueops+" now reaches upstream Beads package "+fakeConfig)
+	})
+	t.Run("the reply names the rule", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.add(beadsPackage(fakeConfig, "fmt"), fakeStorage)
+		f.requireFailure(t, "ADR 0010", "needs an owner decision and a hand edit")
+	})
+}
+
+func TestGraphUnclassifiedPackageFails(t *testing.T) {
+	t.Run("a package outside every module", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.add(listedPackage{path: "example.com/loose", files: []string{"loose.go"}}, fakeCobra)
+		f.requireFailure(t, "example.com/loose is not classified")
+	})
+	t.Run("handwritten Go in the generated package", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeMain, func(pkg *listedPackage) { pkg.files = append(pkg.files, "handwritten.go") })
+		f.requireFailure(t, fakeMain+" is not classified", "generated/go/bdhx/handwritten.go")
+	})
+	t.Run("handwritten Go in the runtime", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeRuntime, func(pkg *listedPackage) { pkg.cgoFiles = append(pkg.cgoFiles, "native.go") })
+		f.requireFailure(t, fakeRuntime+" is not classified", "generated/go/hxrt/native.go")
+	})
+	t.Run("another package under generated/go", func(t *testing.T) {
+		f := newGraphFixture(t)
+		extra := fakeBeads + "/generated/go/extra"
+		f.add(beadsPackage(extra, "fmt"), fakeMain)
+		f.requireFailure(t, extra+" is not classified")
+	})
+	t.Run("a module replaced by a local directory", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeCobra, func(pkg *listedPackage) {
+			pkg.module = map[string]any{"Path": fakeCobra, "Version": "v1.10.1",
+				"Replace": map[string]any{"Path": "./third_party/cobra"}}
+		})
+		f.requireFailure(t, fakeCobra+" is not classified", "local directory")
+	})
+	t.Run("a go list error", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeWatch, func(pkg *listedPackage) { pkg.err = "no required module provides package" })
+		f.requireFailure(t, fakeWatch, "no required module provides package")
+	})
+	t.Run("a missing main package", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.remove(fakeMain)
+		f.requireFailure(t, "go list did not list the main package "+fakeMain)
+	})
+}
+
+func TestGraphExternCountRiseFails(t *testing.T) {
+	t.Run("a second go.import", func(t *testing.T) {
+		f := newGraphFixture(t)
+		writeFile(t, f.repository, "src/beadshx/nativeextern/issueops/Writer.hx", `package beadshx.nativeextern.issueops;
+
+@:go.import("github.com/steveyegge/beads/issueops") @:go.name("Writer")
+extern interface Writer {}
+`)
+		f.requireFailure(t, "externs over upstream Beads packages rose from 1 to 2")
+	})
+	t.Run("a native binding", func(t *testing.T) {
+		f := newGraphFixture(t)
+		writeFile(t, f.repository, "src/beadshx/store/Types.hx", `package beadshx.store;
+
+@:native( "github.com/steveyegge/beads/internal/types" )
+extern class Issue {}
+`)
+		f.requireFailure(t, "externs over upstream Beads packages rose from 1 to 2")
+	})
+}
+
+func TestGraphUpdateNeverRaisesTheBaseline(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *graphFixture){
+		"a new upstream import": func(t *testing.T, f *graphFixture) {
+			f.change(t, fakeMain, func(pkg *listedPackage) { pkg.imports = append(pkg.imports, fakeStorage) })
+		},
+		"a wider island reach": func(t *testing.T, f *graphFixture) {
+			f.add(beadsPackage(fakeConfig, "fmt"), fakeStorage)
+		},
+		"a new island": func(t *testing.T, f *graphFixture) {
+			f.add(beadsPackage(fakeBeads+"/internal/beadshx/newfacade"), fakeMain)
+		},
+		"an extern count rise": func(t *testing.T, f *graphFixture) {
+			writeFile(t, f.repository, "src/beadshx/Extra.hx",
+				"@:go.import(\"github.com/steveyegge/beads/issueops\")\nextern class Extra {}\n")
+		},
+		"a rise next to a shrink": func(t *testing.T, f *graphFixture) {
+			f.remove(fakeWatch)
+			writeFile(t, f.repository, "src/beadshx/Extra.hx",
+				"@:go.import(\"github.com/steveyegge/beads/issueops\")\nextern class Extra {}\n")
+		},
+	}
+	for name, grow := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newGraphFixture(t)
+			before := f.baseline(t)
+			grow(t, f)
+			if _, err := f.run(t, true); err == nil {
+				t.Fatal("update accepted growth")
+			}
+			if !bytes.Equal(before, f.baseline(t)) {
+				t.Fatalf("refused update still changed the baseline:\n%s", f.baseline(t))
+			}
+		})
+	}
+}
+
+func TestGraphShrinkFailsUntilUpdateLowersTheBaseline(t *testing.T) {
+	cases := map[string]struct {
+		shrink func(t *testing.T, f *graphFixture)
+		gone   string
+	}{
+		"an island leaves the graph": {
+			shrink: func(_ *testing.T, f *graphFixture) { f.remove(fakeWatch) },
+			gone:   fakeWatch,
+		},
+		"an island reaches less": {
+			shrink: func(t *testing.T, f *graphFixture) {
+				f.change(t, fakeReadonly, func(pkg *listedPackage) {
+					pkg.imports = slices.DeleteFunc(pkg.imports, func(path string) bool { return path == fakeEmbedded })
+				})
+				f.remove(fakeEmbedded)
+			},
+			gone: fakeEmbedded,
+		},
+		"an extern package leaves the graph": {
+			shrink: func(_ *testing.T, f *graphFixture) { f.remove(fakeIssueops) },
+			gone:   fakeIssueops,
+		},
+		"an extern is ported": {
+			shrink: func(t *testing.T, f *graphFixture) {
+				if err := os.Remove(filepath.Join(f.repository, upstreamHaxe)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			gone: `"upstreamExterns": 0`,
+		},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newGraphFixture(t)
+			test.shrink(t, f)
+			f.requireFailure(t, "shrank", updateMessage)
+			stdout, err := f.run(t, true)
+			if err != nil {
+				t.Fatalf("update refused a shrink: %v", err)
+			}
+			if !strings.Contains(stdout, "baseline lowered") {
+				t.Errorf("update did not report the lowered baseline:\n%s", stdout)
+			}
+			f.requirePass(t)
+			lowered := string(f.baseline(t))
+			if strings.HasPrefix(test.gone, `"`) {
+				if !strings.Contains(lowered, test.gone) {
+					t.Errorf("lowered baseline lacks %s:\n%s", test.gone, lowered)
+				}
+			} else if strings.Contains(lowered, test.gone) {
+				t.Errorf("lowered baseline still lists %s:\n%s", test.gone, lowered)
+			}
+		})
+	}
+}
+
+func TestCommittedExternsMatchTheBaseline(t *testing.T) {
+	recorded, err := loadGraphBaseline(filepath.Join(repositoryRoot, graphBaselinePath))
+	if err != nil {
+		t.Fatalf("committed baseline: %v", err)
+	}
+	count, err := countUpstreamExterns(filepath.Join(repositoryRoot, haxeSourceRoot))
+	if err != nil {
+		t.Fatalf("count externs: %v", err)
+	}
+	if count != recorded.UpstreamExterns {
+		t.Fatalf("authored Haxe has %d externs over upstream Beads packages; the baseline records %d",
+			count, recorded.UpstreamExterns)
+	}
+}

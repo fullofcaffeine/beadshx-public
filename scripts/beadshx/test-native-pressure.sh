@@ -16,8 +16,16 @@ if [[ ! -d node_modules || ! -d haxe_libraries ]]; then
 fi
 
 # The handwritten Go islands under internal/beadshx may only shrink and may
-# not write. See scripts/beadshx/island-guard/main.go for the exact rules.
+# not write. The same guard checks the dependency graph of bdhx (ADR 0010):
+# only the islands and the externs in its baseline may reach upstream Beads,
+# and that reach and the extern count may only shrink. The graph check reads
+# the generated Go; check-bootstrap.sh generates it before this gate, and a
+# standalone run generates it when it is missing. See
+# scripts/beadshx/island-guard/main.go and graph.go for the exact rules.
 go test ./scripts/beadshx/island-guard
+if [[ ! -f generated/go/bdhx/.reflaxe-go-owned.json ]]; then
+    ./scripts/beadshx/generate-source.sh
+fi
 go run ./scripts/beadshx/island-guard --repository "$repository_root"
 
 go test ./scripts/beadshx/native-pressure

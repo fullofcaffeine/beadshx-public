@@ -24,6 +24,13 @@
 // function named Open* or New* in internal/storage/dolt, except a call to New,
 // NewFromConfigWithOptions or NewFromConfigWithCLIOptions whose argument list
 // has an inline dolt.Config literal that sets ReadOnly: true.
+//
+// After the islands, the guard runs the dependency-graph check of ADR 0010
+// (graph.go). It lists the graph of the bdhx main package, classifies every
+// package, and keeps the upstream Beads packages that the islands and the
+// Haxe externs still reach, and the count of those externs, shrink-only
+// against compatibility/native-islands/dependency-graph.json. That check reads
+// the generated Go, so generate it first. --update lowers both baselines.
 package main
 
 import (
@@ -85,10 +92,14 @@ type measurement struct {
 
 func main() {
 	repository := flag.String("repository", ".", "BeadsHX repository root")
-	update := flag.Bool("update", false, "lower the baseline to the current islands; refuses growth")
+	update := flag.Bool("update", false, "lower the baselines to the current islands and graph; refuses growth")
 	flag.Parse()
 	if err := run(*repository, *update, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "native islands: %v\n", err)
+		os.Exit(1)
+	}
+	if err := runGraph(*repository, *update, os.Stdout, listGraph); err != nil {
+		fmt.Fprintf(os.Stderr, "dependency graph: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -159,7 +170,7 @@ func loadBaseline(path string) (baseline, error) {
 	return recorded, nil
 }
 
-func writeBaseline(path string, next baseline) error {
+func writeBaseline(path string, next any) error {
 	data, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
