@@ -702,6 +702,41 @@ func normalizerTests(t *testing.T) map[string]normalizerTest {
 				{plain(`{"a": 1, "b": 2}`), plain(`{"b": 2, "a": 1}`)},
 			},
 		},
+		"git-trace-processes": {
+			same: []samePair{{
+				left: plain("19:36:06.932245 git.c:506               trace: built-in: git rev-parse HEAD\n" +
+					"19:36:06.939862 git.c:506               trace: built-in: git worktree list --porcelain\n" +
+					"19:36:06.951831 git.c:506               trace: built-in: git rev-parse HEAD\n"),
+				right: plain("08:01:02.000001 git.c:463 trace: built-in: git worktree list --porcelain\n" +
+					"08:01:02.000002 git.c:463 trace: built-in: git rev-parse HEAD\n" +
+					"08:01:02.000003 git.c:463 trace: built-in: git rev-parse HEAD\n"),
+				want: "2 built-in: git rev-parse HEAD\n1 built-in: git worktree list --porcelain\n",
+			}},
+			kept: []side{plain("")},
+			differ: [][2]side{
+				{
+					plain("19:36:06.932245 git.c:506 trace: built-in: git rev-parse HEAD\n"),
+					plain("19:36:06.932245 git.c:506 trace: built-in: git rev-parse HEAD\n" +
+						"19:36:06.932246 git.c:506 trace: built-in: git rev-parse HEAD\n"),
+				},
+				{
+					plain("19:36:06.932245 git.c:506 trace: built-in: git rev-parse HEAD\n"),
+					plain("19:36:06.932245 git.c:506 trace: built-in: git rev-parse  HEAD\n"),
+				},
+				{
+					plain("19:36:06.932245 git.c:506 trace: built-in: git remote\n"),
+					plain("19:36:06.932245 git.c:506 trace: exec: git remote\n"),
+				},
+				{plain("19:36:06.932245 git.c:506 trace: built-in: git remote\n"), plain("")},
+			},
+			rejected: []side{
+				plain("19:36:06.932245 git.c:506 trace: built-in: git remote"),
+				plain("2 built-in: git rev-parse HEAD\n"),
+				plain("19:36:06 git.c:506 trace: built-in: git remote\n"),
+				plain("19:36:06.932245 git.c:506 trace: built-in: git commit -m 'a\nb'\n"),
+				plain("19:36:06.932245 git.c:506 trace: \n"),
+			},
+		},
 	}
 }
 

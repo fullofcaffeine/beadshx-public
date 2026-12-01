@@ -47,7 +47,12 @@ exists. Each item has a difference record in the
 - In an embedded workspace whose Git repository has a remote, upstream writes
   an automatic backup to `.beads/backup` after a command: the first time, and
   then at most every 15 minutes when the data changed. `bdhx` never writes a
-  backup (beadshx-m12-04).
+  backup (beadshx-m12-04). It also skips the check before it: after a
+  command that succeeds in a Git repository, for a workspace below the
+  temporary directory or the account's home directory, upstream asks Git for
+  the workspace's repository and runs `git remote`, unless `backup.enabled`
+  is set or the workspace uses a SQL server. So `bdhx` starts two Git
+  processes fewer there.
 - Without strict read-only mode, upstream's ready reads (`ready`, also
   `--json`, and `list --ready`) first return every issue and wisp whose dated
   defer has passed to `open`, record a `status_changed` event by

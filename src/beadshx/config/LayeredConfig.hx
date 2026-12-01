@@ -413,8 +413,38 @@ private function ignoredConfigKey(path:String):String {
 	return directory.value2 != null ? FilepathPkg.clean(path) : FilepathPkg.clean(FilepathPkg.join(directory.value1, parts.value2));
 }
 
-/** Upstream worktreeFallbackConfigPath: the main checkout's config.yaml when the directory is a linked worktree. */
+/**
+	worktreeFallbackConfigPath's answer for each directory that it asked Git
+	about in this process.
+
+	Why: upstream runs worktreeFallbackConfigPath only in config.Initialize,
+	when no `.beads/config.yaml` is found above the current directory and
+	BEADS_DIR is unset (internal/config/config.go:183). That is its process-
+	start Initialize; the later ones run with BEADS_DIR set to the selected
+	workspace. So upstream asks Git once per command. This build loads the
+	layers again for each settings read that upstream makes from its one
+	process-start registry (see LayeredConfig.atStartup). What: the answer,
+	kept by directory. How: the first load asks Git, and the later loads for
+	the same directory take its answer.
+**/
+private final worktreeFallbackConfigPaths = new Map<String, String>();
+
+/**
+	Upstream worktreeFallbackConfigPath: the main checkout's config.yaml when
+	the directory is a linked worktree. Git is asked once per directory per
+	process (see worktreeFallbackConfigPaths).
+**/
 private function worktreeFallbackConfigPath(directory:String):String {
+	final known = worktreeFallbackConfigPaths.get(directory);
+	if (known != null)
+		return known;
+	final path = askWorktreeFallbackConfigPath(directory);
+	worktreeFallbackConfigPaths.set(directory, path);
+	return path;
+}
+
+/** worktreeFallbackConfigPath's question to Git: `git -C <directory> rev-parse --git-dir --git-common-dir`. */
+private function askWorktreeFallbackConfigPath(directory:String):String {
 	final output = commandOutput(ExecPkg.command("git", "-C", directory, "rev-parse", "--git-dir", "--git-common-dir"));
 	if (output == null)
 		return "";

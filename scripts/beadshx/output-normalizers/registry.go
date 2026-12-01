@@ -298,6 +298,17 @@ var declaredNormalizers = []Normalizer{
 		Scope: "stdout of candidate-only cases that expect a stdout",
 		apply: applyJSONCompact,
 	},
+	{
+		Name: "git-trace-processes",
+		Fields: "the time and the source location before \"trace: \" in each line of a GIT_TRACE log, and the order " +
+			"of the lines: the log becomes one line \"N <message>\" for each distinct message, sorted by message; " +
+			"a line in another form is refused",
+		Reason: "GIT_TRACE stamps each line with the wall clock and git's own source location, and the two builds can " +
+			"start the same git commands in another order. The git-process cases compare which git commands a " +
+			"command starts and how often, not when.",
+		Scope: "the GIT_TRACE logs of git-process database cases (real_database_git_processes)",
+		apply: applyGitTraceProcesses,
+	},
 }
 
 func needPaths(name, flag string, values []string) error {

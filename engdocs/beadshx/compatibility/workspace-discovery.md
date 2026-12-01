@@ -99,6 +99,15 @@ the primary workspace's `.beads` directory. So a redirect there warns as often
 as in upstream, also when the walk from the current directory never reaches
 that directory.
 
+These lookups ask Git as often as upstream does. Each command asks once for
+the repository of the current directory, also with `-C`. When no
+`.beads/config.yaml` is above the current directory and `BEADS_DIR` is not
+set, it also asks once for the main checkout of a linked worktree, whose
+`config.yaml` then applies. The parity suite compares the Git commands that
+both start. It turns off upstream's automatic backup check for this, because
+`bdhx` does not run the `git remote` and repository lookups of that check (see
+[Limits](limits.md)).
+
 One of these lookups, upstream's check for other databases from the current
 directory up, comes after the store opens. So like upstream, `bdhx` prints
 the warnings of that lookup only when the store opens. A server-mode store

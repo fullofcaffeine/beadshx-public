@@ -1400,6 +1400,10 @@ real_database_transport_rules=""
 # profile directory outside its state root, and the case compares the profiling files of both sides:
 # see compare_profile_artifacts.
 real_database_profile=""
+# When set, each side of a database case runs with GIT_TRACE naming a log of its own outside its state root,
+# and the case also compares which git commands each side starts and how often, after the
+# git-trace-processes normalizer (see compare_git_processes).
+real_database_git_processes=""
 real_database_case_count=0
 real_database_out_of_memory_count=0
 candidate_only_case_count=0
@@ -1513,6 +1517,24 @@ compare_profile_artifacts() {
 	fi
 }
 
+# Usage: compare_git_processes NAME CASE-ROOT
+# Compares the git processes of both sides of a git-process case: the GIT_TRACE log of each side, in
+# CASE-ROOT/<side>.git-trace, after the git-trace-processes normalizer, which keeps each git command
+# with the number of times that the side started it.
+compare_git_processes() {
+	local name="$1" case_root="$2" side
+	for side in oracle candidate; do
+		normalize_output "$name" "$case_root/$side.git-trace" "$case_root/$side.git-processes" git-trace-processes ||
+			return 1
+	done
+	record_normalizers "$case_root" git-trace git-trace-processes
+	if ! cmp -s "$case_root/oracle.git-processes" "$case_root/candidate.git-processes"; then
+		printf '%s git processes differ from upstream\n' "$name" >&2
+		diff -u "$case_root/oracle.git-processes" "$case_root/candidate.git-processes" >&2 || true
+		return 1
+	fi
+}
+
 compare_real_database() {
 	local name="$1"
 	printf 'parity [%ss]: START database/%s\n' "$SECONDS" "$name"
@@ -1572,6 +1594,14 @@ compare_real_database() {
 		candidate_profile=(BEADS_MEM_PROFILE="$case_root/candidate-profile/heap.prof"
 			BEADS_MEM_STATS="$case_root/candidate-profile/mem.stats")
 	fi
+	local oracle_git_trace=(BEADSHX_PARITY_GIT_TRACE=off) candidate_git_trace=(BEADSHX_PARITY_GIT_TRACE=off)
+	if [[ -n "$real_database_git_processes" ]]; then
+		# Each git process appends to the log; a side that starts none leaves it empty.
+		: >"$case_root/oracle.git-trace"
+		: >"$case_root/candidate.git-trace"
+		oracle_git_trace=(GIT_TRACE="$case_root/oracle.git-trace")
+		candidate_git_trace=(GIT_TRACE="$case_root/candidate.git-trace")
+	fi
 	if [[ -n "$real_database_read_only" ]]; then
 		oracle_before="$(fingerprint_task_state_tree "$oracle_root")"
 		mkdir -p "$case_root/oracle-tmp" "$case_root/candidate-tmp"
@@ -1598,6 +1628,7 @@ compare_real_database() {
 			XDG_CONFIG_HOME="$oracle_root/config" \
 			"${oracle_temporary[@]}" \
 			"${oracle_profile[@]}" \
+			"${oracle_git_trace[@]}" \
 			"${real_database_env[@]}" \
 			"${oracle_extra_env[@]}" \
 			"$oracle" "$@"
@@ -1609,6 +1640,7 @@ compare_real_database() {
 			XDG_CONFIG_HOME="$candidate_root/config" \
 			"${candidate_temporary[@]}" \
 			"${candidate_profile[@]}" \
+			"${candidate_git_trace[@]}" \
 			"${real_database_env[@]}" \
 			"${candidate_extra_env[@]}" \
 			"$candidate" "$@"
@@ -1749,6 +1781,9 @@ compare_real_database() {
 	fi
 	if [[ -n "$real_database_profile" ]]; then
 		compare_profile_artifacts "$name" "$case_root" "$oracle_exit" || return 1
+	fi
+	if [[ -n "$real_database_git_processes" ]]; then
+		compare_git_processes "$name" "$case_root" || return 1
 	fi
 	printf 'parity [%ss]: PASS database/%s\n' "$SECONDS" "$name"
 }
@@ -4054,6 +4089,27 @@ real_database_setup=redirect_only_to_missing_target
 compare_real_database redirect-only-broken-count exact count
 compare_real_database redirect-only-broken-where exact where
 compare_real_database redirect-only-broken-version stderr-only version
+# Upstream asks Git for a linked worktree's config.yaml (worktreeFallbackConfigPath, internal/config/config.go:183
+# and 405-416) only in its process-start config.Initialize, when no .beads/config.yaml is found above the current
+# directory and BEADS_DIR is unset; its later loads run with BEADS_DIR set. So beside a .beads that only redirects,
+# `git rev-parse --git-dir --git-common-dir` runs once per command. These cases compare the git processes that
+# each side starts (real_database_git_processes). BD_BACKUP_ENABLED=false turns off the post-run's auto-backup
+# check, whose GetRepoContext and `git remote` bdhx does not run, as it never backs up (beadshx-m08.97).
+real_database_git_processes=1
+real_database_extra_env=(BD_BACKUP_ENABLED=false)
+real_database_setup=""
+compare_real_database git-processes-where exact where
+compare_real_database git-processes-count exact count
+compare_real_database git-processes-change-directory-count exact -C . count
+real_database_setup=redirect_to_sub
+compare_real_database git-processes-redirect-where exact where
+compare_real_database git-processes-redirect-count exact count
+compare_real_database git-processes-redirect-list-json exact list --json
+compare_real_database git-processes-redirect-change-directory-where exact -C . where
+real_database_setup=redirect_only_to_missing_target
+compare_real_database git-processes-redirect-only-broken-count exact count
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+real_database_git_processes=""
 # When the redirect target has its own redirect to a workspace, FindBeadsDir warns that it ignores that chain
 # and finds the first target. But once the pre-run sets BEADS_DIR to it, the later lookups follow its redirect:
 # a command that opens a store binds and reads the second target's database, and the body of where reports

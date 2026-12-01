@@ -247,12 +247,15 @@ final class RedirectLookups {
 		directory, as os.Getwd names it, up to the repository root, it follows
 		each `.beads` directory's redirect (:1302) until one holds a `dolt`
 		directory or a `*.db` file. It never finds more than one, so it never
-		prints its own warning.
+		prints its own warning. Its findGitRoot (:1295) asks for the
+		repository root first, also when no redirect is near, so a process
+		that has not asked Git yet, as with -C, starts upstream's one
+		`git rev-parse` here (see GitContext).
 	**/
 	public function findAllDatabases():Void {
+		final root = GitContext.repositoryRoot();
 		if (!redirectNearby())
 			return;
-		final root = GitContext.repositoryRoot();
 		var current = FilepathPkg.clean(Sys.getCwd());
 		while (true) {
 			final candidate = FilepathPkg.join(current, ".beads");
