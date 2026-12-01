@@ -23258,7 +23258,8 @@
       "id": "diff:molecule-catalog-load",
       "summary": "bdhx does not add the templates of a molecules.jsonl file to the database, or log that load under BD_DEBUG.",
       "category": "persistent-state",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m09.4",
       "affects": [
         "cmd:bd/blocked",
         "cmd:bd/children",
@@ -24238,7 +24239,8 @@
       "id": "diff:verbose-flag",
       "summary": "--verbose turns on neither the debug lines nor the config override log.",
       "category": "output",
-      "disposition": "untriaged",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-m08.100",
       "affects": [
         "cmd:bd",
         "cmd:bd/blocked",

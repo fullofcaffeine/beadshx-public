@@ -67,7 +67,7 @@ exists. Each item has a difference record in the
   add each template from it that the database does not have yet. With
   `BD_DEBUG` set, they log `loaded 1 molecules from [<path>]`, or
   `molecule <id> already exists, skipping`, with no line feed. `bdhx` does
-  not read these files.
+  not read these files (beadshx-m09.4).
 - Without strict read-only mode, upstream's ready reads (`ready`, also
   `--json`, and `list --ready`) first return every issue and wisp whose dated
   defer has passed to `open`, record a `status_changed` event by
@@ -346,7 +346,7 @@ exists. Each item has a difference record in the
 - `--verbose` (`-v`) changes nothing in `bdhx`. In upstream it turns on the
   debug lines after the config load at the start, and it logs each setting
   that a flag or a variable overrides, as `Config: json overridden by
-  command-line flag (was: false from config file, now: true)`.
+  command-line flag (was: false from config file, now: true)` (beadshx-m08.100).
 - `bdhx` renders most `list --format` Go templates itself (see
   [Read commands](read-commands.md#list---format-templates)). Some templates
   need upstream's Go types, for example `{{printf "%T" .Type}}`,
