@@ -20,6 +20,7 @@ const (
 	ruleRunTime      = "run-time"
 	ruleDerivedRowID = "derived-row-id"
 	ruleRandomToken  = "random-token"
+	ruleGeneratedID  = "generated-id"
 	ruleCommitAuthor = "commit-author"
 
 	runTimeToken = "<run-time>"
@@ -60,6 +61,21 @@ var declaredRules = []RuleNote{
 			"conflict (issueops.EnsureIssueIDAvailableInTx and TouchDependencyCoordinationTableInTx). Each such value " +
 			"becomes <kept> when it equals the --baseline state's value for the same row, and <fresh> otherwise, so a " +
 			"missing or an extra rewrite still shows.",
+	},
+	{
+		Name: ruleGeneratedID,
+		Reason: "A create without --id makes the ID from a hash of the title, description and creator, the creation time " +
+			"to the nanosecond and a nonce (idgen.GenerateHashID), so the same create at another moment gets another ID. An " +
+			"issues or wisps ID becomes <prefix>-<generated-N:L> when the --baseline state does not have it, its created_at " +
+			"is in the --since/--until window, the text after its last hyphen is L base36 characters (3 to 8), and upstream " +
+			"does not count the table's IDs (issue_id_mode counter). An ID given with --id in that shape gets a name too: " +
+			"the database keeps the time to the second only, so the hash cannot be checked. The name replaces the ID in " +
+			"every cell, child ID and commit message, and an auto-commit message sorts its IDs again. A dependencies, " +
+			"wisp_dependencies or provenance_events id that equals its derivation from a renamed ID becomes <derived>. An " +
+			"issue-create or dependency-coordination key for the shard of a renamed ID becomes shard(<name>) with <fresh>, " +
+			"and a --baseline row with the same shard by chance stays <kept>. N numbers the IDs by the hash inputs other " +
+			"than the time, then by the rows that name each ID; only IDs that the state cannot tell apart fall back to the " +
+			"stored time and the raw ID.",
 	},
 	{
 		Name: ruleCommitAuthor,
@@ -153,14 +169,18 @@ func normalize(raw State, options Options) (State, error) {
 	for _, name := range options.Rules {
 		enabled[name] = true
 	}
-	if enabled[ruleRunTime] && options.Window == nil {
-		return State{}, fmt.Errorf("rule %s needs --since and --until", ruleRunTime)
+	for _, name := range []string{ruleRunTime, ruleGeneratedID} {
+		if enabled[name] && options.Window == nil {
+			return State{}, fmt.Errorf("rule %s needs --since and --until", name)
+		}
 	}
 	if options.Window != nil && options.Window.Since.After(options.Window.Until) {
 		return State{}, errors.New("--since is after --until")
 	}
-	if enabled[ruleRandomToken] && options.Baseline == nil {
-		return State{}, fmt.Errorf("rule %s needs --baseline", ruleRandomToken)
+	for _, name := range []string{ruleRandomToken, ruleGeneratedID} {
+		if enabled[name] && options.Baseline == nil {
+			return State{}, fmt.Errorf("rule %s needs --baseline", name)
+		}
 	}
 	state := cloneState(raw)
 	for _, rule := range declaredRules {
@@ -180,6 +200,11 @@ func normalize(raw State, options Options) (State, error) {
 	if enabled[ruleRunTime] {
 		applyRunTime(&state, *options.Window)
 	}
+	// generated-id renames the IDs in commit messages, which commit-hash then
+	// orders by, and splits coordination rows after random-token named them.
+	if enabled[ruleGeneratedID] {
+		applyGeneratedID(&state, raw, *options.Baseline, *options.Window)
+	}
 	if enabled[ruleCommitHash] {
 		applyCommitHash(&state, raw)
 	}
@@ -188,7 +213,7 @@ func normalize(raw State, options Options) (State, error) {
 	}
 	for index := range state.Tables {
 		table := &state.Tables[index]
-		if primaryKeyChanged(*table, raw.Tables[index]) {
+		if len(table.Rows) != len(raw.Tables[index].Rows) || primaryKeyChanged(*table, raw.Tables[index]) {
 			table.KeyedByContent = true
 			sortRows(table.Rows)
 		}
@@ -232,7 +257,8 @@ func cloneState(state State) State {
 }
 
 // primaryKeyChanged reports whether a rule changed a primary-key cell, before
-// the rows are sorted again.
+// the rows are sorted again. The caller first checks that no rule added or
+// removed rows.
 func primaryKeyChanged(normalized, raw Table) bool {
 	if len(normalized.PrimaryKey) == 0 {
 		return false

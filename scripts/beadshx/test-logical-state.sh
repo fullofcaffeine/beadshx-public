@@ -8,8 +8,9 @@
 # a hidden column. Controls require equal states to compare equal, a read to
 # leave the state unchanged, and the same upstream writes made at other moments
 # to compare equal under the declared write rules (and unequal when the writes
-# differ). One case shows that the comparison sees a write that an upstream
-# read makes and its output does not show.
+# differ), also when a create generates its ID. One case shows that the
+# comparison sees a write that an upstream read makes and its output does not
+# show.
 #
 # Usage: test-logical-state.sh
 set -euo pipefail
@@ -303,6 +304,51 @@ upstream_writes "$right" "Renamed otherwise"
 window=(--since "$since" --until "$(utc_now)")
 expect_reported other-writes "$left" "$right" 'table issues: row id=test-aaa: column title: left "Renamed issue", right "Renamed otherwise"' "${all_rules[@]}" "${window[@]}"
 pass "other upstream writes differ under the write rules"
+
+# Controls for generated IDs: the same creates without --id at other moments get
+# other IDs, so they differ under the write rules alone and compare equal with
+# generated-id. A create with other content still differs, and the IDs that
+# existed before the run keep their names.
+# Usage: generated_writes WORKSPACE TITLE
+# Writes the generated ID of the create to WORKSPACE.id.
+generated_writes() {
+	local workspace="$1" title="$2" id
+	id="$(oracle_in "$workspace" create "$title" --priority 3 --description "New body" --labels later --silent)"
+	oracle_in "$workspace" comments add "$id" "On the new issue" --json >/dev/null
+	oracle_in "$workspace" dep add "$id" test-aaa >/dev/null
+	oracle_in "$workspace" create "Child issue" --parent "$id" --silent >/dev/null
+	printf '%s\n' "$id" >"$workspace.id"
+}
+generated_rules=(--rules commit-hash,run-time,derived-row-id,random-token,generated-id --baseline "$fixture_root/base.state.json")
+since="$(utc_now)"
+left="$(variant generated-left)"
+right="$(variant generated-right)"
+generated_writes "$left" "New issue"
+sleep 1
+generated_writes "$right" "New issue"
+window=(--since "$since" --until "$(utc_now)")
+[[ "$(<"$left.id")" != "$(<"$right.id")" ]] || fail "generated: both creates got the ID $(<"$left.id")"
+expect_reported generated-write-rules "$left" "$right" "table issues: row id=$(<"$left.id"): only in left" "${all_rules[@]}" "${window[@]}"
+expect_equal generated-normalized "$left" "$right" "${generated_rules[@]}" "${window[@]}"
+"$logical_state" normalize "${generated_rules[@]}" "${window[@]}" "$left.state.json" >"$left.view.json"
+grep -Fq '"test-<generated-1:3>.1"' "$left.view.json" || fail "generated: the view does not name the child of the generated ID"
+! grep -Fq "$(<"$left.id")" "$left.view.json" || fail "generated: the view still holds the generated ID $(<"$left.id")"
+for seed in test-aaa test-bbb; do
+	grep -Fq "\"$seed\"" "$left.view.json" || fail "generated: the view renamed the seed issue $seed"
+done
+pass "the same upstream create without --id at other moments compares equal with generated-id"
+since="$(utc_now)"
+left="$(variant generated-other-left)"
+right="$(variant generated-other-right)"
+generated_writes "$left" "New issue"
+generated_writes "$right" "Other issue"
+window=(--since "$since" --until "$(utc_now)")
+expect_reported generated-other "$left" "$right" 'only in right: id="test-<generated-1:3>" content_hash=' "${generated_rules[@]}" "${window[@]}"
+grep -Fq 'title="Other issue"' "$fixture_root/generated-other.report" || {
+	cat "$fixture_root/generated-other.report" >&2
+	fail "generated-other: the report does not show the other title"
+}
+pass "an upstream create without --id with other content differs with generated-id"
 
 # An upstream read that writes: `types` fills an empty custom_types table from
 # types.custom and commits. Its output does not show the write.

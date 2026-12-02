@@ -23,9 +23,9 @@
 // Options:
 //
 //	--rules NAME,...  apply these declared rules (none by default: exact)
-//	--since TIME      first second of the run window (RFC 3339), for run-time
-//	--until TIME      last second of the run window (RFC 3339), for run-time
-//	--baseline FILE   the raw state before the runs, for random-token
+//	--since TIME      first second of the run window (RFC 3339), for run-time and generated-id
+//	--until TIME      last second of the run window (RFC 3339), for run-time and generated-id
+//	--baseline FILE   the raw state before the runs, for random-token and generated-id
 //	--max N           compare prints at most N differences (0: all; default 40)
 //
 // The window holds whole seconds: it runs from the start of the --since second

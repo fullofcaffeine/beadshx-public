@@ -81,7 +81,9 @@ Dolt writes different bytes for equal data. In a read case, each side must
 keep the state from before the run exactly. A write case compares the two
 sides with declared rules. These rules remove only what the moment of a run
 decides, such as commit hashes, the times that the runs stamp, and random
-lock values. `logical-state rules` gives the reason for each rule.
+lock values. The `generated-id` rule also gives the IDs that a create
+without `--id` makes the same names on both sides; the parity cases do not
+use it yet. `logical-state rules` gives the reason for each rule.
 [scripts/beadshx/test-logical-state.sh](../../../scripts/beadshx/test-logical-state.sh)
 tests that the comparison finds the differences that the output hides.
 
