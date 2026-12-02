@@ -7849,6 +7849,28 @@ compare_real_database show-json exact show "$real_database_issue_id" --json
 compare_real_database show-json-escaping exact show "$real_database_escaping_id" --json
 compare_real_database show-human-escaping exact show "$real_database_escaping_id"
 compare_real_database show-missing-escaping-json exact show 'test-<&>' --json
+# Upstream ResolvePartialID quotes the input in its not-found and ambiguous messages with Go's %q
+# (internal/utils/id_parser.go:129, :215 and :224), as dep's own not-found message does
+# (cmd/bd/dep.go:82): a quote, a backslash and a control character print escaped, printable Unicode
+# prints as typed, other Unicode as \u...., and a byte that is not UTF-8 as \x... The context before
+# the message, such as "Error fetching <id>:", prints the input as typed.
+id_quoted_input=$'a"b\\c\td'
+compare_real_database id-quoted-show-human exact show "$id_quoted_input"
+compare_real_database id-quoted-show-short exact show "$id_quoted_input" --short
+compare_real_database id-quoted-show-json exact show "$id_quoted_input" --json
+compare_real_database id-quoted-show-refs exact show --refs "$id_quoted_input"
+compare_real_database id-quoted-show-children exact show --children "$id_quoted_input"
+compare_real_database id-quoted-show-watch exact show --watch "$id_quoted_input"
+compare_real_database id-quoted-comments-json exact comments "$id_quoted_input" --json
+compare_real_database id-quoted-label-list exact label list "$id_quoted_input"
+compare_real_database id-quoted-dep-list exact dep list "$id_quoted_input"
+compare_real_database id-quoted-dep-list-batch exact dep list "$real_database_issue_id" "$id_quoted_input"
+compare_real_database id-quoted-dep-tree-json exact dep tree "$id_quoted_input" --json
+compare_real_database id-quoted-show-unicode exact show $'caf\xc3\xa9 nb\xc2\xa0sp\xe2\x80\xa8 \x01\x7f \xff\xfe' --short
+# An ambiguous input passes the hash check, so only a stored prefix can bring a quote into it. Upstream
+# stores no such prefix, so the case writes one.
+compare_real_database_sql id-quoted-show-ambiguous exact "UPDATE config SET value = 'te\"st' WHERE \`key\` = 'issue_prefix'" \
+	show 'te"st-abcd' --short
 compare_real_database list-escaping-json exact list --title-contains Escaping --json
 compare_real_database ready-escaping-json exact ready --label 'r&d' --json
 # pflag reads a shorthand group one letter at a time. A value shorthand takes the rest of the group,

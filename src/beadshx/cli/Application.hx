@@ -142,6 +142,7 @@ import beadshx.config.WorkspaceEnvironment;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.diagnostic.Diagnostic;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.causeText;
 import beadshx.diagnostic.Diagnostic.commandOwnedError;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
@@ -160,6 +161,8 @@ import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
 import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
 import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
 import beadshx.diagnostic.UpstreamDiagnostics.workspaceIdentityMismatch;
+import beadshx.domain.IdentifierFailure;
+import beadshx.domain.IdentifierFailure.identifierFailureCause;
 import beadshx.store.EmbeddedDatabaseLookup.DEFAULT_EMBEDDED_DATABASE;
 import beadshx.store.EmbeddedDatabaseLookup.embeddedDatabaseExists;
 import beadshx.store.DoltStoreOpen;
@@ -493,7 +496,10 @@ final class Application {
 	static final identity = "BeadsHX 0.0.0-development (compatible with Beads v1.2.1 at 634cbbc4bc580fa5124f63fdf65d137a46d5b4ff)";
 	static final noWorkspaceMessage = "No active beads workspace found.";
 
-	/** utils.ErrAmbiguousID, the one partial-ID resolution failure that `bd history` reports. */
+	/**
+		utils.ErrAmbiguousID, the one partial-ID resolution failure that `bd history` reports. The words of
+		identifierFailureCause for IssueIdAmbiguous start with it.
+	**/
 	static final AMBIGUOUS_ISSUE_ID = "ambiguous issue ID: ";
 
 	/** Upstream's refusal of --current when no issue is in progress, hooked or recently touched. */
@@ -2252,10 +2258,9 @@ final class Application {
 						return runFailure(invocation.output, resolutionFailure('resolving ${id}', message));
 					output.writeStderr('warning: resolving ${id}: ${message} (skipped)\n');
 				case ReadHere(Success(IssueMissing)):
-					final message = 'no issue found matching "${id}"';
 					if (!batch)
-						return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseWrapped('resolving ${id}', CauseMessage(message))));
-					output.writeStderr('warning: resolving ${id}: ${message} (skipped)\n');
+						return runFailure(invocation.output, issueNotFound('resolving ${id}', id));
+					output.writeStderr('warning: resolving ${id}: ${causeText(issueNotFoundCause(id))} (skipped)\n');
 				case ReadHere(Success(IssueFound(summary))):
 					resolved.push(summary.id);
 			}
@@ -4018,8 +4023,8 @@ final class Application {
 		final issueId = switch resolved {
 			case Failure(message): return runFailure(invocation.output, resolutionFailure('resolving ${input}', message));
 			case Success(null):
-				final reason = location.proxiedServer ? "not found" : 'no issue found matching "${input}"';
-				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseWrapped('resolving ${input}', CauseMessage(reason))));
+				final reason = location.proxiedServer ? CauseMessage("not found") : issueNotFoundCause(input);
+				return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseWrapped('resolving ${input}', reason)));
 			case Success(id): id;
 		};
 		final request:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
@@ -6242,7 +6247,7 @@ final class Application {
 		return switch lookupIssueWithRouting(location, id, global, query) {
 			case ReadElsewhere: ReadElsewhere;
 			case ReadHere(Failure(message)): ReadHere(Failure(message));
-			case ReadHere(Success(IssueMissing)): ReadHere(Failure('no issue found matching "${id}"'));
+			case ReadHere(Success(IssueMissing)): ReadHere(Failure(causeText(issueNotFoundCause(id))));
 			case ReadHere(Success(IssueFound(summary))):
 				// displayShowIssueReturn ignores a failed read of each part, as show's text view does (cmd/bd/show_display.go:117-141).
 				ReadHere(query.issueDetails(location.path, summary.id, {
@@ -6405,7 +6410,7 @@ final class Application {
 				case ReadHere(Failure(message)):
 					output.writeStderr('Error resolving ${id}: ${message}\n');
 				case ReadHere(Success(IssueMissing)):
-					output.writeStderr('Error resolving ${id}: no issue found matching "${id}"\n');
+					output.writeStderr('Error resolving ${id}: ${causeText(issueNotFoundCause(id))}\n');
 				case ReadHere(Success(IssueFound(summary))):
 					switch query.issueDependents(location.path, summary.id, invocation.global) {
 						case Failure(message): output.writeStderr('Error getting refs for ${id}: ${message}\n');
@@ -6511,7 +6516,7 @@ final class Application {
 				case ReadHere(Failure(message)):
 					output.writeStderr('Error resolving ${id}: ${message}\n');
 				case ReadHere(Success(IssueMissing)):
-					output.writeStderr('Error resolving ${id}: no issue found matching "${id}"\n');
+					output.writeStderr('Error resolving ${id}: ${causeText(issueNotFoundCause(id))}\n');
 				case ReadHere(Success(IssueFound(summary))):
 					switch query.issueDependents(location.path, summary.id, invocation.global) {
 						case Failure(message): output.writeStderr('Error getting children for ${id}: ${message}\n');
@@ -6636,7 +6641,7 @@ final class Application {
 				case ReadHere(Failure(message)):
 					output.writeStderr('Error fetching ${id}: ${message}\n');
 				case ReadHere(Success(IssueMissing)):
-					output.writeStderr('Error fetching ${id}: no issue found matching "${id}"\n');
+					output.writeStderr('Error fetching ${id}: ${causeText(issueNotFoundCause(id))}\n');
 				case ReadHere(Success(IssueFound(summary))):
 					switch query.issueDetails(location.path, summary.id, request, invocation.global) {
 						case Failure(message): output.writeStderr('Error fetching ${id}: ${message}\n');
@@ -6690,7 +6695,7 @@ final class Application {
 				case ReadHere(Failure(message)):
 					output.writeStderr('Error fetching ${id}: ${message}\n');
 				case ReadHere(Success(IssueMissing)):
-					output.writeStderr('Error fetching ${id}: no issue found matching "${id}"\n');
+					output.writeStderr('Error fetching ${id}: ${causeText(issueNotFoundCause(id))}\n');
 				case ReadHere(Success(IssueFound(summary))):
 					found.push(summary);
 			}
@@ -6745,12 +6750,12 @@ final class Application {
 				case ReadHere(Failure(message)):
 					output.writeStderr('Error fetching ${id}: ${message}\n');
 				case ReadHere(Success(IssueMissing)):
-					output.writeStderr('Error fetching ${id}: no issue found matching "${id}"\n');
+					output.writeStderr('Error fetching ${id}: ${causeText(issueNotFoundCause(id))}\n');
 				case ReadHere(Success(IssueFound(summary))):
 					switch query.issueDetails(location.path, summary.id, request, invocation.global) {
 						// Upstream's IssueReader.Get stops the command (cmd/bd/show.go:164-168).
 						case Failure(message): return runFailure(invocation.output, untypedErrorRespectJson(message));
-						case Success(DetailsMissing): output.writeStderr('Error fetching ${id}: no issue found matching "${id}"\n');
+						case Success(DetailsMissing): output.writeStderr('Error fetching ${id}: ${causeText(issueNotFoundCause(id))}\n');
 						case Success(DetailsFound(details)): found.push(details);
 					}
 			}
@@ -6927,7 +6932,7 @@ final class Application {
 			return Success(null);
 		matches.sort(compareIssueIds);
 		if (matches.length > 1)
-			return Failure('${AMBIGUOUS_ISSUE_ID}"${input}" matches ${matches.length} issues: [${matches.join(" ")}]\nUse more characters to disambiguate');
+			return Failure(causeText(identifierFailureCause(IssueIdAmbiguous(input, matches), goQuote)));
 		return Success(matches[0]);
 	}
 
@@ -8133,9 +8138,19 @@ final class Application {
 		return handleErrorRespectJson(code, CauseWrapped(context, CauseMessage(message)));
 	}
 
-	/** Upstream's `<context>: no issue found matching "<id>"`, respecting --json. */
+	/** Upstream's `<context>: no issue found matching %q`, respecting --json. */
 	static function issueNotFound(context:String, id:String):Diagnostic {
-		return handleErrorRespectJson(NotFoundIssue, CauseWrapped(context, CauseMessage('no issue found matching "${id}"')));
+		return handleErrorRespectJson(NotFoundIssue, CauseWrapped(context, issueNotFoundCause(id)));
+	}
+
+	/**
+		Upstream's `no issue found matching %q` for `input` (ResolvePartialID,
+		internal/utils/id_parser.go:129 and :215; resolveIDWithRouting,
+		cmd/bd/dep.go:82). Go's quoting escapes a quote, a backslash, a control
+		character, unprintable Unicode and a byte that is not UTF-8.
+	**/
+	static function issueNotFoundCause(input:String):DiagnosticCause {
+		return identifierFailureCause(IssueNotFound(input), goQuote);
 	}
 
 	/**

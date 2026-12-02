@@ -99,7 +99,10 @@ wisps alone and also compare each wisp's hash without its `wisp-` part, so
 `q7z` finds `test-wisp-q7z`. Like upstream, a failed read of the exact ID or
 of the ID with the prefix counts as a miss, and the ID search decides.
 `graph`, `history`, `label list` and `ready --mol` then read the issue that
-the search found as upstream does.
+the search found as upstream does. Like upstream, the messages for an ID that
+matches no issue or more than one quote the input as Go's `%q` does: a
+quote, a backslash, a control character and unprintable Unicode print
+escaped, and a byte that is not UTF-8 prints as `\x..`.
 
 ## list
 
