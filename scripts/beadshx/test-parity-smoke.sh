@@ -74,7 +74,9 @@ output_normalizers="$test_root/bin/output-normalizers"
 # type, a locale or another zone sets it.
 # The harness's own commands, such as the oracle that writes the database seed and git in a setup, use
 # the same Git config and zone, and a TMPDIR of their own in the test root. The harness also removes the
-# caller's BEADS_*, BD_*, DOLT_* and GIT_* variables from its own environment. So the run writes no
+# caller's BEADS_*, BD_*, DOLT_* and GIT_* variables from its own environment. Its helpers that open a
+# Dolt database, fixture-sql and logical-state, keep the Dolt global state in DOLT_ROOT_PATH, a directory
+# of the test root, not in the caller's $HOME/.dolt, which two runs would share. So the run writes no
 # temporary file outside the test root, and the teardown report finds each file that a command leaves
 # behind.
 parity_inherited_variables=(PATH)
@@ -88,11 +90,12 @@ terminal_env=(TERM=xterm-256color)
 parity_caller_tmpdir="${TMPDIR:-}"
 parity_git_config="$test_root/git-config-global"
 : >"$parity_git_config"
-mkdir "$test_root/tmp"
+mkdir "$test_root/tmp" "$test_root/dolt-root"
 while IFS= read -r parity_variable; do
 	unset "$parity_variable"
 done < <(compgen -e | grep -E '^(BEADS_|BD_|DOLT_|GIT_)' || true)
-export TMPDIR="$test_root/tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1
+export TMPDIR="$test_root/tmp" GIT_CONFIG_GLOBAL="$parity_git_config" GIT_CONFIG_NOSYSTEM=1 \
+	DOLT_ROOT_PATH="$test_root/dolt-root"
 
 # The case that runs now, which an evidence bundle describes: its scenario ID, its root directory under
 # the test root, the prefix of its evidence files outside that root, the facts that its comparator gives

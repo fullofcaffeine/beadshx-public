@@ -134,7 +134,9 @@ pseudo-terminal instead. The suite also writes the database fixture, and
 the records that a setup adds, with `env -i`, the same Git config and
 `TZ=UTC`. The suite removes your `BEADS_*`, `BD_*`, `DOLT_*` and `GIT_*`
 variables from its own environment, and its own commands use a `TMPDIR` in
-the test root.
+the test root. Its helpers that open a Dolt database, `fixture-sql` and
+`logical-state`, keep the Dolt global state in the test root too
+(`DOLT_ROOT_PATH`), not in your `$HOME/.dolt`.
 Thus a run writes its temporary files only in the test root.
 
 At the end of each case, the suite makes sure that each side left its
@@ -153,6 +155,22 @@ leak report. It also tests the ages that the human stale views print in
 whole days: when the candidate of a stale case starts, each issue that its
 view lists must be a whole number of days and a half old, within an hour. See
 [Time and the clock](#time-and-the-clock).
+
+Two runs can run at the same time, also with the same `TMPDIR` and `HOME`.
+Each run makes its own test root with `mktemp`. The fixtures, the helpers
+that the run builds, the Git config of the run, and the `HOME`, Dolt global
+state (`$HOME/.dolt`) and `TMPDIR` of each side are all in that root. The
+hygiene test starts two runs at the same time, from one `TMPDIR`, one `HOME`
+and one evidence directory. Each run takes a database case, a case whose
+setup writes rows, and a watch case in which the oracle writes issues. Both
+runs must pass and report no leak. Each side of each case must run in the
+root of its run, with its `HOME`, `TMPDIR` and Git config there too. The
+runs must leave nothing in the shared directories or under `build/`. The
+runs write to only two shared places: the build cache and telemetry of the
+go command, which builds the helpers, and the evidence directory. When two
+runs of one checkout fail the same case at the same time, both copy their
+bundle to the same directory, and the two copies can mix. To keep both, give
+each run its own `BEADSHX_PARITY_EVIDENCE`.
 
 ### Time and the clock
 

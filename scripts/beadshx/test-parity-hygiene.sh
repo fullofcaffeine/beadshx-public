@@ -19,6 +19,12 @@
 #    of a stale case starts, each issue that its view lists is half a day from a whole number of days
 #    old, within an hour, as the clock rule asks ("Time and the clock" in
 #    engdocs/beadshx/compatibility/README.md).
+# 6. Two runs at the same time, from one caller TMPDIR, HOME and evidence directory, share no state
+#    (BHX-M06-04). Each run has its own test root. Each command of a run, the candidate and the oracle
+#    side of its case, runs in that root, with its HOME, Dolt global state, TMPDIR and global Git config
+#    there too. Both runs pass and report that they leaked nothing. Neither writes outside its root:
+#    nothing stays in the shared TMPDIR or evidence directory, under build/ in the repository, or in the
+#    shared HOME, but the telemetry of the go command that builds the helpers.
 #
 # Usage: test-parity-hygiene.sh [ORACLE] [CANDIDATE]
 set -euo pipefail
@@ -82,26 +88,30 @@ run_suite() {
 	return "$status"
 }
 
-# Usage: write_candidate PATH MODE
-# Writes a probe candidate. Each run records in probe/<pid>.* its arguments, the names of its
-# environment variables, some of their values, its stdin, and whether the .git directory where it
-# runs holds the template file. Then MODE decides: probe runs bdhx; leak-process first starts a
-# process that outlives the candidate; leak-file first leaves a file in its TMPDIR; watch-stall runs
-# a process that never starts the watch instead of a --watch command; stale-age first records, for a
-# human stale view, the time and the issues that the view lists, from its --json view.
+# Usage: write_candidate PATH MODE [PROBE]
+# Writes a probe candidate. Each run records in PROBE/<pid>.*, by default probe/<pid>.*, its
+# arguments, the names of its environment variables, some of their values, the directory where it
+# runs, its stdin, and whether the .git directory where it runs holds the template file. Then MODE
+# decides: probe runs bdhx; leak-process first starts a process that outlives the candidate; leak-file
+# first leaves a file in its TMPDIR; watch-stall runs a process that never starts the watch instead of
+# a --watch command; stale-age first records, for a human stale view, the time and the issues that the
+# view lists, from its --json view; parallel first records the invocation of the oracle side of its
+# case, and the first show waits until the test writes PROBE/go.
 write_candidate() {
-	local path="$1" mode="$2"
+	local path="$1" mode="$2" probe="${3:-$scratch/probe}"
 	{
 		printf '#!/usr/bin/env bash\ncandidate=%q\nprobe=%q\nmode=%q\nleak_tag=%q\n' \
-			"$candidate" "$scratch/probe" "$mode" "$leak_tag"
+			"$candidate" "$probe" "$mode" "$leak_tag"
 		cat <<'WRAPPER'
 record="$probe/$$"
 printf '%s\n' "$*" >"$record.argv"
 compgen -e | LC_ALL=C sort >"$record.names"
 {
-	for name in BEADS_ACTOR TMPDIR GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM TZ; do
+	for name in BEADS_ACTOR TMPDIR GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM TZ HOME XDG_CONFIG_HOME DOLT_ROOT_PATH \
+		BEADS_DIR; do
 		printf '%s=%s\n' "$name" "${!name-<unset>}"
 	done
+	printf 'PWD=%s\n' "$(pwd -P)"
 	if [[ -n "${GIT_CONFIG_GLOBAL:-}" && -f "$GIT_CONFIG_GLOBAL" && ! -s "$GIT_CONFIG_GLOBAL" ]]; then
 		printf 'git-global=empty\n'
 	fi
@@ -145,6 +155,21 @@ stale-age)
 			unset BEADS_MEM_PROFILE BEADS_MEM_STATS
 			"$candidate" "${listing_arguments[@]}" --json
 		) >"$record.listing" 2>/dev/null || true
+	fi
+	;;
+parallel)
+	# The oracle side of a case runs first, and writes its invocation in the case root, which holds
+	# this TMPDIR.
+	if [[ -f "${TMPDIR%/*}/oracle.invocation" ]]; then
+		cp -f "${TMPDIR%/*}/oracle.invocation" "$record.oracle"
+	fi
+	# The first show waits for the test, 5 minutes at most.
+	if [[ "${1-}" == show && ! -e "$probe/arrived" ]]; then
+		: >"$probe/arrived"
+		for ((tick = 0; tick < 600; tick++)); do
+			[[ -e "$probe/go" ]] && break
+			sleep 0.5
+		done
 	fi
 	;;
 esac
@@ -320,8 +345,157 @@ for id in test-msg-root test-msg-reply test-cl test-ls-old; do
 	printf '%s\n' "${stale_ids[@]}" | grep -Fxq -- "$id" || problem "no human stale view listed $id"
 done
 
+# 6. Two runs at the same time. Both start from one caller environment: one TMPDIR, one HOME, one
+#    evidence directory, and an ambient Dolt root, Beads directory and global Git config, which would
+#    join the two runs if a command used them. Each run takes the same three cases: a database case
+#    that compares the logical state, a case whose setup writes rows with fixture-sql, and a watch case
+#    in which the oracle writes issues while the watch runs, which a write of the other run would show.
+#    The first show of each run waits until the candidates of both runs reach it, so both runs are
+#    inside a case at once.
+parallel_tmp="$scratch/parallel-tmp"
+parallel_home="$scratch/parallel-home"
+parallel_selection='database/state-equal-show database/types-many-json watch/list-cap'
+mkdir -p "$parallel_tmp" "$parallel_home" "$scratch/parallel-a" "$scratch/parallel-b"
+: >"$scratch/parallel-git-config"
+# A file of the repository that a run writes is newer than this mark.
+: >"$scratch/parallel.mark"
+parallel_pids=()
+for run in a b; do
+	write_candidate "$scratch/bin/bdhx-parallel-$run" parallel "$scratch/parallel-$run"
+	run_suite "$scratch/parallel-$run.log" 1800 /dev/null \
+		env HOME="$parallel_home" "${go_environment[@]}" TMPDIR="$parallel_tmp" \
+		BEADSHX_PARITY_CASE="$parallel_selection" BEADSHX_PARITY_EVIDENCE="$scratch/parallel-evidence" \
+		DOLT_ROOT_PATH="$scratch/parallel-dolt" BEADS_DIR="$scratch/parallel-beads" \
+		GIT_CONFIG_GLOBAL="$scratch/parallel-git-config" \
+		"$suite" "$oracle" "$scratch/bin/bdhx-parallel-$run" &
+	parallel_pids+=("$!")
+done
+# While both runs wait at the show, the shared TMPDIR must hold their two test roots and nothing else.
+parallel_met=0
+parallel_entries=()
+while kill -0 "${parallel_pids[0]}" 2>/dev/null && kill -0 "${parallel_pids[1]}" 2>/dev/null; do
+	if [[ -e "$scratch/parallel-a/arrived" && -e "$scratch/parallel-b/arrived" ]]; then
+		parallel_met=1
+		while IFS= read -r -d '' entry; do
+			parallel_entries+=("${entry##*/}")
+		done < <(find "$parallel_tmp" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+		break
+	fi
+	sleep 0.2
+done
+[[ "$parallel_met" -eq 1 ]] || problem 'the two parallel runs were not inside a case at the same time'
+: >"$scratch/parallel-a/go"
+: >"$scratch/parallel-b/go"
+for index in 0 1; do
+	run=a
+	[[ "$index" -eq 1 ]] && run=b
+	status=0
+	wait "${parallel_pids[index]}" || status=$?
+	[[ "$status" -eq 0 ]] || problem "parallel run $run exited $status, want 0 (log: $scratch/parallel-$run.log)"
+	grep -Fxq 'parity teardown: no leaked process or file' "$scratch/parallel-$run.log" ||
+		problem "parallel run $run did not report its teardown"
+done
+
+# Usage: invocation_facts FILE
+# Prints the directory and the path variables of the invocation file of a side as a probe records
+# them: NAME=VALUE lines, with <unset> for a variable that the side lacks.
+invocation_facts() {
+	local name value
+	printf 'PWD=%s\n' "$(tr '\0' '\n' <"$1" | head -n 1)"
+	for name in HOME TMPDIR XDG_CONFIG_HOME GIT_CONFIG_GLOBAL DOLT_ROOT_PATH BEADS_DIR; do
+		value="$(tr '\0' '\n' <"$1" | sed -n "2,\$s/^$name=//p" | tail -n 1)"
+		printf '%s=%s\n' "$name" "${value:-<unset>}"
+	done
+}
+
+# Usage: check_inside RUN ROOT DESCRIPTION <FACTS
+# Reads the NAME=VALUE lines of a command and adds a problem for each directory or path variable that is
+# not ROOT or a path in it. Only XDG_CONFIG_HOME, DOLT_ROOT_PATH and BEADS_DIR may be <unset>.
+check_inside() {
+	local run="$1" root="$2" description="$3" name value
+	while IFS='=' read -r name value; do
+		case "$name" in
+		PWD | HOME | TMPDIR | GIT_CONFIG_GLOBAL | XDG_CONFIG_HOME | DOLT_ROOT_PATH | BEADS_DIR) ;;
+		*) continue ;;
+		esac
+		case "$value" in
+		"$root" | "$root"/*) ;;
+		'<unset>')
+			case "$name" in
+			XDG_CONFIG_HOME | DOLT_ROOT_PATH | BEADS_DIR) ;;
+			*) problem "parallel run $run: $description runs without $name" ;;
+			esac
+			;;
+		*) problem "parallel run $run: $description has $name outside its test root: $value" ;;
+		esac
+	done
+}
+
+# Each command of a run, the candidate and the oracle side of its case, runs in the test root of that
+# run, with its HOME, TMPDIR, XDG_CONFIG_HOME and global Git config there too. Dolt keeps its global
+# state in $HOME/.dolt, unless DOLT_ROOT_PATH names another directory, which no command gets outside
+# that root, and no command gets BEADS_DIR outside it. The test root of a run is the directory of the
+# shared TMPDIR that holds the TMPDIR of its first command.
+parallel_roots=()
+for run in a b; do
+	root=""
+	oracles=0
+	for facts in "$scratch/parallel-$run"/*.facts; do
+		[[ -f "$facts" ]] || continue
+		record="${facts%.facts}"
+		arguments="$(cat "$record.argv")"
+		if [[ -z "$root" ]]; then
+			tmpdir="$(sed -n 's/^TMPDIR=//p' "$facts")"
+			relative="${tmpdir#"$parallel_tmp"/}"
+			if [[ "$relative" == "$tmpdir" || "$relative" != beadshx-parity-smoke.?*/?* ]]; then
+				problem "parallel run $run: the candidate running '$arguments' has a TMPDIR outside a test root: $tmpdir"
+				break
+			fi
+			root="$parallel_tmp/${relative%%/*}"
+			parallel_roots+=("$root")
+		fi
+		check_inside "$run" "$root" "the candidate running '$arguments'" <"$facts"
+		if [[ -f "$record.oracle" ]]; then
+			oracles=$((oracles + 1))
+			check_inside "$run" "$root" "the oracle of the case where the candidate ran '$arguments'" \
+				< <(invocation_facts "$record.oracle")
+		fi
+	done
+	[[ -n "$root" ]] || problem "parallel run $run: no candidate command ran in a test root"
+	[[ "$oracles" -gt 0 ]] || problem "parallel run $run: no oracle invocation was recorded"
+done
+if [[ ${#parallel_roots[@]} -eq 2 ]]; then
+	[[ "${parallel_roots[0]}" != "${parallel_roots[1]}" ]] ||
+		problem "the two parallel runs share the test root ${parallel_roots[0]##*/}"
+	if [[ "$parallel_met" -eq 1 &&
+		"$(printf '%s\n' "${parallel_entries[@]}")" != "$(printf '%s\n' "${parallel_roots[@]##*/}" | LC_ALL=C sort)" ]]; then
+		problem "while both parallel runs were inside a case, the shared TMPDIR held $(printf '%s ' "${parallel_entries[@]}")instead of their two test roots"
+	fi
+fi
+
+# A run that passes removes its test root and leaves nothing else in the shared TMPDIR. In the shared
+# HOME it writes only the telemetry of the go command that builds its helpers. It writes no evidence
+# bundle, nothing in the ambient Dolt root, Beads directory or Git config, and no file under build/ in
+# the repository, other than the log of a command.sh command that runs this test.
+if [[ -n "$(find "$parallel_tmp" -mindepth 1 -print -quit)" ]]; then
+	problem "the parallel runs left files in the shared TMPDIR: $(cd "$parallel_tmp" && find . -mindepth 1 | tr '\n' ' ')"
+fi
+go_telemetry="$(env HOME="$parallel_home" "${go_environment[@]}" go env GOTELEMETRYDIR)"
+while IFS= read -r -d '' path; do
+	[[ "$go_telemetry" == "$path" || "$go_telemetry" == "$path"/* || "$path" == "$go_telemetry"/* ]] && continue
+	problem "a parallel run wrote in the shared HOME: ${path#"$parallel_home"/}"
+done < <(find "$parallel_home" -mindepth 1 -print0)
+for path in parallel-evidence parallel-dolt parallel-beads; do
+	[[ ! -e "$scratch/$path" ]] || problem "a parallel run wrote $scratch/$path"
+done
+[[ ! -s "$scratch/parallel-git-config" ]] || problem 'a parallel run wrote the ambient global Git config'
+while IFS= read -r -d '' path; do
+	problem "a parallel run wrote in the repository: ${path#"$repository_root"/}"
+done < <(find "$repository_root/build" -newer "$scratch/parallel.mark" ! -path "$repository_root/build/evidence/commands" \
+	! -path "$repository_root/build/evidence/commands/*" -print0)
+
 if [[ "$problems" -ne 0 ]]; then
 	printf 'parity hygiene test: %s problem(s)\n' "$problems" >&2
 	exit 1
 fi
-printf 'parity environment, zone, stdin, Git config, TMPDIR, teardown report and stale ages: PASS\n'
+printf 'parity environment, zone, stdin, Git config, TMPDIR, teardown report, stale ages and parallel isolation: PASS\n'
