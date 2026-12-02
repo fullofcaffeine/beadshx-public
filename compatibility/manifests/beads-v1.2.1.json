@@ -64,7 +64,7 @@
       "path": "compatibility/error-contracts/plan.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "7636a3fedc016e2604633fa00e4a7246e710025d4ee891fb3790f89ca7a36c4c",
+      "sha256": "9643fce223adb14d4b0d8310e423afebcd0cfaa2a0d80e8c091475779ddaba6a",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
@@ -677,12 +677,24 @@
         "source": "inv:error-contracts#diagnosticCodes/validation.failed"
       },
       {
+        "id": "err:code/validation.hierarchy-too-deep",
+        "source": "inv:error-contracts#diagnosticCodes/validation.hierarchy-too-deep"
+      },
+      {
         "id": "err:code/validation.init-destroy-token",
         "source": "inv:error-contracts#diagnosticCodes/validation.init-destroy-token"
       },
       {
+        "id": "err:code/validation.invalid-identifier",
+        "source": "inv:error-contracts#diagnosticCodes/validation.invalid-identifier"
+      },
+      {
         "id": "err:code/validation.invalid-query",
         "source": "inv:error-contracts#diagnosticCodes/validation.invalid-query"
+      },
+      {
+        "id": "err:code/validation.prefix-mismatch",
+        "source": "inv:error-contracts#diagnosticCodes/validation.prefix-mismatch"
       },
       {
         "id": "err:exit/general-failure",

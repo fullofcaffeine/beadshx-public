@@ -66,6 +66,19 @@ enum DiagnosticCode {
 	/** Reserved: `bd init --force` without the destroy token (exit status 12). */
 	ValidationInitDestroyToken;
 
+	/**
+		Reserved: an identifier does not have the form that upstream accepts, such
+		as an explicit issue ID without a hyphen, a prefix, a database or remote
+		name, a commit hash or an external reference (beadshx.domain).
+	**/
+	ValidationInvalidIdentifier;
+
+	/** Reserved: an explicit issue ID's prefix is neither the database's nor an allowed one, so it belongs to another workspace. */
+	ValidationPrefixMismatch;
+
+	/** Reserved: a new child would pass the hierarchy depth limit (upstream CheckHierarchyDepth). */
+	ValidationHierarchyTooDeep;
+
 	/** No workspace or database is found for the command. */
 	NotFoundWorkspace;
 
@@ -164,6 +177,9 @@ function diagnosticCodeId(code:DiagnosticCode):String {
 		case ValidationInvalidQuery: "validation.invalid-query";
 		case ValidationFailed: "validation.failed";
 		case ValidationInitDestroyToken: "validation.init-destroy-token";
+		case ValidationInvalidIdentifier: "validation.invalid-identifier";
+		case ValidationPrefixMismatch: "validation.prefix-mismatch";
+		case ValidationHierarchyTooDeep: "validation.hierarchy-too-deep";
 		case NotFoundWorkspace: "not-found.workspace";
 		case NotFoundIssue: "not-found.issue";
 		case NotFoundMolecule: "not-found.molecule";
@@ -209,6 +225,9 @@ function diagnosticContract(code:DiagnosticCode):DiagnosticContract {
 		case ValidationInvalidQuery: contract(Validation, textOrJson, GeneralFailure);
 		case ValidationFailed: contract(Validation, textOrJson, GeneralFailure);
 		case ValidationInitDestroyToken: reserved(Validation, [CommandOwnedRoute], InitDestroyTokenMissing);
+		case ValidationInvalidIdentifier: reserved(Validation, textOrJson, GeneralFailure);
+		case ValidationPrefixMismatch: reserved(Validation, textOrJson, GeneralFailure);
+		case ValidationHierarchyTooDeep: reserved(Validation, [StderrTextRoute], GeneralFailure);
 		case NotFoundWorkspace: contract(NotFound, [StderrTextRoute], GeneralFailure);
 		case NotFoundIssue: contract(NotFound, textOrJson, GeneralFailure);
 		case NotFoundMolecule: contract(NotFound, [JsonRespectingStdoutRoute], GeneralFailure);
