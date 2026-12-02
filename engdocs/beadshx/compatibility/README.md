@@ -147,7 +147,10 @@ process. A leak fails the run. A run without a leak prints
 `parity teardown: no leaked process or file`.
 [scripts/beadshx/test-parity-hygiene.sh](../../../scripts/beadshx/test-parity-hygiene.sh)
 tests the environment, the zone, stdin, the Git config, the `TMPDIR` and the
-leak report.
+leak report. It also tests the ages that the human stale views print in
+whole days: when the candidate of a stale case starts, each issue that its
+view lists must be a whole number of days and a half old, within an hour. See
+[Time and the clock](#time-and-the-clock).
 
 ### Time and the clock
 

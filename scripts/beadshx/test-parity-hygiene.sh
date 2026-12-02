@@ -14,6 +14,11 @@
 # 3. A candidate that leaves a file in its TMPDIR fails its case, which names that file. The file that
 #    the identity check leaves in the TMPDIR of the harness fails the run.
 # 4. A watch case that fails while its watch runs fails the run, which names and stops the watch.
+# 5. A human stale view prints how many whole days ago each issue that it lists was updated, and each
+#    side counts the days on its own clock, the oracle first (beadshx-m06.13). So when the candidate
+#    of a stale case starts, each issue that its view lists is half a day from a whole number of days
+#    old, within an hour, as the clock rule asks ("Time and the clock" in
+#    engdocs/beadshx/compatibility/README.md).
 #
 # Usage: test-parity-hygiene.sh [ORACLE] [CANDIDATE]
 set -euo pipefail
@@ -82,7 +87,8 @@ run_suite() {
 # environment variables, some of their values, its stdin, and whether the .git directory where it
 # runs holds the template file. Then MODE decides: probe runs bdhx; leak-process first starts a
 # process that outlives the candidate; leak-file first leaves a file in its TMPDIR; watch-stall runs
-# a process that never starts the watch instead of a --watch command.
+# a process that never starts the watch instead of a --watch command; stale-age first records, for a
+# human stale view, the time and the issues that the view lists, from its --json view.
 write_candidate() {
 	local path="$1" mode="$2"
 	{
@@ -126,6 +132,21 @@ watch-stall)
 		exec -a "$leak_tag" sleep 600
 	fi
 	;;
+stale-age)
+	# The --json view lists the same issues. It leaves out --cpu-profile and the memory profile
+	# variables, which write files that the case compares.
+	if [[ " $* " == *' stale '* && " $* " != *' --json '* ]]; then
+		listing_arguments=()
+		for argument in "$@"; do
+			[[ "$argument" == --cpu-profile ]] || listing_arguments+=("$argument")
+		done
+		date -u +%s >"$record.time"
+		(
+			unset BEADS_MEM_PROFILE BEADS_MEM_STATS
+			"$candidate" "${listing_arguments[@]}" --json
+		) >"$record.listing" 2>/dev/null || true
+	fi
+	;;
 esac
 exec "$candidate" "$@"
 WRAPPER
@@ -140,7 +161,7 @@ mkdir -p "$scratch/bin" "$scratch/probe" "$scratch/caller-home" "$scratch/git-te
 : >"$scratch/git-template/hygiene-template-file"
 printf '[init]\n\ttemplateDir = %s\n' "$scratch/git-template" >"$scratch/caller-home/.gitconfig"
 printf 'input that no side may read\n' >"$scratch/stdin"
-for mode in probe leak-process leak-file watch-stall; do
+for mode in probe leak-process leak-file watch-stall stale-age; do
 	write_candidate "$scratch/bin/bdhx-$mode" "$mode"
 done
 
@@ -265,8 +286,42 @@ if pgrep -f "$leak_tag" >/dev/null; then
 	pkill -f "$leak_tag" || true
 fi
 
+# 5. The stale cases. Only the stale-age mode writes a listing.
+mkdir -p "$scratch/stale-run"
+status=0
+run_suite "$scratch/stale.log" 1800 /dev/null \
+	env TMPDIR="$scratch/stale-run" BEADSHX_PARITY_CASE='database/*stale*' \
+	BEADSHX_PARITY_EVIDENCE="$scratch/stale-evidence" "$suite" "$oracle" "$scratch/bin/bdhx-stale-age" ||
+	status=$?
+[[ "$status" -eq 0 ]] || problem "the stale run exited $status, want 0 (log: $scratch/stale.log)"
+stale_ids=()
+for listing in "$scratch/probe"/*.listing; do
+	[[ -f "$listing" ]] || continue
+	record="${listing%.listing}"
+	# A view that fails lists nothing.
+	jq -e 'type == "array"' "$listing" >/dev/null 2>&1 || continue
+	arguments="$(cat "$record.argv")"
+	# Each issue, and how many seconds past a whole number of days old it is.
+	if ! ages="$(jq -r --argjson now "$(cat "$record.time")" \
+		'.[] | "\(.id) \(($now - (.updated_at | fromdateiso8601)) % 86400)"' "$listing")"; then
+		problem "could not read the update times that the stale view '$arguments' lists"
+		continue
+	fi
+	while read -r id offset; do
+		[[ -n "$id" ]] || continue
+		stale_ids+=("$id")
+		if ((offset < 39600 || offset > 46800)); then
+			problem "the stale view '$arguments' lists $id, which is $((offset / 3600)) h $((offset % 3600 / 60)) min past a whole number of days old as the candidate starts; want 12 h, within an hour"
+		fi
+	done <<<"$ages"
+done
+# The views list the open messages of the seed, the color records and the labeled stale records.
+for id in test-msg-root test-msg-reply test-cl test-ls-old; do
+	printf '%s\n' "${stale_ids[@]}" | grep -Fxq -- "$id" || problem "no human stale view listed $id"
+done
+
 if [[ "$problems" -ne 0 ]]; then
 	printf 'parity hygiene test: %s problem(s)\n' "$problems" >&2
 	exit 1
 fi
-printf 'parity environment, zone, stdin, Git config, TMPDIR and teardown report: PASS\n'
+printf 'parity environment, zone, stdin, Git config, TMPDIR, teardown report and stale ages: PASS\n'

@@ -2504,6 +2504,30 @@ compare_real_database_sql() {
 	real_database_extra_sql=""
 }
 
+# The UTC time this many seconds from now, in SQL DATETIME form. A case that depends on an age or a
+# date computes its fixture times with it, far from each edge, so both sides read the same times
+# ("Time and the clock" in engdocs/beadshx/compatibility/README.md).
+fixture_time() {
+	jq -nr --argjson offset "$1" 'now + $offset | floor | strftime("%Y-%m-%d %H:%M:%S")'
+}
+
+# Usage: stale_ages_sql
+# The human stale view prints how many whole days ago each issue that it lists was updated
+# (displayStaleIssues, cmd/bd/stale.go:76-80), and each side counts the days on its own clock, the
+# oracle first. A fixed update time ages by one day at one second of each day, so a run whose two
+# sides straddle that second fails (beadshx-m06.13). These statements date the issues that the human
+# stale cases list a whole number of days and a half before now, in the order of their fixture
+# times: the labeled stale records, the open messages of the seed and the color records. A case runs
+# them as its fixture SQL, after its imports.
+stale_ages_sql() {
+	printf "UPDATE issues SET updated_at = '%s' WHERE %s\n" \
+		"$(fixture_time $((-90 * 86400 - 43200)))" "id = 'test-ls-old'" \
+		"$(fixture_time $((-60 * 86400 - 43200)))" "id = 'test-ls-mid'" \
+		"$(fixture_time $((-45 * 86400 - 43200)))" "id = 'test-msg-root'" \
+		"$(fixture_time $((-44 * 86400 - 43200)))" "id = 'test-msg-reply'" \
+		"$(fixture_time $((-43 * 86400 - 43200)))" "id LIKE 'test-cl%'"
+}
+
 # Usage: compare_real_database_state NAME STATE-MODE COMPARISON ARGUMENT...
 # A database case that also compares the logical state in STATE-MODE: see real_database_logical_state.
 compare_real_database_state() {
@@ -2628,7 +2652,7 @@ compare_real_database profile-count exact count --cpu-profile
 compare_real_database profile-ready exact ready --cpu-profile
 compare_real_database profile-search exact search parity --cpu-profile
 compare_real_database profile-query exact query status=open --cpu-profile
-compare_real_database profile-stale exact stale --cpu-profile
+compare_real_database_sql profile-stale exact "$(stale_ages_sql)" stale --cpu-profile
 compare_real_database profile-orphans exact orphans --cpu-profile
 compare_real_database profile-children exact children "$real_database_epic_id" --cpu-profile
 compare_real_database profile-dep-list exact dep list "$real_database_issue_id" --cpu-profile
@@ -6103,17 +6127,18 @@ compare_real_database search-created-after-date-json exact search parity --creat
 compare_real_database search-updated-before-tomorrow-json exact search parity --updated-before tomorrow --json
 compare_real_database search-closed-after-weeks-json exact search parity --closed-after -1w --json
 compare_real_database search-invalid-created-before exact search parity --created-before 6x
-compare_real_database stale-default exact stale
-compare_real_database stale-human exact stale --days 1
+# The human views print the age of each issue in whole days: see stale_ages_sql.
+compare_real_database_sql stale-default exact "$(stale_ages_sql)" stale
+compare_real_database_sql stale-human exact "$(stale_ages_sql)" stale --days 1
 compare_real_database stale-json exact stale --days 1 --json
 # Upstream prints an empty stale result as [] (renderStale, cmd/bd/stale.go:59-64): no fixture
 # issue is 100000 days old.
 compare_real_database stale-none-json exact stale --days 100000 --json
 compare_real_database stale-none-human exact stale --days 100000
-compare_real_database stale-status-open exact stale --days 1 --status open
+compare_real_database_sql stale-status-open exact "$(stale_ages_sql)" stale --days 1 --status open
 compare_real_database stale-status-deferred exact stale --days 1 --status deferred
-compare_real_database stale-limit exact stale --days 1 --limit 1
-compare_real_database stale-short-flags exact stale -d 1 -s open -n 1
+compare_real_database_sql stale-limit exact "$(stale_ages_sql)" stale --days 1 --limit 1
+compare_real_database_sql stale-short-flags exact "$(stale_ages_sql)" stale -d 1 -s open -n 1
 compare_real_database stale-invalid-days exact stale --days 0
 compare_real_database stale-invalid-days-json exact stale --days 0 --json
 compare_real_database stale-invalid-status-json exact stale --status closed --json
@@ -6710,7 +6735,9 @@ real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_real_database_colors label-list-color exact CLICOLOR_FORCE=1 label list test-cl-p0
 compare_real_database_colors label-list-color-none exact CLICOLOR_FORCE=1 label list "$real_database_bug_id"
 compare_real_database_colors label-list-all-color exact CLICOLOR_FORCE=1 label list-all
+real_database_extra_sql="$(stale_ages_sql)"
 compare_real_database_colors stale-color exact CLICOLOR_FORCE=1 stale --days 1
+real_database_extra_sql=""
 compare_real_database_colors stale-color-none exact CLICOLOR_FORCE=1 stale --days 100000
 compare_real_database_colors orphans-color exact CLICOLOR_FORCE=1 orphans --details
 compare_real_database_colors orphans-color-none exact CLICOLOR_FORCE=1 orphans --label nothing
@@ -6722,7 +6749,9 @@ real_database_extra_sql="$custom_statuses_sql"
 compare_real_database_colors statuses-color-custom exact CLICOLOR_FORCE=1 statuses
 real_database_extra_sql=""
 compare_real_database_colors ping-color ping-human CLICOLOR_FORCE=1 ping
+real_database_extra_sql="$(stale_ages_sql)"
 compare_real_database_colors stale-color-pipe exact "" stale --days 1
+real_database_extra_sql=""
 compare_real_database_colors status-color-pipe exact "" status
 # Upstream prints "📌 " before the ID of an issue with the pinned flag in the flat and long views of
 # list (pinIndicator, cmd/bd/list_format.go:24-29), inside the closed style for a closed issue. The
@@ -7616,7 +7645,11 @@ compare_real_database list-created-before-years-json exact list --created-before
 compare_real_database list-invalid-duration-amount exact list --created-after 99999999999999999999d
 compare_real_database list-invalid-natural-language exact list --due-before 'next year'
 compare_real_database list-exclude-type-json exact list --exclude-type bug,epic --json
-compare_real_database list-overdue-json exact list --overdue --json
+# --overdue compares each due time with the time of each side's own run (sqlbuild/filter.go:288-291),
+# so this case makes the seed's open issue due ten days before the case, far from that edge.
+compare_real_database_sql list-overdue-json exact \
+	"UPDATE issues SET due_at = '$(fixture_time $((-10 * 86400)))' WHERE id = '$real_database_issue_id'" \
+	list --overdue --json
 compare_real_database list-deferred-json exact list --deferred --json
 compare_real_database list-offset-json exact list --offset 1 --limit 2 --json
 compare_real_database list-skip-labels-json exact list --skip-labels --json
@@ -7834,7 +7867,7 @@ compare_real_database ready-unassigned-limit-group exact ready -un1
 compare_real_database ready-reverse-group-unknown exact ready -rn1
 compare_real_database count-type-shorthand-attached exact count -tbug
 compare_real_database search-status-shorthand-attached exact search parity -sopen
-compare_real_database stale-status-shorthand-attached exact stale -sopen
+compare_real_database_sql stale-status-shorthand-attached exact "$(stale_ages_sql)" stale -sopen
 compare_real_database dep-list-type-shorthand-attached exact dep list "$real_database_issue_id" -tblocks
 compare_real_database query-all-reverse-group exact query -ar status=open --sort title
 compare_real_database show-watch-unknown-group exact show "$real_database_issue_id" -wx
@@ -7976,7 +8009,9 @@ labeled_stale_records="$(printf '%s\n' \
 compare_real_database_import stale-labels-json exact "$labeled_stale_records" stale --days 1 --json
 compare_real_database_import stale-labels-limit-json exact "$labeled_stale_records" stale --days 1 --limit 2 --json
 compare_real_database_import stale-labels-status-json exact "$labeled_stale_records" stale --days 1 --status in_progress --json
+real_database_extra_sql="$(stale_ages_sql)"
 compare_real_database_import stale-labels-human exact "$labeled_stale_records" stale --days 1
+real_database_extra_sql=""
 compare_real_database show-thread-human exact show test-msg-leaf --thread
 compare_real_database show-thread-json exact show test-msg-leaf ignored-second --thread --json
 compare_real_database show-thread-disabled exact show test-msg-root --thread=false
@@ -8019,14 +8054,10 @@ lease_claim_sql() {
 		"UPDATE issues SET status = 'in_progress', assignee = 'fixture', started_at = '2026-11-01 10:00:00', updated_at = '2026-11-01 10:00:00' WHERE id = '$1'" \
 		"INSERT INTO leases (issue_id, holder, granted_at, lease_expires_at, heartbeat_at, granted_node) VALUES ('$1', 'fixture', '2026-11-01 10:00:00', '$2', '$3', '$4')"
 }
-# The UTC time this many seconds from now, in SQL DATETIME form.
-lease_time() {
-	jq -nr --argjson offset "$1" 'now + $offset | floor | strftime("%Y-%m-%d %H:%M:%S")'
-}
-lease_hours_sql="$(lease_claim_sql "$real_database_child_id" "$(lease_time 12600)" "$(lease_time -5400)" '')"
-lease_days_sql="$(lease_claim_sql "$real_database_child_id" "$(lease_time 302400)" "$(lease_time -216000)" node-b)"
+lease_hours_sql="$(lease_claim_sql "$real_database_child_id" "$(fixture_time 12600)" "$(fixture_time -5400)" '')"
+lease_days_sql="$(lease_claim_sql "$real_database_child_id" "$(fixture_time 302400)" "$(fixture_time -216000)" node-b)"
 lease_expired_sql="$(lease_claim_sql "$real_database_child_id" '2026-01-01 00:00:00' '2026-01-01 00:00:00' '')"
-lease_own_node_sql="$(lease_claim_sql "$real_database_child_id" "$(lease_time 108000)" "$(lease_time 3600)" node-a)"
+lease_own_node_sql="$(lease_claim_sql "$real_database_child_id" "$(fixture_time 108000)" "$(fixture_time 3600)" node-a)"
 lease_labeled_sql="$lease_days_sql"$'\n'"INSERT INTO labels (issue_id, label) VALUES ('$real_database_child_id', 'claimed')"
 compare_real_database_sql lease-show-hours exact "$lease_hours_sql" show "$real_database_child_id"
 compare_real_database_sql lease-show-long-days exact "$lease_days_sql" show "$real_database_child_id" --long
@@ -8056,7 +8087,7 @@ real_database_extra_env=(NO_COLOR= CLICOLOR_FORCE=1)
 compare_real_database_sql lease-show-color-long exact "$lease_hours_sql" show "$real_database_child_id" --long
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 # A lease row on an issue that is not in progress shows in the JSON fields, but not as a Lease line.
-lease_open_sql="INSERT INTO labels (issue_id, label) VALUES ('$real_database_bug_id', 'leased')"$'\n'"INSERT INTO leases (issue_id, holder, granted_at, lease_expires_at, heartbeat_at, granted_node) VALUES ('$real_database_bug_id', 'fixture', '2026-11-01 10:00:00', '$(lease_time 108000)', '2026-11-01 10:00:00', '')"
+lease_open_sql="INSERT INTO labels (issue_id, label) VALUES ('$real_database_bug_id', 'leased')"$'\n'"INSERT INTO leases (issue_id, holder, granted_at, lease_expires_at, heartbeat_at, granted_node) VALUES ('$real_database_bug_id', 'fixture', '2026-11-01 10:00:00', '$(fixture_time 108000)', '2026-11-01 10:00:00', '')"
 compare_real_database_sql lease-open-show exact "$lease_open_sql" show "$real_database_bug_id"
 compare_real_database_sql lease-open-show-json exact "$lease_open_sql" show "$real_database_bug_id" --json
 # Stale leaves out an issue with a lease heartbeat since the cutoff, however old its update
@@ -8626,7 +8657,7 @@ compare_real_database reinit-config-warning-info-json exact info --json
 compare_real_database reinit-config-warning-children exact children "$real_database_epic_id"
 compare_real_database reinit-config-warning-search exact search parity
 compare_real_database reinit-config-warning-query-json exact query status=open --json
-compare_real_database reinit-config-warning-stale exact stale
+compare_real_database_sql reinit-config-warning-stale exact "$(stale_ages_sql)" stale
 compare_real_database reinit-config-warning-orphans exact orphans
 compare_real_database reinit-config-warning-status exact status
 compare_real_database reinit-config-warning-ping ping-human ping
@@ -9910,7 +9941,8 @@ for schema_sql in "$schema_ahead_sql" "$schema_behind_sql"; do
 		--readonly comments "$real_database_issue_id"
 	compare_real_database_sql "schema-$schema_case-ignored-where" exact "$schema_sql" where
 	compare_real_database_sql "schema-$schema_case-ignored-count" exact "$schema_sql" --readonly count
-	compare_real_database_sql "schema-$schema_case-ignored-stale" exact "$schema_sql" --readonly stale --days 1
+	compare_real_database_sql "schema-$schema_case-ignored-stale" exact "$schema_sql"$'\n'"$(stale_ages_sql)" \
+		--readonly stale --days 1
 	# Upstream checks once, at the store open of the pre-run, however many reads the command makes
 	# after it: the two counts of a grouped count, the custom statuses that search --status reads
 	# first, the parent of each ready issue, the list reads of a --parent tree, and the later
@@ -10187,7 +10219,7 @@ compare_real_database debug-query-json exact query status=open --json
 compare_real_database debug-status exact status
 compare_real_database debug-info-json exact info --json
 compare_real_database debug-ping ping-human ping
-compare_real_database debug-stale exact stale
+compare_real_database_sql debug-stale exact "$(stale_ages_sql)" stale
 compare_real_database debug-orphans exact orphans
 compare_real_database debug-blocked exact blocked
 compare_real_database debug-children exact children "$real_database_epic_id"
@@ -10310,7 +10342,7 @@ compare_no_workspace_env debug_no_workspace_unknown_command BD_DEBUG=1 frobnicat
 compare_real_database_config debug-local-only-sandbox-where exact 'dolt.local-only: true' where --sandbox
 compare_real_database_config debug-local-only-list exact 'dolt.local-only: true' list
 real_database_extra_env=(BD_DEBUG=1 BD_DOLT_LOCAL_ONLY=true)
-compare_real_database debug-local-only-variable-stale exact stale
+compare_real_database_sql debug-local-only-variable-stale exact "$(stale_ages_sql)" stale
 real_database_extra_env=(BD_DEBUG=1)
 # ready --explain logs a failure of each read after GetBlockedIssues, with no line feed after it
 # (cmd/bd/ready.go:474-505). Without thread_id the dependency records fail; without the type column
@@ -10380,7 +10412,7 @@ compare_real_database verbose-query-json exact query status=open --json -v
 compare_real_database verbose-status exact status -v
 compare_real_database verbose-info-json exact info --json -v
 compare_real_database verbose-ping ping-human ping -v
-compare_real_database verbose-stale exact stale -v
+compare_real_database_sql verbose-stale exact "$(stale_ages_sql)" stale -v
 compare_real_database verbose-orphans exact orphans -v
 compare_real_database verbose-blocked exact blocked -v
 compare_real_database verbose-children exact children "$real_database_epic_id" -v
