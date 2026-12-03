@@ -103,6 +103,100 @@ each command in detail.
 [Known limits](engdocs/beadshx/compatibility/limits.md) lists every known
 difference from upstream.
 
+## What Haxe changes
+
+BeadsHX matches upstream output byte for byte for the commands it ports, and
+writes them in typed Haxe. The port is also an experiment in what that
+changes. These are the results so far. Each claim links to code that you can
+check, and [What Haxe changes: the evidence](engdocs/beadshx/why-haxe.md)
+gives the details, the counts and the costs.
+
+- **Failures are typed data, and the compiler checks every case.** A lookup
+  ends in one of a closed set of outcomes, and a `switch` without a default
+  case must handle each one:
+
+  ```haxe
+  // src/beadshx/domain/PartialIssueId.hx
+  return switch resolution {
+  	case ResolvedIssueId(_): null;
+  	case UnmatchedIssueId: IssueNotFound(input.toString());
+  	case AmbiguousIssueId(matches): IssueIdAmbiguous(input.toString(), matches.map(match -> match.toString()));
+  };
+  ```
+
+  Upstream checks for the sentinel error first, then falls back to searching
+  the message text (`strings.Contains(err.Error(), "no issue found matching")`).
+  Upstream's product code searches error text like this in 32 places. In
+  BeadsHX, one function writes each message. When the "no issue found"
+  messages moved to it, 11 hand-copied strings went away, and 13 new parity
+  cases found and fixed a quoting difference from upstream. Every
+  [diagnostic code](src/beadshx/diagnostic/DiagnosticCode.hx) needs an ID,
+  an exit status and an output route before the program compiles. About a
+  third of the failure sites still carry a bare message; they move to typed
+  codes as the port continues.
+- **Side effects stay at the edges.** Every line that `bdhx` prints goes
+  through one output port. The query engine turns a query into a plan that
+  tests can inspect, and it does its time work through a one-method
+  interface, so its tests run with a fake, without a Go build or a database.
+  This is a design choice that any language allows; Haxe enums and switches
+  make it cheap.
+- **Every ported behavior is checked against upstream.** About 4,000 parity
+  cases run `bdhx` and the real `bd` binary and compare stdout, stderr and
+  the exit code. Most cases also check that `bdhx` changed no file, and some
+  compare the database state. A typed error plan, a hash of every generated
+  Go file, and a limit on handwritten Go that may only go down guard the
+  rest.
+- **Duplicate rules become visible.** Writing each rule once, as a type with
+  a parser, showed where upstream has two: two parsers for child issue IDs
+  that disagree on `bd-abc.`, two tables of issue-type aliases with different
+  entries, and two database-name checks. BeadsHX keeps both versions where
+  upstream uses both, explicit and tested.
+- **Mixed-up arguments stop compiling.** Upstream passes issue IDs, prefixes
+  and database names as plain strings, so swapping two arguments still
+  compiles. In BeadsHX they are distinct types, such as
+  [`IssueId`](src/beadshx/domain/IssueId.hx) and
+  [`IssuePrefix`](src/beadshx/domain/IssuePrefix.hx). Code can make one only
+  through a parser, or from a value that the database returned, and at run
+  time it is a plain string. These types are defined and tested against
+  upstream's own test tables; the commands start to use them next.
+
+### Why this suits AI-assisted engineering
+
+Typed compile errors and the parity oracle let an agent find and fix its own
+mistakes before a person reviews the work. AI agents wrote about nine in ten
+commits since v1.2.1, under the owner's direction and review. A type error
+names the line and the mismatch. An exhaustive switch lists every place a new
+case must reach. Upstream file-and-line references in the documentation let a
+reviewer, human or agent, check each rule. The parity suite decides what
+upstream would print, so no one has to guess. The other checks stop real
+mistakes too: for example, the Windows build of the generated Go refused a
+draft that used a Unix-only file handle.
+
+The port also improves the compiler. BeadsHX is the main real-world test of
+the haxe.go compiler ([reflaxe.go](https://github.com/fullofcaffeine/reflaxe.go)):
+it found more than 15 compiler defects that are now fixed in the compiler,
+most with a regression test. It also drives compile speed: one round of that
+work cut the Haxe compile step of BeadsHX by a third.
+
+### What it costs
+
+- `bdhx` is read-only for now, so this compares a partial port with a full
+  issue tracker.
+- The typed domain is new, and most commands do not use it yet. About 40
+  untyped values remain at the SQL boundary, and the rule against untyped
+  code is enforced by review until its CI check lands. Haxe null safety is
+  not enabled.
+- The code is not always smaller. Some ported features are shorter than
+  upstream (`count`, `query`, `dep tree`), and `ready` is longer. The command
+  layer is one large file that still needs splitting.
+- The generated Go is about four times the size of the Haxe source and is not
+  meant for people to read. A Go stack trace points at generated code.
+- The compiler is young. BeadsHX still finds defects in it, and each update
+  of the compiler lock touches about 15 files.
+- About 2,700 lines of handwritten Go remain, for server-mode reads. They may
+  only shrink. Runtime speed and binary size are not compared with upstream
+  yet.
+
 ## Documentation
 
 - [Compatibility reference](engdocs/beadshx/compatibility/README.md): how
@@ -112,6 +206,8 @@ difference from upstream.
   from the [compatibility manifest](compatibility/manifests/beads-v1.2.1.json).
 - [Read-only development preview](engdocs/beadshx/operations/readonly-preview.md):
   what the read-only profile qualifies, and how to reproduce it.
+- [What Haxe changes: the evidence](engdocs/beadshx/why-haxe.md): what the
+  typed Haxe port changes in the code, how it is checked, and what it costs.
 - [Port specification](beadshx-complete-port-prd.md) and
   [source index](engdocs/beadshx/program/source-index.md): the scope of the
   port and its evidence.
