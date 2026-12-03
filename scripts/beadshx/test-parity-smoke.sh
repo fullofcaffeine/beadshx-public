@@ -7672,9 +7672,11 @@ compare_real_database list-invalid-duration-amount exact list --created-after 99
 compare_real_database list-invalid-natural-language exact list --due-before 'next year'
 compare_real_database list-exclude-type-json exact list --exclude-type bug,epic --json
 # --overdue compares each due time with the time of each side's own run (sqlbuild/filter.go:288-291),
-# so this case makes the seed's open issue due ten days before the case, far from that edge.
+# so this case makes the seed's open issue due ten days before the case, far from that edge. Each side
+# runs the update on its own copy, and Dolt refreshes updated_at on an update, so a side that ran it one
+# second later printed another updated_at; setting updated_at = updated_at keeps the seed's value on both.
 compare_real_database_sql list-overdue-json exact \
-	"UPDATE issues SET due_at = '$(fixture_time $((-10 * 86400)))' WHERE id = '$real_database_issue_id'" \
+	"UPDATE issues SET due_at = '$(fixture_time $((-10 * 86400)))', updated_at = updated_at WHERE id = '$real_database_issue_id'" \
 	list --overdue --json
 compare_real_database list-deferred-json exact list --deferred --json
 compare_real_database list-offset-json exact list --offset 1 --limit 2 --json
