@@ -300,7 +300,7 @@ No command uses the `development_fallback` lane.
 | capabilities | partial | beadshx-m02.4 | 14 |
 | operations | complete | none | 13 |
 | outputs | partial | beadshx-m02.1 | 6 |
-| errors | partial | beadshx-m02.1 | 83 |
+| errors | partial | beadshx-m02.1 | 87 |
 | data | partial | beadshx-m02.2 | 24 |
 | effects | complete | none | 21 |
 | nativeBoundaries | partial | beadshx-m02.4 | 15 |
@@ -315,7 +315,7 @@ No command uses the `development_fallback` lane.
 | `inv:command-tree` | beadshx-m02-01 | `compatibility/upstream-v1.2.1-command-inventory.json.gz` | `076907a38a87011daecec59dae8d34cee987a62c45b24a710b612c5b6893279f` |
 | `inv:daily-workflow` | beadshx-m02-09 | `compatibility/daily-workflow/profile.json` | `fd9899ff3a728682fb61855c714c1ef6978227143402f1c3d5571ad25625ba25` |
 | `inv:effect-contracts` | beadshx-m02-06 | `compatibility/effect-contracts/plan.json` | `d194a4cac587b2cfb05e15e5333fe6d8731ac318798bd53c9eb38c8a8c40d0b1` |
-| `inv:error-contracts` | beadshx-m02-03 | `compatibility/error-contracts/plan.json` | `9643fce223adb14d4b0d8310e423afebcd0cfaa2a0d80e8c091475779ddaba6a` |
+| `inv:error-contracts` | beadshx-m02-03 | `compatibility/error-contracts/plan.json` | `d97c2faa6667547db34ed885b665e5c7f2806db918d787e2bb60fed389e4f2ef` |
 | `inv:native-pressure-policy` | beadshx-m02-07 | `compatibility/native-pressure/policy.json` | `bd8c58fbc773d7764e01f5ce7ccfac6c8ac07ce9235bb7d5921fedf510fd8c82` |
 | `inv:output-contracts` | beadshx-m02-02 | `compatibility/output-contracts/plan.json` | `776d6255ddc67cc752f4374b0b2fe449304b492028aa079c128d2496ee42f508` |
 | `inv:performance-comparison` | beadshx-m02-08 | `compatibility/performance-baseline/comparison.json` | `8d97045c3ab793df904ddbcb701b5d3f8060cad8b072c3d0a487518cd7a78500` |

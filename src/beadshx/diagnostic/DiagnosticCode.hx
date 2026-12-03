@@ -79,6 +79,20 @@ enum DiagnosticCode {
 	/** Reserved: a new child would pass the hierarchy depth limit (upstream CheckHierarchyDepth). */
 	ValidationHierarchyTooDeep;
 
+	/**
+		Reserved: an issue field has a value that upstream refuses, such as an
+		empty title, a priority outside 0 to 4, an unknown status or type, a
+		negative estimate, malformed metadata or an incoherent storage class
+		(beadshx.domain.IssueFailure).
+	**/
+	ValidationInvalidIssueField;
+
+	/** Reserved: a status.custom value that upstream ParseCustomStatusConfig refuses. */
+	ValidationInvalidCustomStatuses;
+
+	/** Reserved: an issue's text misses a required template section, or its close reason is empty or terse (bd lint, validation.on-close). */
+	ValidationIssueContent;
+
 	/** No workspace or database is found for the command. */
 	NotFoundWorkspace;
 
@@ -99,6 +113,13 @@ enum DiagnosticCode {
 
 	/** Reserved: another actor holds the claim that `bd update --claim` asks for. */
 	ConflictClaimHeld;
+
+	/**
+		Reserved: the issue's state refuses the operation: a template, a pinned or
+		hooked issue, a closed issue, another actor's assignment or live claim, or
+		an epic with open children (upstream internal/validation/issue.go).
+	**/
+	ConflictIssueState;
 
 	/** Reserved: `bd sync` stops at a conflict (exit status 2). */
 	ConflictSync;
@@ -180,6 +201,9 @@ function diagnosticCodeId(code:DiagnosticCode):String {
 		case ValidationInvalidIdentifier: "validation.invalid-identifier";
 		case ValidationPrefixMismatch: "validation.prefix-mismatch";
 		case ValidationHierarchyTooDeep: "validation.hierarchy-too-deep";
+		case ValidationInvalidIssueField: "validation.invalid-issue-field";
+		case ValidationInvalidCustomStatuses: "validation.invalid-custom-statuses";
+		case ValidationIssueContent: "validation.issue-content";
 		case NotFoundWorkspace: "not-found.workspace";
 		case NotFoundIssue: "not-found.issue";
 		case NotFoundMolecule: "not-found.molecule";
@@ -187,6 +211,7 @@ function diagnosticCodeId(code:DiagnosticCode):String {
 		case ConflictWorkspaceGateBusy: "conflict.workspace-gate-busy";
 		case ConflictWorkspaceIdentityMismatch: "conflict.workspace-identity-mismatch";
 		case ConflictClaimHeld: "conflict.claim-held";
+		case ConflictIssueState: "conflict.issue-state";
 		case ConflictSync: "conflict.sync";
 		case ConflictSyncRetriesExhausted: "conflict.sync-retries-exhausted";
 		case ConflictSyncDirtyStuck: "conflict.sync-dirty-stuck";
@@ -228,6 +253,9 @@ function diagnosticContract(code:DiagnosticCode):DiagnosticContract {
 		case ValidationInvalidIdentifier: reserved(Validation, textOrJson, GeneralFailure);
 		case ValidationPrefixMismatch: reserved(Validation, textOrJson, GeneralFailure);
 		case ValidationHierarchyTooDeep: reserved(Validation, [StderrTextRoute], GeneralFailure);
+		case ValidationInvalidIssueField: reserved(Validation, textOrJson, GeneralFailure);
+		case ValidationInvalidCustomStatuses: reserved(Validation, [StderrTextRoute], GeneralFailure);
+		case ValidationIssueContent: reserved(Validation, [StderrTextRoute], GeneralFailure);
 		case NotFoundWorkspace: contract(NotFound, [StderrTextRoute], GeneralFailure);
 		case NotFoundIssue: contract(NotFound, textOrJson, GeneralFailure);
 		case NotFoundMolecule: contract(NotFound, [JsonRespectingStdoutRoute], GeneralFailure);
@@ -235,6 +263,7 @@ function diagnosticContract(code:DiagnosticCode):DiagnosticContract {
 		case ConflictWorkspaceGateBusy: contract(Conflict, [JsonRespectingStdoutRoute], GeneralFailure);
 		case ConflictWorkspaceIdentityMismatch: contract(Conflict, [CommandOwnedRoute], GeneralFailure);
 		case ConflictClaimHeld: reserved(Conflict, [CommandOwnedRoute], GeneralFailure);
+		case ConflictIssueState: reserved(Conflict, [StderrTextRoute, JsonRespectingStdoutRoute, CommandOwnedRoute], GeneralFailure);
 		case ConflictSync: reserved(Conflict, [CommandOwnedRoute], SyncConflict);
 		case ConflictSyncRetriesExhausted: reserved(Conflict, [CommandOwnedRoute], SyncRetriesExhausted);
 		case ConflictSyncDirtyStuck: reserved(Conflict, [CommandOwnedRoute], SyncDirtyStuck);

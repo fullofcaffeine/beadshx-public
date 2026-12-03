@@ -64,7 +64,7 @@
       "path": "compatibility/error-contracts/plan.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "9643fce223adb14d4b0d8310e423afebcd0cfaa2a0d80e8c091475779ddaba6a",
+      "sha256": "d97c2faa6667547db34ed885b665e5c7f2806db918d787e2bb60fed389e4f2ef",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
@@ -553,6 +553,10 @@
         "source": "inv:error-contracts#diagnosticCodes/conflict.init-remote-divergence"
       },
       {
+        "id": "err:code/conflict.issue-state",
+        "source": "inv:error-contracts#diagnosticCodes/conflict.issue-state"
+      },
+      {
         "id": "err:code/conflict.proxy-child-lock-held",
         "source": "inv:error-contracts#diagnosticCodes/conflict.proxy-child-lock-held"
       },
@@ -685,12 +689,24 @@
         "source": "inv:error-contracts#diagnosticCodes/validation.init-destroy-token"
       },
       {
+        "id": "err:code/validation.invalid-custom-statuses",
+        "source": "inv:error-contracts#diagnosticCodes/validation.invalid-custom-statuses"
+      },
+      {
         "id": "err:code/validation.invalid-identifier",
         "source": "inv:error-contracts#diagnosticCodes/validation.invalid-identifier"
       },
       {
+        "id": "err:code/validation.invalid-issue-field",
+        "source": "inv:error-contracts#diagnosticCodes/validation.invalid-issue-field"
+      },
+      {
         "id": "err:code/validation.invalid-query",
         "source": "inv:error-contracts#diagnosticCodes/validation.invalid-query"
+      },
+      {
+        "id": "err:code/validation.issue-content",
+        "source": "inv:error-contracts#diagnosticCodes/validation.issue-content"
       },
       {
         "id": "err:code/validation.prefix-mismatch",

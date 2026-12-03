@@ -92,8 +92,11 @@ private function dotCount(value:String):Int {
 	return count;
 }
 
-/** fmt.Sscanf(text, "%d", &n) for a Go `int` of 64 bits; null where Sscanf returns an error. */
-private function scanDecimal(text:String):Null<Int64> {
+/**
+	fmt.Sscanf(text, "%d", &n) for a Go `int` of 64 bits; null where Sscanf
+	returns an error. IssuePriority reads a priority with it too.
+**/
+function scanDecimal(text:String):Null<Int64> {
 	var index = 0;
 	while (index < text.length) {
 		final code = text.charCodeAt(index);
