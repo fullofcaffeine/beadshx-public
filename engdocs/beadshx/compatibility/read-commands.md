@@ -285,6 +285,13 @@ command selects: `BD_DOLT_AUTO_COMMIT`, also from `.beads/.env`, then
 `config.yaml`, then the user `config.yaml`. The error shows the value as it
 is. The flag overrides the setting, also when the flag is empty.
 
+Like upstream, `list` and `ready` change an alias in `--type` (`-t`) to its
+type, in any letter case: `mr` to `merge-request`, `feat` and `enhancement`
+to `feature`, `mol` to `molecule`, and `dec` and `adr` to `decision`. They
+change the aliases in `--exclude-type` in the same way. The invalid-type
+error of `list` shows the changed type. `search` and `count` use the
+`--type` value as it is, so `count --type feat` counts no `feature` issue.
+
 ### Profiling
 
 The profiling flags and variables write the same files as upstream

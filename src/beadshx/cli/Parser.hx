@@ -13,6 +13,7 @@ import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.LayeredConfig.goQuote;
+import beadshx.domain.IssueType.normalizeIssueTypeAlias;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.CustomConfig.isGoSpace;
 import beadshx.store.OptionalInt;
@@ -248,8 +249,8 @@ final class Parser {
 		}
 		var listStatus = "";
 		var listAssignee = "";
-		var listIssueType = "";
-		var depTypeRaw = "";
+		// The --type value as written. Only list expands its aliases here (see listIssueType below).
+		var typeFlag = "";
 		var listTitle = "";
 		var listSpec = "";
 		// Upstream checks these filter values in the command body, so the parser keeps the last raw value.
@@ -494,8 +495,7 @@ final class Parser {
 					case ListAssignee:
 						listAssignee = argument;
 					case ListIssueType:
-						depTypeRaw = argument;
-						listIssueType = normalizeIssueType(argument);
+						typeFlag = argument;
 					case IntegerValue(flag, typed):
 						readIntegerValue(flag, typed, argument);
 					case ListSort:
@@ -686,8 +686,7 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--type=")) {
 				useCommandFlag("--type");
-				depTypeRaw = argument.substr(7);
-				listIssueType = normalizeIssueType(depTypeRaw);
+				typeFlag = argument.substr(7);
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--priority=")) {
@@ -1554,10 +1553,10 @@ final class Parser {
 		// argument check that prints JSON (bd comments) follows the --json flag alone.
 		final argumentCheckOutput = jsonFlagSet && jsonFlagValue ? OutputMode.Json : OutputMode.Human;
 
-		function makeListRequest(idFilter:String):beadshx.store.IssueListRequest {
+		function makeListRequest(idFilter:String, issueType:String):beadshx.store.IssueListRequest {
 			return {
 				status: listStatus,
-				issueType: listIssueType,
+				issueType: issueType,
 				assignee: listAssignee,
 				titleSearch: listTitle,
 				specPrefix: listSpec,
@@ -1619,7 +1618,8 @@ final class Parser {
 		function makeCountRequest(idFilter:String):beadshx.store.CountRequest {
 			return {
 				status: listStatus,
-				issueType: listIssueType,
+				// Upstream count filters by the type as written (cmd/bd/count.go:79-94).
+				issueType: typeFlag,
 				assignee: listAssignee,
 				priority: listPriority,
 				priorityMin: listPriorityMin,
@@ -1646,7 +1646,8 @@ final class Parser {
 				case _: ReadySort.Priority;
 			};
 			return {
-				issueType: listIssueType,
+				// Upstream ready expands the aliases in its filter (internal/workapi/ready.go:46), as SqlReadyWorkReader does.
+				issueType: typeFlag,
 				assignee: listAssignee,
 				unassigned: readyUnassigned,
 				labels: listLabels,
@@ -1793,7 +1794,7 @@ final class Parser {
 				},
 				orphansDetails: orphansDetails,
 				orphansFix: orphansFix,
-				listRequest: makeListRequest(""),
+				listRequest: makeListRequest("", typeFlag),
 				listWarning: listWarning,
 				deferredCheck: deferredCheck,
 				readyModeCheck: readyModeCheck,
@@ -1816,7 +1817,7 @@ final class Parser {
 				showIncludeComments: showIncludeComments,
 				showBriefDependencies: showBriefDependencies,
 				showIds: showIds,
-				depType: depTypeRaw,
+				depType: typeFlag,
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -2148,6 +2149,9 @@ final class Parser {
 		}
 		final listIdFilter = name == "list" && issueFlagIds.length > 0 ? issueFlagIds[issueFlagIds.length - 1] : "";
 		final countIdFilter = name == "count" && issueFlagIds.length > 0 ? issueFlagIds[issueFlagIds.length - 1] : "";
+		// Upstream list expands the --type aliases as it reads its flags, before it checks the type
+		// (cmd/bd/list_input.go:52-53). Search filters by the type as written (cmd/bd/search.go:134-137).
+		final listIssueType = name == "list" ? normalizeIssueTypeAlias(typeFlag) : typeFlag;
 
 		function parsedCommand(command:Command):ParseResult {
 			final queryLimit = switch listLimit {
@@ -2219,7 +2223,7 @@ final class Parser {
 				},
 				orphansDetails: orphansDetails,
 				orphansFix: orphansFix,
-				listRequest: makeListRequest(listIdFilter),
+				listRequest: makeListRequest(listIdFilter, listIssueType),
 				listWarning: listWarning,
 				deferredCheck: deferredCheck,
 				readyModeCheck: readyModeCheck,
@@ -2242,7 +2246,7 @@ final class Parser {
 				showIncludeComments: showIncludeComments,
 				showBriefDependencies: showBriefDependencies,
 				showIds: showIds,
-				depType: depTypeRaw,
+				depType: typeFlag,
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -2894,16 +2898,6 @@ final class Parser {
 			if (normalized != "")
 				target.push(normalized);
 		}
-	}
-
-	static function normalizeIssueType(value:String):String {
-		return switch value {
-			case "mr": "merge-request";
-			case "feat": "feature";
-			case "mol": "molecule";
-			case "dec" | "adr": "decision";
-			case _: value;
-		};
 	}
 
 	/**

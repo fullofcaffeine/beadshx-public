@@ -160,10 +160,10 @@ abstract IssueType(String) {
 
 /**
 	Upstream utils.NormalizeIssueType (internal/utils/strings.go:5-23), the
-	other alias table: `bd list --type` and `bd ready --type` expand `mr`,
-	`feat`, `mol`, `enhancement`, `dec` and `adr`, compared in lower case.
-	Any other text, `investigation` and `ms` included, stays as it is.
-	`bd count --type` uses neither table.
+	other alias table: `bd list` and `bd ready` expand `mr`, `feat`, `mol`,
+	`enhancement`, `dec` and `adr` in `--type` and `--exclude-type`, compared
+	in lower case. Any other text, `investigation` and `ms` included, stays as
+	it is. `bd count --type` and `bd search --type` use neither table.
 **/
 function normalizeIssueTypeAlias(raw:String):String {
 	return switch raw.toLowerCase() {

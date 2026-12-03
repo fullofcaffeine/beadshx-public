@@ -1,5 +1,6 @@
 package beadshx.store;
 
+import beadshx.domain.IssueType.normalizeIssueTypeAlias;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.time.TimePkg;
@@ -131,7 +132,7 @@ final class SqlReadyWorkReader {
 	**/
 	public static function buildReadyFilter(request:ReadyRequest):StoreResult<ReadyWorkFilter> {
 		final filter = new ReadyWorkFilter();
-		filter.issueType = SqlIssueFilter.normalizeIssueType(request.issueType);
+		filter.issueType = normalizeIssueTypeAlias(request.issueType);
 		filter.limit = switch request.limit {
 			case IntPresent(value): value;
 			case IntAbsent: DEFAULT_READY_LIMIT;
@@ -153,7 +154,7 @@ final class SqlReadyWorkReader {
 			for (part in raw.split(",")) {
 				final excluded = goTrimSpace(part);
 				if (excluded != "")
-					filter.excludeTypes.push(SqlIssueFilter.normalizeIssueType(excluded));
+					filter.excludeTypes.push(normalizeIssueTypeAlias(excluded));
 			}
 		filter.hasMetadataKey = request.hasMetadataKey;
 		filter.lite = request.brief;

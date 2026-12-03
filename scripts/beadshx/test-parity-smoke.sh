@@ -6359,6 +6359,29 @@ compare_real_database list-positional exact list parity
 compare_real_database list-positional-hint-json exact list all --json
 compare_real_database list-status-json exact list -s in_progress --json
 compare_real_database list-type-json exact list -t bug --json
+# --type aliases (beadshx-m08.104). list and ready expand the aliases of utils.NormalizeIssueType (mr, feat,
+# enhancement, mol, dec, adr) in any letter case before they check or filter the type
+# (cmd/bd/list_input.go:52-53, internal/workapi/ready.go:46). search and count filter by the type as
+# written (cmd/bd/search.go:134-137, cmd/bd/count.go:79-94), so `feat` finds no feature issue there.
+# The seed holds no feature issue, so these cases import one.
+type_alias_record='{"id":"test-type-alias","title":"Type alias feature","status":"open","priority":2,"issue_type":"feature","created_at":"2026-08-20T10:00:00Z","updated_at":"2026-08-20T10:00:00Z"}'
+compare_real_database_import list-type-alias-enhancement-human exact "$type_alias_record" list --type Enhancement
+compare_real_database_import list-type-alias-upper-feat-json exact "$type_alias_record" list --type FEAT --json
+compare_real_database_import list-type-alias-feat-json exact "$type_alias_record" list -t feat --json
+compare_real_database_import list-type-alias-equals-json exact "$type_alias_record" list --type=Feat --json
+compare_real_database_import list-type-alias-ready-human exact "$type_alias_record" list --ready --type ENHANCEMENT
+# The invalid-type error names the expanded type, merge-request.
+compare_real_database_import list-type-alias-invalid exact "$type_alias_record" list --type MR
+compare_real_database_import ready-type-alias-enhancement-human exact "$type_alias_record" ready --type Enhancement
+compare_real_database_import ready-type-alias-upper-feat-json exact "$type_alias_record" ready -t FEAT --json
+compare_real_database_import ready-type-alias-feat-json exact "$type_alias_record" ready --type=feat --json
+compare_real_database_import search-type-alias-feat-json exact "$type_alias_record" search "Type alias" --type feat --json
+compare_real_database_import search-type-alias-upper-feat-human exact "$type_alias_record" search "Type alias" -t FEAT
+compare_real_database_import search-type-alias-enhancement-json exact "$type_alias_record" search "Type alias" --type=Enhancement --json
+compare_real_database_import count-type-alias-feat-human exact "$type_alias_record" count -t feat
+compare_real_database_import count-type-alias-feat-json exact "$type_alias_record" count --type=feat --json
+compare_real_database_import count-type-alias-enhancement-json exact "$type_alias_record" count --type Enhancement --json
+compare_real_database_import count-type-alias-feat-by-type exact "$type_alias_record" count --type feat --by-type
 compare_real_database list-priority-json exact list -p P1 --json
 compare_real_database list-assignee-json exact list -a fixture --json
 compare_real_database list-title-json exact list --title Content --json

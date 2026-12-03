@@ -1,5 +1,6 @@
 package beadshx.store;
 
+import beadshx.domain.IssueType.normalizeIssueTypeAlias;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.strconv.StrconvPkg;
@@ -307,7 +308,7 @@ final class SqlIssueFilter {
 			for (part in raw.split(",")) {
 				final excluded = goTrimSpace(part);
 				if (excluded != "")
-					filter.excludeTypes.push(normalizeIssueType(excluded));
+					filter.excludeTypes.push(normalizeIssueTypeAlias(excluded));
 			}
 		if (infraRequested)
 			filter.ephemeral = FlagTrue;
@@ -760,16 +761,5 @@ final class SqlIssueFilter {
 	/** Upstream ParseCommaSeparatedList. */
 	static function commaSeparated(value:String):Array<String> {
 		return value == "" ? [] : [for (part in value.split(",")) if (goTrimSpace(part) != "") goTrimSpace(part)];
-	}
-
-	/** Upstream utils.NormalizeIssueType: a known alias, compared in lower case, becomes its type. */
-	public static function normalizeIssueType(value:String):String {
-		return switch value.toLowerCase() {
-			case "mr": "merge-request";
-			case "feat" | "enhancement": "feature";
-			case "mol": "molecule";
-			case "dec" | "adr": "decision";
-			case _: value;
-		};
 	}
 }
