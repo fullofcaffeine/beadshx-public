@@ -19,7 +19,7 @@ jq -e '
 jq -e '
     .project == "haxe.go" and
     .liveStartingCommit == "990d78bcf7a8641ef589cd230b7d69d59beadb84" and
-    .requiredCommit == "69bcdd49637e3770e760cf54530b15447aea4ac2" and
+    .requiredCommit == "88b157eb46664be2260c11e92b179144fa35838f" and
     .requiredHaxe == "4.3.7"
 ' upstream/locks/haxe-go.json >/dev/null
 

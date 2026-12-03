@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `69bcdd49637e3770e760cf54530b15447aea4ac2`.
+Required BeadsHX compiler revision: `88b157eb46664be2260c11e92b179144fa35838f`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -259,6 +259,14 @@ valid UTF-8 as one character in every String method, and haxe_go-88um shares
 class reads between the type-usage tracker and ledger, which makes the
 per-type compile pass about 11% faster. BeadsHX Go output changes only in the
 copied `hxrt/json.go` and `hxrt/string.go`.
+
+Compiler task haxe_go-8obx makes the unused-import filter ignore Go string
+literals, rune literals and comments in raw generated text. `Type.enumConstructor`
+emits quoted Haxe class names, so a Haxe class in a package named like a Go import
+alias (such as `beadshx.nativeextern.os`) kept an unused `"os"` import and broke
+the Go build; the domain contract tests of beadshx-m07.1 can now exercise that
+pattern. haxe_go-su31 converts `Null<Int>` values passed to built-in Int slots.
+BeadsHX Go output is byte-identical to 69bcdd49 for both.
 
 Reviewed current authority:
 
