@@ -32,7 +32,7 @@ returns that same exit code to the caller.
 | `npm run test:schema-migrations` | Validate the two migration lanes, repair graph, semantic reversibility, and generated test-pair closure. |
 | `npm run schema:migration-pairs` | Generate the 128 pinned migration test pairs as JSON without changing a database. |
 | `npm run test:compatibility-manifest` | Validate the compatibility manifest against its schema, the pinned inventories, its evidence and the parser's command registry, compare the generated report, and run the negative fixtures. |
-| `npm run test:focused` | Run the focused bootstrap, toolchain rejection, and data-safety tests. |
+| `npm run test:focused` | Run the focused bootstrap, toolchain rejection, and data-safety tests, and the [domain contract tests through haxe.go](#domain-contract-tests-through-haxego). |
 | `npm run test:generated` | Regenerate Go and detect byte drift against the committed ownership fixture. |
 | `npm run test:identity` | Reject upstream impersonation, identity drift, or an early `bd` alias. |
 | `npm run test:caf-intent` | Validate the unselected, non-executing Caf provider intent and reject observed facts. |
@@ -73,6 +73,30 @@ they cannot enter package discovery or the committed inventory.
 Equivalent `make beadshx-*` targets exist for contributors who use Make. Use
 `make beadshx-ci-local` for the local CI path. The `npm` names are the canonical
 documented surface.
+
+## Domain contract tests through haxe.go
+
+The domain contract tests `test/identifiers` and `test/issue_model` run in
+the Haxe interpreter. No `bdhx` command uses most of the domain code yet, so
+the product build does not compile that code to Go.
+`scripts/beadshx/test-domain-native.sh` closes this gap:
+
+1. It compiles both tests through the locked haxe.go in one Haxe run
+   (`test/domain_native/compile.hxml`).
+2. It builds each test with Go and runs the binary.
+3. A test passes when its binary exits with status 0 and prints the same
+   PASS line as its interpreter run.
+
+The generated Go and the binaries go to the ignored `build/domain-native/`
+directory, never to `generated/`. `npm run test:focused` runs the script.
+The bootstrap check (`npm run bootstrap`, and the hosted bootstrap lane)
+runs it too. You can also run the script alone. It takes about 30 seconds on
+an idle machine.
+
+If the interpreter run passes and the native run fails, the cause is
+probably in the compiler. The locked haxe.go does not print the message of
+an uncaught Haxe exception, so a failed native assertion shows only a Go
+stack trace. Run the interpreter test to see which assertion failed.
 
 ## Upstream oracle build manifest
 

@@ -223,6 +223,13 @@ work cut the Haxe compile step of BeadsHX by a third.
   run the script with `--write-attribution` and commit the manifest and the
   report. A new candidate-only case also needs a link from the difference
   that it demonstrates.
+- The domain contract tests (`test/identifiers`, `test/issue_model`) run in
+  the Haxe interpreter. No command uses most of the domain code yet, so
+  [scripts/beadshx/test-domain-native.sh](scripts/beadshx/test-domain-native.sh)
+  also compiles them through haxe.go and runs the native binaries.
+  `npm run test:focused` and the bootstrap check run it. A failure only in
+  the native run points at the compiler; see
+  [build commands](engdocs/beadshx/operations/build-commands.md#domain-contract-tests-through-haxego).
 - The handwritten Go islands under `internal/beadshx/` may only shrink.
   `make beadshx-test-native-pressure` fails when their non-test lines or
   imports grow above

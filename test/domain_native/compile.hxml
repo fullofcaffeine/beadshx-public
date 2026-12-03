@@ -1,0 +1,19 @@
+# Compiles the domain contract tests through the locked haxe.go, in one haxe
+# run. scripts/beadshx/test-domain-native.sh runs this file, then builds and
+# runs each module. Each test writes a standalone Go module under
+# build/domain-native/, never under generated/. The defines before --each match
+# compile.bootstrap.hxml, except the output and the project manifest.
+-lib reflaxe.go
+-D reflaxe_go_profile=portable
+-D reflaxe_go_hxrt_features=
+-D reflaxe.disallow_build_cache_check
+-D go_no_build
+-cp src
+--each
+-cp test/identifiers
+-D go_output=build/domain-native/identifiers
+-main Main
+--next
+-cp test/issue_model
+-D go_output=build/domain-native/issue_model
+-main Main

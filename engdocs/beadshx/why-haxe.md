@@ -50,7 +50,9 @@ upstream's own Go test tables (`test/identifiers`, `test/issue_model`). Most
 commands do not use them yet: so far `list` and `ready` share the issue-type
 alias table of the issue model. The typed application and storage ports
 (BHX-M07-08 in the [port specification](../../beadshx-complete-port-prd.md))
-adopt them next.
+adopt them next. Until then, the focused tests also compile these two tests
+through haxe.go and run them as native programs, so a compiler defect in the
+domain code shows before the ports use it.
 
 Go can do part of this: a struct with an unexported field is opaque, sealed
 interfaces model closed sets, and a linter can check that switches are

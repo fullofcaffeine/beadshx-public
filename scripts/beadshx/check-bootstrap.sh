@@ -40,5 +40,8 @@ baseline="$(jq -er '.compatibilityTarget.commit' \
 ./scripts/beadshx/schema-migration-graph.sh check
 ./scripts/beadshx/check-compatibility-manifest.sh
 ./scripts/beadshx/build-generated.sh
+# No bdhx command reaches most of the domain code yet, so compile its contract
+# tests through haxe.go and run them natively.
+./scripts/beadshx/test-domain-native.sh
 ./scripts/beadshx/check-license-plan.sh
 git diff --check
