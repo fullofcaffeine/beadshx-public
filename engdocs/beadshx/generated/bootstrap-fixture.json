@@ -1750,9 +1750,9 @@
     },
     "compilerLock": {
       "path": "upstream/locks/haxe-go.json",
-      "sha256": "bdcd085e3b7e996614614fe879feb1d6293f5ec680267d115c3b362f084e0a73"
+      "sha256": "9d7261d490f782026625d1019040216d06043435992a68f1455da510f1d32b97"
     },
-    "compilerRevision": "69bcdd49637e3770e760cf54530b15447aea4ac2"
+    "compilerRevision": "88b157eb46664be2260c11e92b179144fa35838f"
   },
   "files": [
     {
