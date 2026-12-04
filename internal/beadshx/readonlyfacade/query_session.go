@@ -28,8 +28,8 @@ type QuerySession struct {
 // OpenDirectQuerySession opens one read-only direct store and exposes its
 // exported issue-reader role. Haxe owns requests and query semantics; this
 // constructor owns only native storage selection and lifetime.
-func OpenDirectQuerySession(beadsDir string, global bool) (*QuerySession, error) {
-	store, _, _, err := openStore(context.Background(), beadsDir, global)
+func OpenDirectQuerySession(beadsDir string) (*QuerySession, error) {
+	store, _, _, err := openStore(context.Background(), beadsDir)
 	if err != nil {
 		return nil, err
 	}

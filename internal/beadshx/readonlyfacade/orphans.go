@@ -61,13 +61,13 @@ func projectOrphanCandidates(openIssues, inProgressIssues []*types.Issue, prefix
 
 // ReadOrphanCandidates copies the direct store facts needed for Haxe-owned
 // orphan detection. Git history is deliberately outside this storage boundary.
-func ReadOrphanCandidates(beadsDir string, options *IssueListOptions, global bool) (result *OrphanCandidates, err error) {
+func ReadOrphanCandidates(beadsDir string, options *IssueListOptions) (result *OrphanCandidates, err error) {
 	labels, labelsAny, err := orphanLabels(options)
 	if err != nil {
 		return nil, err
 	}
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}

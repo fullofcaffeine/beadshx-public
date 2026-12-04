@@ -82,9 +82,9 @@ func (o CountOutcome) Count(index int) string { return o.groups[index].count }
 
 // ReadCountOutcome opens the ordinary direct read-only store and asks its
 // existing counter role one cardinality question.
-func ReadCountOutcome(beadsDir string, options *CountOptions, group string, global bool) *CountOutcome {
+func ReadCountOutcome(beadsDir string, options *CountOptions, group string) *CountOutcome {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return countOutcome(publicops.CountResult{}, publicops.CountByGroupResult{}, group, err)
 	}

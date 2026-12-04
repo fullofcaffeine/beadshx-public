@@ -40,7 +40,7 @@ func TestOpenStoreRunsWithUnparseableConfigYAML(t *testing.T) {
 	t.Setenv("BEADS_DIR", filepath.Join(t.TempDir(), "caller-selection"))
 	callerSelection := os.Getenv("BEADS_DIR")
 
-	store, path, mode, err := openStore(ctx, beadsDir, false)
+	store, path, mode, err := openStore(ctx, beadsDir)
 	if err != nil {
 		t.Fatalf("openStore with an unparseable config.yaml: %v", err)
 	}

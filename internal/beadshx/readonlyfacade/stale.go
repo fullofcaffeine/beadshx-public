@@ -24,9 +24,9 @@ func projectStalePage(items []*types.Issue) (*IssueListPage, error) {
 }
 
 // ReadStaleOutcome runs one direct stale query through a strict read-only store.
-func ReadStaleOutcome(beadsDir string, days int, status string, limit int, global bool) *IssueListOutcome {
+func ReadStaleOutcome(beadsDir string, days int, status string, limit int) *IssueListOutcome {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return issueListOutcome(nil, err)
 	}

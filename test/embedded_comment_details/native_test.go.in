@@ -137,7 +137,7 @@ func TestEmbeddedCommentDetails(t *testing.T) {
 					if include {
 						options.EnableComments()
 					}
-					lookup, err := readonlyfacade.ReadIssueDetails(beadsDir, id, options, false)
+					lookup, err := readonlyfacade.ReadIssueDetails(beadsDir, id, options)
 					if err != nil {
 						t.Fatalf("native facade: %v", err)
 					}

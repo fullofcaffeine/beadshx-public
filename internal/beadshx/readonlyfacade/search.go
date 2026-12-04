@@ -79,9 +79,9 @@ func searchNeedsCustomStatuses(options *IssueListOptions) bool {
 }
 
 // ReadSearchOutcome runs one direct search through a strict read-only store.
-func ReadSearchOutcome(beadsDir, query string, options *IssueListOptions, global bool) *IssueListOutcome {
+func ReadSearchOutcome(beadsDir, query string, options *IssueListOptions) *IssueListOutcome {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return issueListOutcome(nil, err)
 	}

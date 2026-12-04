@@ -1667,6 +1667,15 @@ compare_store_failure unavailable-server ping ping
 compare_store_failure unavailable-server ping-json ping --json
 compare_store_failure unavailable-server status status
 compare_store_failure unavailable-server status-json status --json
+# Upstream's pre-run checks --global before it dials the server (cmd/bd/main.go:1518-1521), so outside
+# shared-server mode these fail with its --global error, also with BEADS_DOLT_SHARED_SERVER=0.
+compare_store_failure unavailable-server info-global info --global
+compare_store_failure unavailable-server ping-global-json ping --global --json
+compare_store_failure unavailable-server status-global status --global
+store_failure_extra_env=(BEADS_DOLT_SHARED_SERVER=0)
+compare_store_failure unavailable-server info-whats-new-global-shared-server-off info --whats-new --global
+compare_store_failure unavailable-server status-global-shared-server-off status --global
+store_failure_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_store_failure unavailable-server list list
 compare_store_failure unavailable-server list-json list --json
 compare_store_failure unavailable-server show show test-1
@@ -2715,6 +2724,17 @@ compare_real_database status-assigned exact status --assigned
 compare_real_database status-assigned-json exact status --assigned --json
 compare_real_database status-no-blocked-json exact status --no-blocked --json
 compare_real_database stats-assigned-no-blocked-json exact stats --assigned --no-blocked --json
+# Outside shared-server mode, upstream's pre-run refuses --global before it opens a store
+# (cmd/bd/main.go:1518-1521), and so does bdhx: for info, ping and status, and for the store open
+# of info --thanks and info --whats-new.
+compare_real_database info-global exact info --global
+compare_real_database info-schema-global-json exact info --schema --global --json
+compare_real_database info-thanks-global exact info --thanks --global
+compare_real_database info-whats-new-global-json exact info --whats-new --global --json
+compare_real_database ping-global exact ping --global
+compare_real_database ping-global-json exact ping --global --json
+compare_real_database status-global exact status --global
+compare_real_database status-assigned-global-json exact status --assigned --global --json
 # The fixture has the custom type gate. Upstream fills an empty custom_types table from types.custom
 # when it opens the store and then reads the table by name, so the config value prints each name
 # once in byte order.
@@ -3457,6 +3477,12 @@ expect_store_refusal info-shared-server-unported "$shared_reason" info info
 expect_store_refusal info-whats-new-shared-server-unported "$shared_reason" info info --whats-new
 expect_store_refusal status-shared-server-unported "$shared_reason" status status
 expect_store_refusal ping-shared-server-json-unported "$shared_reason" ping ping --json
+# With --global, upstream opens the shared server's global database. These refuse first as well, so
+# they never fail with the --global error of a workspace outside shared-server mode.
+expect_store_refusal info-global-shared-server-unported "$shared_reason" info info --global
+expect_store_refusal info-thanks-global-shared-server-unported "$shared_reason" info info --thanks --global
+expect_store_refusal ping-global-shared-server-json-unported "$shared_reason" ping ping --global --json
+expect_store_refusal status-global-shared-server-unported "$shared_reason" status status --global
 candidate_only_setup=enable_local_shared_server
 expect_store_refusal ready-local-shared-server-unported "$shared_reason" ready ready
 candidate_only_setup=""
@@ -3472,6 +3498,14 @@ expect_store_refusal dep-tree-shared-server-env-unported "$shared_reason" "dep t
 real_database_extra_env=(BD_DOLT_SHARED_SERVER=true)
 expect_store_refusal comments-shared-server-bd-env-json-unported "$shared_reason" comments comments "$real_database_issue_id" --json
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+# The variable with --global in a workspace without a database: the refusal comes before any store open,
+# so no embedded store is opened or created in its place.
+candidate_only_setup=remove_embedded_database
+real_database_extra_env=(BEADS_DOLT_SHARED_SERVER=1)
+expect_store_refusal info-whats-new-global-shared-server-env-no-database-unported "$shared_reason" info info --whats-new --global
+expect_store_refusal status-global-shared-server-env-no-database-json-unported "$shared_reason" status status --global --json
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
+candidate_only_setup=""
 # Upstream opens the database that a --db path names, also in a workspace without one.
 candidate_only_setup=enable_shared_server_without_database
 expect_store_refusal count-db-path-shared-server-no-database-json-unported "$shared_reason" count --db .beads count --json
@@ -4617,6 +4651,12 @@ compare_real_database proxied-readonly-count exact --readonly count
 compare_real_database proxied-readonly-list-json exact --readonly list --json
 compare_real_database proxied-readonly-database-name-count exact --db other --readonly count
 compare_real_database proxied-readonly-config-get exact --readonly config get issue_prefix
+# Its --global check fails before it starts the proxy too, also for info, ping and status, which this
+# build refuses in a proxied-server workspace without --global.
+compare_real_database proxied-global-info-schema-json exact info --schema --global --json
+compare_real_database proxied-global-info-whats-new exact info --whats-new --global
+compare_real_database proxied-global-ping-json exact ping --global --json
+compare_real_database proxied-global-status exact status --global
 real_database_extra_config='readonly: true'
 compare_real_database proxied-readonly-setting-count exact count
 real_database_extra_config=""

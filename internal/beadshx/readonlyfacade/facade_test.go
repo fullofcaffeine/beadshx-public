@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -164,7 +163,7 @@ func TestStrictReadOnlyOpenDoesNotProvisionMissingEmbeddedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := openStore(context.Background(), beadsDir, false); err == nil {
+	if _, _, _, err := openStore(context.Background(), beadsDir); err == nil {
 		t.Fatal("strict read-only open provisioned a missing database")
 	}
 	after, err := os.ReadDir(beadsDir)
@@ -176,80 +175,5 @@ func TestStrictReadOnlyOpenDoesNotProvisionMissingEmbeddedStore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(beadsDir, "embeddeddolt")); !os.IsNotExist(err) {
 		t.Fatalf("strict read-only open created embedded data: %v", err)
-	}
-}
-
-func TestGlobalOpenRequiresSharedServerMode(t *testing.T) {
-	beadsDir := filepath.Join(t.TempDir(), ".beads")
-	if err := os.Mkdir(beadsDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg := configfile.DefaultConfig()
-	cfg.DoltMode = configfile.DoltModeServer
-	if err := cfg.Save(beadsDir); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("BEADS_DOLT_SHARED_SERVER", "0")
-
-	_, _, _, err := openStore(context.Background(), beadsDir, true)
-	want := "--global requires shared-server mode (set BEADS_DOLT_SHARED_SERVER=1 or dolt.shared-server: true in config.yaml)"
-	if err == nil || err.Error() != want {
-		t.Fatalf("openStore global error = %v, want %q", err, want)
-	}
-}
-
-func TestSharedServerOverrideDoesNotFallBackToEmbedded(t *testing.T) {
-	beadsDir := filepath.Join(t.TempDir(), ".beads")
-	if err := os.Mkdir(beadsDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := configfile.DefaultConfig().Save(beadsDir); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("BEADS_DOLT_SHARED_SERVER", "1")
-	t.Setenv("BEADS_DOLT_AUTO_START", "0")
-	t.Setenv("BEADS_DOLT_PORT", "1")
-
-	_, _, _, err := openStore(context.Background(), beadsDir, true)
-	if err == nil {
-		t.Fatal("openStore unexpectedly connected to the shared server")
-	}
-	if strings.Contains(err.Error(), "--global requires shared-server mode") {
-		t.Fatalf("shared-server override was rejected: %v", err)
-	}
-	if !strings.HasPrefix(err.Error(), "failed to open database: Dolt server unreachable") {
-		t.Fatalf("shared-server error lost the database-open context: %v", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(beadsDir, "embeddeddolt")); !os.IsNotExist(statErr) {
-		t.Fatalf("shared-server open created embedded data: %v", statErr)
-	}
-}
-
-func TestSharedServerConfigAllowsGlobalRoutingWithoutEmbeddedFallback(t *testing.T) {
-	beadsDir := filepath.Join(t.TempDir(), ".beads")
-	if err := os.Mkdir(beadsDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := configfile.DefaultConfig().Save(beadsDir); err != nil {
-		t.Fatal(err)
-	}
-	configYAML := []byte("dolt:\n  shared-server: true\n  auto-start: false\n")
-	if err := os.WriteFile(filepath.Join(beadsDir, "config.yaml"), configYAML, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("BEADS_DOLT_PORT", "1")
-
-	_, _, _, err := openStore(context.Background(), beadsDir, true)
-	if err == nil {
-		t.Fatal("openStore unexpectedly connected to the configured shared server")
-	}
-	if strings.Contains(err.Error(), "--global requires shared-server mode") {
-		t.Fatalf("config.yaml shared-server mode was rejected: %v", err)
-	}
-	if !strings.HasPrefix(err.Error(), "failed to open database: Dolt server unreachable") {
-		t.Fatalf("configured shared-server error lost the database-open context: %v", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(beadsDir, "embeddeddolt")); !os.IsNotExist(statErr) {
-		t.Fatalf("configured shared-server open created embedded data: %v", statErr)
 	}
 }

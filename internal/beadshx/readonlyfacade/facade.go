@@ -15,7 +15,6 @@ import (
 
 	"github.com/steveyegge/beads/internal/config"
 	"github.com/steveyegge/beads/internal/configfile"
-	"github.com/steveyegge/beads/internal/doltserver"
 	"github.com/steveyegge/beads/internal/storage"
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	storageissueops "github.com/steveyegge/beads/internal/storage/issueops"
@@ -860,7 +859,7 @@ func projectIssueListItem(item *types.IssueWithCounts) (IssueListItem, error) {
 
 // ReadIssueList reads the pinned default list page without mutating state. The
 // shared reader role owns storage filtering and paging; Haxe owns presentation.
-func ReadIssueList(beadsDir string, options *IssueListOptions, global bool) (result *IssueListPage, err error) {
+func ReadIssueList(beadsDir string, options *IssueListOptions) (result *IssueListPage, err error) {
 	ctx := context.Background()
 	if options == nil {
 		options = NewIssueListOptions()
@@ -868,7 +867,7 @@ func ReadIssueList(beadsDir string, options *IssueListOptions, global bool) (res
 	if options.validationErr != nil {
 		return nil, options.validationErr
 	}
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -918,15 +917,15 @@ func ReadIssueList(beadsDir string, options *IssueListOptions, global bool) (res
 }
 
 // ReadIssueListOutcome classifies the defensive cap without string matching.
-func ReadIssueListOutcome(beadsDir string, options *IssueListOptions, global bool) *IssueListOutcome {
-	page, err := ReadIssueList(beadsDir, options, global)
+func ReadIssueListOutcome(beadsDir string, options *IssueListOptions) *IssueListOutcome {
+	page, err := ReadIssueList(beadsDir, options)
 	return issueListOutcome(page, err)
 }
 
 // ReadIssueSummary looks up one exact canonical ID without mutating state.
-func ReadIssueSummary(beadsDir, id string, global bool) (lookup *IssueLookup, err error) {
+func ReadIssueSummary(beadsDir, id string) (lookup *IssueLookup, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -960,9 +959,9 @@ func readIssueSummaryWithReader(ctx context.Context, reader issueops.Reader, id 
 }
 
 // ReadIssueDetails reads one exact canonical ID into a typed projection.
-func ReadIssueDetails(beadsDir, id string, options *IssueDetailsOptions, global bool) (lookup *IssueDetailsLookup, err error) {
+func ReadIssueDetails(beadsDir, id string, options *IssueDetailsOptions) (lookup *IssueDetailsLookup, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1032,9 +1031,9 @@ func readIssueDetailsWithReader(ctx context.Context, reader issueops.Reader, id 
 
 // ReadIssueDependents copies the store's complete dependent rows. It retains
 // native storage mechanics while leaving relationship selection to Haxe.
-func ReadIssueDependents(beadsDir, id string, global bool) (rows *IssueDependencyRows, err error) {
+func ReadIssueDependents(beadsDir, id string) (rows *IssueDependencyRows, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1048,9 +1047,9 @@ func ReadIssueDependents(beadsDir, id string, global bool) (rows *IssueDependenc
 }
 
 // FindAssignedIssue returns the first store-ordered issue for one actor and status.
-func FindAssignedIssue(beadsDir, actor, status string, global bool) (id string, err error) {
+func FindAssignedIssue(beadsDir, actor, status string) (id string, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return "", err
 	}
@@ -1065,9 +1064,9 @@ func FindAssignedIssue(beadsDir, actor, status string, global bool) (id string, 
 }
 
 // SearchIssueIDs returns only candidate IDs matching a resolver query.
-func SearchIssueIDs(beadsDir, query string, global bool) (result *IssueIDs, err error) {
+func SearchIssueIDs(beadsDir, query string) (result *IssueIDs, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1081,10 +1080,9 @@ func SearchIssueIDs(beadsDir, query string, global bool) (result *IssueIDs, err 
 }
 
 // ValidateOpen proves that the selected read-only store can be opened without
-// running a command query. Static info pages still pass through this lifecycle
-// when --global is active, matching the upstream root pre-run contract.
-func ValidateOpen(beadsDir string, global bool) (_ bool, err error) {
-	store, _, _, err := openStore(context.Background(), beadsDir, global)
+// running a command query.
+func ValidateOpen(beadsDir string) (_ bool, err error) {
+	store, _, _, err := openStore(context.Background(), beadsDir)
 	if err != nil {
 		return false, err
 	}
@@ -1093,9 +1091,9 @@ func ValidateOpen(beadsDir string, global bool) (_ bool, err error) {
 }
 
 // ReadInfo returns one read-only database-information snapshot.
-func ReadInfo(beadsDir string, includeSchema, global bool) (info *Info, err error) {
+func ReadInfo(beadsDir string, includeSchema bool) (info *Info, err error) {
 	ctx := context.Background()
-	store, databasePath, mode, err := openStore(ctx, beadsDir, global)
+	store, databasePath, mode, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1148,10 +1146,10 @@ func ReadInfo(beadsDir string, includeSchema, global bool) (info *Info, err erro
 // CheckPing opens the store and runs the same count capability used by the
 // native health check. Discovery time is measured by the Haxe workspace port,
 // so ResolveMS is zero at this boundary.
-func CheckPing(beadsDir string, global bool) (ping *Ping, err error) {
+func CheckPing(beadsDir string) (ping *Ping, err error) {
 	start := time.Now()
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1175,9 +1173,9 @@ func CheckPing(beadsDir string, global bool) (ping *Ping, err error) {
 }
 
 // ReadStatus returns workspace or assignee summary statistics.
-func ReadStatus(beadsDir string, skipBlocked bool, assignee string, global bool) (snapshot *Status, err error) {
+func ReadStatus(beadsDir string, skipBlocked bool, assignee string) (snapshot *Status, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1230,7 +1228,7 @@ func captureClose(store readonlyStore, operationError *error) {
 	}
 }
 
-func openStore(ctx context.Context, beadsDir string, global bool) (readonlyStore, string, string, error) {
+func openStore(ctx context.Context, beadsDir string) (readonlyStore, string, string, error) {
 	if err := initializeSelectedConfig(beadsDir); err != nil {
 		return nil, "", "", fmt.Errorf("loading config: %w", err)
 	}
@@ -1246,21 +1244,9 @@ func openStore(ctx context.Context, beadsDir string, global bool) (readonlyStore
 	if fileConfig.GetBackend() != configfile.BackendDolt {
 		return nil, "", "", fmt.Errorf("configured storage backend %q cannot be opened as Dolt", fileConfig.GetBackend())
 	}
-	sharedServer := doltserver.IsSharedServerMode()
-	if global && !sharedServer {
-		return nil, "", "", globalModeError()
-	}
-	if fileConfig.IsDoltProxiedServerMode() {
-		return nil, "", "", fmt.Errorf("strict readonly is unavailable for dolt proxied-server backend")
-	}
 
-	if fileConfig.IsDoltServerMode() || sharedServer {
-		selected := ""
-		if global {
-			selected = doltserver.GlobalDatabaseName
-		}
+	if fileConfig.IsDoltServerMode() {
 		store, err := dolt.NewFromConfigWithOptions(ctx, beadsDir, &dolt.Config{
-			Database:         selected,
 			ReadOnly:         true,
 			DisableAutoStart: true,
 		})
@@ -1287,10 +1273,6 @@ func openStore(ctx context.Context, beadsDir string, global bool) (readonlyStore
 		path = filepath.Join(beadsDir, "embeddeddolt")
 	}
 	return store, path, "direct", nil
-}
-
-func globalModeError() error {
-	return fmt.Errorf("--global requires shared-server mode (set BEADS_DOLT_SHARED_SERVER=1 or dolt.shared-server: true in config.yaml)")
 }
 
 // initializeSelectedConfig gives config.yaml the same selected-workspace view

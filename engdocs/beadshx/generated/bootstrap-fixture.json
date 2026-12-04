@@ -1301,7 +1301,7 @@
       },
       {
         "path": "src/beadshx/store/GoReadonlyStore.hx",
-        "sha256": "f7b7ed0854715f6af74e12f7f56e7cf57cdf749bc9624eb96ab176d9d17f4889"
+        "sha256": "7907e3f36ec8da0a51b1497c28696248336b0246bfc4671dc1f05f48e078f5dd"
       },
       {
         "path": "src/beadshx/store/InfoSnapshot.hx",
@@ -1757,7 +1757,7 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "010183306a0f196c8c122774ebcfee71a3d948965c119a13a9ae35e2d9bffea1"
+      "sha256": "255edaa65469179cb59a1dd338adde8e69a82af7c75e42ff6292ec1be88f6419"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
@@ -2473,7 +2473,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_goreadonlystore.go",
-      "sha256": "9bb92ff79e76beedd746de163e3bd5fe3ebe57b029d780e4ffd56fce2697b548"
+      "sha256": "d8b3325bad2404d16722ad5bfcc48b5dcc7e386acf1212e883eeaf1328bc6918"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_invaliddatabasename.go",

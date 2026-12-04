@@ -125,12 +125,12 @@ func readyHasOpenIssues(ctx context.Context, reporter publicops.StatsReporter) b
 
 // ReadReadyOutcome uses the ordinary strict read-only store. Its ready query
 // suppresses advisory defer waking because the store was opened read-only.
-func ReadReadyOutcome(beadsDir string, options *ReadyOptions, global bool) *ReadyOutcome {
+func ReadReadyOutcome(beadsDir string, options *ReadyOptions) *ReadyOutcome {
 	ctx := context.Background()
 	if options == nil {
 		options = NewReadyOptions()
 	}
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return readyFailure(err)
 	}

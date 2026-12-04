@@ -358,8 +358,8 @@ exists. Each item has a difference record in the
 - Upstream `orphans` reads the open and in-progress issues under the
   30-second deadline of its git commands. So a read that waits longer, for
   example for a database that another process holds, fails at the deadline.
-  In a server-mode or proxied-server workspace, and with `--global`, `bdhx`
-  reads them through the native facade without that deadline. The time of
+  In a server-mode or proxied-server workspace, `bdhx` reads them through
+  the native facade without that deadline. The time of
   the read still counts toward the deadline of `git log` (beadshx-m08.80).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines (beadshx-m09-04).

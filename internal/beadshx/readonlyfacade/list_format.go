@@ -36,8 +36,8 @@ func (v IssueListFormatOutcome) Value() string          { return v.value }
 // ReadIssueListFormatOutcome reads raw typed rows and renders the requested Go
 // format before the native values cross into Haxe. This preserves the complete
 // types.Issue template surface without exposing native objects to domain code.
-func ReadIssueListFormatOutcome(beadsDir string, options *IssueListOptions, global bool, format string) *IssueListFormatOutcome {
-	page, err := readIssueListFormatPage(beadsDir, options, global)
+func ReadIssueListFormatOutcome(beadsDir string, options *IssueListOptions, format string) *IssueListFormatOutcome {
+	page, err := readIssueListFormatPage(beadsDir, options)
 	return issueListFormatOutcome(page, format, err)
 }
 
@@ -61,7 +61,7 @@ func issueListFormatOutcome(page []*types.IssueWithCounts, format string, err er
 	return &IssueListFormatOutcome{value: value}
 }
 
-func readIssueListFormatPage(beadsDir string, options *IssueListOptions, global bool) (items []*types.IssueWithCounts, err error) {
+func readIssueListFormatPage(beadsDir string, options *IssueListOptions) (items []*types.IssueWithCounts, err error) {
 	if options == nil {
 		options = NewIssueListOptions()
 	}
@@ -69,7 +69,7 @@ func readIssueListFormatPage(beadsDir string, options *IssueListOptions, global 
 		return nil, options.validationErr
 	}
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir, global)
+	store, _, _, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}

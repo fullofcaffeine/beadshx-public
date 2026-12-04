@@ -40,6 +40,8 @@ import beadshx.store.SchemaSkew.ignoresSchemaSkew;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
 import beadshx.store.SchemaSkew.facadeSchemaRefusal;
 import beadshx.store.IssueListFormat.selectIssueListFormat;
+import beadshx.workspace.WorkspaceConfigFile.doltProxiedServerMode;
+import beadshx.workspace.WorkspaceConfigFile.readConfigFile;
 
 /**
 	`bd dep cycles` reads the graph with Haxe-owned SQL, which exists only for embedded
@@ -104,6 +106,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	static inline final GLOBAL_MODE_ERROR = "--global requires shared-server mode (set BEADS_DOLT_SHARED_SERVER=1 or dolt.shared-server: true in config.yaml)";
 
+	/**
+		The refusal of a store open outside the proxied query session in a
+		proxied-server workspace: `info`, `ping` and `status`, and the store
+		open of `info --whats-new` and `info --thanks` when
+		BEADS_DOLT_SERVER_MODE=1 also selects a server. Haxe-owned proxied
+		reads replace it (beadshx-93q9.6.12). These are the words of the
+		native facade's strict read-only open, which refused that backend.
+	**/
+	static inline final PROXIED_STORE_UNAVAILABLE = "strict readonly is unavailable for dolt proxied-server backend";
+
 	static inline final GO_RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
 
 	/**
@@ -129,17 +141,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		workspace without an embedded database proves its server open here first: a closed server
 		then fails with the plain message before the command resolves an ID or reads. A server
 		workspace with a leftover embeddeddolt directory does too, and its query session never reads
-		that directory. Embedded reads and `--global` keep their own errors. Upstream checks
-		`--global` before it opens a proxied server, and the application refuses shared-server mode
-		before this, so a proxied `--global` fails that check.
+		that directory. Embedded reads keep their own errors. `--global` fails first, also in a
+		proxied-server workspace, as upstream checks it before it opens a proxied server (see
+		storeOpenRefusal), so no query session reads with it.
 	**/
 	public function openIssueQuery(beadsDir:String, serverStore:Bool, databaseName:String, proxiedServer:Bool, global:Bool):StoreResult<IssueQueryPort> {
-		// Upstream's pre-run refuses --global outside shared-server mode before it opens a store (cmd/bd/main.go:1518-1521),
-		// so the error is a plain open error, not one of a store call that the command reports in its own way.
-		if (global && (proxiedServer || !LayeredConfig.forWorkspace(beadsDir).sharedServerMode()))
+		// A plain open error, not one of a store call that the command reports in its own way.
+		if (global)
 			return Failure(GLOBAL_MODE_ERROR);
 		if (!proxiedServer) {
-			if (!global && (serverStore || !sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"]))))
+			if (serverStore || !sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"])))
 				switch validate(beadsDir, databaseName, false, false) {
 					case Failure(message):
 						return Failure(message);
@@ -152,6 +163,34 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
 		return native.route() == "proxied" ? Success(new GoProxiedQuerySession(native)) : Failure('unknown native query route "${native.route()}"');
+	}
+
+	/**
+		The refusal of a store open that `validate`, `info`, `ping` and
+		`status` give before the native facade opens anything, or null.
+
+		Why: upstream's pre-run refuses `--global` outside shared-server mode
+		before it opens a store (cmd/bd/main.go:1518-1521). `--global` selects
+		the global database of the shared server, which this build never
+		opens: the application refuses shared-server mode before it asks the
+		store (Application.validateStoreSelection, and the preflight of
+		Application.runWithLayeredConfig), so `--global` always fails here.
+		This build also opens a proxied-server workspace only through its
+		proxied query session.
+		What: GLOBAL_MODE_ERROR under `--global`; else
+		PROXIED_STORE_UNAVAILABLE for a proxied-server workspace.
+		How: the workspace's metadata.json, or its legacy config.json, names
+		the mode, as upstream configfile.LoadForDiscovery reads it. A file that
+		does not load, or a backend other than Dolt, goes on to the facade,
+		which reports it.
+	**/
+	static function storeOpenRefusal(beadsDir:String, global:Bool):Null<String> {
+		if (global)
+			return GLOBAL_MODE_ERROR;
+		return switch readConfigFile(beadsDir) {
+			case ConfigFileFields(fields) if (doltProxiedServerMode(fields)): PROXIED_STORE_UNAVAILABLE;
+			case ConfigFileFields(_) | ConfigFileAbsent | ConfigFileUnreadable: null;
+		};
 	}
 
 	public function close():StoreResult<Bool> {
@@ -332,7 +371,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 				return embedded;
 		}
 		return projectCountOutcome(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readCountOutcome(beadsDir, countOptions(request), countGroupWireValue(group), global)));
+			() -> NativeReadonlyFacade.readCountOutcome(beadsDir, countOptions(request), countGroupWireValue(group))));
 	}
 
 	/**
@@ -346,7 +385,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectReadyOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readReadyOutcome(beadsDir, readyOptions(request), global)));
+		return projectReadyOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readReadyOutcome(beadsDir, readyOptions(request))));
 	}
 
 	/** Only an embedded workspace opens its store for an upstream store call that the command does not read from. */
@@ -369,7 +408,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 					case Success(items): queryRowsOfItems(items, request);
 				};
 		}
-		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir, global));
+		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir));
 		if (opened.isErr())
 			return QueryRowsFailure(errorMessage(opened));
 		final native = opened.unwrap();
@@ -390,7 +429,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir, global));
+		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir));
 		if (opened.isErr())
 			return DependencyEdgeFailure(errorMessage(opened));
 		final native = opened.unwrap();
@@ -850,7 +889,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	/**
 		A workspace that upstream opens as an embedded store opens with authored
 		Haxe (EmbeddedSession.openForPreRun); the native facade opens the other
-		routes.
+		routes, after the refusals of storeOpenRefusal.
 	**/
 	public function validate(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<Bool> {
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
@@ -858,14 +897,17 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.validateOpen(beadsDir, global));
+		final refusal = storeOpenRefusal(beadsDir, global);
+		if (refusal != null)
+			return Failure(refusal);
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.validateOpen(beadsDir));
 		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
 	}
 
 	/**
 		A workspace that upstream opens as an embedded store reads its
 		information with authored Haxe (EmbeddedInfoReader); the native facade
-		serves the other routes.
+		serves the other routes, after the refusals of storeOpenRefusal.
 	**/
 	public function info(beadsDir:String, databaseName:String, embeddedStore:Bool, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot> {
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
@@ -873,7 +915,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return Success(embedded);
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readInfo(beadsDir, includeSchema, global));
+		final refusal = storeOpenRefusal(beadsDir, global);
+		if (refusal != null)
+			return Failure(refusal);
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readInfo(beadsDir, includeSchema));
 		if (result.isErr())
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
@@ -899,7 +944,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	/**
 		A workspace that upstream opens as an embedded store (`embeddedStore`:
 		no server, not proxied) pings with authored Haxe (EmbeddedPing); the
-		native facade serves the other routes.
+		native facade serves the other routes, after the refusals of
+		storeOpenRefusal.
 	**/
 	public function ping(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<PingOutcome> {
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
@@ -907,7 +953,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.checkPing(beadsDir, global));
+		final refusal = storeOpenRefusal(beadsDir, global);
+		if (refusal != null)
+			return Failure(refusal);
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.checkPing(beadsDir));
 		if (result.isErr())
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
@@ -922,7 +971,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	/**
 		A workspace that upstream opens as an embedded store reads its
 		statistics with authored Haxe (EmbeddedStatusReader); the native facade
-		serves the other routes, where every failure is one plain error.
+		serves the other routes, after the refusals of storeOpenRefusal, where
+		every failure is one plain error.
 	**/
 	public function status(beadsDir:String, databaseName:String, embeddedStore:Bool, skipBlocked:Bool, assignee:Null<String>,
 			global:Bool):StoreResult<StatusOutcome> {
@@ -931,7 +981,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return Success(embedded);
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readStatus(beadsDir, skipBlocked, assignee == null ? "" : assignee, global));
+		final refusal = storeOpenRefusal(beadsDir, global);
+		if (refusal != null)
+			return Failure(refusal);
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readStatus(beadsDir, skipBlocked, assignee == null ? "" : assignee));
 		if (result.isErr())
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
@@ -956,7 +1009,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		annotations with Haxe-owned SQL (EmbeddedIssueListReader), with the list
 		settings of the workspace's layered config.yaml files. A Go template that
 		needs upstream's Go types still reads through the native facade, as does
-		every page of a server-mode or `--global` read.
+		every page of a server-mode read.
 	**/
 	public function issueList(beadsDir:String, databaseName:String, request:IssueListRequest, effectiveLimit:Int, global:Bool):IssueListResult {
 		final haxeRead = switch selectIssueListFormat(request.format) {
@@ -973,10 +1026,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		// that needs upstream's Go types uses the native renderer (see IssueListFormat).
 		return switch selectIssueListFormat(request.format) {
 			case NativeTemplate(source):
-				projectIssueListFormatOutcome(facadeOpened(beadsDir, global,
-					() -> NativeReadonlyFacade.readIssueListFormatOutcome(beadsDir, options, global, source)));
+				projectIssueListFormatOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueListFormatOutcome(beadsDir, options, source)));
 			case NoListFormat | GraphvizDot | DependencyDigraph | PageTemplate(_):
-				projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueListOutcome(beadsDir, options, global)));
+				projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueListOutcome(beadsDir, options)));
 		};
 	}
 
@@ -1014,8 +1066,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 				return embedded;
 		}
 		final options = searchOptions(request);
-		return searchResult(projectIssueListOutcome(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readSearchOutcome(beadsDir, query, options, global))));
+		return searchResult(projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readSearchOutcome(beadsDir, query, options))));
 	}
 
 	/** A counted search of the native facade, which makes no follow-up calls. */
@@ -1039,7 +1090,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 				return embedded;
 		}
 		return projectStaleOutcome(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readStaleOutcome(beadsDir, request.days, request.status, request.limit, global)));
+			() -> NativeReadonlyFacade.readStaleOutcome(beadsDir, request.days, request.status, request.limit)));
 	}
 
 	/**
@@ -1055,8 +1106,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectOrphanCandidatesResult(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readOrphanCandidates(beadsDir, searchOptions(request), global)));
+		return projectOrphanCandidatesResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readOrphanCandidates(beadsDir, searchOptions(request))));
 	}
 
 	public static function searchOptions(request:IssueListRequest):NativeIssueListOptions {
@@ -1424,7 +1474,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectIssueSummaryResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueSummary(beadsDir, id, global)));
+		return projectIssueSummaryResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueSummary(beadsDir, id)));
 	}
 
 	public static function projectIssueSummaryResult(result:Result<NativeIssueLookup>):StoreResult<IssueLookup> {
@@ -1450,7 +1500,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 				return embedded;
 		}
 		return projectIssueDetailsResult(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readIssueDetails(beadsDir, id, issueDetailsOptions(request), global)));
+			() -> NativeReadonlyFacade.readIssueDetails(beadsDir, id, issueDetailsOptions(request))));
 	}
 
 	public static function issueDetailsOptions(request:IssueDetailsRequest):NativeIssueDetailsOptions {
@@ -1566,7 +1616,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectIssueDependentsResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueDependents(beadsDir, id, global)));
+		return projectIssueDependentsResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueDependents(beadsDir, id)));
 	}
 
 	public static function projectIssueDependentsResult(result:Result<NativeIssueDependencyRows>):StoreResult<Array<IssueDependency>> {
@@ -1634,7 +1684,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.findAssignedIssue(beadsDir, actor, issueStatusWireValue(status), global));
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.findAssignedIssue(beadsDir, actor, issueStatusWireValue(status)));
 		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
 	}
 
@@ -1689,7 +1739,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.searchIssueIds(beadsDir, query, global));
+		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.searchIssueIds(beadsDir, query));
 		if (result.isErr())
 			return Failure(errorMessage(result));
 		final native = result.unwrap();
@@ -2555,7 +2605,7 @@ extern class NativeQuerySession {
 extern class NativeReadonlyFacade {
 	@:go.name("OpenDirectQuerySession")
 	@:go.valueError
-	static function openDirectQuerySession(beadsDir:String, global:Bool):Result<NativeQuerySession>;
+	static function openDirectQuerySession(beadsDir:String):Result<NativeQuerySession>;
 	@:go.name("OpenProxiedQuerySession")
 	@:go.valueError
 	static function openProxiedQuerySession(beadsDir:String, databaseName:String):Result<NativeQuerySession>;
@@ -2564,54 +2614,53 @@ extern class NativeReadonlyFacade {
 	@:go.valueArgs("0")
 	@:go.name("ProjectQueryPage") static function projectQueryPage(page:IssuePage):NativeQueryRowsOutcome;
 
-	@:go.name("ReadCountOutcome") static function readCountOutcome(beadsDir:String, options:NativeCountOptions, group:String, global:Bool):NativeCountOutcome;
-	@:go.name("ReadReadyOutcome") static function readReadyOutcome(beadsDir:String, options:NativeReadyOptions, global:Bool):NativeReadyOutcome;
-	@:go.name("ReadSearchOutcome") static function readSearchOutcome(beadsDir:String, query:String, options:NativeIssueListOptions,
-		global:Bool):NativeIssueListOutcome;
-	@:go.name("ReadStaleOutcome") static function readStaleOutcome(beadsDir:String, days:Int, status:String, limit:Int, global:Bool):NativeIssueListOutcome;
+	@:go.name("ReadCountOutcome") static function readCountOutcome(beadsDir:String, options:NativeCountOptions, group:String):NativeCountOutcome;
+	@:go.name("ReadReadyOutcome") static function readReadyOutcome(beadsDir:String, options:NativeReadyOptions):NativeReadyOutcome;
+	@:go.name("ReadSearchOutcome") static function readSearchOutcome(beadsDir:String, query:String, options:NativeIssueListOptions):NativeIssueListOutcome;
+	@:go.name("ReadStaleOutcome") static function readStaleOutcome(beadsDir:String, days:Int, status:String, limit:Int):NativeIssueListOutcome;
 	@:go.name("ReadOrphanCandidates")
 	@:go.valueError
-	static function readOrphanCandidates(beadsDir:String, options:NativeIssueListOptions, global:Bool):Result<NativeOrphanCandidates>;
+	static function readOrphanCandidates(beadsDir:String, options:NativeIssueListOptions):Result<NativeOrphanCandidates>;
 
 	@:go.name("ValidateOpen")
 	@:go.valueError
-	static function validateOpen(beadsDir:String, global:Bool):Result<Bool>;
+	static function validateOpen(beadsDir:String):Result<Bool>;
 
 	@:go.name("ReadInfo")
 	@:go.valueError
-	static function readInfo(beadsDir:String, includeSchema:Bool, global:Bool):Result<NativeInfo>;
+	static function readInfo(beadsDir:String, includeSchema:Bool):Result<NativeInfo>;
 
 	@:go.name("CheckPing")
 	@:go.valueError
-	static function checkPing(beadsDir:String, global:Bool):Result<NativePing>;
+	static function checkPing(beadsDir:String):Result<NativePing>;
 
 	@:go.name("ReadStatus")
 	@:go.valueError
-	static function readStatus(beadsDir:String, skipBlocked:Bool, assignee:String, global:Bool):Result<NativeStatus>;
+	static function readStatus(beadsDir:String, skipBlocked:Bool, assignee:String):Result<NativeStatus>;
 
 	@:go.name("ReadIssueListOutcome")
-	static function readIssueListOutcome(beadsDir:String, options:NativeIssueListOptions, global:Bool):NativeIssueListOutcome;
+	static function readIssueListOutcome(beadsDir:String, options:NativeIssueListOptions):NativeIssueListOutcome;
 
 	@:go.name("ReadIssueListFormatOutcome")
-	static function readIssueListFormatOutcome(beadsDir:String, options:NativeIssueListOptions, global:Bool, format:String):NativeIssueListFormatOutcome;
+	static function readIssueListFormatOutcome(beadsDir:String, options:NativeIssueListOptions, format:String):NativeIssueListFormatOutcome;
 
 	@:go.name("ReadIssueSummary")
 	@:go.valueError
-	static function readIssueSummary(beadsDir:String, id:String, global:Bool):Result<NativeIssueLookup>;
+	static function readIssueSummary(beadsDir:String, id:String):Result<NativeIssueLookup>;
 
 	@:go.name("ReadIssueDetails")
 	@:go.valueError
-	static function readIssueDetails(beadsDir:String, id:String, options:NativeIssueDetailsOptions, global:Bool):Result<NativeIssueDetailsLookup>;
+	static function readIssueDetails(beadsDir:String, id:String, options:NativeIssueDetailsOptions):Result<NativeIssueDetailsLookup>;
 
 	@:go.name("ReadIssueDependents")
 	@:go.valueError
-	static function readIssueDependents(beadsDir:String, id:String, global:Bool):Result<NativeIssueDependencyRows>;
+	static function readIssueDependents(beadsDir:String, id:String):Result<NativeIssueDependencyRows>;
 
 	@:go.name("FindAssignedIssue")
 	@:go.valueError
-	static function findAssignedIssue(beadsDir:String, actor:String, status:String, global:Bool):Result<String>;
+	static function findAssignedIssue(beadsDir:String, actor:String, status:String):Result<String>;
 
 	@:go.name("SearchIssueIDs")
 	@:go.valueError
-	static function searchIssueIds(beadsDir:String, query:String, global:Bool):Result<NativeIssueIDs>;
+	static function searchIssueIds(beadsDir:String, query:String):Result<NativeIssueIDs>;
 }
