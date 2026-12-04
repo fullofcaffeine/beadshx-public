@@ -139,6 +139,10 @@ exists. Each item has a difference record in the
   available yet, before it opens anything.
 - `label list-all` reports that it is not available yet in a proxied
   workspace (beadshx-m08.90).
+- In a proxied workspace, `info`, `ping` and `status` refuse with "strict
+  readonly is unavailable for dolt proxied-server backend", where upstream
+  reads the workspace. Haxe-owned proxied reads remove this limit
+  (beadshx-93q9.6.12).
 - In a proxied workspace, reads do not see custom statuses and types that
   only `config.yaml` defines. They see the ones stored in the database.
   Upstream reads both, so a command that names or shows such a status or

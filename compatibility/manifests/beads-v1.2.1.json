@@ -23124,6 +23124,27 @@
       }
     },
     {
+      "id": "diff:info-ping-status-proxied-refusal",
+      "summary": "info, ping and status refuse in a proxied workspace, where upstream reads it.",
+      "category": "behavior",
+      "disposition": "fix_planned",
+      "trackingTask": "beadshx-93q9.6.12",
+      "affects": [
+        "cmd:bd/info",
+        "cmd:bd/ping",
+        "cmd:bd/status"
+      ],
+      "profiles": [
+        "prof:portable-nocgo",
+        "prof:release-cgo"
+      ],
+      "source": {
+        "evidence": "ev:limits",
+        "section": "Server-mode, proxied and shared-server workspaces",
+        "quote": "In a proxied workspace, `info`, `ping` and `status` refuse"
+      }
+    },
+    {
       "id": "diff:label-list-all-proxied",
       "summary": "label list-all reports not available yet in a proxied workspace.",
       "category": "behavior",
