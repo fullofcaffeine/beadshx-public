@@ -3,6 +3,7 @@ package beadshx.store;
 import beadshx.relation.DependencyRead.DependencyReadPlan;
 import beadshx.relation.RelationRead.RelationReadPlan;
 import beadshx.relation.RelatedIssue;
+import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
 
 /**
 	Owns platform selection for Haxe-authored embedded storage.
@@ -16,6 +17,22 @@ final class EmbeddedStoreAccess {
 	public static function install(value:EmbeddedStorePort):Bool {
 		implementation = value;
 		return true;
+	}
+
+	/**
+		Upstream's error for an embedded store open in a build without CGO,
+		or null when this build opens embedded stores.
+
+		Why: without CGO there is no embedded Dolt. Upstream's pre-run then
+		fails every command that opens an embedded store with this error
+		(newDoltStore, cmd/bd/store_factory_nocgo.go:51-60), before it reads
+		anything, and prints it after `failed to open database: `
+		(cmd/bd/main.go:1640).
+		What: NO_CGO_EMBEDDED_ERROR, upstream's nocgoEmbeddedErrMsg, in a build
+		where no constrained module installed an embedded implementation.
+	**/
+	public static function openRefusal():Null<String> {
+		return implementation.openRefusal();
 	}
 
 	public static function checkSchema(beadsDir:String, databaseName:String):Void {
@@ -208,6 +225,10 @@ final class EmbeddedStoreAccess {
 
 private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	public function new() {}
+
+	public function openRefusal():Null<String> {
+		return NO_CGO_EMBEDDED_ERROR;
+	}
 
 	public function checkSchema(beadsDir:String, databaseName:String):Void {}
 

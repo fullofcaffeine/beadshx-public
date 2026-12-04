@@ -8627,9 +8627,40 @@ final class Application {
 		return value == null ? "" : value;
 	}
 
-	/** The embedded database checks after the database selection checks: the default database, or the one metadata.json selects. */
+	/**
+		The embedded database checks after the database selection checks: the
+		refusal of a build that opens no embedded store, then the checks of the
+		default database, or of the one metadata.json selects.
+	**/
 	function validateOpenedDatabase(invocation:Invocation, location:WorkspaceLocation, defaultDirectory:Null<String>):DatabaseSelectionValidation {
+		final buildRefusal = embeddedBuildRefusal(invocation, location, defaultDirectory);
+		if (buildRefusal != null)
+			return Refused(buildRefusal);
 		return defaultDirectory == null ? validateEmbeddedDatabase(invocation, location) : validateDefaultDatabase(invocation, location, defaultDirectory);
+	}
+
+	/**
+		Upstream's pre-run error where it opens an embedded store in a build
+		that has none, or null.
+
+		Why: a build without CGO opens no embedded store. Upstream's no-CGO
+		newDoltStore fails every embedded open at once
+		(cmd/bd/store_factory_nocgo.go:51-60), so neither the checks of the
+		embedded database nor any read happen there.
+		What: `failed to open database: ` and the store's refusal
+		(ReadonlyStorePort.embeddedOpenRefusal), on stderr in every output mode
+		(cmd/bd/main.go:1640), where upstream opens an embedded store: not
+		under --global, whose check fails first, and not in a proxied-server
+		or server-mode workspace. A workspace without metadata.json
+		(`defaultDirectory`) opens embedded whatever server mode a setting
+		names, as upstream's pre-run reads that mode only from a loaded
+		metadata.json.
+	**/
+	function embeddedBuildRefusal(invocation:Invocation, location:WorkspaceLocation, defaultDirectory:Null<String>):Null<Diagnostic> {
+		if (invocation.global || location.proxiedServer || (defaultDirectory == null && opensServerStore(location)))
+			return null;
+		final refusal = store.embeddedOpenRefusal();
+		return refusal == null ? null : openFailure(refusal);
 	}
 
 	/**

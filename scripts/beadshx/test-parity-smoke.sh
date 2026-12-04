@@ -5709,6 +5709,14 @@ compare_real_database data-dir-variable-readonly-count exact --readonly count
 compare_real_database data-dir-variable-readonly-list-json exact --readonly list --json
 compare_real_database data-dir-variable-readonly-show exact --readonly show "$real_database_issue_id"
 compare_real_database data-dir-variable-readonly-info-json exact --readonly info --json
+# info, ping, status and list stop there too, and open no native store: under BD_DEBUG the native facade's open
+# would log one more load of config.yaml than upstream's pre-run does (see the *-without-native-open cases).
+real_database_extra_env=(BEADS_DOLT_DATA_DIR=data BD_DEBUG=1)
+compare_real_database data-dir-variable-readonly-info-without-native-open exact --readonly info
+compare_real_database data-dir-variable-readonly-ping-json-without-native-open exact --readonly ping --json
+compare_real_database data-dir-variable-readonly-status-without-native-open exact --readonly status
+compare_real_database data-dir-variable-readonly-list-without-native-open exact --readonly list
+real_database_extra_env=(BEADS_DOLT_DATA_DIR=data)
 compare_real_database data-dir-variable-readonly-config-get exact --readonly config get routing.mode
 compare_real_database_config data-dir-variable-readonly-setting-ready exact 'readonly: true' ready
 compare_real_database_metadata data-dir-variable-readonly-invalid-name exact '.dolt_database = "te-st"' --readonly count
@@ -5740,6 +5748,9 @@ link_legacy_dolt_directory() {
 }
 real_database_setup=link_legacy_dolt_directory
 compare_real_database legacy-dolt-link-readonly-count exact --readonly count
+real_database_extra_env=(BD_DEBUG=1)
+compare_real_database legacy-dolt-link-readonly-status-json-without-native-open exact --readonly status --json
+real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 real_database_setup=""
 real_database_read_only=""
 # A plain open creates .beads/embeddeddolt and the database there, also for a name that is no
@@ -5754,6 +5765,13 @@ expect_candidate_failure data-dir-variable-list-json-unported \
 expect_candidate_failure data-dir-variable-config-get-unported "" \
 	"Error: config get is not available yet for an embedded workspace without .beads/embeddeddolt in this build" "" \
 	config get routing.mode
+expect_candidate_failure data-dir-variable-info-unported "" \
+	"Error: info is not available yet for an embedded workspace without .beads/embeddeddolt in this build" "" info
+expect_candidate_failure data-dir-variable-ping-json-unported \
+	'{"error":"ping is not available yet for an embedded workspace without .beads/embeddeddolt in this build","schema_version":1}' "" "" \
+	ping --json
+expect_candidate_failure data-dir-variable-status-unported "" \
+	"Error: status is not available yet for an embedded workspace without .beads/embeddeddolt in this build" "" status
 make_custom_data_directory_with_invalid_name() {
 	make_custom_data_directory "$1"
 	jq '.dolt_database = "te-st"' "$1/work/.beads/metadata.json" >"$1/metadata.json"

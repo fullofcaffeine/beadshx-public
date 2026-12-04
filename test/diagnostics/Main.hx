@@ -25,6 +25,7 @@ import beadshx.diagnostic.UpstreamDiagnostics.readOnlyRefusal;
 import beadshx.diagnostic.UpstreamDiagnostics.rowCapExceeded;
 import beadshx.diagnostic.UpstreamDiagnostics.unknownCommand;
 import beadshx.diagnostic.UpstreamDiagnostics.workspaceIdentityMismatch;
+import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
 import sys.io.File;
 
 /** One `diagnosticCodes` record of compatibility/error-contracts/plan.json. */
@@ -80,6 +81,7 @@ class Main {
 		planContracts();
 		causeContracts();
 		presentationContracts();
+		noCgoOpenContracts();
 		Sys.println('diagnostic taxonomy Haxe contracts: PASS (${Type.allEnums(DiagnosticCode).length} codes)');
 	}
 
@@ -268,6 +270,29 @@ class Main {
 			WriteStderr("Error: unknown flag: --frob\n"),
 			WriteStderr("Usage:\n  bd [flags]\n\n")
 		], 1);
+	}
+
+	/**
+		A build without CGO refuses every embedded store open with upstream's
+		nocgoEmbeddedErrMsg word for word, as the pinned upstream source
+		declares it, and upstream's pre-run prints it after
+		`failed to open database: ` on stderr in every output mode
+		(cmd/bd/main.go:1640). No lane runs a no-CGO bdhx yet
+		(beadshx-93q9.10), so this checks its words.
+	**/
+	static function noCgoOpenContracts():Void {
+		final source = File.getContent("cmd/bd/store_factory_nocgo.go");
+		final declaration = "const nocgoEmbeddedErrMsg = `";
+		final start = source.indexOf(declaration);
+		check(start >= 0, "cmd/bd/store_factory_nocgo.go declares no nocgoEmbeddedErrMsg");
+		final body = start + declaration.length;
+		final end = source.indexOf("`", body);
+		check(end > body, "nocgoEmbeddedErrMsg is not one raw string");
+		final upstream = source.substring(body, end);
+		equal(NO_CGO_EMBEDDED_ERROR, upstream, "no-CGO embedded open refusal");
+		final open = handleError(StorageOpenFailed, CauseWrapped("failed to open database", CauseMessage(NO_CGO_EMBEDDED_ERROR)));
+		presents(open, Human, [WriteStderr('Error: failed to open database: ${upstream}\n')], 1);
+		presents(open, Json, [WriteStderr('Error: failed to open database: ${upstream}\n')], 1);
 	}
 
 	static function presents(diagnostic:Diagnostic, mode:OutputMode, expected:Array<DiagnosticWrite>, exit:Int):Void {

@@ -17,7 +17,7 @@
       },
       {
         "path": "src/beadshx/cli/Application.hx",
-        "sha256": "5caf0610fcc08e52a1e6de119f2d034bf1dbca2a8e12b87f3ed9818707d130b3"
+        "sha256": "effadba688c7c1a1f9f329525121e25f7ecca8a40709c66f29b7c65383ffbde8"
       },
       {
         "path": "src/beadshx/cli/CatalogViews.hx",
@@ -1156,8 +1156,12 @@
         "sha256": "f9eda483525e891539557ebf9ad599ecba0475267b1287e4bd4799ff1c8bddc4"
       },
       {
+        "path": "src/beadshx/store/EmbeddedBuildRefusal.hx",
+        "sha256": "a841dfbfc7286c51a4f56bfd42d73c7831bbfb6b6bbae3f2c364cfa5dffef231"
+      },
+      {
         "path": "src/beadshx/store/EmbeddedCgoStore.hx",
-        "sha256": "7bf7ae4376d5d533c4975020c9f1238386141a5802f4664a170a30ef8a9d323b"
+        "sha256": "44d3abf50205afaa7e35c97450b74dd7d4b64f62b86126b1c58b3118cf0b57b2"
       },
       {
         "path": "src/beadshx/store/EmbeddedCommentReader.hx",
@@ -1261,11 +1265,11 @@
       },
       {
         "path": "src/beadshx/store/EmbeddedStoreAccess.hx",
-        "sha256": "9850902d89625defa40ecc2a1c70eb557c03a93469c39eccc270c8c69328ce36"
+        "sha256": "22cefba346ee35277d3d9dfae234610577e35d53927cb598b9def4776d5bddb6"
       },
       {
         "path": "src/beadshx/store/EmbeddedStorePort.hx",
-        "sha256": "e307b8976f81c7af1d2764b58e312901ac0a80fc2524a8acb102c3df26899c89"
+        "sha256": "a03b1d1aaae5aa8e240c82b821c646db8fd77728446032633c485459f6bd54ad"
       },
       {
         "path": "src/beadshx/store/EmbeddedTaskSnapshotReader.hx",
@@ -1301,7 +1305,7 @@
       },
       {
         "path": "src/beadshx/store/GoReadonlyStore.hx",
-        "sha256": "7907e3f36ec8da0a51b1497c28696248336b0246bfc4671dc1f05f48e078f5dd"
+        "sha256": "6a3e43167080fd35bc30f7b4ad3e5e884e108a4e37f831c53a4255d2cb2abc85"
       },
       {
         "path": "src/beadshx/store/InfoSnapshot.hx",
@@ -1489,7 +1493,7 @@
       },
       {
         "path": "src/beadshx/store/ReadonlyStorePort.hx",
-        "sha256": "aabc11868f89ec03669a4501e1788c4baf03105cdbd5c9df2c58c0c69f08dc1c"
+        "sha256": "d939627b10c4f6e857bcaedc7aa68837b93c71f65158cd9a25d234e6fa2dc36a"
       },
       {
         "path": "src/beadshx/store/ReadyExplainReads.hx",
@@ -1757,11 +1761,11 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "255edaa65469179cb59a1dd338adde8e69a82af7c75e42ff6292ec1be88f6419"
+      "sha256": "8a9d528e389af3904da855f60625ae491a9706b57cfdbf21c3d1fae291af3c26"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
-      "sha256": "f7684cca20ce1a95d2719f23dbae267b11b3099d5d00b08e1f5e4508c0ae291f"
+      "sha256": "7f89b53640b221463991eb87ad870bf033783c4f86521c932970ed7ef4ef736d"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_bootstrap_commandprocess.go",
@@ -1773,7 +1777,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_application.go",
-      "sha256": "1eb6f65b013e669a14f64195f16b75422d18402d2474f9e81f49484cdf252d81"
+      "sha256": "68a53aa618056db31f972e05e7678abdbe94a057823b25d7f14a330fe2e2637b"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_catalogviews.go",
@@ -2328,8 +2332,12 @@
       "sha256": "7ef1c092eae73fc4174b49e7647a25f379aedb57daa44027ba417c8bed8a1348"
     },
     {
+      "path": "bdhx/haxego_generated_module_beadshx_store_embeddedbuildrefusal.go",
+      "sha256": "08b86fb5587b8e6f38c409585ab0f3892b7d68fcb431234d92155e32d139470b"
+    },
+    {
       "path": "bdhx/haxego_generated_module_beadshx_store_embeddedcgostore.go",
-      "sha256": "6347fa07db68b73c0bd6fcd1497772cca9096481403ded2af624d9dd552a3af0"
+      "sha256": "7c3e224312448b5abc2cec30fae465a522bcfa122a5ca378110f6934acce94a8"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_embeddedcommentreader.go",
@@ -2433,11 +2441,11 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_embeddedstoreaccess.go",
-      "sha256": "8f438f987231bd7ddbde8aef74f086bcb0005fb8a5be663ddcf7ae91864a47c1"
+      "sha256": "ae98678161034f5cdda28dcc6184830028ec497164fb070cd68adc88bff27a39"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_embeddedstoreport.go",
-      "sha256": "b8ae3f6c3e6b1f4ad21644a801b8b3a6f45e927232418f4405aa23880f888af2"
+      "sha256": "967922d4aa1d91811dfacc52e2e0d491ec39b1b07e261cef09cdc0ebe2db6ad5"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_embeddedtasksnapshotreader.go",
@@ -2473,7 +2481,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_goreadonlystore.go",
-      "sha256": "d8b3325bad2404d16722ad5bfcc48b5dcc7e386acf1212e883eeaf1328bc6918"
+      "sha256": "8d2554f2cba764e84f60dc48e2dc4ad56bafd2314e66d2db61b4ed1839b0e11f"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_invaliddatabasename.go",
@@ -2577,7 +2585,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_readonlystoreport.go",
-      "sha256": "e686a9d42b9565ba341cb0ecd387d3b8d4496a1fcb2cb07bd2e14d6c9619d112"
+      "sha256": "54a3667208ba58ae42f80603ff6f6335a908d673b65ea88043c29c5df0419536"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_readyloadresult.go",
@@ -2973,19 +2981,19 @@
     },
     {
       "path": "bdhx/haxego_generated_recovery_4.go",
-      "sha256": "a2eaab407919ab4a5e26a0b45fe6ff102f85541adb2741484cb69c69fa2076e0"
+      "sha256": "b4c1cf9f2d581c4212aac1b815f8b6f9327a8a7ea77eff7b15acc9f055b50113"
     },
     {
       "path": "bdhx/haxego_generated_recovery_5.go",
-      "sha256": "5e10029554473bc21aa832fc8d97f3f4cdca457492fa8ef6066456cc221d205e"
+      "sha256": "832e09508d0a34d95517751d437ff5776f34b3472e13708561f011a5782948af"
     },
     {
       "path": "bdhx/haxego_generated_recovery_6.go",
-      "sha256": "f933a3e7716363670d426744c19345780cbc8b10fdb6f1ec10538c6e48a6594c"
+      "sha256": "f65272ffc52d22df4c29fd47953e7a8a75925bfde5f439db2f9e26b124828ecd"
     },
     {
       "path": "bdhx/haxego_generated_recovery_7.go",
-      "sha256": "0f0f8951b52bb1c01dc5431824f0a809905e1114fef207c5247cb0be07884ab1"
+      "sha256": "010062f533041d49c043fd984005caab445f6e728b140c177b09c02179b3e7b7"
     },
     {
       "path": "hxrt/anonymous.go",

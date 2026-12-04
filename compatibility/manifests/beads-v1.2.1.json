@@ -11574,6 +11574,7 @@
             "database/chain-to-workspace-info-json",
             "database/chained-redirect-info",
             "database/data-dir-variable-readonly-info-json",
+            "database/data-dir-variable-readonly-info-without-native-open",
             "database/debug-info-json",
             "database/deprecated-port-info-json",
             "database/deprecated-port-server-global-info",
@@ -13330,6 +13331,7 @@
             "database/config-init-warning-server-port",
             "database/data-dir-store-file-readonly-list-json",
             "database/data-dir-variable-readonly-list-json",
+            "database/data-dir-variable-readonly-list-without-native-open",
             "database/db-flag-ancestor-database-list-json",
             "database/db-flag-redirect-only-readonly-list",
             "database/dbname-replace-hyphen-readonly-list-json",
@@ -16767,6 +16769,7 @@
             "ev:parity-smoke"
           ],
           "scenarios": [
+            "database/data-dir-variable-readonly-ping-json-without-native-open",
             "database/debug-ping",
             "database/debug-sandbox-ping",
             "database/gate-ignored-ping",
@@ -20085,6 +20088,7 @@
             "database/beads-mode-0711-status",
             "database/blank-actor-status-assigned",
             "database/blank-actor-status-assigned-json",
+            "database/data-dir-variable-readonly-status-without-native-open",
             "database/debug-git-hook-readonly-status",
             "database/debug-git-hook-status",
             "database/debug-local-only-status",
@@ -20097,6 +20101,7 @@
             "database/gate-ignored-status",
             "database/gate-status",
             "database/identity-mismatch-status-json",
+            "database/legacy-dolt-link-readonly-status-json-without-native-open",
             "database/no-metadata-default-bd-json",
             "database/profile-status",
             "database/proxied-global-status",
@@ -22774,8 +22779,11 @@
       "scenarios": [
         "candidate-only/data-dir-variable-config-get-unported",
         "candidate-only/data-dir-variable-count-unported",
+        "candidate-only/data-dir-variable-info-unported",
         "candidate-only/data-dir-variable-invalid-name-unported",
-        "candidate-only/data-dir-variable-list-json-unported"
+        "candidate-only/data-dir-variable-list-json-unported",
+        "candidate-only/data-dir-variable-ping-json-unported",
+        "candidate-only/data-dir-variable-status-unported"
       ],
       "source": {
         "evidence": "ev:limits",

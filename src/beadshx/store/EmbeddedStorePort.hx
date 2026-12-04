@@ -11,6 +11,13 @@ import beadshx.relation.RelatedIssue;
 	Dolt access, so the caller must continue through the ordinary storage route.
 **/
 interface EmbeddedStorePort {
+	/**
+		The error of an embedded store open that this build cannot make at
+		all, or null when it opens embedded stores. Only a build without CGO
+		has one (see EmbeddedStoreAccess.openRefusal).
+	**/
+	function openRefusal():Null<String>;
+
 	function relatedIssues(beadsDir:String, databaseName:String, plan:RelationReadPlan):Null<StoreResult<Array<RelatedIssue>>>;
 	function dependencyEdges(beadsDir:String, databaseName:String, plan:DependencyReadPlan):Null<DependencyEdgeResult>;
 	function issueSummary(beadsDir:String, databaseName:String, id:String):Null<StoreResult<IssueLookup>>;

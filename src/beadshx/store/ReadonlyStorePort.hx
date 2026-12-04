@@ -9,6 +9,14 @@ interface ReadonlyStorePort extends IssueQueryPort {
 	function openIssueQuery(beadsDir:String, serverStore:Bool, databaseName:String, proxiedServer:Bool, global:Bool):StoreResult<IssueQueryPort>;
 
 	/**
+		The error of upstream's pre-run when this build cannot open an
+		embedded store at all, as a build without CGO cannot, or null. The
+		caller asks before it opens a workspace's embedded store, and prints
+		it after `failed to open database: `.
+	**/
+	function embeddedOpenRefusal():Null<String>;
+
+	/**
 		Upstream's pre-run store open, for a command whose body makes no store
 		call. `embeddedStore`: upstream opens the workspace's embedded store,
 		which then opens with authored Haxe.

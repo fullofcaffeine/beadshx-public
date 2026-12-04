@@ -40,6 +40,10 @@ import beadshx.store.SchemaSkew.ignoresSchemaSkew;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
 import beadshx.store.SchemaSkew.facadeSchemaRefusal;
 import beadshx.store.IssueListFormat.selectIssueListFormat;
+import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
+import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
+import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
+import beadshx.config.ConfigProbes;
 import beadshx.workspace.WorkspaceConfigFile.doltProxiedServerMode;
 import beadshx.workspace.WorkspaceConfigFile.readConfigFile;
 
@@ -138,25 +142,27 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		Opens the store for one command, as upstream's root pre-run does before any command body
 		runs. Upstream reports a store that cannot open as plain `Error: failed to open database: ...`
 		in every output mode, without command context. Direct reads open their own store later, so a
-		workspace without an embedded database proves its server open here first: a closed server
-		then fails with the plain message before the command resolves an ID or reads. A server
-		workspace with a leftover embeddeddolt directory does too, and its query session never reads
-		that directory. Embedded reads keep their own errors. `--global` fails first, also in a
-		proxied-server workspace, as upstream checks it before it opens a proxied server (see
-		storeOpenRefusal), so no query session reads with it.
+		server workspace proves its server open here first: a closed server then fails with the
+		plain message before the command resolves an ID or reads. A server workspace with a
+		leftover embeddeddolt directory does too, and its query session never reads that directory.
+		An embedded workspace that this build cannot open fails here in authored Haxe
+		(embeddedOpenFailure); the reads of one that opens keep their own errors. `--global` fails
+		first, also in a proxied-server workspace, as upstream checks it before it opens a proxied
+		server (see storeOpenRefusal), so no query session reads with it.
 	**/
 	public function openIssueQuery(beadsDir:String, serverStore:Bool, databaseName:String, proxiedServer:Bool, global:Bool):StoreResult<IssueQueryPort> {
 		// A plain open error, not one of a store call that the command reports in its own way.
 		if (global)
 			return Failure(GLOBAL_MODE_ERROR);
+		if (!proxiedServer && !serverStore) {
+			final failure = embeddedOpenFailure(beadsDir, databaseName);
+			return failure == null ? Success(this) : Failure(failure);
+		}
 		if (!proxiedServer) {
-			if (serverStore || !sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"])))
-				switch validate(beadsDir, databaseName, false, false) {
-					case Failure(message):
-						return Failure(message);
-					case Success(_):
-				}
-			return Success(serverStore ? new GoReadonlyStore(false) : this);
+			return switch validate(beadsDir, databaseName, false, false) {
+				case Failure(message): Failure(message);
+				case Success(_): Success(new GoReadonlyStore(false));
+			};
 		}
 		final result = NativeReadonlyFacade.openProxiedQuerySession(beadsDir, databaseName);
 		if (result.isErr())
@@ -195,6 +201,43 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	public function close():StoreResult<Bool> {
 		return Success(true);
+	}
+
+	public function embeddedOpenRefusal():Null<String> {
+		return EmbeddedStoreAccess.openRefusal();
+	}
+
+	/**
+		The failure of upstream's pre-run store open for an embedded workspace
+		that this build cannot open, or null when its store opens with
+		authored Haxe.
+
+		Why: no embedded store open may reach the native facade. A build
+		without CGO opens no embedded store, and upstream's no-CGO pre-run
+		fails every embedded open with nocgoEmbeddedErrMsg before anything
+		else (EmbeddedStoreAccess.openRefusal). Without `.beads/embeddeddolt`
+		the Haxe session cannot open either: the Dolt driver could create the
+		directory, and this build never writes.
+		What: `failed to open database: `, then the no-CGO error; else, without
+		`.beads/embeddeddolt`, the errors of upstream's strict read-only open
+		(openReadOnly, internal/storage/embeddeddolt/store.go:169-183): its
+		database name check, then its check of the store directory
+		(ConfigProbes.embeddedStoreOpenError). The application
+		refuses such a workspace before it opens a store, with these words or
+		as not yet available (Application.validateOpenedDatabase), so these
+		are the words of a store open that it did not check first.
+	**/
+	function embeddedOpenFailure(beadsDir:String, databaseName:String):Null<String> {
+		final refusal = EmbeddedStoreAccess.openRefusal();
+		if (refusal != null)
+			return 'failed to open database: ${refusal}';
+		if (sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"])))
+			return null;
+		final name = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+		if (!isEmbeddedDatabaseIdentifier(name))
+			return 'failed to open database: ${InvalidDatabaseName.error(name, ReadOnlyOpenName)}';
+		final storeError = ConfigProbes.embeddedStoreOpenError(beadsDir);
+		return storeError == null ? null : 'failed to open database: ${storeError}';
 	}
 
 	public function embeddedMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String> {
@@ -888,10 +931,14 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	/**
 		A workspace that upstream opens as an embedded store opens with authored
-		Haxe (EmbeddedSession.openForPreRun); the native facade opens the other
+		Haxe (EmbeddedSession.openForPreRun), or fails there when this build
+		cannot open it (embeddedOpenFailure); the native facade opens the other
 		routes, after the refusals of storeOpenRefusal.
 	**/
 	public function validate(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<Bool> {
+		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
+		if (failure != null)
+			return Failure(failure);
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.validateOpen(beadsDir, databaseName);
 			if (embedded != null)
@@ -906,10 +953,14 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	/**
 		A workspace that upstream opens as an embedded store reads its
-		information with authored Haxe (EmbeddedInfoReader); the native facade
+		information with authored Haxe (EmbeddedInfoReader), or fails there when
+		this build cannot open it (embeddedOpenFailure); the native facade
 		serves the other routes, after the refusals of storeOpenRefusal.
 	**/
 	public function info(beadsDir:String, databaseName:String, embeddedStore:Bool, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot> {
+		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
+		if (failure != null)
+			return Failure(failure);
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.info(beadsDir, databaseName, includeSchema);
 			if (embedded != null)
@@ -943,11 +994,15 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	/**
 		A workspace that upstream opens as an embedded store (`embeddedStore`:
-		no server, not proxied) pings with authored Haxe (EmbeddedPing); the
+		no server, not proxied) pings with authored Haxe (EmbeddedPing), or
+		fails there when this build cannot open it (embeddedOpenFailure); the
 		native facade serves the other routes, after the refusals of
 		storeOpenRefusal.
 	**/
 	public function ping(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<PingOutcome> {
+		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
+		if (failure != null)
+			return Failure(failure);
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.ping(beadsDir, databaseName);
 			if (embedded != null)
@@ -970,12 +1025,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 
 	/**
 		A workspace that upstream opens as an embedded store reads its
-		statistics with authored Haxe (EmbeddedStatusReader); the native facade
+		statistics with authored Haxe (EmbeddedStatusReader), or fails there
+		when this build cannot open it (embeddedOpenFailure); the native facade
 		serves the other routes, after the refusals of storeOpenRefusal, where
 		every failure is one plain error.
 	**/
 	public function status(beadsDir:String, databaseName:String, embeddedStore:Bool, skipBlocked:Bool, assignee:Null<String>,
 			global:Bool):StoreResult<StatusOutcome> {
+		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
+		if (failure != null)
+			return Failure(failure);
 		if (embeddedStore && embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.status(beadsDir, databaseName, skipBlocked, assignee);
 			if (embedded != null)

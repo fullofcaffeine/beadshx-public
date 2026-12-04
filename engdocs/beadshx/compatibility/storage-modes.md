@@ -99,6 +99,19 @@ opens fail before they write, and `bdhx` prints the same errors:
 strict read-only mode, and `embeddeddolt: creating data directory: mkdir
 <dir>: not a directory`, before the check of the database name, otherwise.
 
+## Builds without CGO
+
+A build with `CGO_ENABLED=0` has no embedded Dolt. In an embedded
+workspace, every command that reads the database then stops before it
+reads, as upstream's build without CGO does. It prints upstream's
+`Error: failed to open database: embedded Dolt requires a CGO build, but
+this bd binary was built with CGO_ENABLED=0.` and upstream's three options
+on stderr, also with `--json`, and exits with code 1. The `--global` and
+`--database` errors come first. `where` prints no stored prefix, and
+`version` and help pages run. No parity lane runs this build yet
+(beadshx-93q9.10); a contract test checks the error's words against
+upstream's source.
+
 ## Schema version check
 
 In an embedded workspace, every command that reads the database first

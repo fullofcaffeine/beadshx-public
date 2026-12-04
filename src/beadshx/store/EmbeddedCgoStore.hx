@@ -15,6 +15,10 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 
 	public function new() {}
 
+	public function openRefusal():Null<String> {
+		return null;
+	}
+
 	public function checkSchema(beadsDir:String, databaseName:String):Void {
 		// The command's own read reports a store that does not open.
 		EmbeddedSession.openForCommand(beadsDir, databaseName);
