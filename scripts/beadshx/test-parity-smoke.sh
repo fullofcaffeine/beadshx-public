@@ -6130,6 +6130,43 @@ compare_real_database search-created-after-date-json exact search parity --creat
 compare_real_database search-updated-before-tomorrow-json exact search parity --updated-before tomorrow --json
 compare_real_database search-closed-after-weeks-json exact search parity --closed-after -1w --json
 compare_real_database search-invalid-created-before exact search parity --created-before 6x
+# Go's encoding/json refuses JSON nested deeper than 10000 levels, and Dolt keeps that limit for the
+# metadata column: it refuses to store deeper metadata, and cannot read back a deeper document that
+# JSON_OBJECT builds. Upstream's json.Encoder indents the whole output with the same scanner, so the
+# array and the object around an issue record count too: metadata nested 9999 levels fails each JSON
+# view of the issue with `encoding JSON: invalid character '[' exceeded max depth`.
+# Usage: nested_metadata_sql DEPTH: the statement that sets the bug issue's metadata to {"k":[[...]]},
+# nested DEPTH levels, the object included.
+nested_metadata_sql() {
+	local brackets
+	printf -v brackets '%*s' "$(($1 - 1))" ''
+	printf "UPDATE issues SET metadata = '{\"k\":%s%s}', updated_at = updated_at WHERE id = '%s'" \
+		"${brackets// /[}" "${brackets// /]}" "$real_database_bug_id"
+}
+nested_metadata_9999_sql="$(nested_metadata_sql 9999)"
+compare_real_database_sql show-metadata-too-deep-json exact "$nested_metadata_9999_sql" show "$real_database_bug_id" --json
+compare_real_database_sql list-metadata-too-deep-json exact "$nested_metadata_9999_sql" list --json
+compare_real_database_sql query-metadata-too-deep-json exact "$nested_metadata_9999_sql" query 'priority>=0' --json
+compare_real_database_sql query-predicate-metadata-too-deep-json exact "$nested_metadata_9999_sql" \
+	query 'has_metadata_key=k OR status=closed' --json
+compare_real_database_sql ready-metadata-too-deep-json exact "$nested_metadata_9999_sql" ready --json
+compare_real_database_sql search-metadata-too-deep-json exact "$nested_metadata_9999_sql" search parity --json
+# The --skip-labels object holds the list one level deeper, so there 9998 levels are too deep.
+compare_real_database_sql list-skip-labels-metadata-too-deep-json exact "$(nested_metadata_sql 9998)" \
+	list --json --skip-labels
+# Outside JSON output, 10000 levels read like any metadata: the query helpers find the key as
+# json.Unmarshal does, and show prints the value.
+nested_metadata_10000_sql="$(nested_metadata_sql 10000)"
+compare_real_database_sql query-predicate-metadata-deepest exact "$nested_metadata_10000_sql" \
+	query 'has_metadata_key=k OR status=closed'
+compare_real_database_sql query-metadata-key-deepest exact "$nested_metadata_10000_sql" query has_metadata_key=k
+compare_real_database_sql show-metadata-deepest exact "$nested_metadata_10000_sql" show "$real_database_bug_id"
+# JSON_OBJECT wraps that value into 10001 levels, which Dolt stores but cannot read: both sides report
+# Dolt's error for the row.
+nested_metadata_10001_sql="$nested_metadata_10000_sql"$'\n'"UPDATE issues SET metadata = JSON_OBJECT('w', metadata), updated_at = updated_at WHERE id = '$real_database_bug_id'"
+compare_real_database_sql show-metadata-beyond-dolt exact "$nested_metadata_10001_sql" show "$real_database_bug_id"
+compare_real_database_sql query-predicate-metadata-beyond-dolt exact "$nested_metadata_10001_sql" \
+	query 'has_metadata_key=w OR status=closed'
 # The human views print the age of each issue in whole days: see stale_ages_sql.
 compare_real_database_sql stale-default exact "$(stale_ages_sql)" stale
 compare_real_database_sql stale-human exact "$(stale_ages_sql)" stale --days 1

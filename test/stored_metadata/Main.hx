@@ -10,6 +10,7 @@ class Main {
 		controlCharacterContracts();
 		unicodeEscapeContracts();
 		waiterWhitespaceContracts();
+		nestingDepthContracts();
 		for (raw in [null, "", "{}"]) {
 			final metadata = StoredMetadata.fromSql(raw);
 			if (!metadata.isAbsent() || metadata.wireValue() != "")
@@ -138,6 +139,72 @@ class Main {
 		}
 		if (failures.length != 0)
 			throw "waiter JSON whitespace contract differs: " + failures.join(", ");
+	}
+
+	/**
+		Go's encoding/json refuses nesting deeper than 10000 levels (scanner.go
+		maxNestingDepth). Dolt stores metadata up to that depth, so the query
+		helpers read it as upstream's json.Unmarshal does. Upstream's JSON output
+		indents the whole document with the same scanner (json.Encoder), so the
+		containers around the metadata count too.
+	**/
+	static function nestingDepthContracts():Void {
+		final deepest = StoredMetadata.fromSql(nestedMetadata(10000));
+		if (!deepest.hasTopLevelKey("k") || deepest.hasTopLevelKey("missing"))
+			throw "metadata nested 10000 levels lost its top-level key";
+		if (deepest.topLevelFieldCount() != 1)
+			throw "metadata nested 10000 levels changed its field count";
+		if (!deepest.topLevelQueryEquals("k", repeat("[", 9999) + repeat("]", 9999)))
+			throw "metadata nested 10000 levels does not compare by its raw value";
+		switch deepest.toJsonValue("deep metadata") {
+			case Success(_):
+			case Failure(message):
+				throw message;
+		}
+		// An issue record sits in an array and an object, so 9999 levels of metadata reach 10001.
+		final tooDeep = 'invalid character \'[\' exceeded max depth';
+		final arrayItem = StoredMetadata.fromSql(nestedMetadata(9999));
+		requireFailure(arrayItem.renderIndented("    ", "  "), tooDeep, "indented metadata in an array item");
+		requireFailure(arrayItem.renderSortedIndented("    ", "  "), tooDeep, "sorted metadata in an array item");
+		requireFailure(deepest.renderIndented("  ", "  "), tooDeep, "metadata nested 10000 levels inside one more container");
+		// A caller that wraps the rendered document in one more object adds its level.
+		final wrapped = StoredMetadata.fromSql(nestedMetadata(9998));
+		requireFailure(wrapped.renderIndented("    ", "  ", 1), tooDeep, "metadata inside a wrapped array item");
+		// Go names the bracket that opens the first container past the limit.
+		final alternating = StoredMetadata.fromSql('{"k":' + repeat('[{"a":', 4999) + "1" + repeat("}]", 4999) + "}");
+		requireFailure(alternating.renderIndented("    ", "  "), 'invalid character \'{\' exceeded max depth', "alternating containers");
+		requireFailure(alternating.renderIndented("      ", "  "), tooDeep, "alternating containers one level deeper");
+		// Below the limit the value renders, as deep as the old recursive parser could not read under --interp.
+		final shallow = StoredMetadata.fromSql(nestedMetadata(600));
+		switch shallow.renderIndented("    ", "  ") {
+			case Success(rendered):
+				if (!StringTools.startsWith(rendered, '{\n      "k": [\n        [\n') || !StringTools.endsWith(rendered, "]\n    }"))
+					throw "metadata nested 600 levels rendered wrongly";
+			case Failure(message):
+				throw message;
+		}
+	}
+
+	/** `{"k":[[...]]}` nested `depth` levels, the outer object included. */
+	static function nestedMetadata(depth:Int):String {
+		return '{"k":' + repeat("[", depth - 1) + repeat("]", depth - 1) + "}";
+	}
+
+	static function repeat(text:String, count:Int):String {
+		final buffer = new StringBuf();
+		for (_ in 0...count)
+			buffer.add(text);
+		return buffer.toString();
+	}
+
+	static function requireFailure(result:beadshx.store.StoreResult<String>, expected:String, label:String):Void {
+		switch result {
+			case Failure(message):
+				if (message != expected)
+					throw '${label}: failure text differs: ${message}';
+			case Success(_):
+				throw '${label}: rendered metadata that Go refuses';
+		}
 	}
 
 	/** A rejected parser result after native acceptance must remain a visible output failure. */

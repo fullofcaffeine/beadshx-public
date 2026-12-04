@@ -75,7 +75,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 | `prof:portable-nocgo` | linux/amd64, CGO off | pending (beadshx-m02.8) | 0 | 0 | 0 | 0 | 300 |
 | `prof:release-cgo` | linux/amd64, CGO on | `ev:parity-smoke` | 0 | 40 | 0 | 0 | 265 |
 
-Pass results cite 4004 parity scenarios. Each one is a scenario that the
+Pass results cite 4016 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
 251 refusal scenarios never count as a pass: each one demonstrates one of
 20 differences below.
@@ -154,12 +154,12 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/label/add` | not_started | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (38 scenarios) |
 | `cmd:bd/label/remove` | not_started | unknown | unknown |
-| `cmd:bd/list` | partial | unknown | pass, sampled (618 scenarios) |
+| `cmd:bd/list` | partial | unknown | pass, sampled (620 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
-| `cmd:bd/ready` | partial | unknown | pass, sampled (318 scenarios) |
+| `cmd:bd/ready` | partial | unknown | pass, sampled (319 scenarios) |
 | `cmd:bd/reopen` | not_started | unknown | unknown |
-| `cmd:bd/search` | partial | unknown | pass, sampled (82 scenarios) |
-| `cmd:bd/show` | partial | unknown | pass, sampled (291 scenarios) |
+| `cmd:bd/search` | partial | unknown | pass, sampled (83 scenarios) |
+| `cmd:bd/show` | partial | unknown | pass, sampled (294 scenarios) |
 | `cmd:bd/status` | partial | unknown | pass, sampled (50 scenarios) |
 | `cmd:bd/update` | not_started | unknown | unknown |
 
@@ -517,7 +517,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (618 scenarios) | 28 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (620 scenarios) | 28 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -580,9 +580,9 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/prune` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/purge` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/q` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (93 scenarios) | 19 |
+| `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (98 scenarios) | 19 |
 | `cmd:bd/quickstart` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (318 scenarios) | 31 |
+| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (319 scenarios) | 31 |
 | `cmd:bd/recall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/reclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/recompute-blocked` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -600,13 +600,13 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/rules/audit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/rules/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/schema` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (82 scenarios) | 20 |
+| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (83 scenarios) | 20 |
 | `cmd:bd/send-metrics` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/serve` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (291 scenarios) | 24 |
+| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (294 scenarios) | 24 |
 | `cmd:bd/sql` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (56 scenarios) | 21 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |

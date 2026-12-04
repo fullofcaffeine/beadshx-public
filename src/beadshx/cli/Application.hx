@@ -5946,7 +5946,8 @@ final class Application {
 	}
 
 	static function renderListJson(page:IssueListPage, skipLabels:Bool):StoreResult<String> {
-		final array = switch renderListJsonArray(page, skipLabels, skipLabels) {
+		// The --skip-labels object holds the array one level deeper, which counts toward Go's nesting limit.
+		final array = switch renderListJsonArray(page, skipLabels, skipLabels, true, skipLabels ? 1 : 0) {
 			case Failure(message): return Failure(message);
 			case Success(value): value;
 		};
@@ -6096,13 +6097,15 @@ final class Application {
 		--skip-labels' empty labels member (cmd/bd/list.go:47-53), whose view
 		upstream round-trips through a map, so `sortFields` sorts every key.
 	**/
-	static function renderListJsonArray(page:IssueListPage, forceLabels:Bool, sortFields:Bool, includeRelations:Bool = true):StoreResult<String> {
+	static function renderListJsonArray(page:IssueListPage, forceLabels:Bool, sortFields:Bool, includeRelations:Bool = true,
+			outerDepth = 0):StoreResult<String> {
 		if (page.items.length == 0)
 			return Success("[]\n");
 		final lines = ["["];
 		for (index in 0...page.items.length) {
 			final item = page.items[index];
-			final fields = switch renderIssueFields(item, sortFields, "    ", forceLabels ? null : item.labels, includeRelations ? item.dependencies : null) {
+			final fields = switch renderIssueFields(item, sortFields, "    ", forceLabels ? null : item.labels, includeRelations ? item.dependencies : null,
+				outerDepth) {
 				case Failure(message): return Failure(message);
 				case Success(value): value;
 			};
@@ -7405,10 +7408,11 @@ final class Application {
 		none, and prints them after the Issue fields instead. `sorted` is for a
 		view that upstream round-trips through a map, which sorts the keys of
 		each nested object: metadata and each dependency here, and the record's
-		own fields at the caller.
+		own fields at the caller. `outerDepth` counts the containers that the
+		caller adds around the rendered document, for the metadata's nesting limit.
 	**/
 	static function renderIssueFields(issue:FullIssueRecord, sorted:Bool = false, fieldIndent:String = "    ", ?labels:Array<String>,
-			?dependencies:Array<IssueListDependency>):StoreResult<Array<String>> {
+			?dependencies:Array<IssueListDependency>, outerDepth = 0):StoreResult<Array<String>> {
 		final rare = issue.longFields;
 		final fields = new Array<String>();
 		fields.push('"id": ${Json.stringify(issue.id)}');
@@ -7466,7 +7470,8 @@ final class Application {
 		if (issue.sourceSystem != "")
 			fields.push('"source_system": ${Json.stringify(issue.sourceSystem)}');
 		if (!issue.metadata.isAbsent()) {
-			final metadata = switch (sorted ? issue.metadata.renderSortedIndented(fieldIndent, "  ") : issue.metadata.renderIndented(fieldIndent, "  ")) {
+			final metadata = switch (sorted ? issue.metadata.renderSortedIndented(fieldIndent, "  ",
+				outerDepth) : issue.metadata.renderIndented(fieldIndent, "  ", outerDepth)) {
 				case Failure(message): return Failure(message);
 				case Success(value): value;
 			};

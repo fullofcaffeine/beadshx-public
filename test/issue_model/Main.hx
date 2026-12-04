@@ -38,6 +38,8 @@ import beadshx.domain.IssueLifecycle.checkNotTemplate;
 import beadshx.domain.IssueLifecycle.isFailureClose;
 import beadshx.domain.IssueMetadata;
 import beadshx.domain.IssueMetadata.MetadataKey;
+import beadshx.domain.IssueMetadata.GoJsonScan;
+import beadshx.domain.IssueMetadata.scanGoJson;
 import beadshx.domain.IssuePersistence;
 import beadshx.domain.IssuePersistence.PersistenceMode;
 import beadshx.domain.IssuePersistence.checkPersistence;
@@ -513,6 +515,17 @@ class Main {
 		equal(Std.string(isValid(IssueMetadata.parse(repeat("{\"a\":", 10000) + "1" + repeat("}", 10000)))), "true");
 		rejects(IssueMetadata.parse(repeat("{\"a\":", 10001) + "1" + repeat("}", 10001)), "validation.invalid-issue-field", "metadata must be valid JSON");
 		rejects(IssueMetadata.parse(nested("[", "]", 10001)), "validation.invalid-issue-field", "metadata must be valid JSON");
+		// The same scanner reads a value inside a larger document, as json.Encoder indents a RawMessage in its output.
+		equal(scanText(scanGoJson(nested("[", "]", 10000), 0)), "well-formed");
+		equal(scanText(scanGoJson(nested("[", "]", 9998), 2)), "well-formed");
+		equal(scanText(scanGoJson(nested("[", "]", 9999), 2)), "too deep at [");
+		equal(scanText(scanGoJson(repeat("{\"a\":", 9999) + "1" + repeat("}", 9999), 2)), "too deep at {");
+		equal(scanText(scanGoJson(repeat("[{\"a\":", 5000) + "1" + repeat("}]", 5000), 1)), "too deep at {");
+		equal(scanText(scanGoJson(repeat("[{\"a\":", 5000) + "1" + repeat("}]", 5000), 2)), "too deep at [");
+		equal(scanText(scanGoJson("{\"a\":[1,]}", 3)), "malformed");
+		// Go stops at the first error in the text: a syntax error before the limit, or the limit before a syntax error.
+		equal(scanText(scanGoJson("[1 " + nested("[", "]", 10001) + "]", 0)), "malformed");
+		equal(scanText(scanGoJson(repeat("[", 10001) + "x", 0)), "too deep at [");
 		// Stored metadata keeps any bytes, malformed or not.
 		equal(IssueMetadata.ofStored("{bad").toString(), "{bad");
 		check(!IssueMetadata.ofStored("{bad").isValidJson(), "{bad is not valid JSON");
@@ -1307,6 +1320,14 @@ class Main {
 
 	static function nested(open:String, close:String, depth:Int):String {
 		return repeat(open, depth) + repeat(close, depth);
+	}
+
+	static function scanText(scan:GoJsonScan):String {
+		return switch scan {
+			case GoJsonWellFormed: "well-formed";
+			case GoJsonMalformed: "malformed";
+			case GoJsonTooDeep(opener): 'too deep at ${String.fromCharCode(opener)}';
+		};
 	}
 
 	/** Go's strconv.Quote for the text of these cases, which upstream's `%q` applies; printable non-ASCII stays as it is. */

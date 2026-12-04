@@ -33,6 +33,18 @@ Go's `omitempty` rule does. This applies to `list`, `children`, `query`,
   unless `BD_JSON_ENVELOPE=1` is set. `list --skip-labels` also keeps
   upstream's sorted keys.
 
+Go's `encoding/json` refuses JSON nested deeper than 10000 levels. Dolt keeps
+that limit for issue metadata: it does not store deeper metadata, and it cannot
+read back a deeper value that its JSON functions build. Upstream then checks
+the whole JSON output with the same limit, so the containers around an issue
+record count too. Like upstream, a JSON view fails with
+`Error: encoding JSON: invalid character '[' exceeded max depth` when the
+metadata and the containers around it pass 10000 levels. The character is `[`
+or `{`, the one that opens the first container past the limit. In the array
+of `list`, `show` or `query`, metadata nested 9999 levels fails. In the object
+of `list --skip-labels`, 9998 levels fail. The human views and the metadata
+filters of `query` read metadata nested 10000 levels as upstream does.
+
 An empty result prints `[]`, also for `stale`, `ready --explain` and its
 `ready` and `blocked` lists. `count` with a `--by-*` flag keeps its grouped
 form when no issue matches: `Total: 0`, or `{"groups": [], ...}` in JSON.

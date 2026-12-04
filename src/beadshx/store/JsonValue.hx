@@ -567,6 +567,38 @@ private function goInt64Text(token:String):Null<String> {
 	return digits == "0" ? "0" : token;
 }
 
+/** An object or array that TypedJsonParser has opened and not closed yet. */
+private final class OpenJsonContainer {
+	public final isObject:Bool;
+	public final fields = new Array<JsonField>();
+	public final values = new Array<ParsedJsonValue>();
+
+	/** The key of the member whose value the parser reads now. */
+	public var key = "";
+
+	/** Where that value starts in the source, for the member's raw text. */
+	public var valueStart = 0;
+
+	public function new(isObject:Bool) {
+		this.isObject = isObject;
+	}
+
+	/** Adds the current member; without `keepDuplicateKeys`, a repeated key replaces the earlier value in its place. */
+	public function addMember(value:ParsedJsonValue, raw:String, keepDuplicateKeys:Bool):Void {
+		if (!keepDuplicateKeys)
+			for (fieldIndex in 0...fields.length)
+				if (fields[fieldIndex].key == key) {
+					fields[fieldIndex] = {key: key, value: value, raw: raw};
+					return;
+				}
+		fields.push({key: key, value: value, raw: raw});
+	}
+
+	public function finish():ParsedJsonValue {
+		return isObject ? ObjectValue(fields) : ArrayValue(values);
+	}
+}
+
 /** Typed parser for JSON that has already passed native syntax validation. */
 private final class TypedJsonParser {
 	final source:String;
@@ -588,15 +620,65 @@ private final class TypedJsonParser {
 		return failed || index != source.length ? Invalid : Parsed(value);
 	}
 
+	/**
+		One JSON value. The open objects and arrays wait on a stack of their own,
+		not on the call stack, so a value nested as deep as Go allows (10000
+		levels) cannot overflow the call stack, also under --interp.
+	**/
 	function parseValue():ParsedJsonValue {
-		skipWhitespace();
-		if (index >= source.length) {
-			failed = true;
-			return NullValue;
+		final open = new Array<OpenJsonContainer>();
+		while (true) {
+			skipWhitespace();
+			if (index >= source.length) {
+				failed = true;
+				return NullValue;
+			}
+			final character = source.charAt(index);
+			var value:ParsedJsonValue;
+			if (character == "{" || character == "[") {
+				index++;
+				final container = new OpenJsonContainer(character == "{");
+				skipWhitespace();
+				if (!consumeIf(container.isObject ? "}" : "]")) {
+					if (container.isObject && !startMember(container))
+						return NullValue;
+					open.push(container);
+					continue;
+				}
+				value = container.finish();
+			} else {
+				value = parseScalar(character);
+				if (failed)
+					return value;
+			}
+			// The value completes a member of its container; a closing bracket then completes the container.
+			var readNext = false;
+			while (!readNext) {
+				if (open.length == 0)
+					return value;
+				final container = open[open.length - 1];
+				if (container.isObject)
+					container.addMember(value, source.substring(container.valueStart, index), keepDuplicateKeys);
+				else
+					container.values.push(value);
+				skipWhitespace();
+				if (consumeIf(container.isObject ? "}" : "]")) {
+					open.pop();
+					value = container.finish();
+				} else if (!consumeIf(",")) {
+					failed = true;
+					return NullValue;
+				} else if (container.isObject && !startMember(container)) {
+					return NullValue;
+				} else {
+					readNext = true;
+				}
+			}
 		}
-		return switch source.charAt(index) {
-			case "{": parseObject();
-			case "[": parseArray();
+	}
+
+	function parseScalar(character:String):ParsedJsonValue {
+		return switch character {
 			case '"': StringValue(parseString());
 			case "t": consumeLiteral("true", BooleanValue(true));
 			case "f": consumeLiteral("false", BooleanValue(false));
@@ -605,68 +687,24 @@ private final class TypedJsonParser {
 		};
 	}
 
-	function parseObject():ParsedJsonValue {
-		index++;
-		final fields = new Array<JsonField>();
+	/** Reads the `"key":` of the next member; false, with `failed` set, when it is not there. */
+	function startMember(container:OpenJsonContainer):Bool {
 		skipWhitespace();
-		if (consumeIf("}"))
-			return ObjectValue(fields);
-		while (!failed) {
-			skipWhitespace();
-			if (!consumeIf('"')) {
-				failed = true;
-				break;
-			}
-			index--;
-			final key = parseString();
-			skipWhitespace();
-			if (!consumeIf(":")) {
-				failed = true;
-				break;
-			}
-			skipWhitespace();
-			final valueStart = index;
-			final value = parseValue();
-			final raw = source.substring(valueStart, index);
-			var replaced = false;
-			if (!keepDuplicateKeys)
-				for (fieldIndex in 0...fields.length) {
-					if (fields[fieldIndex].key == key) {
-						fields[fieldIndex] = {key: key, value: value, raw: raw};
-						replaced = true;
-						break;
-					}
-				}
-			if (!replaced)
-				fields.push({key: key, value: value, raw: raw});
-			skipWhitespace();
-			if (consumeIf("}"))
-				break;
-			if (!consumeIf(",")) {
-				failed = true;
-				break;
-			}
+		if (index >= source.length || source.charAt(index) != '"') {
+			failed = true;
+			return false;
 		}
-		return ObjectValue(fields);
-	}
-
-	function parseArray():ParsedJsonValue {
-		index++;
-		final values = new Array<ParsedJsonValue>();
+		container.key = parseString();
+		if (failed)
+			return false;
 		skipWhitespace();
-		if (consumeIf("]"))
-			return ArrayValue(values);
-		while (!failed) {
-			values.push(parseValue());
-			skipWhitespace();
-			if (consumeIf("]"))
-				break;
-			if (!consumeIf(",")) {
-				failed = true;
-				break;
-			}
+		if (!consumeIf(":")) {
+			failed = true;
+			return false;
 		}
-		return ArrayValue(values);
+		skipWhitespace();
+		container.valueStart = index;
+		return true;
 	}
 
 	function parseString():String {

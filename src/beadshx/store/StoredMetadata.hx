@@ -1,5 +1,7 @@
 package beadshx.store;
 
+import beadshx.domain.IssueMetadata.GoJsonScan;
+import beadshx.domain.IssueMetadata.scanGoJson;
 #if (go || go_output)
 import beadshx.nativeextern.bytes.Buffer;
 import beadshx.nativeextern.bytes.BytesPkg;
@@ -77,19 +79,30 @@ abstract StoredMetadata(String) {
 		};
 	}
 
-	/** JSON output validates a copy and never changes or silently drops stored bytes. */
-	public function renderIndented(baseIndent:String, indentUnit:String):StoreResult<String> {
-		return switch outputJsonValue() {
+	/**
+		JSON output validates a copy and never changes or silently drops stored bytes.
+
+		`baseIndent` is the indentation of the member that holds the metadata.
+		Go's Encoder writes one `indentUnit` there for each container that is open,
+		so it also tells how deep the metadata sits in its document. `outerDepth`
+		adds the containers that a caller wraps around the rendered document later.
+	**/
+	public function renderIndented(baseIndent:String, indentUnit:String, outerDepth = 0):StoreResult<String> {
+		return switch outputJsonValue(indentDepth(baseIndent, indentUnit) + outerDepth) {
 			case Success(value): Success(escapeJsonOutput(value.renderIndented(baseIndent, indentUnit)));
 			case Failure(message): Failure(message);
 		};
 	}
 
-	public function renderSortedIndented(baseIndent:String, indentUnit:String):StoreResult<String> {
-		return switch outputJsonValue() {
+	public function renderSortedIndented(baseIndent:String, indentUnit:String, outerDepth = 0):StoreResult<String> {
+		return switch outputJsonValue(indentDepth(baseIndent, indentUnit) + outerDepth) {
 			case Success(value): Success(escapeJsonOutput(value.renderSortedIndented(baseIndent, indentUnit)));
 			case Failure(message): Failure(message);
 		};
+	}
+
+	static function indentDepth(baseIndent:String, indentUnit:String):Int {
+		return indentUnit == "" ? 0 : Std.int(baseIndent.length / indentUnit.length);
 	}
 
 	/**
@@ -100,7 +113,7 @@ abstract StoredMetadata(String) {
 		it does not qualify native diagnostics or HTML escaping. Native acceptance must
 		also pass the typed parser before either renderer can use the value.
 	**/
-	function outputJsonValue():StoreResult<JsonValue> {
+	function outputJsonValue(enclosingDepth:Int):StoreResult<JsonValue> {
 		#if (go || go_output)
 		if (this != "") {
 			final source:go.NativeSlice<go.NativeByte> = BytesPkg.newBufferString(this).bytes();
@@ -108,10 +121,27 @@ abstract StoredMetadata(String) {
 			if (error != null)
 				return Failure('json: error calling MarshalJSON for type json.RawMessage: ${error.text()}');
 		}
-		return requireOutputParser(toJsonValue("metadata"));
+		return requireOutputDepth(requireOutputParser(toJsonValue("metadata")), enclosingDepth);
 		#else
-		return toJsonValue("metadata");
+		return requireOutputDepth(toJsonValue("metadata"), enclosingDepth);
 		#end
+	}
+
+	/**
+		Upstream's json.Encoder marshals the whole output, then indents it with Go's
+		scanner, which refuses nesting deeper than 10000 levels (cmd/bd/output.go:47-50).
+		So metadata that Go accepts on its own still fails when the containers around
+		it reach the limit, with the scanner's error at the first container too deep.
+	**/
+	static function requireOutputDepth(result:StoreResult<JsonValue>, enclosingDepth:Int):StoreResult<JsonValue> {
+		return switch result {
+			case Success(value): switch scanGoJson(value.wireValue(), enclosingDepth) {
+					case GoJsonTooDeep(opener): Failure('invalid character \'${String.fromCharCode(opener)}\' exceeded max depth');
+					// The native and typed checks before this one report syntax errors.
+					case GoJsonWellFormed | GoJsonMalformed: Success(value);
+				};
+			case Failure(message): Failure(message);
+		};
 	}
 
 	/** Never hide a typed-parser mismatch after native syntax acceptance. */

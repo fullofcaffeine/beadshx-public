@@ -83,16 +83,45 @@ private enum JsonContainer {
 	JsonObject;
 }
 
-/**
-	Go's encoding/json.Valid over the UTF-8 bytes of `raw`: exactly one JSON
-	value, with only space, tab, line feed and carriage return around it.
+/** What Go's JSON scanner (encoding/json/scanner.go) finds in a text. */
+enum GoJsonScan {
+	/** Exactly one JSON value, with only JSON whitespace around it. */
+	GoJsonWellFormed;
 
-	It follows Go's scanner (encoding/json/scanner.go) and keeps its open
-	containers on a stack instead of recursing, so a deep value cannot exhaust
-	the call stack. Like Go, it refuses nesting deeper than 10000 containers,
-	accepts repeated object keys and does not check that a string is UTF-8.
-**/
+	/** Any other syntax error, found before any container nests too deep. */
+	GoJsonMalformed;
+
+	/**
+		A container that nests deeper than encoding/json allows. `opener` is the
+		byte, `{` or `[`, that opens the first such container; Go reports
+		`invalid character '<opener>' exceeded max depth`.
+	**/
+	GoJsonTooDeep(opener:Int);
+}
+
+/** Go's encoding/json.Valid: `scanGoJson` of the text on its own. */
 private function isGoJsonValid(raw:String):Bool {
+	return switch scanGoJson(raw, 0) {
+		case GoJsonWellFormed: true;
+		case GoJsonMalformed | GoJsonTooDeep(_): false;
+	};
+}
+
+/**
+	Go's JSON scanner over the UTF-8 bytes of `raw`. Go accepts exactly one
+	JSON value, with only space, tab, line feed and carriage return around it.
+
+	Why: encoding/json refuses nesting deeper than 10000 containers
+	(scanner.go maxNestingDepth), both in json.Valid and when json.Encoder
+	indents a document that holds a json.RawMessage, such as issue metadata.
+	What: the first error in the text, as Go stops at it. `enclosingDepth`
+	counts the containers that are already open around `raw` in its document;
+	0 reads the text on its own, as json.Valid does. How: it follows Go's
+	scanner and keeps the open containers on a stack instead of recursing, so
+	a deep value cannot exhaust the call stack. Like Go, it accepts repeated
+	object keys and does not check that a string is UTF-8.
+**/
+function scanGoJson(raw:String, enclosingDepth:Int):GoJsonScan {
 	final bytes = Bytes.ofString(raw);
 	final length = bytes.length;
 	final open = new Array<JsonContainer>();
@@ -101,14 +130,14 @@ private function isGoJsonValid(raw:String):Bool {
 	while (true) {
 		if (expectValue) {
 			if (index >= length)
-				return false;
+				return GoJsonMalformed;
 			switch bytes.get(index) {
 				case "{".code | "[".code:
 					final container = bytes.get(index) == "{".code ? JsonObject : JsonArray;
 					open.push(container);
 					// scanner.pushParseState: maxNestingDepth is 10000.
-					if (open.length > 10000)
-						return false;
+					if (enclosingDepth + open.length > 10000)
+						return GoJsonTooDeep(bytes.get(index));
 					index = skipJsonSpace(bytes, index + 1);
 					final close = container == JsonObject ? "}".code : "]".code;
 					if (index < length && bytes.get(index) == close) {
@@ -118,41 +147,41 @@ private function isGoJsonValid(raw:String):Bool {
 					} else if (container == JsonObject) {
 						index = scanJsonKey(bytes, index);
 						if (index < 0)
-							return false;
+							return GoJsonMalformed;
 					}
 				case '"'.code:
 					index = scanJsonString(bytes, index);
 					if (index < 0)
-						return false;
+						return GoJsonMalformed;
 					expectValue = false;
 				case "t".code:
 					index = scanJsonLiteral(bytes, index, "true");
 					if (index < 0)
-						return false;
+						return GoJsonMalformed;
 					expectValue = false;
 				case "f".code:
 					index = scanJsonLiteral(bytes, index, "false");
 					if (index < 0)
-						return false;
+						return GoJsonMalformed;
 					expectValue = false;
 				case "n".code:
 					index = scanJsonLiteral(bytes, index, "null");
 					if (index < 0)
-						return false;
+						return GoJsonMalformed;
 					expectValue = false;
 				case _:
 					index = scanJsonNumber(bytes, index);
 					if (index < 0)
-						return false;
+						return GoJsonMalformed;
 					expectValue = false;
 			}
 			continue;
 		}
 		index = skipJsonSpace(bytes, index);
 		if (open.length == 0)
-			return index == length;
+			return index == length ? GoJsonWellFormed : GoJsonMalformed;
 		if (index >= length)
-			return false;
+			return GoJsonMalformed;
 		final container = open[open.length - 1];
 		final code = bytes.get(index);
 		if (code == ",".code) {
@@ -160,14 +189,14 @@ private function isGoJsonValid(raw:String):Bool {
 			if (container == JsonObject) {
 				index = scanJsonKey(bytes, index);
 				if (index < 0)
-					return false;
+					return GoJsonMalformed;
 			}
 			expectValue = true;
 		} else if (code == (container == JsonObject ? "}".code : "]".code)) {
 			open.pop();
 			index++;
 		} else
-			return false;
+			return GoJsonMalformed;
 	}
 }
 
