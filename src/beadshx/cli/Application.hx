@@ -109,6 +109,7 @@ import beadshx.config.ConfigOverrides.overrideLines;
 import beadshx.store.CustomConfig.effectiveCustomStatuses;
 import beadshx.store.CustomConfig.effectiveCustomTypes;
 import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.store.ServerOpenRules;
 import beadshx.config.ConfigKeys.isKvPlaneKey;
 import beadshx.config.ConfigKeys.isUserGlobalKey;
 import beadshx.config.ConfigKeys.isYamlOnlyKey;
@@ -658,6 +659,7 @@ final class Application {
 	**/
 	public function run(args:Array<String>):Int {
 		debugLogging = environmentValue("BD_DEBUG") != "";
+		ServerOpenRules.verboseLogging = false;
 		colors = shouldUseColor(environmentValue, output.isStdoutTerminal());
 		startupColors = colors;
 		if (colors)
@@ -1361,6 +1363,7 @@ final class Application {
 		if (!invocation.verbose || !runsPreRun(invocation))
 			return;
 		debugLogging = true;
+		ServerOpenRules.verboseLogging = true;
 		final config = startupConfig;
 		if (config == null || changeDirectoryFails(invocation))
 			return;

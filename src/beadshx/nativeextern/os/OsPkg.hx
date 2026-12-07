@@ -1,5 +1,7 @@
 package beadshx.nativeextern.os;
 
+import beadshx.nativeextern.fs.FileMode;
+
 /** Exact standard-library streams, environment reads, file creation, the temporary directory, user directories, file information and contents, host name and process lookup, with their platform rules and errors. */
 @:go.import("os")
 @:go.package("os")
@@ -44,6 +46,20 @@ extern class OsPkg {
 	/** `os.ReadFile`: the whole file, or the open or read error. */
 	@:go.tupleReturn
 	@:go.name("ReadFile") public static function readFile(path:String):ReadFileResult;
+
+	/** `os.MkdirAll`: creates `path` and any missing parents with `perm`. */
+	@:go.valueArgs("1")
+	@:go.name("MkdirAll") public static function mkdirAll(path:String, perm:FileMode):Null<go.NativeError>;
+
+	/** `os.WriteFile`: writes `data` to `name` with `perm`, creating or truncating it. */
+	@:go.valueArgs("2")
+	@:go.name("WriteFile") public static function writeFile(name:String, data:go.NativeSlice<go.NativeByte>, perm:FileMode):Null<go.NativeError>;
+
+	/** `os.Rename`: atomically renames `oldPath` to `newPath`. */
+	@:go.name("Rename") public static function rename(oldPath:String, newPath:String):Null<go.NativeError>;
+
+	/** `os.Remove`: removes the named file or empty directory. */
+	@:go.name("Remove") public static function remove(name:String):Null<go.NativeError>;
 
 	@:go.tupleReturn
 	@:go.name("Hostname") public static function hostname():PathResult;

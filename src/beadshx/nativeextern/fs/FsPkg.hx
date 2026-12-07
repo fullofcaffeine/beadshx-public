@@ -7,4 +7,8 @@ package beadshx.nativeextern.fs;
 extern class FsPkg {
 	/** `fs.ErrNotExist`: what `errors.Is` matches for `ENOENT`, also inside an `*fs.PathError`. */
 	@:go.name("ErrNotExist") public static var errNotExist(default, never):go.NativeError;
+
+	/** `fs.FileMode(bits)`: converts permission bits to a Go `fs.FileMode`. */
+	@:go.valueReturn
+	@:go.name("FileMode") public static function fileMode(bits:Int):FileMode;
 }

@@ -20,6 +20,10 @@ extern class Time {
 	@:go.name("AddDate")
 	public function addDate(years:Int, months:Int, days:Int):Time;
 
+	/** `Time.Before`: whether this instant is before `other`. */
+	@:go.valueArgs("0")
+	@:go.name("Before") public function before(other:Time):Bool;
+
 	@:go.name("Day") public function day():Int;
 	@:go.name("Format") public function format(layout:String):String;
 
@@ -33,6 +37,11 @@ extern class Time {
 
 	/** Go's default text for a time, which `fmt` prints: `2006-01-02 15:04:05.999999999 -0700 MST`. */
 	@:go.name("String") public function stringValue():String;
+
+	/** `Time.Sub`: the duration from `other` to this instant. */
+	@:go.valueArgs("0")
+	@:go.valueReturn
+	@:go.name("Sub") public function sub(other:Time):Duration;
 
 	/** Seconds since the Unix epoch; Go returns int64, so the value stays a native int64. */
 	@:go.name("Unix") public function unix():go.NativeInt64;

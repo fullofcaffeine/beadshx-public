@@ -34,4 +34,10 @@ extern class TimePkg {
 	@:go.valueReturn
 	@:go.name("Until")
 	public static function until(value:Time):Duration;
+
+	/** `time.Since`: the time elapsed since `value`. */
+	@:go.valueArgs("0")
+	@:go.valueReturn
+	@:go.name("Since")
+	public static function since(value:Time):Duration;
 }
