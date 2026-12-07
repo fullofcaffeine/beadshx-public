@@ -9,7 +9,7 @@ export GOWORK=off
 export GOTOOLCHAIN="$go_toolchain"
 
 if [[ $# -ne 1 ]]; then
-    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
         "$0" >&2
     exit 2
 fi
@@ -33,6 +33,10 @@ case "$lane" in
     proxied-readonly)
         "$repository_root/scripts/beadshx/test-proxied-readonly-contract.sh"
         "$repository_root/scripts/beadshx/test-proxied-readonly.sh"
+        ;;
+    direct-server-readonly)
+        "$repository_root/scripts/beadshx/test-direct-server-readonly-contract.sh"
+        "$repository_root/scripts/beadshx/test-direct-server-readonly.sh"
         ;;
     license)
         "$repository_root/scripts/beadshx/check-license-plan.sh"
@@ -58,6 +62,7 @@ case "$lane" in
             --arg oracle "${ORACLE:-missing}" \
             --arg parity "${PARITY:-missing}" \
             --arg proxiedReadonly "${PROXIED_READONLY:-missing}" \
+            --arg directServerReadonly "${DIRECT_SERVER_READONLY:-missing}" \
             --arg license "${LICENSE_RESULT:-missing}" \
             --arg outputContracts "${OUTPUT_CONTRACTS:-missing}" \
             --arg performanceBaseline "${PERFORMANCE_BASELINE:-missing}" \
@@ -71,6 +76,7 @@ case "$lane" in
                     "upstream-oracle":$oracle,
                     "parity-smoke":$parity,
                     "proxied-readonly":$proxiedReadonly,
+                    "direct-server-readonly":$directServerReadonly,
                     license:$license,
                     "output-contracts":$outputContracts,
                     "performance-baseline":$performanceBaseline,

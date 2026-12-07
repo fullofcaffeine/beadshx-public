@@ -5,7 +5,7 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 workflow="$repository_root/.github/workflows/beadshx-bootstrap.yml"
 locks="$repository_root/engdocs/beadshx/program/toolchain-locks.json"
 
-for job in bootstrap upstream-oracle parity-smoke proxied-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
+for job in bootstrap upstream-oracle parity-smoke proxied-readonly direct-server-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
     if ! grep -Eq "^  ${job}:$" "$workflow"; then
         printf 'bootstrap workflow is missing job: %s\n' "$job" >&2
         exit 1
@@ -13,7 +13,7 @@ for job in bootstrap upstream-oracle parity-smoke proxied-readonly license outpu
 done
 
 grep -Fq 'needs: [bootstrap, upstream-oracle]' "$workflow"
-grep -Fq 'needs: [bootstrap, upstream-oracle, parity-smoke, proxied-readonly, license, output-contracts, performance-baseline, secret-scan]' "$workflow"
+grep -Fq 'needs: [bootstrap, upstream-oracle, parity-smoke, proxied-readonly, direct-server-readonly, license, output-contracts, performance-baseline, secret-scan]' "$workflow"
 if grep -Eq '^\s+paths(-ignore)?:' "$workflow"; then
     printf 'base CI workflow must not skip repository paths\n' >&2
     exit 1
@@ -36,9 +36,9 @@ upload_count="$(grep -c 'actions/upload-artifact@' "$workflow")"
 retention_count="$(grep -c 'retention-days: 7' "$workflow")"
 always_upload_count="$(grep -B1 'uses: actions/upload-artifact@' "$workflow" | \
     grep -c 'if: always()')"
-if [[ "$upload_count" -ne 9 || "$retention_count" -ne 9 || \
-    "$always_upload_count" -ne 9 ]]; then
-    printf 'expected 9 always-retained uploads; got uploads=%s always=%s retention=%s\n' \
+if [[ "$upload_count" -ne 10 || "$retention_count" -ne 10 || \
+    "$always_upload_count" -ne 10 ]]; then
+    printf 'expected 10 always-retained uploads; got uploads=%s always=%s retention=%s\n' \
         "$upload_count" "$always_upload_count" "$retention_count" >&2
     exit 1
 fi
@@ -53,7 +53,7 @@ for parity_result in \
     grep -Fq "$parity_result" \
         "$repository_root/scripts/beadshx/test-parity-smoke.sh"
 done
-for lane in bootstrap upstream-oracle parity-smoke proxied-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
+for lane in bootstrap upstream-oracle parity-smoke proxied-readonly direct-server-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
     grep -Fq "scripts/beadshx/ci-hosted.sh $lane" "$workflow"
 done
 sed -n '/^  secret-scan:/,/^  evidence-gate:/p' "$workflow" |
@@ -66,7 +66,7 @@ if grep -Fq '| tee' "$workflow"; then
     printf 'hosted workflow must not hide lane failures behind tee\n' >&2
     exit 1
 fi
-if [[ "$(grep -c 'persist-credentials: false' "$workflow")" -ne 9 ]]; then
+if [[ "$(grep -c 'persist-credentials: false' "$workflow")" -ne 10 ]]; then
     printf 'every checkout must disable persisted credentials\n' >&2
     exit 1
 fi

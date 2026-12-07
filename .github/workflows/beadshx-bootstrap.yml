@@ -135,6 +135,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  direct-server-readonly:
+    name: Direct server read-only parity
+    needs: [bootstrap, upstream-oracle]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.11"
+          cache: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: beadshx-bootstrap-${{ github.run_id }}
+          path: build/evidence/candidate
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: beadshx-oracle-${{ github.run_id }}
+          path: build/evidence/oracle
+      - name: Run direct-server read-only parity and finalize evidence
+        if: always()
+        env:
+          BEADSHX_CANDIDATE_BIN: ${{ github.workspace }}/build/evidence/candidate/bdhx
+          BEADSHX_ORACLE_BIN: ${{ github.workspace }}/build/evidence/oracle/bd-upstream
+        run: scripts/beadshx/ci-hosted.sh direct-server-readonly
+      - name: Upload direct-server read-only evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: beadshx-direct-server-readonly-${{ github.run_id }}
+          path: build/evidence/direct-server-readonly/
+          if-no-files-found: error
+          retention-days: 7
+
   license:
     name: License boundaries
     needs: bootstrap
@@ -229,7 +264,7 @@ jobs:
   evidence-gate:
     name: Bootstrap evidence gate
     if: always()
-    needs: [bootstrap, upstream-oracle, parity-smoke, proxied-readonly, license, output-contracts, performance-baseline, secret-scan]
+    needs: [bootstrap, upstream-oracle, parity-smoke, proxied-readonly, direct-server-readonly, license, output-contracts, performance-baseline, secret-scan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -242,6 +277,7 @@ jobs:
           ORACLE: ${{ needs.upstream-oracle.result }}
           PARITY: ${{ needs.parity-smoke.result }}
           PROXIED_READONLY: ${{ needs.proxied-readonly.result }}
+          DIRECT_SERVER_READONLY: ${{ needs.direct-server-readonly.result }}
           LICENSE_RESULT: ${{ needs.license.result }}
           OUTPUT_CONTRACTS: ${{ needs.output-contracts.result }}
           PERFORMANCE_BASELINE: ${{ needs.performance-baseline.result }}

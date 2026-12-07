@@ -9,13 +9,14 @@ case "$lane" in
     upstream-oracle) evidence_name=oracle ;;
     parity-smoke) evidence_name=parity ;;
     proxied-readonly) evidence_name=proxied-readonly ;;
+    direct-server-readonly) evidence_name=direct-server-readonly ;;
     license) evidence_name=license ;;
     output-contracts) evidence_name=output-contracts ;;
     performance-baseline) evidence_name=performance-baseline ;;
     secret-scan) evidence_name=secrets ;;
     evidence-gate) evidence_name=gate ;;
     *)
-        printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+        printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
             "$0" >&2
         exit 2
         ;;
@@ -28,7 +29,7 @@ mkdir -p "$evidence_root"
 lane_status=0
 if {
     "$repository_root/scripts/beadshx/verify-runner.sh" --profile=linux-ci
-    if [[ "$lane" == parity-smoke || "$lane" == proxied-readonly ]]; then
+    if [[ "$lane" == parity-smoke || "$lane" == proxied-readonly || "$lane" == direct-server-readonly ]]; then
         chmod +x "$repository_root/build/evidence/candidate/bdhx" \
             "$repository_root/build/evidence/oracle/bd-upstream"
     fi
