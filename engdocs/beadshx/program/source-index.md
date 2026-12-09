@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `88b157eb46664be2260c11e92b179144fa35838f`.
+Required BeadsHX compiler revision: `86860b5dd523d31abd104b3a359fbdf60e017d7a`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -267,6 +267,14 @@ alias (such as `beadshx.nativeextern.os`) kept an unused `"os"` import and broke
 the Go build; the domain contract tests of beadshx-m07.1 can now exercise that
 pattern. haxe_go-su31 converts `Null<Int>` values passed to built-in Int slots.
 BeadsHX Go output is byte-identical to 69bcdd49 for both.
+
+Compiler task haxe_go-n4ck adds a Go standard-library override `std/go/_std/StringBuf.hx`
+backed by an amortized Go `strings.Builder` through `hxrt` (`StringBufNew`,
+`StringBufAdd`, `StringBufAddChar`, `StringBufLength`, `StringBufToString`),
+eliminating quadratic `O(n*k)` string concatenation across every BeadsHX
+`StringBuf`-backed JSON and text renderer. BeadsHX QA on 1d4f00f46 (and
+86860b5dd, adding only the family-std doc sync) passed generate, build, full
+parity, focused tests, and native + Windows `golangci-lint`.
 
 Reviewed current authority:
 
