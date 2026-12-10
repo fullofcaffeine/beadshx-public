@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"time"
 
@@ -19,25 +17,8 @@ import (
 	"github.com/steveyegge/beads/internal/storage/dolt"
 	storageissueops "github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
-	"github.com/steveyegge/beads/internal/workapi"
 	"github.com/steveyegge/beads/issueops"
 )
-
-// Info is a concrete database-information snapshot.
-type Info struct {
-	databasePath  string
-	mode          string
-	issueCount    int
-	config        []configEntry
-	schemaVersion string
-	issuePrefix   string
-	sampleIDs     []string
-}
-
-type configEntry struct {
-	key   string
-	value string
-}
 
 type readonlyStore interface {
 	Close() error
@@ -47,8 +28,6 @@ type readonlyStore interface {
 	GetReadyWorkWithCounts(context.Context, types.WorkFilter) ([]*types.IssueWithCounts, error)
 	GetStaleIssues(context.Context, types.StaleFilter) ([]*types.Issue, error)
 	GetCustomStatusesDetailed(context.Context) ([]types.CustomStatus, error)
-	GetAllConfig(context.Context) (map[string]string, error)
-	GetLocalMetadata(context.Context, string) (string, error)
 	GetConfig(context.Context, string) (string, error)
 	Counter() (issueops.Counter, error)
 	ReadyCounter() (issueops.ReadyCounter, error)
@@ -72,78 +51,6 @@ func (v IssueIDs) ID(index int) string {
 	}
 	return v.ids[index]
 }
-
-func (v Info) DatabasePath() string { return v.databasePath }
-func (v Info) Mode() string         { return v.mode }
-func (v Info) IssueCount() int      { return v.issueCount }
-func (v Info) ConfigCount() int     { return len(v.config) }
-
-func (v Info) ConfigKey(index int) string {
-	if index < 0 || index >= len(v.config) {
-		return ""
-	}
-	return v.config[index].key
-}
-
-func (v Info) ConfigValue(index int) string {
-	if index < 0 || index >= len(v.config) {
-		return ""
-	}
-	return v.config[index].value
-}
-
-func (v Info) SchemaVersion() string { return v.schemaVersion }
-func (v Info) IssuePrefix() string   { return v.issuePrefix }
-func (v Info) SampleCount() int      { return len(v.sampleIDs) }
-
-func (v Info) SampleID(index int) string {
-	if index < 0 || index >= len(v.sampleIDs) {
-		return ""
-	}
-	return v.sampleIDs[index]
-}
-
-// Ping is a successful connectivity timing snapshot.
-type Ping struct {
-	resolveMS int
-	storeMS   int
-	queryMS   int
-	totalMS   int
-}
-
-func (v Ping) ResolveMS() int { return v.resolveMS }
-func (v Ping) StoreMS() int   { return v.storeMS }
-func (v Ping) QueryMS() int   { return v.queryMS }
-func (v Ping) TotalMS() int   { return v.totalMS }
-
-// Status is a concrete summary with explicit availability for skipped counts.
-type Status struct {
-	totalIssues             int
-	openIssues              int
-	inProgressIssues        int
-	closedIssues            int
-	blockedIssues           int
-	blockedAvailable        bool
-	deferredIssues          int
-	readyIssues             int
-	readyAvailable          bool
-	pinnedIssues            int
-	epicsEligibleForClosure int
-	averageLeadTime         float64
-}
-
-func (v Status) TotalIssues() int             { return v.totalIssues }
-func (v Status) OpenIssues() int              { return v.openIssues }
-func (v Status) InProgressIssues() int        { return v.inProgressIssues }
-func (v Status) ClosedIssues() int            { return v.closedIssues }
-func (v Status) BlockedIssues() int           { return v.blockedIssues }
-func (v Status) BlockedAvailable() bool       { return v.blockedAvailable }
-func (v Status) DeferredIssues() int          { return v.deferredIssues }
-func (v Status) ReadyIssues() int             { return v.readyIssues }
-func (v Status) ReadyAvailable() bool         { return v.readyAvailable }
-func (v Status) PinnedIssues() int            { return v.pinnedIssues }
-func (v Status) EpicsEligibleForClosure() int { return v.epicsEligibleForClosure }
-func (v Status) AverageLeadTime() float64     { return v.averageLeadTime }
 
 // IssueSummary is the small typed projection needed by show --short.
 type IssueSummary struct {
@@ -867,7 +774,7 @@ func ReadIssueList(beadsDir string, options *IssueListOptions) (result *IssueLis
 	if options.validationErr != nil {
 		return nil, options.validationErr
 	}
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -925,7 +832,7 @@ func ReadIssueListOutcome(beadsDir string, options *IssueListOptions) *IssueList
 // ReadIssueSummary looks up one exact canonical ID without mutating state.
 func ReadIssueSummary(beadsDir, id string) (lookup *IssueLookup, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -961,7 +868,7 @@ func readIssueSummaryWithReader(ctx context.Context, reader issueops.Reader, id 
 // ReadIssueDetails reads one exact canonical ID into a typed projection.
 func ReadIssueDetails(beadsDir, id string, options *IssueDetailsOptions) (lookup *IssueDetailsLookup, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1033,7 +940,7 @@ func readIssueDetailsWithReader(ctx context.Context, reader issueops.Reader, id 
 // native storage mechanics while leaving relationship selection to Haxe.
 func ReadIssueDependents(beadsDir, id string) (rows *IssueDependencyRows, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +956,7 @@ func ReadIssueDependents(beadsDir, id string) (rows *IssueDependencyRows, err er
 // FindAssignedIssue returns the first store-ordered issue for one actor and status.
 func FindAssignedIssue(beadsDir, actor, status string) (id string, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return "", err
 	}
@@ -1066,7 +973,7 @@ func FindAssignedIssue(beadsDir, actor, status string) (id string, err error) {
 // SearchIssueIDs returns only candidate IDs matching a resolver query.
 func SearchIssueIDs(beadsDir, query string) (result *IssueIDs, err error) {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1079,148 +986,6 @@ func SearchIssueIDs(beadsDir, query string) (result *IssueIDs, err error) {
 	return &IssueIDs{ids: ids}, nil
 }
 
-// ValidateOpen proves that the selected read-only store can be opened without
-// running a command query.
-func ValidateOpen(beadsDir string) (_ bool, err error) {
-	store, _, _, err := openStore(context.Background(), beadsDir)
-	if err != nil {
-		return false, err
-	}
-	defer captureClose(store, &err)
-	return true, nil
-}
-
-// ReadInfo returns one read-only database-information snapshot.
-func ReadInfo(beadsDir string, includeSchema bool) (info *Info, err error) {
-	ctx := context.Background()
-	store, databasePath, mode, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	issues, err := store.SearchIssues(ctx, "", types.IssueFilter{})
-	if err != nil {
-		return nil, err
-	}
-
-	allConfig, err := store.GetAllConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-	filtered := workapi.FilterSettingsEnumeration(allConfig)
-	keys := make([]string, 0, len(filtered))
-	for key := range filtered {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	entries := make([]configEntry, 0, len(keys))
-	for _, key := range keys {
-		entries = append(entries, configEntry{key: key, value: filtered[key]})
-	}
-
-	info = &Info{
-		databasePath: databasePath,
-		mode:         mode,
-		issueCount:   len(issues),
-		config:       entries,
-	}
-	if includeSchema {
-		info.schemaVersion, err = store.GetLocalMetadata(ctx, "bd_version")
-		if err != nil {
-			info.schemaVersion = "unknown"
-		}
-		info.issuePrefix, _ = store.GetConfig(ctx, "issue_prefix")
-		limit := 3
-		if len(issues) < limit {
-			limit = len(issues)
-		}
-		info.sampleIDs = make([]string, 0, limit)
-		for _, issue := range issues[:limit] {
-			info.sampleIDs = append(info.sampleIDs, issue.ID)
-		}
-	}
-	return info, nil
-}
-
-// CheckPing opens the store and runs the same count capability used by the
-// native health check. Discovery time is measured by the Haxe workspace port,
-// so ResolveMS is zero at this boundary.
-func CheckPing(beadsDir string) (ping *Ping, err error) {
-	start := time.Now()
-	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-	storeMS := elapsedMS(start)
-
-	counter, err := store.Counter()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := counter.Count(ctx, issueops.CountRequest{}); err != nil {
-		return nil, err
-	}
-	totalMS := elapsedMS(start)
-	return &Ping{
-		resolveMS: 0,
-		storeMS:   storeMS,
-		queryMS:   totalMS - storeMS,
-		totalMS:   totalMS,
-	}, nil
-}
-
-// ReadStatus returns workspace or assignee summary statistics.
-func ReadStatus(beadsDir string, skipBlocked bool, assignee string) (snapshot *Status, err error) {
-	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	reporter, err := store.StatsReporter()
-	if err != nil {
-		return nil, err
-	}
-	var result issueops.StatsResult
-	if assignee == "" {
-		result, err = reporter.Stats(ctx, issueops.StatsRequest{SkipBlocked: skipBlocked})
-	} else {
-		result, err = reporter.AssigneeStats(ctx, issueops.AssigneeStatsRequest{Assignee: assignee})
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	stats := result.Summary
-	status := Status{
-		totalIssues:             stats.TotalIssues,
-		openIssues:              stats.OpenIssues,
-		inProgressIssues:        stats.InProgressIssues,
-		closedIssues:            stats.ClosedIssues,
-		deferredIssues:          stats.DeferredIssues,
-		pinnedIssues:            stats.PinnedIssues,
-		epicsEligibleForClosure: stats.EpicsEligibleForClosure,
-		averageLeadTime:         stats.AverageLeadTime,
-	}
-	if stats.BlockedIssues != nil {
-		status.blockedIssues = *stats.BlockedIssues
-		status.blockedAvailable = true
-	}
-	if stats.ReadyIssues != nil {
-		status.readyIssues = *stats.ReadyIssues
-		status.readyAvailable = true
-	}
-	return &status, nil
-}
-
-func elapsedMS(start time.Time) int {
-	return int(time.Since(start).Milliseconds())
-}
-
 func captureClose(store readonlyStore, operationError *error) {
 	closeError := store.Close()
 	if closeError != nil && *operationError == nil {
@@ -1228,21 +993,21 @@ func captureClose(store readonlyStore, operationError *error) {
 	}
 }
 
-func openStore(ctx context.Context, beadsDir string) (readonlyStore, string, string, error) {
+func openStore(ctx context.Context, beadsDir string) (readonlyStore, error) {
 	if err := initializeSelectedConfig(beadsDir); err != nil {
-		return nil, "", "", fmt.Errorf("loading config: %w", err)
+		return nil, fmt.Errorf("loading config: %w", err)
 	}
 	// LoadForDiscovery leaves a legacy config.json in place; Haxe refuses such
 	// a workspace before it opens a store.
 	fileConfig, err := configfile.LoadForDiscovery(beadsDir)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("loading config: %w", err)
+		return nil, fmt.Errorf("loading config: %w", err)
 	}
 	if fileConfig == nil {
 		fileConfig = configfile.DefaultConfig()
 	}
 	if fileConfig.GetBackend() != configfile.BackendDolt {
-		return nil, "", "", fmt.Errorf("configured storage backend %q cannot be opened as Dolt", fileConfig.GetBackend())
+		return nil, fmt.Errorf("configured storage backend %q cannot be opened as Dolt", fileConfig.GetBackend())
 	}
 
 	if fileConfig.IsDoltServerMode() {
@@ -1251,13 +1016,9 @@ func openStore(ctx context.Context, beadsDir string) (readonlyStore, string, str
 			DisableAutoStart: true,
 		})
 		if err != nil {
-			return nil, "", "", fmt.Errorf("failed to open database: %w", err)
+			return nil, fmt.Errorf("failed to open database: %w", err)
 		}
-		path, err := filepath.Abs(filepath.Join(beadsDir, "dolt"))
-		if err != nil {
-			path = filepath.Join(beadsDir, "dolt")
-		}
-		return store, path, "direct", nil
+		return store, nil
 	}
 
 	database := fileConfig.GetDoltDatabase()
@@ -1266,13 +1027,9 @@ func openStore(ctx context.Context, beadsDir string) (readonlyStore, string, str
 	}
 	store, err := openEmbeddedStore(ctx, beadsDir, database, "main")
 	if err != nil {
-		return nil, "", "", err
+		return nil, err
 	}
-	path, err := filepath.Abs(filepath.Join(beadsDir, "embeddeddolt"))
-	if err != nil {
-		path = filepath.Join(beadsDir, "embeddeddolt")
-	}
-	return store, path, "direct", nil
+	return store, nil
 }
 
 // initializeSelectedConfig gives config.yaml the same selected-workspace view

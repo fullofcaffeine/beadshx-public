@@ -23839,25 +23839,6 @@
       }
     },
     {
-      "id": "diff:read-failure-words",
-      "summary": "In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues.",
-      "category": "error",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-h98f",
-      "affects": [
-        "cmd:bd/ping"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Embedded store layouts",
-        "quote": "`ping` counts the issues through the native facade, where upstream searches for one issue"
-      }
-    },
-    {
       "id": "diff:ready-claim-refused",
       "summary": "bdhx refuses ready --claim.",
       "category": "behavior",

@@ -40,7 +40,7 @@ func TestOpenStoreRunsWithUnparseableConfigYAML(t *testing.T) {
 	t.Setenv("BEADS_DIR", filepath.Join(t.TempDir(), "caller-selection"))
 	callerSelection := os.Getenv("BEADS_DIR")
 
-	store, path, mode, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		t.Fatalf("openStore with an unparseable config.yaml: %v", err)
 	}
@@ -49,12 +49,6 @@ func TestOpenStoreRunsWithUnparseableConfigYAML(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	if want := filepath.Join(beadsDir, "embeddeddolt"); path != want {
-		t.Fatalf("openStore path = %q, want %q", path, want)
-	}
-	if mode != "direct" {
-		t.Fatalf("openStore mode = %q, want direct", mode)
-	}
 	if got := os.Getenv("BEADS_DIR"); got != callerSelection {
 		t.Fatalf("BEADS_DIR after openStore = %q, want restored %q", got, callerSelection)
 	}

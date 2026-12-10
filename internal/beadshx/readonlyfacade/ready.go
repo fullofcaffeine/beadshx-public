@@ -130,7 +130,7 @@ func ReadReadyOutcome(beadsDir string, options *ReadyOptions) *ReadyOutcome {
 	if options == nil {
 		options = NewReadyOptions()
 	}
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return readyFailure(err)
 	}

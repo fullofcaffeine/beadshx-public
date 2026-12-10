@@ -163,7 +163,7 @@ func TestStrictReadOnlyOpenDoesNotProvisionMissingEmbeddedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := openStore(context.Background(), beadsDir); err == nil {
+	if _, err := openStore(context.Background(), beadsDir); err == nil {
 		t.Fatal("strict read-only open provisioned a missing database")
 	}
 	after, err := os.ReadDir(beadsDir)

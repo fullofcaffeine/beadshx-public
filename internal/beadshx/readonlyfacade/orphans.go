@@ -67,7 +67,7 @@ func ReadOrphanCandidates(beadsDir string, options *IssueListOptions) (result *O
 		return nil, err
 	}
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}

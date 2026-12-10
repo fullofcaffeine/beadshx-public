@@ -20,7 +20,7 @@
     "internal/beadshx/watchfacade/facade.go",
     "internal/beadshx/watchfacade/facade_test.go"
   ],
-  "nonTestLines": 2649,
+  "nonTestLines": 2406,
   "imports": [
     "bytes",
     "context",
@@ -39,7 +39,6 @@
     "github.com/steveyegge/beads/issueops",
     "os",
     "os/signal",
-    "path/filepath",
     "sort",
     "strconv",
     "strings",

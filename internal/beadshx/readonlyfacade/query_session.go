@@ -29,7 +29,7 @@ type QuerySession struct {
 // exported issue-reader role. Haxe owns requests and query semantics; this
 // constructor owns only native storage selection and lifetime.
 func OpenDirectQuerySession(beadsDir string) (*QuerySession, error) {
-	store, _, _, err := openStore(context.Background(), beadsDir)
+	store, err := openStore(context.Background(), beadsDir)
 	if err != nil {
 		return nil, err
 	}

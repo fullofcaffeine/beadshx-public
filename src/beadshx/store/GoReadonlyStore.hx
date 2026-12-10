@@ -200,20 +200,6 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		};
 	}
 
-	/**
-		Runs Haxe's direct-server open checks when `!embeddedStore`, returning
-		the open failure text without calling `NativeReadonlyFacade`, or null
-		when the server is reachable (or the store is embedded).
-	**/
-	static function serverOpenFailure(beadsDir:String, embeddedStore:Bool):Null<String> {
-		if (embeddedStore)
-			return null;
-		return switch ServerOpen.preflightReadOnly(beadsDir) {
-			case ServerOpenFailed(message): message;
-			case ServerOpenReachable(_): null;
-		};
-	}
-
 	public function close():StoreResult<Bool> {
 		return Success(true);
 	}
@@ -966,16 +952,15 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return Failure(refusal);
 		if (!embeddedStore && !global)
 			return ServerSession.validateOpen(beadsDir, false);
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.validateOpen(beadsDir));
-		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
+		return Failure("read-only store route unavailable");
 	}
 
 	/**
 		A workspace that upstream opens as an embedded store reads its
 		information with authored Haxe (EmbeddedInfoReader), or fails there when
 		this build cannot open it (embeddedOpenFailure). A direct server-mode
-		workspace runs Haxe's open checks and fail-fast dial first; live
-		reachable servers fall through to the native facade until beadshx-93q9.6.7.
+		workspace reads its information through authored Haxe (ServerInfoReader /
+		ServerSession, beadshx-93q9.6.8) without calling the native facade.
 	**/
 	public function info(beadsDir:String, databaseName:String, embeddedStore:Bool, includeSchema:Bool, global:Bool):StoreResult<InfoSnapshot> {
 		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
@@ -989,30 +974,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		final refusal = storeOpenRefusal(beadsDir, global);
 		if (refusal != null)
 			return Failure(refusal);
-		final serverFailure = serverOpenFailure(beadsDir, embeddedStore);
-		if (serverFailure != null)
-			return Failure(serverFailure);
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readInfo(beadsDir, includeSchema));
-		if (result.isErr())
-			return Failure(errorMessage(result));
-		final native = result.unwrap();
-		final config = new Array<ConfigEntry>();
-		for (index in 0...native.configCount()) {
-			config.push({key: native.configKey(index), value: native.configValue(index)});
-		}
-		final sampleIssueIds = new Array<String>();
-		for (index in 0...native.sampleCount()) {
-			sampleIssueIds.push(native.sampleId(index));
-		}
-		return Success({
-			databasePath: native.databasePath(),
-			mode: native.mode(),
-			issueCount: IntPresent(native.issueCount()),
-			config: config,
-			schemaVersion: native.schemaVersion(),
-			issuePrefix: native.issuePrefix(),
-			sampleIssueIds: sampleIssueIds
-		});
+		if (!embeddedStore && !global)
+			return ServerInfoReader.read(beadsDir, includeSchema);
+		return Failure("read-only store route unavailable");
 	}
 
 	/**
@@ -1036,25 +1000,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return Failure(refusal);
 		if (!embeddedStore && !global)
 			return ServerPing.check(beadsDir);
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.checkPing(beadsDir));
-		if (result.isErr())
-			return Failure(errorMessage(result));
-		final native = result.unwrap();
-		return Success(PingAnswered({
-			resolveMs: native.resolveMs(),
-			storeMs: native.storeMs(),
-			queryMs: native.queryMs(),
-			totalMs: native.totalMs()
-		}));
+		return Failure("read-only store route unavailable");
 	}
 
 	/**
 		A workspace that upstream opens as an embedded store reads its
 		statistics with authored Haxe (EmbeddedStatusReader), or fails there
 		when this build cannot open it (embeddedOpenFailure). A direct
-		server-mode workspace runs Haxe's open checks and fail-fast dial first;
-		live reachable servers fall through to the native facade until
-		beadshx-93q9.6.7, where every failure is one plain error.
+		server-mode workspace reads its statistics through authored Haxe
+		(ServerStatusReader / ServerSession, beadshx-93q9.6.8) without calling
+		the native facade.
 	**/
 	public function status(beadsDir:String, databaseName:String, embeddedStore:Bool, skipBlocked:Bool, assignee:Null<String>,
 			global:Bool):StoreResult<StatusOutcome> {
@@ -1069,27 +1024,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		final refusal = storeOpenRefusal(beadsDir, global);
 		if (refusal != null)
 			return Failure(refusal);
-		final serverFailure = serverOpenFailure(beadsDir, embeddedStore);
-		if (serverFailure != null)
-			return Failure(serverFailure);
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readStatus(beadsDir, skipBlocked, assignee == null ? "" : assignee));
-		if (result.isErr())
-			return Failure(errorMessage(result));
-		final native = result.unwrap();
-		return Success(StatusAnswered({
-			totalIssues: native.totalIssues(),
-			openIssues: native.openIssues(),
-			inProgressIssues: native.inProgressIssues(),
-			closedIssues: native.closedIssues(),
-			blockedIssues: native.blockedIssues(),
-			blockedAvailable: native.blockedAvailable(),
-			deferredIssues: native.deferredIssues(),
-			readyIssues: native.readyIssues(),
-			readyAvailable: native.readyAvailable(),
-			pinnedIssues: native.pinnedIssues(),
-			epicsEligibleForClosure: native.epicsEligibleForClosure(),
-			averageLeadTime: native.averageLeadTime()
-		}));
+		if (!embeddedStore && !global)
+			return ServerStatusReader.read(beadsDir, skipBlocked, assignee);
+		return Failure("read-only store route unavailable");
 	}
 
 	/**
@@ -2177,20 +2114,6 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		return null;
 	}
 
-	/**
-		Runs Haxe's direct-server open checks when `!embeddedStore`, returning
-		the open failure text without calling `NativeReadonlyFacade`, or null
-		when the server is reachable (or the store is embedded).
-	**/
-	static function serverOpenFailure(beadsDir:String, embeddedStore:Bool):Null<String> {
-		if (embeddedStore)
-			return null;
-		return switch ServerOpen.preflightReadOnly(beadsDir) {
-			case ServerOpenFailed(message): message;
-			case ServerOpenReachable(_): null;
-		};
-	}
-
 	public function close():StoreResult<Bool> {
 		final result = native.closeResult();
 		if (result.isErr()) {
@@ -2199,47 +2122,6 @@ private final class GoProxiedQuerySession implements IssueQueryPort {
 		}
 		return Success(result.unwrap());
 	}
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("Info")
-extern class NativeInfo {
-	@:go.name("DatabasePath") function databasePath():String;
-	@:go.name("Mode") function mode():String;
-	@:go.name("IssueCount") function issueCount():Int;
-	@:go.name("ConfigCount") function configCount():Int;
-	@:go.name("ConfigKey") function configKey(index:Int):String;
-	@:go.name("ConfigValue") function configValue(index:Int):String;
-	@:go.name("SchemaVersion") function schemaVersion():String;
-	@:go.name("IssuePrefix") function issuePrefix():String;
-	@:go.name("SampleCount") function sampleCount():Int;
-	@:go.name("SampleID") function sampleId(index:Int):String;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("Ping")
-extern class NativePing {
-	@:go.name("ResolveMS") function resolveMs():Int;
-	@:go.name("StoreMS") function storeMs():Int;
-	@:go.name("QueryMS") function queryMs():Int;
-	@:go.name("TotalMS") function totalMs():Int;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("Status")
-extern class NativeStatus {
-	@:go.name("TotalIssues") function totalIssues():Int;
-	@:go.name("OpenIssues") function openIssues():Int;
-	@:go.name("InProgressIssues") function inProgressIssues():Int;
-	@:go.name("ClosedIssues") function closedIssues():Int;
-	@:go.name("BlockedIssues") function blockedIssues():Int;
-	@:go.name("BlockedAvailable") function blockedAvailable():Bool;
-	@:go.name("DeferredIssues") function deferredIssues():Int;
-	@:go.name("ReadyIssues") function readyIssues():Int;
-	@:go.name("ReadyAvailable") function readyAvailable():Bool;
-	@:go.name("PinnedIssues") function pinnedIssues():Int;
-	@:go.name("EpicsEligibleForClosure") function epicsEligibleForClosure():Int;
-	@:go.name("AverageLeadTime") function averageLeadTime():Float;
 }
 
 @:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
@@ -2723,22 +2605,6 @@ extern class NativeReadonlyFacade {
 	@:go.name("ReadOrphanCandidates")
 	@:go.valueError
 	static function readOrphanCandidates(beadsDir:String, options:NativeIssueListOptions):Result<NativeOrphanCandidates>;
-
-	@:go.name("ValidateOpen")
-	@:go.valueError
-	static function validateOpen(beadsDir:String):Result<Bool>;
-
-	@:go.name("ReadInfo")
-	@:go.valueError
-	static function readInfo(beadsDir:String, includeSchema:Bool):Result<NativeInfo>;
-
-	@:go.name("CheckPing")
-	@:go.valueError
-	static function checkPing(beadsDir:String):Result<NativePing>;
-
-	@:go.name("ReadStatus")
-	@:go.valueError
-	static function readStatus(beadsDir:String, skipBlocked:Bool, assignee:String):Result<NativeStatus>;
 
 	@:go.name("ReadIssueListOutcome")
 	static function readIssueListOutcome(beadsDir:String, options:NativeIssueListOptions):NativeIssueListOutcome;

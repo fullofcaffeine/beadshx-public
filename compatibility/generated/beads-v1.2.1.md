@@ -223,7 +223,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 45 |
+| fix_planned | 44 |
 | decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
@@ -263,7 +263,6 @@ visibly non-green.
 | `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a server-mode or proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline. |
 | `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
 | `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
-| `diff:read-failure-words` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode workspace, ping counts the issues through the native facade, so a failed read can print other words than upstream's SearchIssues. |
 | `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
 | `diff:ready-explain-server` | fix_planned | beadshx-m08.90 | output | 1 | 0 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | 0 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
@@ -569,7 +568,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/notion/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/onboard` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/orphans` | no | haxe | partial | D1 | unknown | pass, sampled (41 scenarios) | 20 |
-| `cmd:bd/ping` | no | haxe | partial | D1 | unknown | pass, sampled (36 scenarios) | 20 |
+| `cmd:bd/ping` | no | haxe | partial | D1 | unknown | pass, sampled (36 scenarios) | 19 |
 | `cmd:bd/preflight` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/prime` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/priority` | no | haxe | not_started | D2 | unknown | unknown | 0 |

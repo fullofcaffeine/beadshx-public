@@ -69,7 +69,7 @@ func readIssueListFormatPage(beadsDir string, options *IssueListOptions) (items 
 		return nil, options.validationErr
 	}
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return nil, err
 	}

@@ -302,9 +302,6 @@ exists. Each item has a difference record in the
     `graph --all` prints the row limit of its `in_progress` or `blocked`
     search where upstream prints `failed to search issues: ` and the error
     (beadshx-83m4).
-- In a server-mode workspace, `ping` counts the issues through the native
-  facade, where upstream searches for one issue, so a failed read can have
-  other words (beadshx-h98f).
 
 ## Commands and output
 

@@ -84,7 +84,7 @@ func (o CountOutcome) Count(index int) string { return o.groups[index].count }
 // existing counter role one cardinality question.
 func ReadCountOutcome(beadsDir string, options *CountOptions, group string) *CountOutcome {
 	ctx := context.Background()
-	store, _, _, err := openStore(ctx, beadsDir)
+	store, err := openStore(ctx, beadsDir)
 	if err != nil {
 		return countOutcome(publicops.CountResult{}, publicops.CountByGroupResult{}, group, err)
 	}
