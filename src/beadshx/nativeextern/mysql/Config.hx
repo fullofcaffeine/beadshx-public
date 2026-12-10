@@ -16,11 +16,35 @@ import beadshx.nativeextern.time.Duration;
 @:go.struct
 @:goNative
 extern class Config {
+	@:go.name("User")
+	public var user:String;
+
+	@:go.name("Passwd")
+	public var passwd:String;
+
 	@:go.name("Net")
 	public var net:String;
 
 	@:go.name("Addr")
 	public var addr:String;
+
+	@:go.name("DBName")
+	public var dbName:String;
+
+	@:go.name("ParseTime")
+	public var parseTime:Bool;
+
+	@:go.name("MultiStatements")
+	public var multiStatements:Bool;
+
+	@:go.name("InterpolateParams")
+	public var interpolateParams:Bool;
+
+	@:go.name("AllowNativePasswords")
+	public var allowNativePasswords:Bool;
+
+	@:go.name("TLSConfig")
+	public var tlsConfig:String;
 
 	/** Dial timeout. */
 	@:go.name("Timeout")

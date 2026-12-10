@@ -33,6 +33,10 @@ extern class DB {
 	@:go.name("PingContext")
 	public function pingContext(context:Context):go.Error;
 
+	/** Lossless ping error for driver-code classification (e.g. MySQL 1105). */
+	@:go.name("PingContext")
+	public function pingNativeContext(context:Context):go.NativeError;
+
 	@:go.tupleReturn
 	@:go.name("BeginTx")
 	public function beginTx(context:Context, options:TxOptions):DBBeginTxResult;

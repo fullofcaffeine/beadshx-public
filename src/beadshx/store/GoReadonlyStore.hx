@@ -948,9 +948,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		A workspace that upstream opens as an embedded store opens with authored
 		Haxe (EmbeddedSession.openForPreRun), or fails there when this build
 		cannot open it (embeddedOpenFailure). A direct server-mode workspace
-		runs Haxe's open checks and fail-fast dial first (ServerOpen.preflightReadOnly),
-		serving every open failure without touching the native facade; live
-		reachable servers fall through to the native facade until beadshx-93q9.6.7.
+		proves its live read-only server open through authored Haxe
+		(ServerSession.validateOpen, beadshx-93q9.6.7) without calling the
+		native facade.
 	**/
 	public function validate(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<Bool> {
 		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
@@ -964,9 +964,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		final refusal = storeOpenRefusal(beadsDir, global);
 		if (refusal != null)
 			return Failure(refusal);
-		final serverFailure = serverOpenFailure(beadsDir, embeddedStore);
-		if (serverFailure != null)
-			return Failure(serverFailure);
+		if (!embeddedStore && !global)
+			return ServerSession.validateOpen(beadsDir, false);
 		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.validateOpen(beadsDir));
 		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
 	}
@@ -1020,9 +1019,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		A workspace that upstream opens as an embedded store (`embeddedStore`:
 		no server, not proxied) pings with authored Haxe (EmbeddedPing), or
 		fails there when this build cannot open it (embeddedOpenFailure). A
-		direct server-mode workspace runs Haxe's open checks and fail-fast dial
-		first; live reachable servers fall through to the native facade until
-		beadshx-93q9.6.7.
+		direct server-mode workspace pings through authored Haxe (ServerPing /
+		ServerSession, beadshx-93q9.6.7) without calling the native facade.
 	**/
 	public function ping(beadsDir:String, databaseName:String, embeddedStore:Bool, global:Bool):StoreResult<PingOutcome> {
 		final failure = embeddedStore && !global ? embeddedOpenFailure(beadsDir, databaseName) : null;
@@ -1036,9 +1034,8 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		final refusal = storeOpenRefusal(beadsDir, global);
 		if (refusal != null)
 			return Failure(refusal);
-		final serverFailure = serverOpenFailure(beadsDir, embeddedStore);
-		if (serverFailure != null)
-			return Failure(serverFailure);
+		if (!embeddedStore && !global)
+			return ServerPing.check(beadsDir);
 		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.checkPing(beadsDir));
 		if (result.isErr())
 			return Failure(errorMessage(result));

@@ -7,4 +7,7 @@ package beadshx.nativeextern.mysql;
 extern class MySqlError {
 	@:go.name("Number")
 	public var number:Int;
+
+	@:go.name("Message")
+	public var message:String;
 }
