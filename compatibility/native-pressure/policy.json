@@ -7,7 +7,7 @@
   },
   "compilerEvidence": {
     "project": "haxe.go",
-    "commit": "86860b5dd523d31abd104b3a359fbdf60e017d7a",
+    "commit": "4ff3cd5d87490f505cbcf9bac672d04fc3025443",
     "policy": "This task records pressure against the compiler commit pinned by the BeadsHX toolchain. Newer compiler changes are delta evidence until the toolchain lock advances."
   },
   "goVersion": "1.26.5",

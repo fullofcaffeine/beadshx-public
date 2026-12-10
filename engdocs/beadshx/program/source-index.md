@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `86860b5dd523d31abd104b3a359fbdf60e017d7a`.
+Required BeadsHX compiler revision: `4ff3cd5d87490f505cbcf9bac672d04fc3025443`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -275,6 +275,15 @@ eliminating quadratic `O(n*k)` string concatenation across every BeadsHX
 `StringBuf`-backed JSON and text renderer. BeadsHX QA on 1d4f00f46 (and
 86860b5dd, adding only the family-std doc sync) passed generate, build, full
 parity, focused tests, and native + Windows `golangci-lint`.
+
+Compiler task haxe_go-tc1h adds a lock-free 8-slot `atomic.Pointer` rune-index
+cache in `runtime/hxrt/string.go` (O(1) ASCII byte indexing and 64-rune stride
+checkpoints for non-ASCII/invalid-UTF-8 strings, zero `unsafe`/`reflect`),
+eliminating O(n) UTF-8 rescans on `String.charAt`, `String.charCodeAt`, and
+`String.length`. BeadsHX QA on 4ff3cd5d8 passed generate, build, focused tests,
+native + Windows `golangci-lint`, and byte-exact deep-metadata `bdhx list --json`
+benchmarks (depth=800: 19,221.65s -> 2.88s, 6,665x faster; depth=2000: 5.84s;
+depth=5000: 46.65s).
 
 Reviewed current authority:
 

@@ -1798,14 +1798,14 @@
     },
     "compilerLock": {
       "path": "upstream/locks/haxe-go.json",
-      "sha256": "7e3354f361c0d9f02a9d54b040514b78030222fab36e0ac613029751924e85bc"
+      "sha256": "87430cbde71a92e44aab9a39e3f31394e010bf001bec96b321842b29ec06585e"
     },
-    "compilerRevision": "86860b5dd523d31abd104b3a359fbdf60e017d7a"
+    "compilerRevision": "4ff3cd5d87490f505cbcf9bac672d04fc3025443"
   },
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "83fb72289c16923e9b525a3717f58a734bee66ee3fc96d98cface3abfe01ae07"
+      "sha256": "5aabc0377e01fdec26f0b9e255efa200ee453772e0ba418647080221b1b65a26"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
@@ -3173,7 +3173,7 @@
     },
     {
       "path": "hxrt/string.go",
-      "sha256": "edd11862b5ca76ee7a2203c883f370a805981e7b8e210f84a19c6b6637757668"
+      "sha256": "dc65aa04546d3804f940fe1da050f787e6a2ec21d44223458b1bad5e6f5fc15c"
     },
     {
       "path": "hxrt/string_compare.go",
