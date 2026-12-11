@@ -263,7 +263,7 @@ visibly non-green.
 | `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
 | `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
 | `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
-| `diff:ready-explain-server` | fix_planned | beadshx-m08.90 | output | 1 | 0 | In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
+| `diff:ready-explain-server` | fix_planned | beadshx-m08.90 | output | 1 | 0 | In a proxied-server workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | 0 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
 | `diff:remote-migrate-gate-stop` | fix_planned | beadshx-m12 | persistent-state | 33 | 6 | Where the remote-migrate gate lets upstream migrate or fast-forward, bdhx stops with a not-available error. |
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | 29 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
@@ -271,7 +271,7 @@ visibly non-green.
 | `diff:server-identity-check` | fix_planned | beadshx-m08.76 | behavior | 15 | 0 | In a server-mode workspace, bdhx does not check the workspace identity at the pre-run of commands outside upstream's readOnlyCommands. |
 | `diff:server-mode-embedded-only-reads` | fix_planned | beadshx-m08.90 | behavior | 17 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
 | `diff:server-molecule-reads` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails. |
-| `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | 0 | In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
+| `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | 0 | In a proxied-server workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
 | `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | 0 | In a proxied-server workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | 0 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
 | `diff:shared-server-refusal` | fix_planned | beadshx-m13.1 | behavior | 33 | 107 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |

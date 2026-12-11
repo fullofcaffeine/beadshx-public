@@ -124,13 +124,14 @@ exists. Each item has a difference record in the
 
 [Storage modes](storage-modes.md) explains these modes.
 
-- `dep tree`, `dep cycles`, `blocked`, `comments`, `history`, `graph`,
-  `graph check`, `types`, `statuses`, `events tail`, `events export`,
+- `comments`, `history`, `types`, `statuses`, `events tail`, `events export`,
   `config get`, `config list`, `config show`, `config validate` and
   `config drift` read embedded workspaces only. In a server-mode or proxied
-  workspace they report that they are not available yet. If the server
-  cannot be reached, they print the same store error as upstream. This is
-  also true for a server-mode workspace that still has a
+  workspace they report that they are not available yet. (`dep tree`,
+  `dep cycles`, `blocked`, `graph`, and `graph check` read embedded and
+  direct server-mode workspaces, and remain unavailable in a proxied
+  workspace.) If the server cannot be reached, they print the same store error
+  as upstream. This is also true for a server-mode workspace that still has a
   `.beads/embeddeddolt` directory from before. `types --sections` prints its
   fixed list in every mode. Haxe-owned server and proxied reads remove this
   limit (beadshx-m08.90).
@@ -148,13 +149,13 @@ exists. Each item has a difference record in the
   Upstream reads both, so a command that names or shows such a status or
   type can differ. This waits for Haxe-owned proxied reads
   (beadshx-93q9.6.2).
-- In a server-mode or proxied workspace, `ready --explain` cannot read the
+- In a proxied-server workspace, `ready --explain` cannot read the
   stored `is_blocked` flag or the full dependency tables yet. Its blocked list
   then holds each issue that has an open blocker. This list is different from
   upstream's only when a stored flag does not agree with the dependencies.
   Its cycles then leave out a cycle through an ID that has no issue record
   (beadshx-m08.90).
-- In a server-mode or proxied workspace, a partial issue ID does not find a
+- In a proxied-server workspace, a partial issue ID does not find a
   wisp by the hash after the `wisp-` part, such as `q7z` for
   `test-wisp-q7z`. Upstream searches the wisps alone when its ID search
   finds no match, and the native facade has no such search (beadshx-h98f).

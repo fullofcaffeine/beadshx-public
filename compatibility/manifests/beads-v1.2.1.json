@@ -23840,7 +23840,7 @@
     },
     {
       "id": "diff:ready-explain-server",
-      "summary": "In a server-mode or proxied workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables.",
+      "summary": "In a proxied-server workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables.",
       "category": "output",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.90",
@@ -24109,7 +24109,7 @@
     },
     {
       "id": "diff:server-partial-id-wisp",
-      "summary": "In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part.",
+      "summary": "In a proxied-server workspace, a partial issue ID does not find a wisp by its hash without the wisp- part.",
       "category": "behavior",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-h98f",

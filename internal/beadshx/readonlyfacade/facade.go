@@ -22,12 +22,9 @@ import (
 
 type readonlyStore interface {
 	Close() error
-	SearchIssues(context.Context, string, types.IssueFilter) ([]*types.Issue, error)
-	SearchIssueIDs(context.Context, string, types.IssueFilter) ([]string, error)
 	IssueReader() (issueops.Reader, error)
 	EdgeReader() (issueops.EdgeReader, error)
 	BlockingAnnotator() (issueops.BlockingAnnotator, error)
-	GetDependentsWithMetadata(context.Context, string) ([]*types.IssueWithDependencyMetadata, error)
 }
 
 // IssueIDs is a narrow list projection for Haxe-owned ID resolution.
@@ -756,22 +753,6 @@ func projectIssueListItem(item *types.IssueWithCounts) (IssueListItem, error) {
 	}, nil
 }
 
-// ReadIssueSummary looks up one exact canonical ID without mutating state.
-func ReadIssueSummary(beadsDir, id string) (lookup *IssueLookup, err error) {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	reader, err := store.IssueReader()
-	if err != nil {
-		return nil, err
-	}
-	return readIssueSummaryWithReader(ctx, reader, id)
-}
-
 func readIssueSummaryWithReader(ctx context.Context, reader issueops.Reader, id string) (*IssueLookup, error) {
 	details, err := reader.Get(ctx, issueops.GetRequest{ID: id})
 	if errors.Is(err, storage.ErrNotFound) {
@@ -790,22 +771,6 @@ func readIssueSummaryWithReader(ctx context.Context, reader issueops.Reader, id 
 			issueType: string(details.IssueType),
 		},
 	}, nil
-}
-
-// ReadIssueDetails reads one exact canonical ID into a typed projection.
-func ReadIssueDetails(beadsDir, id string, options *IssueDetailsOptions) (lookup *IssueDetailsLookup, err error) {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	reader, err := store.IssueReader()
-	if err != nil {
-		return nil, err
-	}
-	return readIssueDetailsWithReader(ctx, reader, id, options)
 }
 
 func readIssueDetailsWithReader(ctx context.Context, reader issueops.Reader, id string, options *IssueDetailsOptions) (*IssueDetailsLookup, error) {
@@ -861,56 +826,6 @@ func readIssueDetailsWithReader(ctx context.Context, reader issueops.Reader, id 
 			revision:           strconv.FormatInt(details.Revision, 10),
 		},
 	}, nil
-}
-
-// ReadIssueDependents copies the store's complete dependent rows. It retains
-// native storage mechanics while leaving relationship selection to Haxe.
-func ReadIssueDependents(beadsDir, id string) (rows *IssueDependencyRows, err error) {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	items, err := store.GetDependentsWithMetadata(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &IssueDependencyRows{items: projectIssueDependencies(items)}, nil
-}
-
-// FindAssignedIssue returns the first store-ordered issue for one actor and status.
-func FindAssignedIssue(beadsDir, actor, status string) (id string, err error) {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return "", err
-	}
-	defer captureClose(store, &err)
-
-	issueStatus := types.Status(status)
-	issues, err := store.SearchIssues(ctx, "", types.IssueFilter{Status: &issueStatus, Assignee: &actor})
-	if err != nil || len(issues) == 0 {
-		return "", err
-	}
-	return issues[0].ID, nil
-}
-
-// SearchIssueIDs returns only candidate IDs matching a resolver query.
-func SearchIssueIDs(beadsDir, query string) (result *IssueIDs, err error) {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	ids, err := store.SearchIssueIDs(ctx, query, types.IssueFilter{})
-	if err != nil {
-		return nil, err
-	}
-	return &IssueIDs{ids: ids}, nil
 }
 
 func captureClose(store readonlyStore, operationError *error) {

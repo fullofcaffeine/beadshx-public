@@ -258,7 +258,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return readTransitionalRelations(this, beadsDir, plan, global);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerRelationReader.read(beadsDir, plan);
 	}
 
 	public function issueComments(beadsDir:String, databaseName:String, issueId:String, global:Bool):StoreResult<Array<IssueComment>> {
@@ -304,7 +307,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(BLOCKED_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerBlockedReader.read(beadsDir, parentId);
 	}
 
 	public function dependencyCycles(beadsDir:String, databaseName:String, global:Bool):StoreResult<Array<beadshx.relation.DependencyCycle<RelatedIssue>>> {
@@ -313,7 +319,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(DEP_CYCLES_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerCycleReader.read(beadsDir);
 	}
 
 	public function dependencyTree(beadsDir:String, databaseName:String, request:beadshx.relation.DependencyTree.DependencyTreeRequest,
@@ -323,7 +332,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(DEP_TREE_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerTreeReader.read(beadsDir, request);
 	}
 
 	public function graphCycles(beadsDir:String, databaseName:String, global:Bool):StoreResult<Array<Array<String>>> {
@@ -332,7 +344,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(GRAPH_CHECK_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerGraphReader.readCycles(beadsDir);
 	}
 
 	public function graphSubgraph(beadsDir:String, databaseName:String, rootId:String, global:Bool):StoreResult<SqlGraphReader.GraphLoad> {
@@ -341,7 +356,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(GRAPH_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerGraphReader.readSubgraph(beadsDir, rootId);
 	}
 
 	public function graphIssues(beadsDir:String, databaseName:String, ids:Array<String>, global:Bool):StoreResult<Array<RelatedIssue>> {
@@ -350,7 +368,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(GRAPH_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerGraphReader.readIssues(beadsDir, ids);
 	}
 
 	public function graphAll(beadsDir:String, databaseName:String, maxRows:Int, global:Bool):StoreResult<SqlGraphReader.AllGraphLoad> {
@@ -359,7 +380,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(GRAPH_ROUTE_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerGraphReader.readAll(beadsDir, maxRows);
 	}
 
 	public function customTypes(beadsDir:String, databaseName:String, global:Bool):StoreResult<CustomConfig.DatabaseCustomTypes> {
@@ -1525,7 +1549,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectIssueSummaryResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueSummary(beadsDir, id)));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueSummaryReader.read(beadsDir, id);
 	}
 
 	public static function projectIssueSummaryResult(result:Result<NativeIssueLookup>):StoreResult<IssueLookup> {
@@ -1550,8 +1577,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectIssueDetailsResult(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readIssueDetails(beadsDir, id, issueDetailsOptions(request))));
+		final refusal = directServerRefusal(beadsDir, "", global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueDetailsReader.read(beadsDir, id, request);
 	}
 
 	public static function issueDetailsOptions(request:IssueDetailsRequest):NativeIssueDetailsOptions {
@@ -1667,7 +1696,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectIssueDependentsResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueDependents(beadsDir, id)));
+		final refusal = directServerRefusal(beadsDir, "", global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueDetailsReader.readDependents(beadsDir, id);
 	}
 
 	public static function projectIssueDependentsResult(result:Result<NativeIssueDependencyRows>):StoreResult<Array<IssueDependency>> {
@@ -1735,8 +1767,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.findAssignedIssue(beadsDir, actor, issueStatusWireValue(status)));
-		return result.isErr() ? Failure(errorMessage(result)) : Success(result.unwrap());
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerAssignedIssueReader.read(beadsDir, actor, issueStatusWireValue(status));
 	}
 
 	public function lastTouchedId(beadsDir:String):String {
@@ -1795,24 +1829,22 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final result = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.searchIssueIds(beadsDir, query));
-		if (result.isErr())
-			return Failure(errorMessage(result));
-		final native = result.unwrap();
-		final ids = new Array<String>();
-		for (index in 0...native.count())
-			ids.push(native.id(index));
-		return Success(ids);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueIdSearch.read(beadsDir, query);
 	}
 
-	/** An embedded workspace reads them with Haxe-owned SQL (EmbeddedReadyReader.explainReads); the other routes read nothing here. */
+	/** Embedded (EmbeddedReadyReader.explainReads) and direct server-mode (ServerReadyReader.explainReads) run Haxe-owned SQL. */
 	public function readyExplainReads(beadsDir:String, databaseName:String, readyIds:Array<String>, blockerIds:Array<String>, global:Bool):ReadyExplainReads {
 		if (embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.readyExplainReads(beadsDir, databaseName, readyIds, blockerIds);
 			if (embedded != null)
 				return embedded;
 		}
-		return noReadyExplainReads();
+		if (directServerRefusal(beadsDir, databaseName, global) != null)
+			return noReadyExplainReads();
+		return ServerReadyReader.explainReads(beadsDir, readyIds, blockerIds);
 	}
 
 	/** The reads of a route that has none of them: every part empty. */
@@ -1841,14 +1873,17 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return MoleculeSubgraphFailed(MOLECULE_ROUTE_UNAVAILABLE);
 	}
 
-	/** An embedded workspace searches the wisps (EmbeddedIssueIdSearch.readWisps); the native facade has no such search. */
+	/** Embedded (EmbeddedIssueIdSearch.readWisps) and direct server-mode (ServerIssueIdSearch.readWisps) search wisps in Haxe. */
 	public function wispIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
 		if (embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.wispIssueIds(beadsDir, databaseName, query);
 			if (embedded != null)
 				return embedded;
 		}
-		return Failure(WISP_ID_SEARCH_UNAVAILABLE);
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueIdSearch.readWisps(beadsDir, query);
 	}
 
 	public static function issueStatusWireValue(status:IssueStatus):String {
@@ -2631,24 +2666,4 @@ extern class NativeReadonlyFacade {
 
 	@:go.name("ReadIssueListFormatOutcome")
 	static function readIssueListFormatOutcome(beadsDir:String, options:NativeIssueListOptions, format:String):NativeIssueListFormatOutcome;
-
-	@:go.name("ReadIssueSummary")
-	@:go.valueError
-	static function readIssueSummary(beadsDir:String, id:String):Result<NativeIssueLookup>;
-
-	@:go.name("ReadIssueDetails")
-	@:go.valueError
-	static function readIssueDetails(beadsDir:String, id:String, options:NativeIssueDetailsOptions):Result<NativeIssueDetailsLookup>;
-
-	@:go.name("ReadIssueDependents")
-	@:go.valueError
-	static function readIssueDependents(beadsDir:String, id:String):Result<NativeIssueDependencyRows>;
-
-	@:go.name("FindAssignedIssue")
-	@:go.valueError
-	static function findAssignedIssue(beadsDir:String, actor:String, status:String):Result<String>;
-
-	@:go.name("SearchIssueIDs")
-	@:go.valueError
-	static function searchIssueIds(beadsDir:String, query:String):Result<NativeIssueIDs>;
 }

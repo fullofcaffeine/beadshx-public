@@ -144,4 +144,70 @@ final class ServerReadyReader {
 		}
 		return titles;
 	}
+
+	/**
+		Upstream `ready --explain`'s best-effort reads after `GetBlockedIssues`
+		(`cmd/bd/ready.go:471-503`) over one direct server session.
+	**/
+	public static function explainReads(beadsDir:String, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
+		return switch ServerSession.open(beadsDir, false) {
+			case ServerSessionUnavailable(message, _):
+				{
+					counts: new Map(),
+					dependencies: new Map(),
+					cycles: [],
+					blockers: [],
+					failures: [message, message, message, message]
+				};
+			case ServerSessionOpened(session, _):
+				final ctx = ContextPkg.background();
+				final result = try {
+					explainReadsFromSession(session, ctx, readyIds, blockerIds);
+				} catch (thrown:haxe.Exception) {
+					session.close();
+					throw thrown;
+				}
+				session.close();
+				result;
+		};
+	}
+
+	static function explainReadsFromSession(session:ServerSession, ctx:Context, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
+		final counts = new Map<String, {final dependencies:Int; final dependents:Int;}>();
+		final countsRead = session.read(ctx, (context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, readyIds));
+		for (id => value in kept(countsRead, new Map()))
+			counts.set(id, {dependencies: value.dependencies, dependents: value.dependents});
+		final dependencies = new Map<String, Array<{final dependsOnId:String; final type:String;}>>();
+		final dependenciesRead = session.read(ctx, (context, transaction) -> SqlExportReader.dependencyRecords(context, transaction, readyIds));
+		for (id => rows in kept(dependenciesRead, new Map()))
+			dependencies.set(id, [for (row in rows) {dependsOnId: row.dependsOnId, type: row.type}]);
+		final cyclesRead = session.read(ctx, SqlGraphReader.readGraphCycles);
+		final blockersRead = session.read(ctx, (context, transaction) -> SqlIssueBatchReader.readIssuesByIds(context, transaction, blockerIds));
+		return {
+			counts: counts,
+			dependencies: dependencies,
+			cycles: kept(cyclesRead, []),
+			blockers: kept(blockersRead, []),
+			failures: [
+				failureOf(countsRead),
+				failureOf(dependenciesRead),
+				failureOf(cyclesRead),
+				failureOf(blockersRead)
+			]
+		};
+	}
+
+	static function kept<T>(read:ServerRead<StoreResult<T>>, empty:T):T {
+		return switch read {
+			case ServerReadFinished(Success(value), _): value;
+			case ServerReadFinished(Failure(_), _) | ServerReadNotStarted(_, _): empty;
+		};
+	}
+
+	static function failureOf<T>(read:ServerRead<StoreResult<T>>):Null<String> {
+		return switch ServerSession.unwrapRead(read) {
+			case Failure(message): message;
+			case Success(_): null;
+		};
+	}
 }

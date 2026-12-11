@@ -192,17 +192,14 @@ final class ServerSession {
 	/**
 		Opens a live server session, runs one read-only transaction `body`, and
 		closes the pool on every exit path (including thrown exceptions).
-		When `context` is non-null (for example `orphans`'s git deadline), the
-		transaction runs under that context instead of `context.Background()`.
 	**/
-	public static function withRead<T>(beadsDir:String, body:(Context, Tx) -> T, emitWarningsOnReachable = true, context:Null<Context> = null):ServerRead<T> {
+	public static function withRead<T>(beadsDir:String, body:(Context, Tx) -> T, emitWarningsOnReachable = true):ServerRead<T> {
 		return switch open(beadsDir, emitWarningsOnReachable) {
 			case ServerSessionUnavailable(message, cleanup): ServerReadNotStarted(message, cleanup);
 			case ServerSessionOpened(session, _):
 				var closeFailures:Array<ServerSessionCleanupFailure> = [];
-				final activeContext = context == null ? ContextPkg.background() : context;
 				final outcome = try {
-					session.read(activeContext, body);
+					session.read(ContextPkg.background(), body);
 				} catch (thrown:haxe.Exception) {
 					session.close();
 					throw thrown;
