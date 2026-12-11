@@ -25,38 +25,6 @@ type QuerySession struct {
 	closed     bool
 }
 
-// OpenDirectQuerySession opens one read-only direct store and exposes its
-// exported issue-reader role. Haxe owns requests and query semantics; this
-// constructor owns only native storage selection and lifetime.
-func OpenDirectQuerySession(beadsDir string) (*QuerySession, error) {
-	store, err := openStore(context.Background(), beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	closeOnError := func(openErr error) (*QuerySession, error) {
-		return nil, errors.Join(openErr, store.Close())
-	}
-	reader, err := store.IssueReader()
-	if err != nil {
-		return closeOnError(err)
-	}
-	edgeReader, err := store.EdgeReader()
-	if err != nil {
-		return closeOnError(err)
-	}
-	annotator, err := store.BlockingAnnotator()
-	if err != nil {
-		return closeOnError(err)
-	}
-	return &QuerySession{
-		reader:     reader,
-		edgeReader: edgeReader,
-		annotator:  annotator,
-		route:      "direct",
-		closeFn:    store.Close,
-	}, nil
-}
-
 // OpenProxiedQuerySession attaches to an already-running proxied workspace.
 // It never starts or repairs a proxy and never enables write-side maintenance.
 func OpenProxiedQuerySession(beadsDir, databaseOverride string) (*QuerySession, error) {

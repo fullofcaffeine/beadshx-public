@@ -185,6 +185,11 @@ final class ServerIssueListReader {
 			}, false));
 	}
 
+	/** Every issue and wisp as `bd query` candidates (`SqlIssueListReader.readQueryCandidates`) on a direct server workspace. */
+	public static function queryCandidates(beadsDir:String):StoreResult<Array<IssueListItem>> {
+		return ServerSession.unwrapRead(ServerSession.withRead(beadsDir, SqlIssueListReader.readQueryCandidates, true));
+	}
+
 	static function followUp<T>(session:ServerSession, ctx:Context, body:(Context, Tx) -> StoreResult<T>):StoreResult<T> {
 		return ServerSession.unwrapRead(session.read(ctx, body));
 	}

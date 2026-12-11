@@ -485,9 +485,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		An embedded workspace reads every query candidate with Haxe-owned SQL
-		(EmbeddedIssueListReader.queryCandidates); the native facade serves the
-		other routes. Haxe filters and pages the candidates either way.
+		Both embedded (EmbeddedIssueListReader.queryCandidates) and direct
+		server-mode (ServerIssueListReader.queryCandidates) read every query
+		candidate with Haxe-owned SQL; Haxe filters and pages the candidates.
 	**/
 	public function issueQuery(beadsDir:String, databaseName:String, request:QueryStorageRequest, global:Bool):QueryRowResult {
 		if (embeddedRoute(beadsDir, global)) {
@@ -498,15 +498,13 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 					case Success(items): queryRowsOfItems(items, request);
 				};
 		}
-		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir));
-		if (opened.isErr())
-			return QueryRowsFailure(errorMessage(opened));
-		final native = opened.unwrap();
-		final outcome = readQueryRows(native, request);
-		final closed = native.closeResult();
-		if (closed.isErr())
-			return QueryRowsFailure(errorMessage(closed));
-		return outcome;
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return QueryRowsFailure(refusal);
+		return switch ServerIssueListReader.queryCandidates(beadsDir) {
+			case Failure(message): QueryRowsFailure(message);
+			case Success(items): queryRowsOfItems(items, request);
+		};
 	}
 
 	public function dependencyEdges(beadsDir:String, databaseName:String, ids:Array<String>, dependencyTypes:Array<String>, global:Bool):DependencyEdgeResult {
@@ -519,15 +517,17 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final opened = facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.openDirectQuerySession(beadsDir));
-		if (opened.isErr())
-			return DependencyEdgeFailure(errorMessage(opened));
-		final native = opened.unwrap();
-		final outcome = readDependencyEdges(native, ids, dependencyTypes);
-		final closed = native.closeResult();
-		if (closed.isErr())
-			return DependencyEdgeFailure(errorMessage(closed));
-		return outcome;
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return DependencyEdgeFailure(refusal);
+		return switch ServerDependencyReader.read(beadsDir, plan.anchors) {
+			case Failure(message): DependencyEdgeFailure(message);
+			case Success(snapshot):
+				switch DependencyRead.finish(plan, snapshot) {
+					case DependencyFinishInvalid(message): DependencyEdgeFailure(message);
+					case DependencyFinishReady(anchors): DependencyEdges(anchors);
+				};
+		};
 	}
 
 	/**
@@ -2653,9 +2653,6 @@ extern class NativeQuerySession {
 
 @:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
 extern class NativeReadonlyFacade {
-	@:go.name("OpenDirectQuerySession")
-	@:go.valueError
-	static function openDirectQuerySession(beadsDir:String):Result<NativeQuerySession>;
 	@:go.name("OpenProxiedQuerySession")
 	@:go.valueError
 	static function openProxiedQuerySession(beadsDir:String, databaseName:String):Result<NativeQuerySession>;

@@ -20,7 +20,7 @@
     "internal/beadshx/watchfacade/facade.go",
     "internal/beadshx/watchfacade/facade_test.go"
   ],
-  "nonTestLines": 2087,
+  "nonTestLines": 2053,
   "imports": [
     "bytes",
     "context",

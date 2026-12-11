@@ -23,8 +23,6 @@ import (
 type readonlyStore interface {
 	Close() error
 	IssueReader() (issueops.Reader, error)
-	EdgeReader() (issueops.EdgeReader, error)
-	BlockingAnnotator() (issueops.BlockingAnnotator, error)
 }
 
 // IssueIDs is a narrow list projection for Haxe-owned ID resolution.
