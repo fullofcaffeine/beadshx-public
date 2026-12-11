@@ -192,14 +192,17 @@ final class ServerSession {
 	/**
 		Opens a live server session, runs one read-only transaction `body`, and
 		closes the pool on every exit path (including thrown exceptions).
+		When `context` is non-null (for example `orphans`'s git deadline), the
+		transaction runs under that context instead of `context.Background()`.
 	**/
-	public static function withRead<T>(beadsDir:String, body:(Context, Tx) -> T, emitWarningsOnReachable = true):ServerRead<T> {
+	public static function withRead<T>(beadsDir:String, body:(Context, Tx) -> T, emitWarningsOnReachable = true, context:Null<Context> = null):ServerRead<T> {
 		return switch open(beadsDir, emitWarningsOnReachable) {
 			case ServerSessionUnavailable(message, cleanup): ServerReadNotStarted(message, cleanup);
 			case ServerSessionOpened(session, _):
 				var closeFailures:Array<ServerSessionCleanupFailure> = [];
+				final activeContext = context == null ? ContextPkg.background() : context;
 				final outcome = try {
-					session.read(ContextPkg.background(), body);
+					session.read(activeContext, body);
 				} catch (thrown:haxe.Exception) {
 					session.close();
 					throw thrown;
@@ -211,6 +214,25 @@ final class ServerSession {
 					case ServerReadFinished(value, cleanup):
 						ServerReadFinished(value, cleanup.concat(closeFailures));
 				}
+		};
+	}
+
+	/**
+		Unwraps a `ServerRead<StoreResult<T>>` into a `StoreResult<T>`, joining
+		any body failure with rollback/close cleanup failures.
+	**/
+	public static function unwrapRead<T>(read:ServerRead<StoreResult<T>>):StoreResult<T> {
+		return switch read {
+			case ServerReadNotStarted(message, cleanup):
+				final joined = joinReadErrors(message, cleanup);
+				Failure(joined == null ? message : joined);
+			case ServerReadFinished(result, cleanup):
+				final bodyError = switch result {
+					case Failure(message): message;
+					case Success(_): null;
+				};
+				final joined = joinReadErrors(bodyError, cleanup);
+				if (joined != null) Failure(joined); else result;
 		};
 	}
 

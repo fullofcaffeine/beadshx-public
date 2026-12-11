@@ -407,21 +407,40 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		return Failure(ISSUE_TOTAL_ROUTE_UNAVAILABLE);
 	}
 
-	/** An embedded workspace counts with Haxe-owned SQL (EmbeddedCountReader); the native facade serves the other routes. */
+	/**
+		The failure before running a direct-server Haxe SQL reader when the
+		workspace is `--global`, proxied, or an embedded workspace that cannot
+		open in this build; null when the direct-server Haxe route should run.
+	**/
+	function directServerRefusal(beadsDir:String, databaseName:String, global:Bool):Null<String> {
+		final refusal = storeOpenRefusal(beadsDir, global);
+		if (refusal != null)
+			return refusal;
+		if (embeddedReads) {
+			final failure = embeddedOpenFailure(beadsDir, databaseName);
+			if (failure != null)
+				return failure;
+		}
+		return null;
+	}
+
+	/** An embedded workspace counts with Haxe-owned SQL (EmbeddedCountReader); direct server-mode uses ServerCountReader. */
 	public function issueCount(beadsDir:String, databaseName:String, request:CountRequest, group:CountGroup, global:Bool):StoreResult<CountResult> {
 		if (embeddedRoute(beadsDir, global)) {
 			final embedded = EmbeddedStoreAccess.issueCount(beadsDir, databaseName, request, group, listConfigLayers(beadsDir));
 			if (embedded != null)
 				return embedded;
 		}
-		return projectCountOutcome(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readCountOutcome(beadsDir, countOptions(request), countGroupWireValue(group))));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerCountReader.read(beadsDir, request, group, listConfigLayers(beadsDir));
 	}
 
 	/**
 		An embedded workspace reads ready work with Haxe-owned SQL
-		(EmbeddedReadyReader), with the read that `query` names; the native
-		facade serves the other routes with the counted read.
+		(EmbeddedReadyReader), with the read that `query` names; direct
+		server-mode uses ServerReadyReader with the same query choice.
 	**/
 	public function issueReady(beadsDir:String, databaseName:String, request:ReadyRequest, query:ReadyQuery, global:Bool):ReadyLoadResult {
 		if (embeddedRoute(beadsDir, global)) {
@@ -429,7 +448,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectReadyOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readReadyOutcome(beadsDir, readyOptions(request))));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return ReadyFailure(refusal);
+		return ServerReadyReader.read(beadsDir, request, query);
 	}
 
 	/** Only an embedded workspace opens its store for an upstream store call that the command does not read from. */
@@ -1030,30 +1052,27 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		The embedded route reads the page, also a --ready page, and its blocking
-		annotations with Haxe-owned SQL (EmbeddedIssueListReader), with the list
-		settings of the workspace's layered config.yaml files. A Go template that
-		needs upstream's Go types still reads through the native facade, as does
-		every page of a server-mode read.
+		Both embedded (EmbeddedIssueListReader) and direct server-mode
+		(ServerIssueListReader) read list pages and blocking annotations with
+		Haxe-owned SQL and the workspace's layered config.yaml files. Only a Go
+		template that needs upstream's Go types still reads through the native
+		format facade.
 	**/
 	public function issueList(beadsDir:String, databaseName:String, request:IssueListRequest, effectiveLimit:Int, global:Bool):IssueListResult {
-		final haxeRead = switch selectIssueListFormat(request.format) {
-			case NativeTemplate(_): false;
-			case NoListFormat | GraphvizDot | DependencyDigraph | PageTemplate(_): true;
-		};
-		if (haxeRead && embeddedRoute(beadsDir, global)) {
-			final embedded = EmbeddedStoreAccess.issueList(beadsDir, databaseName, request, effectiveLimit, listConfigLayers(beadsDir));
-			if (embedded != null)
-				return embedded;
-		}
-		final options = issueListOptions(request, effectiveLimit);
-		// Haxe renders `dot`, `digraph` and most Go templates from the page; only a Go template
-		// that needs upstream's Go types uses the native renderer (see IssueListFormat).
 		return switch selectIssueListFormat(request.format) {
 			case NativeTemplate(source):
-				projectIssueListFormatOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueListFormatOutcome(beadsDir, options, source)));
+				projectIssueListFormatOutcome(facadeOpened(beadsDir, global,
+					() -> NativeReadonlyFacade.readIssueListFormatOutcome(beadsDir, issueListOptions(request, effectiveLimit), source)));
 			case NoListFormat | GraphvizDot | DependencyDigraph | PageTemplate(_):
-				projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readIssueListOutcome(beadsDir, options)));
+				if (embeddedRoute(beadsDir, global)) {
+					final embedded = EmbeddedStoreAccess.issueList(beadsDir, databaseName, request, effectiveLimit, listConfigLayers(beadsDir));
+					if (embedded != null)
+						return embedded;
+				}
+				final refusal = directServerRefusal(beadsDir, databaseName, global);
+				if (refusal != null)
+					return ListFailure(refusal);
+				ServerIssueListReader.read(beadsDir, request, effectiveLimit, listConfigLayers(beadsDir));
 		};
 	}
 
@@ -1080,8 +1099,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		An embedded workspace searches with Haxe-owned SQL (EmbeddedIssueListReader.search);
-		the native facade serves the other routes, whose counted read has no follow-up calls.
+		Both embedded (EmbeddedIssueListReader.search) and direct server-mode
+		(ServerIssueListReader.search) search with Haxe-owned SQL and upstream's
+		follow-up calls.
 	**/
 	public function issueSearch(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, followUps:IssueSearchResult.SearchFollowUps,
 			global:Bool):IssueSearchResult {
@@ -1090,8 +1110,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		final options = searchOptions(request);
-		return searchResult(projectIssueListOutcome(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readSearchOutcome(beadsDir, query, options))));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return SearchError(refusal);
+		return ServerIssueListReader.search(beadsDir, query, request, listConfigLayers(beadsDir), followUps);
 	}
 
 	/** A counted search of the native facade, which makes no follow-up calls. */
@@ -1104,9 +1126,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		An embedded workspace reads its stale issues, with their labels, with
-		Haxe-owned SQL. The native facade serves the server route, and its
-		records carry no labels (see the README limit).
+		Both embedded (EmbeddedStaleReader) and direct server-mode
+		(ServerStaleReader) read stale issues, with their labels, using
+		Haxe-owned SQL.
 	**/
 	public function issueStale(beadsDir:String, databaseName:String, request:StaleRequest, global:Bool):StoreResult<Array<StaleIssue>> {
 		if (embeddedRoute(beadsDir, global)) {
@@ -1114,15 +1136,16 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectStaleOutcome(facadeOpened(beadsDir, global,
-			() -> NativeReadonlyFacade.readStaleOutcome(beadsDir, request.days, request.status, request.limit)));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerStaleReader.read(beadsDir, request);
 	}
 
 	/**
-		An embedded workspace reads its candidates with Haxe-owned SQL
-		(EmbeddedOrphanReader), and searches under `deadline`; the native
-		facade serves the server route, where it always reads the stored
-		prefix, without the deadline.
+		Both embedded (EmbeddedOrphanReader) and direct server-mode
+		(ServerOrphanReader) read orphan candidates with Haxe-owned SQL under
+		`deadline`.
 	**/
 	public function issueOrphanCandidates(beadsDir:String, databaseName:String, request:IssueListRequest, readsStoredPrefix:Bool, global:Bool,
 			deadline:beadshx.nativeextern.context.Context):StoreResult<OrphanCandidateScan> {
@@ -1131,7 +1154,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return projectOrphanCandidatesResult(facadeOpened(beadsDir, global, () -> NativeReadonlyFacade.readOrphanCandidates(beadsDir, searchOptions(request))));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerOrphanReader.read(beadsDir, request, readsStoredPrefix, deadline);
 	}
 
 	public static function searchOptions(request:IssueListRequest):NativeIssueListOptions {
@@ -1718,8 +1744,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		An embedded workspace runs upstream's SearchIssues (EmbeddedIssueListReader.typedIssueIds).
-		The native facade has no such search; its list of the same filter finds the same issues.
+		Both embedded (EmbeddedIssueListReader.typedIssueIds) and direct
+		server-mode (ServerIssueListReader.typedIssueIds) run upstream's
+		SearchIssues directly.
 	**/
 	public function typedIssueIds(beadsDir:String, databaseName:String, issueType:String, status:String, global:Bool):StoreResult<Array<String>> {
 		if (embeddedRoute(beadsDir, global)) {
@@ -1727,7 +1754,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			if (embedded != null)
 				return embedded;
 		}
-		return listedIds(issueList(beadsDir, databaseName, IssueListRequests.typed(issueType, status), 0, global));
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return Failure(refusal);
+		return ServerIssueListReader.typedIssueIds(beadsDir, issueType, status);
 	}
 
 	/** The IDs of a list read; a row cap cannot happen without one, so it reads as a failure. */
@@ -1740,8 +1770,9 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		An embedded workspace checks the selector as upstream does (EmbeddedIssueListReader.searchStatusRefusal).
-		The native facade checks it inside its search, so this searches and reports a failed search.
+		Both embedded (EmbeddedIssueListReader.searchStatusRefusal) and direct
+		server-mode (ServerIssueListReader.searchStatusRefusal) check the
+		selector as upstream does before other flag checks.
 	**/
 	public function searchStatusRefusal(beadsDir:String, databaseName:String, query:String, request:IssueListRequest, global:Bool):Null<String> {
 		if (embeddedRoute(beadsDir, global)) {
@@ -1752,10 +1783,10 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 					case Success(_): null;
 				};
 		}
-		return switch issueSearch(beadsDir, databaseName, query, request, NoFollowUps, global) {
-			case SearchError(message): message;
-			case SearchRowLimit(_, _, _) | SearchPage(_, _): null;
-		};
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return refusal;
+		return ServerIssueListReader.searchStatusRefusal(beadsDir, request.status, listConfigLayers(beadsDir));
 	}
 
 	public function searchIssueIds(beadsDir:String, databaseName:String, query:String, global:Bool):StoreResult<Array<String>> {
@@ -2597,17 +2628,6 @@ extern class NativeReadonlyFacade {
 	/** Adapts the pointer-backed Haxe carrier to this Go value parameter. */
 	@:go.valueArgs("0")
 	@:go.name("ProjectQueryPage") static function projectQueryPage(page:IssuePage):NativeQueryRowsOutcome;
-
-	@:go.name("ReadCountOutcome") static function readCountOutcome(beadsDir:String, options:NativeCountOptions, group:String):NativeCountOutcome;
-	@:go.name("ReadReadyOutcome") static function readReadyOutcome(beadsDir:String, options:NativeReadyOptions):NativeReadyOutcome;
-	@:go.name("ReadSearchOutcome") static function readSearchOutcome(beadsDir:String, query:String, options:NativeIssueListOptions):NativeIssueListOutcome;
-	@:go.name("ReadStaleOutcome") static function readStaleOutcome(beadsDir:String, days:Int, status:String, limit:Int):NativeIssueListOutcome;
-	@:go.name("ReadOrphanCandidates")
-	@:go.valueError
-	static function readOrphanCandidates(beadsDir:String, options:NativeIssueListOptions):Result<NativeOrphanCandidates>;
-
-	@:go.name("ReadIssueListOutcome")
-	static function readIssueListOutcome(beadsDir:String, options:NativeIssueListOptions):NativeIssueListOutcome;
 
 	@:go.name("ReadIssueListFormatOutcome")
 	static function readIssueListFormatOutcome(beadsDir:String, options:NativeIssueListOptions, format:String):NativeIssueListFormatOutcome;

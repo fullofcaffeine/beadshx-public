@@ -59,34 +59,6 @@ func projectOrphanCandidates(openIssues, inProgressIssues []*types.Issue, prefix
 	return &OrphanCandidates{prefix: prefix, items: items}, nil
 }
 
-// ReadOrphanCandidates copies the direct store facts needed for Haxe-owned
-// orphan detection. Git history is deliberately outside this storage boundary.
-func ReadOrphanCandidates(beadsDir string, options *IssueListOptions) (result *OrphanCandidates, err error) {
-	labels, labelsAny, err := orphanLabels(options)
-	if err != nil {
-		return nil, err
-	}
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-
-	openStatus := types.StatusOpen
-	openIssues, err := store.SearchIssues(ctx, "", types.IssueFilter{Status: &openStatus, Labels: labels, LabelsAny: labelsAny})
-	if err != nil {
-		return nil, fmt.Errorf("getting open issues: %w", err)
-	}
-	inProgressStatus := types.StatusInProgress
-	inProgressIssues, err := store.SearchIssues(ctx, "", types.IssueFilter{Status: &inProgressStatus, Labels: labels, LabelsAny: labelsAny})
-	if err != nil {
-		return nil, fmt.Errorf("getting open issues: %w", err)
-	}
-	prefix, _ := store.GetConfig(ctx, "issue_prefix")
-	return projectOrphanCandidates(openIssues, inProgressIssues, prefix)
-}
-
 // ReadOrphanCandidates copies the same facts through one fresh proxied read
 // transaction without provisioning, lifecycle changes, or persistent writes.
 func (s *QuerySession) ReadOrphanCandidates(options *IssueListOptions) (*OrphanCandidates, error) {

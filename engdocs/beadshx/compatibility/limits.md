@@ -164,7 +164,7 @@ exists. Each item has a difference record in the
   list stops `ready --mol` with other words and makes `ready --gated` find
   no molecule, where upstream stops at, or skips, only the read that fails
   (beadshx-h98f).
-- In a server-mode or proxied workspace, the records of `stale --json` have
+- In a proxied-server workspace, the records of `stale --json` have
   no `labels` field, because `bdhx` does not read the labels there yet
   (beadshx-m08.46).
 - In a server-mode workspace, `bdhx` does not check the workspace identity
@@ -359,24 +359,18 @@ exists. Each item has a difference record in the
 - Upstream `orphans` reads the open and in-progress issues under the
   30-second deadline of its git commands. So a read that waits longer, for
   example for a database that another process holds, fails at the deadline.
-  In a server-mode or proxied-server workspace, `bdhx` reads them through
+  In a proxied-server workspace, `bdhx` reads them through
   the native facade without that deadline. The time of
   the read still counts toward the deadline of `git log` (beadshx-m08.80).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines (beadshx-m09-04).
-- In a server-mode or proxied workspace, `bdhx` reads the human `ready`
+- In a proxied-server workspace, `bdhx` reads the human `ready`
   view through the native facade, with the query of `ready --json`.
   Upstream's human view reads wisps with another query (see
   [Read commands](read-commands.md#ready-views)). So with
   `--include-ephemeral`, upstream can list a wisp that `--label-pattern` or
   `--label-regex` does not match, where `bdhx` leaves it out. The facade may
-  only shrink, so this waits for Haxe-owned server reads (beadshx-m08.70).
-- In a server-mode workspace, `list --watch --ready` reads each screen
-  through the native facade, with the query of `list --ready --json`.
-  Upstream's watch reads the query of the human `ready` view, which applies
-  `--mol-type` and `--wisp-type` to the wisps and leaves out
-  `--label-pattern` and `--label-regex` for them. The facade may only shrink,
-  so this waits for Haxe-owned server reads (beadshx-m08.87).
+  only shrink, so this waits for Haxe-owned proxied reads (beadshx-m08.70).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - In a server-mode or proxied workspace, when an issue ID does not match

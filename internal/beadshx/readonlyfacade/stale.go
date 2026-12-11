@@ -23,27 +23,6 @@ func projectStalePage(items []*types.Issue) (*IssueListPage, error) {
 	return &IssueListPage{items: projected}, nil
 }
 
-// ReadStaleOutcome runs one direct stale query through a strict read-only store.
-func ReadStaleOutcome(beadsDir string, days int, status string, limit int) *IssueListOutcome {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return issueListOutcome(nil, err)
-	}
-	items, err := store.GetStaleIssues(ctx, staleFilter(days, status, limit))
-	if err != nil {
-		return issueListOutcome(nil, errors.Join(err, store.Close()))
-	}
-	page, err := projectStalePage(items)
-	if err != nil {
-		return issueListOutcome(nil, errors.Join(err, store.Close()))
-	}
-	if closeErr := store.Close(); closeErr != nil {
-		return issueListOutcome(nil, closeErr)
-	}
-	return issueListOutcome(page, nil)
-}
-
 // ReadStaleOutcome runs one proxied stale query in a fresh read transaction.
 func (s *QuerySession) ReadStaleOutcome(days int, status string, limit int) *IssueListOutcome {
 	if _, _, err := s.activeReader(); err != nil {

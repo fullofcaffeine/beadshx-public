@@ -24,14 +24,6 @@ type readonlyStore interface {
 	Close() error
 	SearchIssues(context.Context, string, types.IssueFilter) ([]*types.Issue, error)
 	SearchIssueIDs(context.Context, string, types.IssueFilter) ([]string, error)
-	SearchIssuesWithCounts(context.Context, string, types.IssueFilter) ([]*types.IssueWithCounts, error)
-	GetReadyWorkWithCounts(context.Context, types.WorkFilter) ([]*types.IssueWithCounts, error)
-	GetStaleIssues(context.Context, types.StaleFilter) ([]*types.Issue, error)
-	GetCustomStatusesDetailed(context.Context) ([]types.CustomStatus, error)
-	GetConfig(context.Context, string) (string, error)
-	Counter() (issueops.Counter, error)
-	ReadyCounter() (issueops.ReadyCounter, error)
-	StatsReporter() (issueops.StatsReporter, error)
 	IssueReader() (issueops.Reader, error)
 	EdgeReader() (issueops.EdgeReader, error)
 	BlockingAnnotator() (issueops.BlockingAnnotator, error)
@@ -762,71 +754,6 @@ func projectIssueListItem(item *types.IssueWithCounts) (IssueListItem, error) {
 		commentCount:    item.CommentCount,
 		parent:          parent,
 	}, nil
-}
-
-// ReadIssueList reads the pinned default list page without mutating state. The
-// shared reader role owns storage filtering and paging; Haxe owns presentation.
-func ReadIssueList(beadsDir string, options *IssueListOptions) (result *IssueListPage, err error) {
-	ctx := context.Background()
-	if options == nil {
-		options = NewIssueListOptions()
-	}
-	if options.validationErr != nil {
-		return nil, options.validationErr
-	}
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return nil, err
-	}
-	defer captureClose(store, &err)
-	reader, err := store.IssueReader()
-	if err != nil {
-		return nil, err
-	}
-	page, err := reader.List(ctx, options.request)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]IssueListItem, 0, len(page.Items))
-	for _, item := range page.Items {
-		projected, projectionErr := projectIssueListItem(item)
-		if projectionErr != nil {
-			return nil, projectionErr
-		}
-		items = append(items, projected)
-	}
-	if options.blockingAnnotations {
-		annotator, annotationErr := store.BlockingAnnotator()
-		if annotationErr == nil {
-			ids := make([]string, len(items))
-			for index := range items {
-				ids[index] = items[index].id
-			}
-			annotations, annotationErr := annotator.AnnotateBlocking(ctx, issueops.BlockingRequest{IDs: ids})
-			if annotationErr == nil {
-				byID := make(map[string]int, len(items))
-				for index := range items {
-					byID[items[index].id] = index
-				}
-				for _, annotation := range annotations.Items {
-					index, found := byID[annotation.ID]
-					if !found {
-						continue
-					}
-					items[index].blockedBy = append([]string(nil), annotation.BlockedBy...)
-					items[index].blocks = append([]string(nil), annotation.Blocks...)
-					items[index].blockingParent = annotation.Parent
-				}
-			}
-		}
-	}
-	return &IssueListPage{items: items, hasMore: page.HasMore}, nil
-}
-
-// ReadIssueListOutcome classifies the defensive cap without string matching.
-func ReadIssueListOutcome(beadsDir string, options *IssueListOptions) *IssueListOutcome {
-	page, err := ReadIssueList(beadsDir, options)
-	return issueListOutcome(page, err)
 }
 
 // ReadIssueSummary looks up one exact canonical ID without mutating state.

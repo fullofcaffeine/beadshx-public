@@ -223,7 +223,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 44 |
+| fix_planned | 43 |
 | decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
@@ -249,7 +249,6 @@ visibly non-green.
 | `diff:list-format-go-facade` | fix_planned | beadshx-m08.59 | output | 1 | 0 | A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output. |
 | `diff:list-gate-stop-go-template` | fix_planned | beadshx-m08.59 | behavior | 1 | 2 | At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database. |
 | `diff:list-tree-cycle-stop` | decision_pending | beadshx-m02-11 | behavior | 2 | 4 | The list tree stops at a parent-child cycle that a root reaches and warns on stderr, where upstream recurses without end. |
-| `diff:list-watch-ready-query` | fix_planned | beadshx-m08.87 | output | 1 | 0 | In a server-mode workspace, list --watch --ready reads the query of list --ready --json. |
 | `diff:macos-shared-folder-redirect` | fix_planned | beadshx-m08-01.13 | platform | 37 | 0 | bdhx does not trust the macOS Shared folder for redirects, so it prints the redirect warning fewer times. |
 | `diff:missing-embedded-database` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 10 | Store commands refuse when the embedded store lacks the selected database, which upstream creates. |
 | `diff:molecule-catalog-load` | fix_planned | beadshx-m09.4 | persistent-state | 33 | 0 | bdhx does not add the templates of a molecules.jsonl file to the database, or log that load under BD_DEBUG or --verbose. |
@@ -260,7 +259,7 @@ visibly non-green.
 | `diff:no-metadata-missing-beads-db` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 14 | Without metadata.json, store commands refuse when the embedded store has no beads database. |
 | `diff:no-schema-migration` | fix_planned | beadshx-m12 | persistent-state | 33 | 3 | bdhx never migrates a database whose schema is behind the binary; it stops with upstream's --readonly error. |
 | `diff:no-tips` | decision_pending | beadshx-m02-11 | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
-| `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a server-mode or proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline. |
+| `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline. |
 | `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
 | `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
 | `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
@@ -273,12 +272,12 @@ visibly non-green.
 | `diff:server-mode-embedded-only-reads` | fix_planned | beadshx-m08.90 | behavior | 17 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
 | `diff:server-molecule-reads` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails. |
 | `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | 0 | In a server-mode or proxied workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
-| `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | 0 | In a server-mode or proxied workspace, the human ready view uses the ready --json query for wisps. |
+| `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | 0 | In a proxied-server workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | 0 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
 | `diff:shared-server-refusal` | fix_planned | beadshx-m13.1 | behavior | 33 | 107 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
-| `diff:stale-json-server-labels` | fix_planned | beadshx-m08.46 | output | 1 | 0 | In a server-mode or proxied workspace, stale --json records have no labels field. |
+| `diff:stale-json-server-labels` | fix_planned | beadshx-m08.46 | output | 1 | 0 | In a proxied-server workspace, stale --json records have no labels field. |
 | `diff:version-bump-tracking` | fix_planned | beadshx-m12-03 | persistent-state | 33 | 0 | bdhx does not record the bd version in .local_version, print the upgrade notice or log the automatic migration step. |
 | `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 9 | 7 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
 
@@ -517,7 +516,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (621 scenarios) | 28 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (621 scenarios) | 27 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |

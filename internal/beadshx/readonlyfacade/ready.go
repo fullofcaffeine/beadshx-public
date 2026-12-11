@@ -7,7 +7,6 @@ import (
 
 	storageissueops "github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
-	"github.com/steveyegge/beads/internal/workapi"
 	publicops "github.com/steveyegge/beads/issueops"
 )
 
@@ -121,58 +120,4 @@ func readyRoleCount(ctx context.Context, counter publicops.ReadyCounter, request
 func readyHasOpenIssues(ctx context.Context, reporter publicops.StatsReporter) bool {
 	stats, err := reporter.Stats(ctx, publicops.StatsRequest{SkipBlocked: true})
 	return err == nil && (stats.Summary.OpenIssues > 0 || stats.Summary.InProgressIssues > 0)
-}
-
-// ReadReadyOutcome uses the ordinary strict read-only store. Its ready query
-// suppresses advisory defer waking because the store was opened read-only.
-func ReadReadyOutcome(beadsDir string, options *ReadyOptions) *ReadyOutcome {
-	ctx := context.Background()
-	if options == nil {
-		options = NewReadyOptions()
-	}
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return readyFailure(err)
-	}
-	request := options.request
-	if request.Offset < 0 {
-		request.Offset = 0
-	}
-	filter, err := workapi.BuildReadyFilter(request)
-	if err != nil {
-		return readyFailure(errors.Join(err, store.Close()))
-	}
-	filter.MaxRows = options.maxRows
-	filter.MaxRowsSource = options.maxRowsSource
-	items, err := store.GetReadyWorkWithCounts(ctx, filter)
-	if err != nil {
-		return readyFailure(errors.Join(err, store.Close()))
-	}
-
-	total := ""
-	truncated := false
-	if filter.Limit > 0 && len(items) == filter.Limit {
-		if counter, countErr := store.ReadyCounter(); countErr == nil {
-			total = readyRoleCount(ctx, counter, request)
-			if total != "" {
-				if parsed, parseErr := strconv.ParseInt(total, 10, 64); parseErr == nil {
-					truncated = parsed > int64(len(items))
-				}
-			}
-		}
-	}
-	page, err := projectReadyPage(items, truncated)
-	if err != nil {
-		return readyFailure(errors.Join(err, store.Close()))
-	}
-	hasOpen := false
-	if len(items) == 0 {
-		if reporter, reporterErr := store.StatsReporter(); reporterErr == nil {
-			hasOpen = readyHasOpenIssues(ctx, reporter)
-		}
-	}
-	if closeErr := store.Close(); closeErr != nil {
-		return readyFailure(closeErr)
-	}
-	return &ReadyOutcome{page: page, total: total, truncated: truncated, hasOpenIssues: hasOpen}
 }

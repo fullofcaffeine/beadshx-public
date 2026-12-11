@@ -23324,25 +23324,6 @@
       }
     },
     {
-      "id": "diff:list-watch-ready-query",
-      "summary": "In a server-mode workspace, list --watch --ready reads the query of list --ready --json.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.87",
-      "affects": [
-        "cmd:bd/list"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "In a server-mode workspace, `list --watch --ready` reads each screen"
-      }
-    },
-    {
       "id": "diff:macos-shared-folder-redirect",
       "summary": "bdhx does not trust the macOS Shared folder for redirects, so it prints the redirect warning fewer times.",
       "category": "platform",
@@ -23767,7 +23748,7 @@
     },
     {
       "id": "diff:orphans-facade-reads-without-git-deadline",
-      "summary": "In a server-mode or proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline.",
+      "summary": "In a proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline.",
       "category": "behavior",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.80",
@@ -24155,7 +24136,7 @@
     },
     {
       "id": "diff:server-ready-human-wisps",
-      "summary": "In a server-mode or proxied workspace, the human ready view uses the ready --json query for wisps.",
+      "summary": "In a proxied-server workspace, the human ready view uses the ready --json query for wisps.",
       "category": "output",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.70",
@@ -24411,7 +24392,7 @@
     },
     {
       "id": "diff:stale-json-server-labels",
-      "summary": "In a server-mode or proxied workspace, stale --json records have no labels field.",
+      "summary": "In a proxied-server workspace, stale --json records have no labels field.",
       "category": "output",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.46",

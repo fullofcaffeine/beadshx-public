@@ -2,7 +2,6 @@ package readonlyfacade
 
 import (
 	"context"
-	"errors"
 
 	"github.com/steveyegge/beads/internal/storage/uow"
 	"github.com/steveyegge/beads/internal/types"
@@ -76,42 +75,6 @@ func finishSearch(items []*types.IssueWithCounts, options *IssueListOptions) (*I
 
 func searchNeedsCustomStatuses(options *IssueListOptions) bool {
 	return options != nil && options.request.Status != "" && options.request.Status != "all"
-}
-
-// ReadSearchOutcome runs one direct search through a strict read-only store.
-func ReadSearchOutcome(beadsDir, query string, options *IssueListOptions) *IssueListOutcome {
-	ctx := context.Background()
-	store, err := openStore(ctx, beadsDir)
-	if err != nil {
-		return issueListOutcome(nil, err)
-	}
-	var names []string
-	if searchNeedsCustomStatuses(options) {
-		statuses, err := store.GetCustomStatusesDetailed(ctx)
-		if err != nil {
-			return issueListOutcome(nil, errors.Join(err, store.Close()))
-		}
-		names = make([]string, len(statuses))
-		for index, status := range statuses {
-			names[index] = status.Name
-		}
-	}
-	filter, err := searchFilter(options, names)
-	if err != nil {
-		return issueListOutcome(nil, errors.Join(err, store.Close()))
-	}
-	items, err := store.SearchIssuesWithCounts(ctx, query, filter)
-	if err != nil {
-		return issueListOutcome(nil, errors.Join(err, store.Close()))
-	}
-	page, err := finishSearch(items, options)
-	if err != nil {
-		return issueListOutcome(nil, errors.Join(err, store.Close()))
-	}
-	if closeErr := store.Close(); closeErr != nil {
-		return issueListOutcome(nil, closeErr)
-	}
-	return issueListOutcome(page, nil)
 }
 
 // ReadSearchOutcome runs one proxied search in a fresh read transaction.
