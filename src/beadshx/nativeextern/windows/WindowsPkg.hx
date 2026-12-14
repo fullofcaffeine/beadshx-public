@@ -25,10 +25,30 @@ extern class WindowsPkg {
 	/** The `syscall.Errno` that `LockFileEx` returns while another process holds a conflicting lock. */
 	@:go.name("ERROR_LOCK_VIOLATION") public static var errorLockViolation(default, never):go.NativeError;
 
+	/** Access right required to query exit code and creation time (`procid_windows.go`). */
+	@:go.name("PROCESS_QUERY_LIMITED_INFORMATION") public static var processQueryLimitedInformation(default, never):go.NativeUint32;
+
+	/** The error `OpenProcess` returns when the target PID does not exist. */
+	@:go.name("ERROR_INVALID_PARAMETER") public static var errorInvalidParameter(default, never):go.NativeError;
+
 	/** `windows.Open(path, mode, perm)`; callers never pass `O_CREAT`, so they pass `go.NativeUint32.fromInt(0)` as Go's `uint32` perm. */
 	@:go.tupleReturn
 	@:go.tupleValueResults("0")
 	@:go.name("Open") public static function open(path:String, mode:Int, permission:go.NativeUint32):HandleResult;
+
+	/** `windows.OpenProcess(desiredAccess, inheritHandle, processId)`. */
+	@:go.tupleReturn
+	@:go.tupleValueResults("0")
+	@:go.name("OpenProcess") public static function openProcess(desiredAccess:go.NativeUint32, inheritHandle:Bool, processId:go.NativeUint32):HandleResult;
+
+	/** `windows.WaitForSingleObject(handle, waitMilliseconds)`: non-blocking liveness probe with timeout 0. */
+	@:go.tupleReturn
+	@:go.valueArgs("0")
+	@:go.name("WaitForSingleObject") public static function waitForSingleObject(handle:Handle, waitMilliseconds:go.NativeUint32):WaitResult;
+
+	@:go.valueArgs("0")
+	@:go.name("GetProcessTimes") public static function getProcessTimes(handle:Handle, creationTime:Filetime, exitTime:Filetime, kernelTime:Filetime,
+		userTime:Filetime):Null<go.NativeError>;
 
 	@:go.valueArgs("0")
 	@:go.name("LockFileEx") public static function lockFileEx(file:Handle, flags:go.NativeUint32, reserved:go.NativeUint32, bytesLow:go.NativeUint32,

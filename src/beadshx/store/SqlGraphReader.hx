@@ -108,8 +108,8 @@ final class SqlGraphReader {
 		Like upstream, a failed neighbor read skips the rest of that issue. Then each
 		issue's dependency rows are read like GetDependencyRecords (see readRows).
 	**/
-	public static function readGraphSubgraph(context:Context, transaction:Tx, rootId:String):StoreResult<GraphLoad> {
-		final root = switch readIssueInTx(context, transaction, rootId) {
+	public static function readGraphSubgraph(context:Context, transaction:Tx, rootId:String, includeRootLabels:Bool = true):StoreResult<GraphLoad> {
+		final root = switch readIssueInTx(context, transaction, rootId, includeRootLabels) {
 			case Failure(message): return Failure('failed to get issue: $message');
 			case Success(value): value;
 		};

@@ -39,7 +39,7 @@ final class ServerCountReader {
 		};
 	}
 
-	static function readFromSession(session:ServerSession, ctx:Context, request:CountRequest, group:CountGroup,
+	public static function readFromSession(session:ServerSession, ctx:Context, request:CountRequest, group:CountGroup,
 			layers:IssueListConfigLayers):StoreResult<CountResult> {
 		final infraTypes = request.includeInfra ? ServerListConfig.loadFromSession(session, ctx, layers).infraTypes : [];
 		final filter = switch SqlIssueCountReader.buildCountFilter(request, infraTypes) {

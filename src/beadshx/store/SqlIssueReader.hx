@@ -29,9 +29,9 @@ private enum IssueTableRead {
 **/
 @:goNative
 final class SqlIssueReader {
-	public static function readIssueInTx(context:Context, transaction:Tx, id:String):StoreResult<RelatedIssue> {
+	public static function readIssueInTx(context:Context, transaction:Tx, id:String, includeLabels:Bool = true):StoreResult<RelatedIssue> {
 		for (plane in [{table: "issues", labels: "labels"}, {table: "wisps", labels: "wisp_labels"}])
-			switch readIssueFromTable(context, transaction, plane.table, plane.labels, id) {
+			switch readIssueFromTable(context, transaction, plane.table, plane.labels, id, includeLabels) {
 				case IssueTableFound(issue):
 					return Success(issue);
 				case IssueTableFailed(message):
@@ -41,7 +41,7 @@ final class SqlIssueReader {
 		return Failure('not found: issue $id');
 	}
 
-	static function readIssueFromTable(context:Context, transaction:Tx, table:String, labelTable:String, id:String):IssueTableRead {
+	static function readIssueFromTable(context:Context, transaction:Tx, table:String, labelTable:String, id:String, includeLabels:Bool):IssueTableRead {
 		final query = 'SELECT $SQL_ISSUE_COLUMNS FROM $table LEFT JOIN leases ON leases.issue_id = $table.id WHERE $table.id = ?';
 		final queried = transaction.queryNativeContext(context, query, id);
 		if (queried.error != null)
@@ -66,6 +66,8 @@ final class SqlIssueReader {
 		final closeError = rows.closeNative();
 		if (closeError != null)
 			return IssueTableFailed('get issue: ${closeError.text()}');
+		if (!includeLabels)
+			return IssueTableFound(relatedIssueFromSql(fields, [], ""));
 
 		final queriedLabels = transaction.queryContext(context, 'SELECT label FROM $labelTable WHERE issue_id = ? ORDER BY label', id);
 		if (queriedLabels.value2 != null)

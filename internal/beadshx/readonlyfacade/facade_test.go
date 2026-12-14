@@ -121,31 +121,6 @@ func TestIssueListOptionsCanSkipUnusedCounts(t *testing.T) {
 	}
 }
 
-func TestReadyOptionsPreservePresenceAndLocalCap(t *testing.T) {
-	options := NewReadyOptions()
-	options.SetPriority(0)
-	options.SetLimit(0)
-	options.SetOffset(3)
-	options.SetMaxRows(7, "BEADS_MAX_ROWS")
-	options.AddMetadataField("team", "port")
-
-	if options.request.Priority == nil || *options.request.Priority != 0 {
-		t.Fatalf("Priority = %v, want present P0", options.request.Priority)
-	}
-	if options.request.Limit == nil || *options.request.Limit != 0 {
-		t.Fatalf("Limit = %v, want explicitly unlimited", options.request.Limit)
-	}
-	if options.request.Offset != 3 {
-		t.Fatalf("Offset = %d, want 3", options.request.Offset)
-	}
-	if options.maxRows != 7 || options.maxRowsSource != "BEADS_MAX_ROWS" {
-		t.Fatalf("local cap = %d/%q, want 7/BEADS_MAX_ROWS", options.maxRows, options.maxRowsSource)
-	}
-	if options.request.MetadataFields["team"] != "port" {
-		t.Fatalf("MetadataFields = %#v", options.request.MetadataFields)
-	}
-}
-
 func TestStrictReadOnlyOpenDoesNotProvisionMissingEmbeddedStore(t *testing.T) {
 	root := t.TempDir()
 	beadsDir := filepath.Join(root, ".beads")

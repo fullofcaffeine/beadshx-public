@@ -48,24 +48,42 @@ final class ServerReadyReader {
 		};
 	}
 
-	static function readFromSession(session:ServerSession, ctx:Context, request:ReadyRequest, query:ReadyQuery):ReadyLoadResult {
+	public static function readFromSession(session:ServerSession, ctx:Context, request:ReadyRequest, query:ReadyQuery):ReadyLoadResult {
+		final offset = switch request.offset {
+			case IntPresent(value) if (value > 0): value;
+			case IntPresent(_) | IntAbsent: 0;
+		};
 		final page = finishPageRead(session.read(ctx, (context, transaction) -> switch SqlReadyWorkReader.buildReadyFilter(request) {
 			case Failure(message):
 				ServerReadyStopped(ReadyFailure(message));
 			case Success(filter):
+				final requestedLimit = filter.limit;
+				if (offset > 0 && requestedLimit > 0)
+					filter.limit = requestedLimit + offset;
 				final rows = switch query {
 					case ReadyWorkWithCounts: SqlReadyWorkReader.readReadyWork(context, transaction, filter);
 					case ReadyWork | ReadyWorkOnly: SqlReadyWorkReader.readReadyIssues(context, transaction, filter);
 				};
+				filter.limit = requestedLimit;
 				switch rows {
-					case SearchRows(items): ServerReadyPage(filter, items);
+					case SearchRows(items):
+						final sliced = if (offset <= 0) {
+							items;
+						} else if (offset >= items.length) {
+							[];
+						} else if (requestedLimit > 0) {
+							items.slice(offset, offset + requestedLimit);
+						} else {
+							items.slice(offset);
+						};
+						ServerReadyPage(filter, sliced);
 					case SearchStopped(SearchFailed(message, _)): ServerReadyStopped(ReadyFailure(message));
 					case SearchStopped(SearchRowCap(found, source, cap)): ServerReadyStopped(ReadyRowLimitExceeded(found, source, cap));
 				}
 		}));
 		return switch page {
 			case ServerReadyStopped(result): result;
-			case ServerReadyPage(filter, items): finish(session, ctx, filter, items, query);
+			case ServerReadyPage(filter, items): finish(session, ctx, filter, items, offset, query);
 		};
 	}
 
@@ -85,14 +103,15 @@ final class ServerReadyReader {
 		};
 	}
 
-	static function finish(session:ServerSession, ctx:Context, filter:ReadyWorkFilter, items:Array<IssueListItem>, query:ReadyQuery):ReadyLoadResult {
+	static function finish(session:ServerSession, ctx:Context, filter:ReadyWorkFilter, items:Array<IssueListItem>, offset:Int,
+			query:ReadyQuery):ReadyLoadResult {
 		var total = ReadyTotal.TotalUnknown;
 		var truncated = false;
 		if (filter.limit > 0 && items.length == filter.limit) {
 			switch session.read(ctx, (context, transaction) -> SqlReadyWorkReader.countReadyWork(context, transaction, filter)) {
 				case ServerReadFinished(Success(count), cleanup) if (cleanup.length == 0):
 					total = TotalKnown(NativeIntegers.fromInt(count));
-					truncated = count > items.length;
+					truncated = count > offset + items.length;
 				case ServerReadFinished(_, _) | ServerReadNotStarted(_, _):
 			}
 		}
@@ -172,7 +191,7 @@ final class ServerReadyReader {
 		};
 	}
 
-	static function explainReadsFromSession(session:ServerSession, ctx:Context, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
+	public static function explainReadsFromSession(session:ServerSession, ctx:Context, readyIds:Array<String>, blockerIds:Array<String>):ReadyExplainReads {
 		final counts = new Map<String, {final dependencies:Int; final dependents:Int;}>();
 		final countsRead = session.read(ctx, (context, transaction) -> SqlExportReader.readDependencyCounts(context, transaction, readyIds));
 		for (id => value in kept(countsRead, new Map()))

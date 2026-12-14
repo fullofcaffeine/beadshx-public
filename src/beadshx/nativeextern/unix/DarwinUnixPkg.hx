@@ -29,4 +29,9 @@ extern class DarwinUnixPkg {
 	@:go.tupleValueResults("2")
 	@:go.name("Syscall")
 	public static function syscall(trap:go.NativeUintptr, a1:go.NativeUintptr, a2:go.NativeUintptr, a3:go.NativeUintptr):SyscallResult;
+
+	/** `unix.SysctlKinfoProc("kern.proc.pid", pid)`: darwin process metadata including start time. */
+	@:go.tupleReturn
+	@:go.name("SysctlKinfoProc")
+	public static function sysctlKinfoProc(name:String, args:haxe.Rest<Int>):KinfoProcResult;
 }

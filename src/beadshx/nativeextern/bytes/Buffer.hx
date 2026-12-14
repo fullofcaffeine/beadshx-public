@@ -13,4 +13,8 @@ extern class Buffer {
 
 	/** `Buffer.Truncate`: keeps only the first `length` unread bytes. */
 	@:go.name("Truncate") public function truncate(length:Int):Void;
+
+	/** `Buffer.Write`: appends `data` to the buffer. */
+	@:go.tupleReturn
+	@:go.name("Write") public function write(data:go.NativeSlice<go.NativeByte>):beadshx.nativeextern.net.ReadResult;
 }

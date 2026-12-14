@@ -24,7 +24,21 @@ import beadshx.store.SqlReadyWorkReader.ReadyWorkFilter;
 @:goNative
 final class ServerStatusReader {
 	public static function read(beadsDir:String, skipBlocked:Bool, assignee:Null<String>):StoreResult<StatusOutcome> {
-		return switch ServerSession.open(beadsDir, true) {
+		return readOpened(ServerSession.open(beadsDir, true), skipBlocked, assignee);
+	}
+
+	/**
+		`bd status` on a proxied-server workspace (`cmd/bd/status_proxied_server.go`).
+		Upstream's proxied StatsReporter always runs the full blocked-count query
+		(even with `--no-blocked`), so `skipBlocked` is false here and the CLI
+		emits upstream's warning when `--no-blocked` was requested.
+	**/
+	public static function readProxied(beadsDir:String, databaseOverride:String, assignee:Null<String>):StoreResult<StatusOutcome> {
+		return readOpened(ProxiedSession.open(beadsDir, databaseOverride), false, assignee);
+	}
+
+	static function readOpened(opened:ServerSessionOpen, skipBlocked:Bool, assignee:Null<String>):StoreResult<StatusOutcome> {
+		return switch opened {
 			case ServerSessionUnavailable(message, _): Failure(message);
 			case ServerSessionOpened(session, _):
 				final ctx = ContextPkg.background();

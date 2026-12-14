@@ -23132,27 +23132,6 @@
       }
     },
     {
-      "id": "diff:info-ping-status-proxied-refusal",
-      "summary": "info, ping and status refuse in a proxied workspace, where upstream reads it.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-93q9.6.12",
-      "affects": [
-        "cmd:bd/info",
-        "cmd:bd/ping",
-        "cmd:bd/status"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "In a proxied workspace, `info`, `ping` and `status` refuse"
-      }
-    },
-    {
       "id": "diff:label-list-all-proxied",
       "summary": "label list-all reports not available yet in a proxied workspace.",
       "category": "behavior",
@@ -23747,25 +23726,6 @@
       }
     },
     {
-      "id": "diff:orphans-facade-reads-without-git-deadline",
-      "summary": "In a proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.80",
-      "affects": [
-        "cmd:bd/orphans"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "reads them through the native facade without that deadline"
-      }
-    },
-    {
       "id": "diff:prefix-fallback",
       "summary": "In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes.",
       "category": "behavior",
@@ -23794,32 +23754,6 @@
       }
     },
     {
-      "id": "diff:proxied-config-yaml-custom-types",
-      "summary": "In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-93q9.6.2",
-      "affects": [
-        "cmd:bd/children",
-        "cmd:bd/count",
-        "cmd:bd/list",
-        "cmd:bd/query",
-        "cmd:bd/ready",
-        "cmd:bd/search",
-        "cmd:bd/show",
-        "cmd:bd/stale"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "reads do not see custom statuses and types"
-      }
-    },
-    {
       "id": "diff:ready-claim-refused",
       "summary": "bdhx refuses ready --claim.",
       "category": "behavior",
@@ -23836,25 +23770,6 @@
         "evidence": "ev:limits",
         "section": "Commands and output",
         "quote": "`bdhx` refuses `ready --claim`"
-      }
-    },
-    {
-      "id": "diff:ready-explain-server",
-      "summary": "In a proxied-server workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.90",
-      "affects": [
-        "cmd:bd/ready"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "`ready --explain` cannot read the stored `is_blocked` flag or the full dependency tables yet"
       }
     },
     {
@@ -24060,7 +23975,6 @@
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m08.90",
       "affects": [
-        "cmd:bd/blocked",
         "cmd:bd/comments",
         "cmd:bd/comments/list",
         "cmd:bd/config/drift",
@@ -24068,12 +23982,8 @@
         "cmd:bd/config/list",
         "cmd:bd/config/show",
         "cmd:bd/config/validate",
-        "cmd:bd/dep/cycles",
-        "cmd:bd/dep/tree",
         "cmd:bd/events/export",
         "cmd:bd/events/tail",
-        "cmd:bd/graph",
-        "cmd:bd/graph/check",
         "cmd:bd/history",
         "cmd:bd/statuses",
         "cmd:bd/types"
@@ -24105,52 +24015,6 @@
         "evidence": "ev:limits",
         "section": "Server-mode, proxied and shared-server workspaces",
         "quote": "`ready --mol` reads the issues of the molecule as one list"
-      }
-    },
-    {
-      "id": "diff:server-partial-id-wisp",
-      "summary": "In a proxied-server workspace, a partial issue ID does not find a wisp by its hash without the wisp- part.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-h98f",
-      "affects": [
-        "cmd:bd/comments",
-        "cmd:bd/comments/list",
-        "cmd:bd/dep/list",
-        "cmd:bd/dep/tree",
-        "cmd:bd/graph",
-        "cmd:bd/history",
-        "cmd:bd/label/list",
-        "cmd:bd/ready",
-        "cmd:bd/show"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "a partial issue ID does not find a wisp by the hash after the `wisp-` part"
-      }
-    },
-    {
-      "id": "diff:server-ready-human-wisps",
-      "summary": "In a proxied-server workspace, the human ready view uses the ready --json query for wisps.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.70",
-      "affects": [
-        "cmd:bd/ready"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "`bdhx` reads the human `ready` view through the native facade, with the query of `ready --json`."
       }
     },
     {
@@ -24388,25 +24252,6 @@
         "evidence": "ev:exceptions",
         "section": "`bdhx snapshot` is a hidden BeadsHX extension",
         "quote": "that upstream bd v1.2.1 does"
-      }
-    },
-    {
-      "id": "diff:stale-json-server-labels",
-      "summary": "In a proxied-server workspace, stale --json records have no labels field.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.46",
-      "affects": [
-        "cmd:bd/stale"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Server-mode, proxied and shared-server workspaces",
-        "quote": "the records of `stale --json` have no `labels` field"
       }
     },
     {

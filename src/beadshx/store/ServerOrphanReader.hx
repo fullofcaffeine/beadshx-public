@@ -40,7 +40,7 @@ final class ServerOrphanReader {
 		};
 	}
 
-	static function readFromSession(session:ServerSession, request:IssueListRequest, readsStoredPrefix:Bool,
+	public static function readFromSession(session:ServerSession, request:IssueListRequest, readsStoredPrefix:Bool,
 			deadline:Context):StoreResult<OrphanCandidateScan> {
 		final prefix = if (readsStoredPrefix) {
 			switch ServerSession.unwrapRead(session.read(ContextPkg.background(),

@@ -99,6 +99,11 @@ final class ServerSession {
 		this.config = config;
 	}
 
+	/** Wraps an already-opened read-only `database/sql.DB` pool (used by `ProxiedSession`). */
+	public static function fromDatabase(database:DB, config:ResolvedServerConfig):ServerSession {
+		return new ServerSession(database, config);
+	}
+
 	/**
 		Opens a live read-only Dolt SQL server session for `beadsDir`.
 		Returns `ServerSessionUnavailable` with upstream's exact

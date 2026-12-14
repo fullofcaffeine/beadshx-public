@@ -49,7 +49,8 @@ final class ServerIssueListReader {
 		};
 	}
 
-	static function readListFromSession(session:ServerSession, ctx:Context, request:IssueListRequest, limit:Int, layers:IssueListConfigLayers):IssueListResult {
+	public static function readListFromSession(session:ServerSession, ctx:Context, request:IssueListRequest, limit:Int,
+			layers:IssueListConfigLayers):IssueListResult {
 		final result = finishListRead(session.read(ctx, (context, transaction) -> readSqlIssueList(context, transaction, request, limit, layers)));
 		if (!request.blockingAnnotations)
 			return result;
@@ -87,7 +88,7 @@ final class ServerIssueListReader {
 		};
 	}
 
-	static function searchFromSession(session:ServerSession, ctx:Context, query:String, request:IssueListRequest, layers:IssueListConfigLayers,
+	public static function searchFromSession(session:ServerSession, ctx:Context, query:String, request:IssueListRequest, layers:IssueListConfigLayers,
 			followUps:SearchFollowUps):IssueSearchResult {
 		var customStatusNames = new Array<String>();
 		if (request.status != "" && request.status != "all")
@@ -170,6 +171,33 @@ final class ServerIssueListReader {
 				entry.name
 		];
 		return SqlIssueFilter.applyStatusSelector(new IssueSearchFilter(), status, customStatusNames);
+	}
+
+	public static function searchStatusRefusalFromSession(session:ServerSession, ctx:Context, status:String, layers:IssueListConfigLayers):Null<String> {
+		if (status == "" || status == "all")
+			return null;
+		final customStatusNames = [
+			for (entry in ServerListConfig.loadFromSession(session, ctx, layers).customStatuses)
+				entry.name
+		];
+		return SqlIssueFilter.applyStatusSelector(new IssueSearchFilter(), status, customStatusNames);
+	}
+
+	/** Upstream `SearchIssues` with an issue type and status on an open server session. */
+	public static function typedIssueIdsFromSession(session:ServerSession, ctx:Context, issueType:String, status:String):StoreResult<Array<String>> {
+		final filter = new IssueSearchFilter();
+		filter.issueType = issueType;
+		filter.status = status;
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> switch SqlIssueSearch.searchIssues(context, transaction, filter) {
+			case IssuesFound(issues): Success([for (issue in issues) issue.fields.id]);
+			case IssuesNotSearched(SearchFailed(message, _)): Failure(message);
+			case IssuesNotSearched(SearchRowCap(found, _, cap)): Failure('row cap: $found over $cap');
+		}));
+	}
+
+	/** Every issue and wisp as `bd query` candidates on an open server session. */
+	public static function queryCandidatesFromSession(session:ServerSession, ctx:Context):StoreResult<Array<IssueListItem>> {
+		return ServerSession.unwrapRead(session.read(ctx, SqlIssueListReader.readQueryCandidates));
 	}
 
 	/** Upstream `SearchIssues` with an issue type and status on a direct server workspace. */

@@ -1,6 +1,9 @@
 package beadshx.bootstrap;
 
+import beadshx.store.DarwinProcid;
 import beadshx.store.EmbeddedCgoStore;
+import beadshx.store.LinuxProcid;
+import beadshx.store.WindowsProcid;
 import beadshx.workspace.DarwinKernelPaths;
 import beadshx.workspace.UnixGateLocks;
 import beadshx.workspace.WindowsGateLocks;

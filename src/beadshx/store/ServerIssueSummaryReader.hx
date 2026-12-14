@@ -24,6 +24,10 @@ final class ServerIssueSummaryReader {
 		return ServerSession.unwrapRead(ServerSession.withRead(beadsDir, (context, transaction) -> readSummaryInTx(context, transaction, id), true));
 	}
 
+	public static function readFromSession(session:ServerSession, ctx:Context, id:String):StoreResult<IssueLookup> {
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> readSummaryInTx(context, transaction, id)));
+	}
+
 	/** Issues win over wisps; a hard issue error never falls through. */
 	static function readSummaryInTx(context:Context, transaction:Tx, id:String):StoreResult<IssueLookup> {
 		return switch readTable(context, transaction, id, false) {

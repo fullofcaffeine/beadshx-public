@@ -355,6 +355,7 @@ enum GoJsonFieldKind {
 	GoStringField;
 	GoIntField;
 	GoBoolField;
+	GoObjectField(typeName:String);
 }
 
 /** One field of a Go struct, named by its JSON tag. */
@@ -434,6 +435,8 @@ function decodeGoStructArray(raw:String, type:GoJsonStruct):StoreResult<Array<Nu
 					if (integer == null)
 						return Failure(goFieldTypeError(type, field, 'number ${token}'));
 					fields.set(field.tag, integer);
+				case [GoObjectField(_), ObjectValue(_)]:
+					fields.set(field.tag, member.raw);
 				case [_, value]:
 					return Failure(goFieldTypeError(type, field, goJsonKind(value)));
 			}
@@ -485,6 +488,8 @@ function decodeGoStruct(raw:String, type:GoJsonStruct):GoJsonDecode {
 				if (integer == null)
 					return GoJsonFailed(goFieldTypeError(type, field, 'number ${token}'));
 				decoded.set(field.tag, integer);
+			case [GoObjectField(_), ObjectValue(_)]:
+				decoded.set(field.tag, member.raw);
 			case [_, value]:
 				return GoJsonFailed(goFieldTypeError(type, field, goJsonKind(value)));
 		}
@@ -498,6 +503,7 @@ private function goFieldTypeError(type:GoJsonStruct, field:GoJsonField, value:St
 		case GoStringField: "string";
 		case GoIntField: "int";
 		case GoBoolField: "bool";
+		case GoObjectField(typeName): typeName;
 	};
 	return 'json: cannot unmarshal ${value} into Go struct field ${type.name}.${field.tag} of type ${fieldType}';
 }

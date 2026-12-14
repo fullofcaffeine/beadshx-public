@@ -4,7 +4,6 @@
   "islands": {
     "github.com/steveyegge/beads/internal/beadshx/readonlyfacade": [
       "github.com/steveyegge/beads/beadserrors",
-      "github.com/steveyegge/beads/internal/atomicfile",
       "github.com/steveyegge/beads/internal/config",
       "github.com/steveyegge/beads/internal/configfile",
       "github.com/steveyegge/beads/internal/creds",
@@ -18,23 +17,15 @@
       "github.com/steveyegge/beads/internal/idgen",
       "github.com/steveyegge/beads/internal/lockfile",
       "github.com/steveyegge/beads/internal/memoryapi",
-      "github.com/steveyegge/beads/internal/procid",
-      "github.com/steveyegge/beads/internal/proxiedworkspace",
       "github.com/steveyegge/beads/internal/query",
       "github.com/steveyegge/beads/internal/remotecache",
       "github.com/steveyegge/beads/internal/storage",
       "github.com/steveyegge/beads/internal/storage/backendnames",
       "github.com/steveyegge/beads/internal/storage/dberrors",
-      "github.com/steveyegge/beads/internal/storage/dbproxy/identity",
-      "github.com/steveyegge/beads/internal/storage/dbproxy/pidfile",
-      "github.com/steveyegge/beads/internal/storage/dbproxy/proxy",
-      "github.com/steveyegge/beads/internal/storage/dbproxy/server",
-      "github.com/steveyegge/beads/internal/storage/dbproxy/util",
       "github.com/steveyegge/beads/internal/storage/depid",
       "github.com/steveyegge/beads/internal/storage/dolt",
       "github.com/steveyegge/beads/internal/storage/doltutil",
       "github.com/steveyegge/beads/internal/storage/domain",
-      "github.com/steveyegge/beads/internal/storage/domain/db",
       "github.com/steveyegge/beads/internal/storage/embeddeddolt",
       "github.com/steveyegge/beads/internal/storage/issueops",
       "github.com/steveyegge/beads/internal/storage/kvkeys",
@@ -42,7 +33,6 @@
       "github.com/steveyegge/beads/internal/storage/rowid",
       "github.com/steveyegge/beads/internal/storage/schema",
       "github.com/steveyegge/beads/internal/storage/sqlbuild",
-      "github.com/steveyegge/beads/internal/storage/uow",
       "github.com/steveyegge/beads/internal/storage/versioncontrolops",
       "github.com/steveyegge/beads/internal/timeparsing",
       "github.com/steveyegge/beads/internal/types",
@@ -62,11 +52,6 @@
     ],
     "github.com/steveyegge/beads/internal/beadshx/watchfacade": []
   },
-  "externPackages": {
-    "github.com/steveyegge/beads/issueops": [
-      "github.com/steveyegge/beads/beadserrors",
-      "github.com/steveyegge/beads/internal/types"
-    ]
-  },
+  "externPackages": {},
   "upstreamExterns": 9
 }

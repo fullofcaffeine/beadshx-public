@@ -223,7 +223,7 @@ visibly non-green.
 
 | Disposition | Differences |
 | --- | ---: |
-| fix_planned | 43 |
+| fix_planned | 36 |
 | decision_pending | 5 |
 | waived | 2 |
 | untriaged | 0 |
@@ -243,7 +243,6 @@ visibly non-green.
 | `diff:gate-lock-read-only-open` | decision_pending | beadshx-m02-11 | output | 33 | 1 | bdhx opens gate lock files read-only, so an unwritable lock file gives no ungated warning. |
 | `diff:graph-external-routing` | fix_planned | beadshx-m13-07 | behavior | 1 | 4 | graph refuses when upstream would look up an external dependency in another repository. |
 | `diff:help-unknown-topic` | fix_planned | beadshx-m08.95 | behavior | 1 | 0 | bd help with an upstream command that bdhx does not port prints unknown command and exits 1, where upstream prints the help of that command. |
-| `diff:info-ping-status-proxied-refusal` | fix_planned | beadshx-93q9.6.12 | behavior | 3 | 0 | info, ping and status refuse in a proxied workspace, where upstream reads it. |
 | `diff:label-list-all-proxied` | fix_planned | beadshx-m08.90 | behavior | 1 | 0 | label list-all reports not available yet in a proxied workspace. |
 | `diff:legacy-config-refusal` | waived | waiver:legacy-config-refusal | persistent-state | 36 | 28 | A workspace with only a legacy config.json makes where and every store command refuse; with --db, version and help print the same output but write nothing. |
 | `diff:list-format-go-facade` | fix_planned | beadshx-m08.59 | output | 1 | 0 | A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output. |
@@ -259,25 +258,19 @@ visibly non-green.
 | `diff:no-metadata-missing-beads-db` | fix_planned | beadshx-m11.1 | persistent-state | 33 | 14 | Without metadata.json, store commands refuse when the embedded store has no beads database. |
 | `diff:no-schema-migration` | fix_planned | beadshx-m12 | persistent-state | 33 | 3 | bdhx never migrates a database whose schema is behind the binary; it stops with upstream's --readonly error. |
 | `diff:no-tips` | decision_pending | beadshx-m02-11 | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
-| `diff:orphans-facade-reads-without-git-deadline` | fix_planned | beadshx-m08.80 | behavior | 1 | 0 | In a proxied-server workspace, orphans reads its issues without upstream's 30-second git deadline. |
 | `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
-| `diff:proxied-config-yaml-custom-types` | fix_planned | beadshx-93q9.6.2 | behavior | 8 | 0 | In a proxied workspace, reads do not see custom statuses and types that only config.yaml defines. |
 | `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
-| `diff:ready-explain-server` | fix_planned | beadshx-m08.90 | output | 1 | 0 | In a proxied-server workspace, ready --explain derives blocked issues and cycles without the stored flag and full dependency tables. |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | 0 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
 | `diff:remote-migrate-gate-stop` | fix_planned | beadshx-m12 | persistent-state | 33 | 6 | Where the remote-migrate gate lets upstream migrate or fast-forward, bdhx stops with a not-available error. |
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | 29 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
 | `diff:server-auto-routing-config` | fix_planned | beadshx-m08.60 | behavior | 3 | 0 | In a server-mode workspace, contributor auto-routing takes its settings only from config.yaml and the environment. |
 | `diff:server-identity-check` | fix_planned | beadshx-m08.76 | behavior | 15 | 0 | In a server-mode workspace, bdhx does not check the workspace identity at the pre-run of commands outside upstream's readOnlyCommands. |
-| `diff:server-mode-embedded-only-reads` | fix_planned | beadshx-m08.90 | behavior | 17 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
+| `diff:server-mode-embedded-only-reads` | fix_planned | beadshx-m08.90 | behavior | 12 | 0 | These commands read embedded workspaces only and report not available yet in a server-mode or proxied workspace. |
 | `diff:server-molecule-reads` | fix_planned | beadshx-h98f | error | 1 | 0 | In a server-mode or proxied workspace, ready --mol and ready --gated read their issues as one list, so a failed read stops or finds nothing where upstream stops at, or skips, only the read that fails. |
-| `diff:server-partial-id-wisp` | fix_planned | beadshx-h98f | behavior | 9 | 0 | In a proxied-server workspace, a partial issue ID does not find a wisp by its hash without the wisp- part. |
-| `diff:server-ready-human-wisps` | fix_planned | beadshx-m08.70 | output | 1 | 0 | In a proxied-server workspace, the human ready view uses the ready --json query for wisps. |
 | `diff:server-schema-check` | fix_planned | beadshx-m08.62 | error | 16 | 0 | The schema version check of a server-mode or proxied workspace is not compared and probably prints a different error. |
 | `diff:shared-server-refusal` | fix_planned | beadshx-m13.1 | behavior | 33 | 107 | Every store command reports not available yet in shared-server mode and when the db setting names a database. |
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
-| `diff:stale-json-server-labels` | fix_planned | beadshx-m08.46 | output | 1 | 0 | In a proxied-server workspace, stale --json records have no labels field. |
 | `diff:version-bump-tracking` | fix_planned | beadshx-m12-03 | persistent-state | 33 | 0 | bdhx does not record the bd version in .local_version, print the upgrade notice or log the automatic migration step. |
 | `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 9 | 7 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
 
@@ -361,16 +354,16 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/backup/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/backup/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/batch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (27 scenarios) | 17 |
+| `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (27 scenarios) | 16 |
 | `cmd:bd/bootstrap` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/branch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (34 scenarios) | 24 |
+| `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (34 scenarios) | 23 |
 | `cmd:bd/close` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (76 scenarios) | 20 |
+| `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (76 scenarios) | 19 |
 | `cmd:bd/comments/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
-| `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (4 scenarios) | 20 |
+| `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (4 scenarios) | 19 |
 | `cmd:bd/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/completion` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/completion/bash` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -393,7 +386,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/conflicts/show` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/context` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/cook` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (482 scenarios) | 20 |
+| `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (482 scenarios) | 19 |
 | `cmd:bd/create` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/create-form` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/cursor-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -402,11 +395,11 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/delete` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dep` | no | haxe | partial | D2 | unknown | unknown | 19 |
 | `cmd:bd/dep/add` | no | haxe | not_started | D0 | unknown | unknown | 0 |
-| `cmd:bd/dep/cycles` | no | haxe | partial | D2 | unknown | pass, sampled (20 scenarios) | 18 |
-| `cmd:bd/dep/list` | no | haxe | partial | D0 | unknown | pass, sampled (51 scenarios) | 21 |
+| `cmd:bd/dep/cycles` | no | haxe | partial | D2 | unknown | pass, sampled (20 scenarios) | 17 |
+| `cmd:bd/dep/list` | no | haxe | partial | D0 | unknown | pass, sampled (51 scenarios) | 20 |
 | `cmd:bd/dep/relate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dep/remove` | no | haxe | not_started | D0 | unknown | unknown | 0 |
-| `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 22 |
+| `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 20 |
 | `cmd:bd/dep/unrelate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/diff` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/doctor` | no | haxe | not_started | D1 | unknown | unknown | 0 |
@@ -473,11 +466,11 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/gitlab/push` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/gitlab/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/gitlab/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/graph` | no | haxe | partial | D2 | unknown | pass, sampled (244 scenarios) | 21 |
-| `cmd:bd/graph/check` | no | haxe | partial | D2 | unknown | pass, sampled (22 scenarios) | 20 |
+| `cmd:bd/graph` | no | haxe | partial | D2 | unknown | pass, sampled (244 scenarios) | 19 |
+| `cmd:bd/graph/check` | no | haxe | partial | D2 | unknown | pass, sampled (22 scenarios) | 19 |
 | `cmd:bd/heartbeat` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/help` | no | haxe | partial | D2 | unknown | pass, sampled (75 scenarios) | 3 |
-| `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (69 scenarios) | 20 |
+| `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (69 scenarios) | 19 |
 | `cmd:bd/hooks` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/hooks/install` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/hooks/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -489,7 +482,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/human/respond` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/human/stats` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/import` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/info` | no | haxe | partial | D0 | unknown | pass, sampled (119 scenarios) | 21 |
+| `cmd:bd/info` | no | haxe | partial | D0 | unknown | pass, sampled (119 scenarios) | 20 |
 | `cmd:bd/init` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/init-safety` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/jira` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -504,7 +497,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/kv/set` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/label` | no | haxe | implemented | D2 | unknown | pass, sampled (10 scenarios) | 0 |
 | `cmd:bd/label/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
-| `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (38 scenarios) | 20 |
+| `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (38 scenarios) | 19 |
 | `cmd:bd/label/list-all` | no | haxe | partial | D2 | unknown | pass, sampled (37 scenarios) | 20 |
 | `cmd:bd/label/propagate` | no | haxe | not_started | D2 | unknown | unknown | 1 |
 | `cmd:bd/label/remove` | no | haxe | not_started | D0 | unknown | unknown | 1 |
@@ -516,7 +509,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/linear/teams` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/link` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/lint` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (621 scenarios) | 27 |
+| `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (621 scenarios) | 26 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -566,8 +559,8 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/notion/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/notion/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/onboard` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/orphans` | no | haxe | partial | D1 | unknown | pass, sampled (41 scenarios) | 20 |
-| `cmd:bd/ping` | no | haxe | partial | D1 | unknown | pass, sampled (36 scenarios) | 19 |
+| `cmd:bd/orphans` | no | haxe | partial | D1 | unknown | pass, sampled (41 scenarios) | 19 |
+| `cmd:bd/ping` | no | haxe | partial | D1 | unknown | pass, sampled (36 scenarios) | 18 |
 | `cmd:bd/preflight` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/prime` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/priority` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -579,9 +572,9 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/prune` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/purge` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/q` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (98 scenarios) | 19 |
+| `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (98 scenarios) | 18 |
 | `cmd:bd/quickstart` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (319 scenarios) | 31 |
+| `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (319 scenarios) | 27 |
 | `cmd:bd/recall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/reclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/recompute-blocked` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -599,18 +592,18 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/rules/audit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/rules/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/schema` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (83 scenarios) | 20 |
+| `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (83 scenarios) | 19 |
 | `cmd:bd/send-metrics` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/serve` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (294 scenarios) | 24 |
+| `cmd:bd/show` | no | haxe | partial | D0 | unknown | pass, sampled (294 scenarios) | 22 |
 | `cmd:bd/sql` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (56 scenarios) | 21 |
+| `cmd:bd/stale` | no | haxe | partial | D1 | unknown | pass, sampled (56 scenarios) | 19 |
 | `cmd:bd/state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/state/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/status` | no | haxe | partial | D0 | unknown | pass, sampled (57 scenarios) | 20 |
+| `cmd:bd/status` | no | haxe | partial | D0 | unknown | pass, sampled (57 scenarios) | 19 |
 | `cmd:bd/statuses` | no | haxe | partial | D2 | unknown | pass, sampled (43 scenarios) | 20 |
 | `cmd:bd/supersede` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/swarm` | no | haxe | not_started | D2 | unknown | unknown | 0 |

@@ -13,4 +13,8 @@ extern class MysqlPkg {
 	@:go.tupleReturn
 	@:go.name("NewConnector")
 	public static function newConnector(config:Config):NewConnectorResult;
+
+	/** Registers a custom `*tls.Config` under `key` for `Config.tlsConfig`. */
+	@:go.name("RegisterTLSConfig")
+	public static function registerTLSConfig(key:String, config:beadshx.nativeextern.crypto.tls.Config):Null<go.NativeError>;
 }

@@ -31,12 +31,21 @@ import beadshx.store.SqlIssueSearch.SearchedIssues;
 @:goNative
 final class ServerInfoReader {
 	public static function read(beadsDir:String, includeSchema:Bool):StoreResult<InfoSnapshot> {
-		return switch ServerSession.open(beadsDir, true) {
+		return readOpened(ServerSession.open(beadsDir, true), beadsDir, "direct", includeSchema);
+	}
+
+	/** `bd info` on a proxied-server workspace (`cmd/bd/info_proxied_server.go`, `mode: "proxied-server"`). */
+	public static function readProxied(beadsDir:String, databaseOverride:String, includeSchema:Bool):StoreResult<InfoSnapshot> {
+		return readOpened(ProxiedSession.open(beadsDir, databaseOverride), beadsDir, "proxied-server", includeSchema);
+	}
+
+	static function readOpened(opened:ServerSessionOpen, beadsDir:String, mode:String, includeSchema:Bool):StoreResult<InfoSnapshot> {
+		return switch opened {
 			case ServerSessionUnavailable(message, _): Failure(message);
 			case ServerSessionOpened(session, _):
 				final ctx = ContextPkg.background();
 				final snapshot = try {
-					readFromSession(session, ctx, beadsDir, includeSchema);
+					readFromSession(session, ctx, beadsDir, mode, includeSchema);
 				} catch (thrown:haxe.Exception) {
 					session.close();
 					throw thrown;
@@ -52,7 +61,7 @@ final class ServerInfoReader {
 		};
 	}
 
-	static function readFromSession(session:ServerSession, ctx:beadshx.nativeextern.context.Context, beadsDir:String,
+	static function readFromSession(session:ServerSession, ctx:beadshx.nativeextern.context.Context, beadsDir:String, mode:String,
 			includeSchema:Bool):StoreResult<InfoSnapshot> {
 		final searched = session.read(ctx,
 			(context, transaction) -> searchedIssues(SqlIssueSearch.searchIssues(context, transaction, new IssueSearchFilter())));
@@ -78,11 +87,13 @@ final class ServerInfoReader {
 				case Success(value): value;
 			};
 		}
-		final doltPath = FilepathPkg.join(beadsDir, "dolt");
-		final absolute = FilepathPkg.abs(doltPath);
+		// Upstream cmd/bd/main.go:1225-1232 sets dbPath = beadsDir for proxied-server
+		// workspaces before FindDatabasePath runs, even if a local dolt/ directory exists.
+		final rawDatabasePath = mode == "proxied-server" ? beadsDir : FilepathPkg.join(beadsDir, "dolt");
+		final absolute = FilepathPkg.abs(rawDatabasePath);
 		return Success({
-			databasePath: absolute.value2 == null ? absolute.value1 : doltPath,
-			mode: "direct",
+			databasePath: absolute.value2 == null ? absolute.value1 : rawDatabasePath,
+			mode: mode,
 			issueCount: IntPresent(issues.length),
 			config: settings,
 			schemaVersion: schemaVersion,

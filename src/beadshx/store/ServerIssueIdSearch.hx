@@ -18,9 +18,17 @@ final class ServerIssueIdSearch {
 		return search(beadsDir, query, false);
 	}
 
+	public static function readFromSession(session:ServerSession, ctx:Context, query:String):StoreResult<Array<String>> {
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> readIds(context, transaction, query, false)));
+	}
+
 	/** Upstream ResolvePartialID wisp fallback (`IssueFilter{Ephemeral: &true}`). */
 	public static function readWisps(beadsDir:String, query:String):StoreResult<Array<String>> {
 		return search(beadsDir, query, true);
+	}
+
+	public static function readWispsFromSession(session:ServerSession, ctx:Context, query:String):StoreResult<Array<String>> {
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> readIds(context, transaction, query, true)));
 	}
 
 	static function search(beadsDir:String, query:String, wispsOnly:Bool):StoreResult<Array<String>> {

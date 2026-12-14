@@ -26,6 +26,12 @@ final class ServerDependencyReader {
 		return ServerSession.unwrapRead(ServerSession.withRead(beadsDir, (context, transaction) -> readAnchors(context, transaction, anchors), true));
 	}
 
+	public static function readFromSession(session:ServerSession, ctx:Context, anchors:Array<String>):StoreResult<DependencySnapshot> {
+		if (anchors.length == 0)
+			return Success({presentIds: [], edges: []});
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> readAnchors(context, transaction, anchors)));
+	}
+
 	static function readAnchors(context:Context, transaction:Tx, anchors:Array<String>):StoreResult<DependencySnapshot> {
 		final present = switch presentIds(context, transaction, anchors) {
 			case Failure(message): return Failure(message);

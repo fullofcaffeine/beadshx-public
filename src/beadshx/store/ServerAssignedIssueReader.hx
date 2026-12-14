@@ -22,6 +22,10 @@ final class ServerAssignedIssueReader {
 		return ServerSession.unwrapRead(ServerSession.withRead(beadsDir, (context, transaction) -> readAssigned(context, transaction, actor, status), true));
 	}
 
+	public static function readFromSession(session:ServerSession, ctx:Context, actor:String, status:String):StoreResult<String> {
+		return ServerSession.unwrapRead(session.read(ctx, (context, transaction) -> readAssigned(context, transaction, actor, status)));
+	}
+
 	static function readAssigned(context:Context, transaction:Tx, actor:String, status:String):StoreResult<String> {
 		final queried = transaction.queryContext(context, READ_ASSIGNED, actor, status, actor, status);
 		if (queried.value2 != null)

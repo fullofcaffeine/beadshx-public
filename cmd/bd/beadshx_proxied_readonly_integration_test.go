@@ -39,8 +39,26 @@ func TestBeadsHXProxiedReadonly(t *testing.T) {
 	requireSharedProxiedServer(t)
 	upstream := buildEmbeddedBD(t)
 	project := newSharedProxiedProject(t, upstream, "bhxp")
-	issue := bdProxiedCreate(t, upstream, project.dir, "Proxied Haxe tracer", "--type", "task", "--description", "server-backed details")
+	issue := bdProxiedCreate(t, upstream, project.dir, "Proxied Haxe tracer", "--type", "task", "--description", "server-backed details", "--label", "proxied-lane")
 	child := bdProxiedCreate(t, upstream, project.dir, "Child Haxe tracer", "--parent", issue.ID)
+	blocker := bdProxiedCreate(t, upstream, project.dir, "Blocker Haxe tracer", "--type", "bug")
+	depAdd := exec.Command(upstream, "dep", "add", child.ID, blocker.ID)
+	depAdd.Dir = project.dir
+	depAdd.Env = bdProxiedEnv(project.dir)
+	if stdout, stderr, err := runCommandBuffers(t, depAdd); err != nil {
+		t.Fatalf("create proxied blocker dependency: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	// Define custom status and type in config.yaml only (after fixture creation
+	// so they are absent from the database) to verify beadshx-93q9.6.2 parity.
+	configPath := filepath.Join(project.beadsDir, "config.yaml")
+	existingConfig, err := os.ReadFile(configPath)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read %s: %v", configPath, err)
+	}
+	customConfig := string(existingConfig) + "\nstatus:\n  custom: \"reviewing\"\ntypes:\n  custom: \"decision\"\n"
+	if err := os.WriteFile(configPath, []byte(customConfig), 0600); err != nil {
+		t.Fatalf("write %s: %v", configPath, err)
+	}
 	commit := exec.Command("git", "commit", "--allow-empty", "-m", "feat: implement ("+issue.ID+")")
 	commit.Dir = project.dir
 	if output, err := commit.CombinedOutput(); err != nil {
@@ -48,34 +66,56 @@ func TestBeadsHXProxiedReadonly(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		args []string
+		name          string
+		args          []string
+		normalizePing bool
 	}{
-		{"where", []string{"where", "--json"}},
-		{"list", []string{"list", "--json", "--all"}},
-		{"show", []string{"show", "--json", issue.ID}},
-		{"count", []string{"count", "--json"}},
-		{"count-by-status", []string{"count", "--by-status", "--json"}},
-		{"ready", []string{"ready", "--json", "--limit", "0"}},
-		{"search", []string{"search", "--json", "Proxied"}},
-		{"query", []string{"query", "status=open", "--json"}},
-		{"stale", []string{"stale", "--json", "--days", "1"}},
-		{"orphans", []string{"orphans", "--json"}},
-		{"children", []string{"children", issue.ID, "--json"}},
-		{"dep-list", []string{"dep", "list", child.ID, "--json"}},
-		{"label-list", []string{"label", "list", issue.ID, "--json"}},
+		{"where", []string{"where", "--json"}, false},
+		{"info", []string{"info", "--json"}, false},
+		{"info-schema", []string{"info", "--schema", "--json"}, false},
+		{"ping", []string{"ping", "--json"}, true},
+		{"status", []string{"status", "--json"}, false},
+		{"list", []string{"list", "--json", "--all"}, false},
+		{"list-config-custom-status", []string{"list", "--status", "reviewing", "--json"}, false},
+		{"list-config-custom-type", []string{"list", "--type", "decision", "--json"}, false},
+		{"show", []string{"show", "--json", issue.ID}, false},
+		{"count", []string{"count", "--json"}, false},
+		{"count-by-status", []string{"count", "--by-status", "--json"}, false},
+		{"count-config-custom-status", []string{"count", "--status", "reviewing", "--json"}, false},
+		{"ready", []string{"ready", "--json", "--limit", "0"}, false},
+		{"ready-explain", []string{"ready", "--explain", "--json"}, false},
+		{"search", []string{"search", "--json", "Proxied"}, false},
+		{"query", []string{"query", "status=open", "--json"}, false},
+		{"stale", []string{"stale", "--json", "--days", "1"}, false},
+		{"orphans", []string{"orphans", "--json"}, false},
+		{"children", []string{"children", issue.ID, "--json"}, false},
+		{"blocked", []string{"blocked", "--json"}, false},
+		{"dep-cycles", []string{"dep", "cycles", "--json"}, false},
+		{"dep-tree", []string{"dep", "tree", child.ID, "--json"}, false},
+		{"graph", []string{"graph", issue.ID, "--json"}, false},
+		{"graph-all", []string{"graph", "--all", "--json"}, false},
+		{"graph-check", []string{"graph", "check", "--json"}, false},
+		{"dep-list", []string{"dep", "list", child.ID, "--json"}, false},
+		{"label-list", []string{"label", "list", issue.ID, "--json"}, false},
 	}
 	// Run oracle reads before the candidate snapshot: only candidate effects
 	// are under qualification, while the oracle owns fixture preparation.
 	want := make([]any, len(cases))
 	for i, tc := range cases {
-		want[i] = runProxiedJSON(t, upstream, project, tc.args...)
+		value := runProxiedJSON(t, upstream, project, tc.args...)
+		if tc.normalizePing {
+			value = normalizeDirectPingJSON(t, value)
+		}
+		want[i] = value
 	}
 	before := snapshotBeadsHXProxiedState(t, project)
 	proxyLogBefore := readProxiedFile(t, filepath.Join(project.proxyRoot, proxy.LogFileName))
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runProxiedJSON(t, candidate, project, tc.args...)
+			if tc.normalizePing {
+				got = normalizeDirectPingJSON(t, got)
+			}
 			if !reflect.DeepEqual(got, want[i]) {
 				t.Fatalf("BeadsHX proxied read differs from upstream\nwant: %#v\n got: %#v", want[i], got)
 			}
@@ -84,14 +124,10 @@ func TestBeadsHXProxiedReadonly(t *testing.T) {
 
 	// These admitted commands do not yet support the proxied backend. Keep
 	// their explicit refusal visible instead of counting it as parity.
-	const strictReadonlyUnavailable = "Error: strict readonly is unavailable for dolt proxied-server backend\n"
 	for _, refusal := range []struct {
 		args   []string
 		stderr string
 	}{
-		{[]string{"info", "--schema", "--json"}, strictReadonlyUnavailable},
-		{[]string{"ping", "--json"}, strictReadonlyUnavailable},
-		{[]string{"status", "--json"}, strictReadonlyUnavailable},
 		{[]string{"label", "list-all"}, "Error: label list-all is not available yet for proxied workspaces in this build\n"},
 		{[]string{"history", issue.ID}, "Error: history is not available yet for server-mode or proxied workspaces in this build\n"},
 		{[]string{"events", "tail"}, "Error: events tail is not available yet for server-mode or proxied workspaces in this build\n"},

@@ -2018,7 +2018,8 @@ final class Application {
 							final opensStore = invocation.global || opensServerStore(location);
 							if (!opensStore && !location.proxiedServer)
 								store.openForStoreCalls(location.path, selectedDatabaseName(invocation, location), 1, false);
-							final opened = opensStore ? store.validate(location.path, location.databaseName, false, invocation.global) : Success(true);
+							final opened = opensStore ? store.validate(location.path, selectedDatabaseName(invocation, location), false,
+								invocation.global) : Success(true);
 							finishStoreOpen(opened.match(Success(_)));
 							switch opened {
 								case Failure(message): runFailure(invocation.output, untypedError(message));
@@ -2031,8 +2032,9 @@ final class Application {
 									0;
 							}
 						} else {
-							final read = store.info(location.path, location.databaseName, !location.proxiedServer && !opensServerStore(location),
-								invocation.infoSchema, invocation.global);
+							final read = store.info(location.path,
+								selectedDatabaseName(invocation, location), !location.proxiedServer && !opensServerStore(location), invocation.infoSchema,
+								invocation.global);
 							finishStoreOpen(read.match(Success(_)));
 							switch read {
 								case Failure(message): runFailure(invocation.output, untypedError(message));
@@ -2087,7 +2089,8 @@ final class Application {
 				switch validateStoreSelection(invocation, location) {
 					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
-						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch pingStore(location, invocation.global) {
+						if (!findsDatabase(invocation,
+							location)) runWorkspaceDatabaseNotFound(location); else switch pingStore(invocation, location, invocation.global) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(PingFailed(reason, totalMs)): runPingFailure(invocation.output, reason, totalMs);
 							case Success(PingAnswered(snapshot)):
@@ -2099,10 +2102,10 @@ final class Application {
 	}
 
 	/** Upstream ping's body finds the workspace (cmd/bd/ping.go:48) before it pings the store; under a proxied server it pings the server instead. */
-	function pingStore(location:WorkspaceLocation, global:Bool):StoreResult<PingOutcome> {
+	function pingStore(invocation:Invocation, location:WorkspaceLocation, global:Bool):StoreResult<PingOutcome> {
 		if (!location.proxiedServer)
 			lookups.findBeadsDir();
-		final pinged = store.ping(location.path, location.databaseName, !location.proxiedServer && !opensServerStore(location), global);
+		final pinged = store.ping(location.path, selectedDatabaseName(invocation, location), !location.proxiedServer && !opensServerStore(location), global);
 		finishStoreOpen(pinged.match(Success(_)));
 		return pinged;
 	}
@@ -2119,8 +2122,8 @@ final class Application {
 					case Refused(diagnostic): runFailure(invocation.output, diagnostic);
 					case Accepted:
 						if (!findsDatabase(invocation,
-							location)) runWorkspaceDatabaseNotFound(location); else switch readStatus(location, invocation.statusSkipBlocked, assignee,
-							invocation.global) {
+							location)) runWorkspaceDatabaseNotFound(location); else switch readStatus(invocation, location, invocation.statusSkipBlocked,
+							assignee, invocation.global) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
 							// Upstream: HandleErrorRespectJSON (cmd/bd/status.go:79-104).
 							case Success(StatusReadFailed(message)): runFailure(invocation.output,
@@ -2128,6 +2131,8 @@ final class Application {
 							case Success(StatusAssigneeRefused(message)): runFailure(invocation.output,
 									handleErrorRespectJson(ValidationFailed, CauseMessage(message)));
 							case Success(StatusAnswered(snapshot)):
+								if (assignee == null && invocation.statusSkipBlocked && snapshot.blockedAvailable)
+									output.writeStderr("warning: this backend has no --no-blocked fast path; the full blocked-count query ran\n");
 								renderStatus(invocation.output, snapshot);
 								0;
 						}
@@ -2136,8 +2141,9 @@ final class Application {
 	}
 
 	/** `assignee`: the actor of --assigned, or null for the workspace summary. */
-	function readStatus(location:WorkspaceLocation, skipBlocked:Bool, assignee:Null<String>, global:Bool):StoreResult<StatusOutcome> {
-		final read = store.status(location.path, location.databaseName, !location.proxiedServer && !opensServerStore(location), skipBlocked, assignee, global);
+	function readStatus(invocation:Invocation, location:WorkspaceLocation, skipBlocked:Bool, assignee:Null<String>, global:Bool):StoreResult<StatusOutcome> {
+		final read = store.status(location.path, selectedDatabaseName(invocation, location), !location.proxiedServer && !opensServerStore(location),
+			skipBlocked, assignee, global);
 		finishStoreOpen(read.match(Success(_)));
 		return read;
 	}

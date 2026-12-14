@@ -43,6 +43,9 @@ extern class Config {
 	@:go.name("AllowNativePasswords")
 	public var allowNativePasswords:Bool;
 
+	@:go.name("ClientFoundRows")
+	public var clientFoundRows:Bool;
+
 	@:go.name("TLSConfig")
 	public var tlsConfig:String;
 

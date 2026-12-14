@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	embedded "github.com/dolthub/driver/v2"
 	"github.com/steveyegge/beads/generated/go/hxrt"
-	"github.com/steveyegge/beads/internal/beadshx/readonlyfacade"
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
+	"github.com/steveyegge/beads/issueops"
 )
 
 type embeddedComment struct {
@@ -133,22 +134,36 @@ func TestEmbeddedCommentDetails(t *testing.T) {
 					if got.Error != "" {
 						t.Fatal(got.Error)
 					}
-					options := readonlyfacade.NewIssueDetailsOptions()
-					if include {
-						options.EnableComments()
-					}
-					lookup, err := readonlyfacade.ReadIssueDetails(beadsDir, id, options)
+					ctx := context.Background()
+					store, err := embeddeddolt.OpenReadOnly(ctx, beadsDir, "beads", "main")
 					if err != nil {
-						t.Fatalf("native facade: %v", err)
+						t.Fatalf("open embedded oracle: %v", err)
 					}
-					if !lookup.Found() {
-						t.Fatal("native facade: missing")
+					defer func() { _ = store.Close() }()
+					reader, err := store.IssueReader()
+					if err != nil {
+						t.Fatalf("issue reader: %v", err)
 					}
-					detail := lookup.Details()
-					want := embeddedCommentResult{Count: detail.NativeCommentCount(), Omitted: detail.CommentsOmitted(), Comments: []embeddedComment{}}
-					for index := 0; index < detail.CommentRowCount(); index++ {
-						c := detail.Comment(index)
-						want.Comments = append(want.Comments, embeddedComment{c.ID(), c.Author(), c.Text(), c.CreatedAt()})
+					detail, err := reader.Get(ctx, issueops.GetRequest{ID: id, IncludeComments: include})
+					if err != nil {
+						t.Fatalf("upstream issue reader: %v", err)
+					}
+					var commentCount int64
+					if detail.CommentCount != nil {
+						commentCount = *detail.CommentCount
+					}
+					want := embeddedCommentResult{
+						Count:    commentCount,
+						Omitted:  detail.CommentsOmitted != nil && *detail.CommentsOmitted,
+						Comments: []embeddedComment{},
+					}
+					for _, c := range detail.Comments {
+						want.Comments = append(want.Comments, embeddedComment{
+							ID:        c.ID,
+							Author:    c.Author,
+							Text:      c.Text,
+							CreatedAt: c.CreatedAt.Format(time.RFC3339Nano),
+						})
 					}
 					if !reflect.DeepEqual(got, want) {
 						t.Errorf("Haxe=%+v native=%+v", got, want)

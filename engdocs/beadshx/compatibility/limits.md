@@ -127,47 +127,22 @@ exists. Each item has a difference record in the
 - `comments`, `history`, `types`, `statuses`, `events tail`, `events export`,
   `config get`, `config list`, `config show`, `config validate` and
   `config drift` read embedded workspaces only. In a server-mode or proxied
-  workspace they report that they are not available yet. (`dep tree`,
-  `dep cycles`, `blocked`, `graph`, and `graph check` read embedded and
-  direct server-mode workspaces, and remain unavailable in a proxied
-  workspace.) If the server cannot be reached, they print the same store error
-  as upstream. This is also true for a server-mode workspace that still has a
-  `.beads/embeddeddolt` directory from before. `types --sections` prints its
-  fixed list in every mode. Haxe-owned server and proxied reads remove this
-  limit (beadshx-m08.90).
+  workspace they report that they are not available yet. If the server cannot
+  be reached, they print the same store error as upstream. This is also true
+  for a server-mode workspace that still has a `.beads/embeddeddolt` directory
+  from before. `types --sections` prints its fixed list in every mode.
+  Haxe-owned server and proxied reads remove this limit (beadshx-m08.90).
 - `snapshot` reads embedded workspaces only. In a server-mode, shared-server
   or proxied workspace and with `--global`, it reports that it is not
   available yet, before it opens anything.
 - `label list-all` reports that it is not available yet in a proxied
   workspace (beadshx-m08.90).
-- In a proxied workspace, `info`, `ping` and `status` refuse with "strict
-  readonly is unavailable for dolt proxied-server backend", where upstream
-  reads the workspace. Haxe-owned proxied reads remove this limit
-  (beadshx-93q9.6.12).
-- In a proxied workspace, reads do not see custom statuses and types that
-  only `config.yaml` defines. They see the ones stored in the database.
-  Upstream reads both, so a command that names or shows such a status or
-  type can differ. This waits for Haxe-owned proxied reads
-  (beadshx-93q9.6.2).
-- In a proxied-server workspace, `ready --explain` cannot read the
-  stored `is_blocked` flag or the full dependency tables yet. Its blocked list
-  then holds each issue that has an open blocker. This list is different from
-  upstream's only when a stored flag does not agree with the dependencies.
-  Its cycles then leave out a cycle through an ID that has no issue record
-  (beadshx-m08.90).
-- In a proxied-server workspace, a partial issue ID does not find a
-  wisp by the hash after the `wisp-` part, such as `q7z` for
-  `test-wisp-q7z`. Upstream searches the wisps alone when its ID search
-  finds no match, and the native facade has no such search (beadshx-h98f).
 - In a server-mode or proxied workspace, `ready --mol` reads the issues of
   the molecule as one list, and `ready --gated` reads the hooked issues, the
   gates' dependents and the molecules as one list. A failed read of that
   list stops `ready --mol` with other words and makes `ready --gated` find
   no molecule, where upstream stops at, or skips, only the read that fails
   (beadshx-h98f).
-- In a proxied-server workspace, the records of `stale --json` have
-  no `labels` field, because `bdhx` does not read the labels there yet
-  (beadshx-m08.46).
 - In a server-mode workspace, `bdhx` does not check the workspace identity
   yet, because it has no Haxe-owned server connection (see
   [Storage modes](storage-modes.md#workspace-identity-check)). When the
@@ -357,21 +332,8 @@ exists. Each item has a difference record in the
   hint after the output. When the template fails on a later issue, `bdhx`
   prints only the error, and upstream has already printed the lines of the
   issues before it (beadshx-m08.59).
-- Upstream `orphans` reads the open and in-progress issues under the
-  30-second deadline of its git commands. So a read that waits longer, for
-  example for a database that another process holds, fails at the deadline.
-  In a proxied-server workspace, `bdhx` reads them through
-  the native facade without that deadline. The time of
-  the read still counts toward the deadline of `git log` (beadshx-m08.80).
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines (beadshx-m09-04).
-- In a proxied-server workspace, `bdhx` reads the human `ready`
-  view through the native facade, with the query of `ready --json`.
-  Upstream's human view reads wisps with another query (see
-  [Read commands](read-commands.md#ready-views)). So with
-  `--include-ephemeral`, upstream can list a wisp that `--label-pattern` or
-  `--label-regex` does not match, where `bdhx` leaves it out. The facade may
-  only shrink, so this waits for Haxe-owned proxied reads (beadshx-m08.70).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - In a server-mode or proxied workspace, when an issue ID does not match

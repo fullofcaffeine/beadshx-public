@@ -24,12 +24,22 @@ import beadshx.store.SqlIssueSearch.SearchedIssues;
 final class ServerPing {
 	public static function check(beadsDir:String):StoreResult<PingOutcome> {
 		final start = TimePkg.now();
-		return switch ServerSession.open(beadsDir, true) {
+		return checkOpened(start, ServerSession.open(beadsDir, true), searchOneIssue);
+	}
+
+	/** `bd ping` on a proxied-server workspace (`cmd/bd/ping_proxied_server.go`: `SELECT 1`). */
+	public static function checkProxied(beadsDir:String, databaseOverride:String):StoreResult<PingOutcome> {
+		final start = TimePkg.now();
+		return checkOpened(start, ProxiedSession.open(beadsDir, databaseOverride), selectOne);
+	}
+
+	static function checkOpened(start:Time, opened:ServerSessionOpen, probe:(Context, Tx) -> StoreResult<Bool>):StoreResult<PingOutcome> {
+		return switch opened {
 			case ServerSessionUnavailable(message, _): Failure(message);
 			case ServerSessionOpened(session, _):
 				final storeMs = elapsedMilliseconds(start);
 				final read = try {
-					session.read(ContextPkg.background(), searchOneIssue);
+					session.read(ContextPkg.background(), probe);
 				} catch (thrown:haxe.Exception) {
 					session.close();
 					throw thrown;
@@ -54,6 +64,18 @@ final class ServerPing {
 						}));
 				}
 		};
+	}
+
+	/** Upstream `runPingProxiedServer`: `SELECT 1`. */
+	static function selectOne(context:Context, transaction:Tx):StoreResult<Bool> {
+		final queried = transaction.queryNativeContext(context, "SELECT 1");
+		if (queried.error != null)
+			return Failure(queried.error.text());
+		final rows = queried.rows;
+		while (rows.next()) {}
+		final rowErr = rows.errNative();
+		rows.closeNative();
+		return rowErr != null ? Failure(rowErr.text()) : Success(true);
 	}
 
 	/** Upstream `SearchIssues(ctx, "", IssueFilter{Limit: 1})`. */

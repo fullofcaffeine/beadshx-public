@@ -30,6 +30,12 @@ extern class UnixPkg {
 	/** The `syscall.Errno` that a non-blocking `flock` returns while another process holds a conflicting lock. */
 	@:go.name("EWOULDBLOCK") public static var ewouldblock(default, never):go.NativeError;
 
+	/** `unix.ESRCH`: no such process (used by darwin/linux procid verification). */
+	@:go.name("ESRCH") public static var esrch(default, never):go.NativeError;
+
+	/** `unix.EIO`: darwin's `SysctlKinfoProc` missing-pid result. */
+	@:go.name("EIO") public static var eio(default, never):go.NativeError;
+
 	/**
 		`unix.Open(path, mode, perm)`. Go's `perm` is a `uint32`, the mode of a
 		file that `O_CREAT` creates. Callers never pass `O_CREAT`, so they pass
