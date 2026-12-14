@@ -10,13 +10,14 @@ case "$lane" in
     parity-smoke) evidence_name=parity ;;
     proxied-readonly) evidence_name=proxied-readonly ;;
     direct-server-readonly) evidence_name=direct-server-readonly ;;
+    nocgo-smoke) evidence_name=nocgo-smoke ;;
     license) evidence_name=license ;;
     output-contracts) evidence_name=output-contracts ;;
     performance-baseline) evidence_name=performance-baseline ;;
     secret-scan) evidence_name=secrets ;;
     evidence-gate) evidence_name=gate ;;
     *)
-        printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+        printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
             "$0" >&2
         exit 2
         ;;
@@ -32,6 +33,16 @@ if {
     if [[ "$lane" == parity-smoke || "$lane" == proxied-readonly || "$lane" == direct-server-readonly ]]; then
         chmod +x "$repository_root/build/evidence/candidate/bdhx" \
             "$repository_root/build/evidence/oracle/bd-upstream"
+    fi
+    if [[ "$lane" == nocgo-smoke && ! -f "$repository_root/generated/go/bdhx/.reflaxe-go-owned.json" && -f "$repository_root/build/evidence/bootstrap/generated/go/bdhx/.reflaxe-go-owned.json" ]]; then
+        mkdir -p "$repository_root/generated/go"
+        rm -rf -- "$repository_root/generated/go/bdhx" "$repository_root/generated/go/hxrt"
+        cp -R "$repository_root/build/evidence/bootstrap/generated/go/bdhx" \
+            "$repository_root/generated/go/bdhx"
+        if [[ -d "$repository_root/build/evidence/bootstrap/generated/go/hxrt" ]]; then
+            cp -R "$repository_root/build/evidence/bootstrap/generated/go/hxrt" \
+                "$repository_root/generated/go/hxrt"
+        fi
     fi
     "$repository_root/scripts/beadshx/ci-lane.sh" "$lane"
 } >"$log" 2>&1; then
@@ -63,6 +74,16 @@ case "$lane" in
             mkdir -p "$evidence_root/LICENSES"
             cp "$repository_root"/LICENSES/* \
                 "$evidence_root/LICENSES/"
+        fi
+        if [[ -f "$repository_root/generated/go/bdhx/.reflaxe-go-owned.json" ]]; then
+            mkdir -p "$evidence_root/generated/go"
+            rm -rf -- "$evidence_root/generated/go/bdhx" "$evidence_root/generated/go/hxrt"
+            cp -R "$repository_root/generated/go/bdhx" \
+                "$evidence_root/generated/go/bdhx"
+            if [[ -d "$repository_root/generated/go/hxrt" ]]; then
+                cp -R "$repository_root/generated/go/hxrt" \
+                    "$evidence_root/generated/go/hxrt"
+            fi
         fi
         ;;
     upstream-oracle)

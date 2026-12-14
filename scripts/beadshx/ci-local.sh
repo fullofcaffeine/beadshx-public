@@ -75,8 +75,10 @@ else
 fi
 
 if [[ "$bootstrap_status" == success ]]; then
+    run_lane nocgo-smoke "$repository_root/scripts/beadshx/ci-lane.sh" nocgo-smoke
     run_lane license "$repository_root/scripts/beadshx/ci-lane.sh" license
 else
+    skip_lane nocgo-smoke 'Skipped because bootstrap failed.'
     skip_lane license 'Skipped because bootstrap failed.'
 fi
 
@@ -91,6 +93,7 @@ run_lane evidence-gate env \
     ORACLE="$oracle_status" \
     PARITY="$(jq -r '.lanes["parity-smoke"].status' <<<"$results")" \
     PROXIED_READONLY="$(jq -r '.lanes["proxied-readonly"].status' <<<"$results")" \
+    NOCGO_SMOKE="$(jq -r '.lanes["nocgo-smoke"].status' <<<"$results")" \
     LICENSE_RESULT="$(jq -r '.lanes.license.status' <<<"$results")" \
     OUTPUT_CONTRACTS="$(jq -r '.lanes["output-contracts"].status' <<<"$results")" \
     PERFORMANCE_BASELINE="$(jq -r '.lanes["performance-baseline"].status' <<<"$results")" \

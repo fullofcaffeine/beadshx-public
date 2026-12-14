@@ -9,7 +9,7 @@ export GOWORK=off
 export GOTOOLCHAIN="$go_toolchain"
 
 if [[ $# -ne 1 ]]; then
-    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
         "$0" >&2
     exit 2
 fi
@@ -38,6 +38,10 @@ case "$lane" in
         "$repository_root/scripts/beadshx/test-direct-server-readonly-contract.sh"
         "$repository_root/scripts/beadshx/test-direct-server-readonly.sh"
         ;;
+    nocgo-smoke)
+        "$repository_root/scripts/beadshx/test-nocgo-smoke-contract.sh"
+        "$repository_root/scripts/beadshx/test-nocgo-smoke.sh"
+        ;;
     license)
         "$repository_root/scripts/beadshx/check-license-plan.sh"
         ;;
@@ -63,6 +67,7 @@ case "$lane" in
             --arg parity "${PARITY:-missing}" \
             --arg proxiedReadonly "${PROXIED_READONLY:-missing}" \
             --arg directServerReadonly "${DIRECT_SERVER_READONLY:-missing}" \
+            --arg nocgoSmoke "${NOCGO_SMOKE:-missing}" \
             --arg license "${LICENSE_RESULT:-missing}" \
             --arg outputContracts "${OUTPUT_CONTRACTS:-missing}" \
             --arg performanceBaseline "${PERFORMANCE_BASELINE:-missing}" \
@@ -77,6 +82,7 @@ case "$lane" in
                     "parity-smoke":$parity,
                     "proxied-readonly":$proxiedReadonly,
                     "direct-server-readonly":$directServerReadonly,
+                    "nocgo-smoke":$nocgoSmoke,
                     license:$license,
                     "output-contracts":$outputContracts,
                     "performance-baseline":$performanceBaseline,
