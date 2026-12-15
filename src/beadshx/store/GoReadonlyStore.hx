@@ -19,14 +19,8 @@ import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
 import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.EventsJournal.EventsJournalRead;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
-import beadshx.store.IssueListFormat.selectIssueListFormat;
 import beadshx.store.RemoteMigrateGate.RemoteGateOutcome;
-import beadshx.store.SchemaSkew.SchemaSkewAbort;
-import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 import beadshx.store.SchemaSkew.SchemaSkewChecks;
-import beadshx.store.SchemaSkew.SchemaSkewWarning;
-import beadshx.store.SchemaSkew.facadeSchemaRefusal;
-import beadshx.store.SchemaSkew.ignoresSchemaSkew;
 import beadshx.store.ServerSession.ServerSessionOpen;
 import beadshx.store.WorkspaceState.readLastTouchedId;
 import beadshx.timeparsing.TimeParsing;
@@ -675,38 +669,19 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	/**
 		Both embedded (EmbeddedIssueListReader) and direct server-mode
 		(ServerIssueListReader) read list pages and blocking annotations with
-		Haxe-owned SQL and the workspace's layered config.yaml files. Only a Go
-		template that needs upstream's Go types still reads through the native
-		format facade.
+		Haxe-owned SQL and the workspace's layered config.yaml files. Every
+		`list --format` template renders in Haxe (`beadshx-m08.59`).
 	**/
 	public function issueList(beadsDir:String, databaseName:String, request:IssueListRequest, effectiveLimit:Int, global:Bool):IssueListResult {
-		return switch selectIssueListFormat(request.format) {
-			case NativeTemplate(source):
-				projectIssueListFormatOutcome(facadeOpened(beadsDir, global,
-					() -> NativeReadonlyFacade.readIssueListFormatOutcome(beadsDir, issueListOptions(request, effectiveLimit), source)));
-			case NoListFormat | GraphvizDot | DependencyDigraph | PageTemplate(_):
-				if (embeddedRoute(beadsDir, global)) {
-					final embedded = EmbeddedStoreAccess.issueList(beadsDir, databaseName, request, effectiveLimit, listConfigLayers(beadsDir));
-					if (embedded != null)
-						return embedded;
-				}
-				final refusal = directServerRefusal(beadsDir, databaseName, global);
-				if (refusal != null)
-					return ListFailure(refusal);
-				ServerIssueListReader.read(beadsDir, request, effectiveLimit, listConfigLayers(beadsDir));
-		};
-	}
-
-	/**
-		A natively rendered Go template carries no page, so the result has no rows and no
-		truncation signal (see the README limit).
-	**/
-	public static function projectIssueListFormatOutcome(outcome:NativeIssueListFormatOutcome):IssueListResult {
-		if (outcome.rowLimitExceeded())
-			return ListRowLimitExceeded(outcome.found(), outcome.source(), outcome.cap());
-		if (outcome.failed())
-			return ListFailure(facadeMessage(outcome.message()));
-		return ListSuccess({items: [], hasMore: false, formatted: outcome.value()});
+		if (embeddedRoute(beadsDir, global)) {
+			final embedded = EmbeddedStoreAccess.issueList(beadsDir, databaseName, request, effectiveLimit, listConfigLayers(beadsDir));
+			if (embedded != null)
+				return embedded;
+		}
+		final refusal = directServerRefusal(beadsDir, databaseName, global);
+		if (refusal != null)
+			return ListFailure(refusal);
+		return ServerIssueListReader.read(beadsDir, request, effectiveLimit, listConfigLayers(beadsDir));
 	}
 
 	/** The list settings of the workspace's layered config.yaml files and BD_ variables. */
@@ -770,151 +745,6 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 		if (refusal != null)
 			return Failure(refusal);
 		return ServerOrphanReader.read(beadsDir, request, readsStoredPrefix, deadline);
-	}
-
-	public static function issueListOptions(request:IssueListRequest, effectiveLimit:Int):NativeIssueListOptions {
-		final options = NativeIssueListOptions.create();
-		applyIssueListRequest(options, request);
-		options.setLimit(effectiveLimit);
-		return options;
-	}
-
-	static function applyIssueListRequest(options:NativeIssueListOptions, request:IssueListRequest):Void {
-		if (request.status != "")
-			options.setStatus(request.status);
-		if (request.issueType != "")
-			options.setIssueType(request.issueType);
-		if (request.assignee != "")
-			options.setAssignee(request.assignee);
-		if (request.titleSearch != "")
-			options.setTitleSearch(request.titleSearch);
-		if (request.specPrefix != "")
-			options.setSpecPrefix(request.specPrefix);
-		if (request.idFilter != "")
-			options.setIDFilter(request.idFilter);
-		for (label in request.labels)
-			options.addLabel(label);
-		for (label in request.labelsAny)
-			options.addLabelAny(label);
-		for (label in request.excludeLabels)
-			options.addExcludeLabel(label);
-		if (request.labelPattern != "")
-			options.setLabelPattern(request.labelPattern);
-		if (request.labelRegex != "")
-			options.setLabelRegex(request.labelRegex);
-		if (request.titleContains != "")
-			options.setTitleContains(request.titleContains);
-		if (request.descriptionContains != "")
-			options.setDescriptionContains(request.descriptionContains);
-		if (request.notesContains != "")
-			options.setNotesContains(request.notesContains);
-		if (request.externalContains != "")
-			options.setExternalContains(request.externalContains);
-		if (request.externalRef != "")
-			options.setExternalRef(request.externalRef);
-		for (filter in request.timeFilters)
-			switch filter {
-				case CreatedAfter(value):
-					options.setCreatedAfter(value);
-				case CreatedBefore(value):
-					options.setCreatedBefore(value);
-				case UpdatedAfter(value):
-					options.setUpdatedAfter(value);
-				case UpdatedBefore(value):
-					options.setUpdatedBefore(value);
-				case ClosedAfter(value):
-					options.setClosedAfter(value);
-				case ClosedBefore(value):
-					options.setClosedBefore(value);
-				case DeferAfter(value):
-					options.setDeferAfter(value);
-				case DeferBefore(value):
-					options.setDeferBefore(value);
-				case DueAfter(value):
-					options.setDueAfter(value);
-				case DueBefore(value):
-					options.setDueBefore(value);
-			}
-		switch request.priority {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setPriority(value);
-		}
-		switch request.priorityMin {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setPriorityMin(value);
-		}
-		switch request.priorityMax {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setPriorityMax(value);
-		}
-		if (request.all)
-			options.enableAll();
-		if (request.ready)
-			options.enableReady();
-		if (request.noAssignee)
-			options.enableNoAssignee();
-		if (request.noLabels)
-			options.enableNoLabels();
-		if (request.emptyDescription)
-			options.enableEmptyDescription();
-		if (request.skipLabels)
-			options.enableSkipLabels();
-		if (request.brief)
-			options.enableBrief();
-		if (request.pinned)
-			options.enablePinned();
-		if (request.noPinned)
-			options.enableNoPinned();
-		if (request.includeTemplates)
-			options.enableTemplates();
-		if (request.includeGates)
-			options.enableGates();
-		if (request.includeInfra)
-			options.enableInfra();
-		for (issueType in request.excludeTypes)
-			options.addExcludeType(issueType);
-		if (request.parentId != "")
-			options.setParentID(request.parentId);
-		if (request.noParent)
-			options.enableNoParent();
-		if (request.moleculeType != "")
-			options.setMoleculeType(request.moleculeType);
-		if (request.wispType != "")
-			options.setWispType(request.wispType);
-		if (request.deferred)
-			options.enableDeferred();
-		if (request.overdue)
-			options.enableOverdue();
-		for (filter in request.metadataFields)
-			options.addMetadataField(filter.key, filter.value);
-		if (request.hasMetadataKey != "")
-			options.setHasMetadataKey(request.hasMetadataKey);
-		if (request.sortBy != "")
-			options.setSortBy(request.sortBy);
-		if (request.reverse)
-			options.enableReverse();
-		switch request.limit {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setLimit(value);
-		}
-		switch request.offset {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setOffset(value);
-		}
-		switch request.maxRows {
-			case IntAbsent:
-			case IntPresent(value):
-				options.setMaxRows(value, request.maxRowsSource);
-		}
-		if (request.skipCounts)
-			options.enableSkipCounts();
-		if (request.blockingAnnotations)
-			options.enableBlockingAnnotations();
 	}
 
 	public function issueSummary(beadsDir:String, databaseName:String, id:String, global:Bool):StoreResult<IssueLookup> {
@@ -1102,37 +932,6 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	/**
-		Runs `open`, which opens the store of `beadsDir` in the native facade
-		with upstream `OpenReadOnly`. That open runs the schema skew check
-		itself and warns by itself under the escape hatch.
-	**/
-	static function facadeOpened<T>(beadsDir:String, global:Bool, open:() -> T):T {
-		if (!global)
-			gateBeforeFacade(beadsDir);
-		final outcome = open();
-		SchemaSkewChecks.markChecked(beadsDir);
-		SchemaSkewWarning.drop();
-		return outcome;
-	}
-
-	static function gateBeforeFacade(beadsDir:String):Void {
-		if (!ignoresSchemaSkew())
-			return;
-		switch SchemaSkewBoundary.openIntent() {
-			case ReadOnlyCommandOpen | PlainOpen:
-			case NoEmbeddedOpen | StrictReadOnlyOpen:
-				return;
-		}
-		if (!SchemaSkewChecks.isChecked(beadsDir) && sys.FileSystem.exists(haxe.io.Path.join([beadsDir, "embeddeddolt"])))
-			EmbeddedStoreAccess.checkSchema(beadsDir, "");
-		switch SchemaSkewChecks.recordedGate(beadsDir) {
-			case GateStops(stop):
-				throw new SchemaSkewAbort(DatabaseBehind(stop.currentVersion, stop.latestVersion));
-			case null | MigratesWithoutGate | GateWrites(_) | GateReadFailed(_):
-		}
-	}
-
-	/**
 		Upstream's store-open schema check for an embedded workspace that no
 		read of this command checked yet; a refusal throws `SchemaSkewAbort`.
 	**/
@@ -1147,17 +946,6 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 			return recorded;
 		final outcome = EmbeddedStoreAccess.remoteMigrateGate(beadsDir, databaseName, currentVersion);
 		return outcome == null ? MigratesWithoutGate : outcome;
-	}
-
-	/**
-		A native facade error, unless it is upstream's schema skew refusal from
-		the facade's own store open (upstream `OpenReadOnly`).
-	**/
-	public static function facadeMessage(message:String):String {
-		final refusal = facadeSchemaRefusal(message);
-		if (refusal != null)
-			throw new SchemaSkewAbort(refusal);
-		return message;
 	}
 }
 
@@ -1279,15 +1067,10 @@ private final class HaxeProxiedQuerySession implements IssueQueryPort {
 	}
 
 	public function issueList(beadsDir:String, databaseName:String, request:IssueListRequest, effectiveLimit:Int, global:Bool):IssueListResult {
-		return switch selectIssueListFormat(request.format) {
-			case NativeTemplate(_):
-				ListFailure("list --format Go-type templates are not available yet for proxied workspaces in this build");
-			case NoListFormat | GraphvizDot | DependencyDigraph | PageTemplate(_):
-				switch activeContext() {
-					case Failure(message): ListFailure(message);
-					case Success(ctx): ServerIssueListReader.readListFromSession(session, ctx, request, effectiveLimit,
-							GoReadonlyStore.listConfigLayers(beadsDir != "" ? beadsDir : workspaceDir));
-				};
+		return switch activeContext() {
+			case Failure(message): ListFailure(message);
+			case Success(ctx): ServerIssueListReader.readListFromSession(session, ctx, request, effectiveLimit,
+					GoReadonlyStore.listConfigLayers(beadsDir != "" ? beadsDir : workspaceDir));
 		};
 	}
 
@@ -1454,85 +1237,4 @@ private final class HaxeProxiedQuerySession implements IssueQueryPort {
 		final message = ServerSession.joinReadErrors(null, cleanup);
 		return message != null ? Failure(message) : Success(true);
 	}
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("IssueListFormatOutcome")
-extern class NativeIssueListFormatOutcome {
-	@:go.name("Failed") function failed():Bool;
-	@:go.name("Message") function message():String;
-	@:go.name("RowLimitExceeded") function rowLimitExceeded():Bool;
-	@:go.name("Found") function found():Int;
-	@:go.name("Source") function source():String;
-	@:go.name("Cap") function cap():Int;
-	@:go.name("Value") function value():String;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-@:go.name("IssueListOptions")
-extern class NativeIssueListOptions {
-	@:go.name("NewIssueListOptions") static function create():NativeIssueListOptions;
-	@:go.name("SetStatus") function setStatus(value:String):Void;
-	@:go.name("SetIssueType") function setIssueType(value:String):Void;
-	@:go.name("SetAssignee") function setAssignee(value:String):Void;
-	@:go.name("SetTitleSearch") function setTitleSearch(value:String):Void;
-	@:go.name("SetSpecPrefix") function setSpecPrefix(value:String):Void;
-	@:go.name("SetIDFilter") function setIDFilter(value:String):Void;
-	@:go.name("AddLabel") function addLabel(value:String):Void;
-	@:go.name("AddLabelAny") function addLabelAny(value:String):Void;
-	@:go.name("AddExcludeLabel") function addExcludeLabel(value:String):Void;
-	@:go.name("SetLabelPattern") function setLabelPattern(value:String):Void;
-	@:go.name("SetLabelRegex") function setLabelRegex(value:String):Void;
-	@:go.name("SetTitleContains") function setTitleContains(value:String):Void;
-	@:go.name("SetDescriptionContains") function setDescriptionContains(value:String):Void;
-	@:go.name("SetNotesContains") function setNotesContains(value:String):Void;
-	@:go.name("SetExternalContains") function setExternalContains(value:String):Void;
-	@:go.name("SetExternalRef") function setExternalRef(value:String):Void;
-	@:go.name("SetCreatedAfter") function setCreatedAfter(value:String):Void;
-	@:go.name("SetCreatedBefore") function setCreatedBefore(value:String):Void;
-	@:go.name("SetUpdatedAfter") function setUpdatedAfter(value:String):Void;
-	@:go.name("SetUpdatedBefore") function setUpdatedBefore(value:String):Void;
-	@:go.name("SetClosedAfter") function setClosedAfter(value:String):Void;
-	@:go.name("SetClosedBefore") function setClosedBefore(value:String):Void;
-	@:go.name("SetDeferAfter") function setDeferAfter(value:String):Void;
-	@:go.name("SetDeferBefore") function setDeferBefore(value:String):Void;
-	@:go.name("SetDueAfter") function setDueAfter(value:String):Void;
-	@:go.name("SetDueBefore") function setDueBefore(value:String):Void;
-	@:go.name("SetPriority") function setPriority(value:Int):Void;
-	@:go.name("SetPriorityMin") function setPriorityMin(value:Int):Void;
-	@:go.name("SetPriorityMax") function setPriorityMax(value:Int):Void;
-	@:go.name("EnableAll") function enableAll():Void;
-	@:go.name("EnableReady") function enableReady():Void;
-	@:go.name("EnableNoAssignee") function enableNoAssignee():Void;
-	@:go.name("EnableNoLabels") function enableNoLabels():Void;
-	@:go.name("EnableEmptyDescription") function enableEmptyDescription():Void;
-	@:go.name("EnableSkipLabels") function enableSkipLabels():Void;
-	@:go.name("EnableBrief") function enableBrief():Void;
-	@:go.name("EnablePinned") function enablePinned():Void;
-	@:go.name("EnableNoPinned") function enableNoPinned():Void;
-	@:go.name("EnableTemplates") function enableTemplates():Void;
-	@:go.name("EnableGates") function enableGates():Void;
-	@:go.name("EnableInfra") function enableInfra():Void;
-	@:go.name("AddExcludeType") function addExcludeType(value:String):Void;
-	@:go.name("SetParentID") function setParentID(value:String):Void;
-	@:go.name("EnableNoParent") function enableNoParent():Void;
-	@:go.name("SetMoleculeType") function setMoleculeType(value:String):Void;
-	@:go.name("SetWispType") function setWispType(value:String):Void;
-	@:go.name("EnableDeferred") function enableDeferred():Void;
-	@:go.name("EnableOverdue") function enableOverdue():Void;
-	@:go.name("AddMetadataField") function addMetadataField(key:String, value:String):Void;
-	@:go.name("SetHasMetadataKey") function setHasMetadataKey(value:String):Void;
-	@:go.name("SetSortBy") function setSortBy(value:String):Void;
-	@:go.name("EnableReverse") function enableReverse():Void;
-	@:go.name("SetLimit") function setLimit(value:Int):Void;
-	@:go.name("SetOffset") function setOffset(value:Int):Void;
-	@:go.name("SetMaxRows") function setMaxRows(value:Int, source:String):Void;
-	@:go.name("EnableSkipCounts") function enableSkipCounts():Void;
-	@:go.name("EnableBlockingAnnotations") function enableBlockingAnnotations():Void;
-}
-
-@:go.import("github.com/steveyegge/beads/internal/beadshx/readonlyfacade")
-extern class NativeReadonlyFacade {
-	@:go.name("ReadIssueListFormatOutcome")
-	static function readIssueListFormatOutcome(beadsDir:String, options:NativeIssueListOptions, format:String):NativeIssueListFormatOutcome;
 }

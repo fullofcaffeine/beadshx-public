@@ -13366,8 +13366,10 @@
             "database/full-fields-list-skip-labels-json",
             "database/gate-held-list-json",
             "database/gate-ignored-list",
+            "database/gate-ignored-list-format-template",
             "database/gate-link-db-embedded-list-json",
             "database/gate-list",
+            "database/gate-list-format-template",
             "database/gate-shared-holder-list",
             "database/git-processes-detached-worktree-target-list-json",
             "database/git-processes-redirect-list-json",
@@ -13477,7 +13479,6 @@
             "database/list-format-json-alias",
             "database/list-format-json-precedence",
             "database/list-format-template",
-            "database/list-format-template-bad-field",
             "database/list-format-template-dependency-fields",
             "database/list-format-template-empty",
             "database/list-format-template-fields",
@@ -13486,11 +13487,9 @@
             "database/list-format-template-later-error",
             "database/list-format-template-logic",
             "database/list-format-template-message-fields",
-            "database/list-format-template-native-error",
-            "database/list-format-template-native-fields",
-            "database/list-format-template-native-types",
             "database/list-format-template-printf",
             "database/list-format-template-range",
+            "database/list-format-template-time-and-duration",
             "database/list-format-template-trim",
             "database/list-has-metadata-key-before-brief",
             "database/list-has-metadata-key-json",
@@ -23228,11 +23227,11 @@
       }
     },
     {
-      "id": "diff:list-format-go-facade",
-      "summary": "A list --format template that needs upstream's Go types runs in a Go facade without the limit hint and partial output.",
+      "id": "diff:list-format-go-template-types",
+      "summary": "list --format Go templates run in Haxe on map[string]any with real time.Time and time.Duration values; templates inspecting upstream Go struct or named-string types (%T, whole-struct dumps, missing struct fields, named-type methods, empty-slice %#v, or nil pointer/raw fields) differ.",
       "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.59",
+      "disposition": "decision_pending",
+      "trackingTask": "beadshx-m02-11",
       "affects": [
         "cmd:bd/list"
       ],
@@ -23243,30 +23242,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Commands and output",
-        "quote": "`bdhx` runs these templates in a Go facade on upstream's types"
-      }
-    },
-    {
-      "id": "diff:list-gate-stop-go-template",
-      "summary": "At a gate stop, a list --format template that needs upstream's Go types stops instead of listing the database.",
-      "category": "behavior",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-m08.59",
-      "affects": [
-        "cmd:bd/list"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "scenarios": [
-        "candidate-only/gate-ignored-list-native-template-refused",
-        "candidate-only/gate-list-native-template-refused"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Writes and migration",
-        "quote": "So `bdhx` prints the same warning and then stops with `Error: list is not available yet on a database behind the binary in this build`"
+        "quote": "Because Haxe passes a `map[string]any` instead of upstream's Go structs and named string types, a template that inspects those Go types directly differs (accepted under owner Option A, beadshx-m02-11)"
       }
     },
     {

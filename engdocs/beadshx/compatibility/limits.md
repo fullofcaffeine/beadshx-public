@@ -34,13 +34,6 @@ exists. Each item has a difference record in the
   remote is at the same version, v43 or later. The error says `fast-forward`
   instead when `HEAD` is an ancestor of a cached remote at v65 and the working
   set is clean: upstream then fast-forwards to the remote.
-- At a gate stop, upstream's `list` prints the gate's warning and lists the
-  database as it is, also with a `list --format` template. A template that
-  needs upstream's Go types (see below) runs in the Go facade, whose strict
-  read-only open cannot read a database behind the binary. So `bdhx` prints
-  the same warning and then stops with `Error: list is not available yet on
-  a database behind the binary in this build`, also with
-  `BD_IGNORE_SCHEMA_SKEW=1` (beadshx-m08.59).
 - Upstream `show` records the issue that it showed in `.beads/last-touched`.
   `bdhx` reads that file, for `show` without an ID, but never writes it
   (beadshx-m08.27).
@@ -323,23 +316,31 @@ exists. Each item has a difference record in the
   [Configuration](configuration.md#debug-lines)). A read that a native facade
   still serves loads the config once more, and so prints the
   `Debug: loaded config from ...` lines of one more load after upstream's
-  lines: every read of a server-mode workspace, and a `list --format`
-  template in the Go facade (see the next item). With `--verbose` and
+  lines: every read of a server-mode workspace. With `--verbose` and
   without `BD_DEBUG`, the facade prints no debug lines. So when a
   server-mode workspace names a socket that does not answer and the server
   answers over TCP, `bdhx` does not print upstream's `dolt: socket <path>
   unreachable, falling back to TCP <address>`. These reads move to Haxe
   with the facade (beadshx-93q9.6).
-- `bdhx` renders most `list --format` Go templates itself (see
-  [Read commands](read-commands.md#list---format-templates)). Some templates
-  need upstream's Go types, for example `{{printf "%T" .Type}}`,
-  `{{.Issue.CreatedAt.Year}}`, `{{.Issue.ClosedAt}}`, `{{.Issue.Metadata}}`
-  or `{{.Issue}}`. `bdhx` runs these templates in a Go facade on upstream's
-  types, so the output is the same, with two differences. When stderr is a
-  terminal and `--limit` hides more issues, `bdhx` does not print upstream's
-  hint after the output. When the template fails on a later issue, `bdhx`
-  prints only the error, and upstream has already printed the lines of the
-  issues before it (beadshx-m08.59).
+- `bdhx` renders every `list --format` Go template in Haxe (see
+  [Read commands](read-commands.md#list---format-templates)), with real Go
+  `time.Time` and `time.Duration` values, upstream's `--limit` hint, and
+  partial output before a later template error. Because Haxe passes a
+  `map[string]any` instead of upstream's Go structs and named string types,
+  a template that inspects those Go types directly differs (accepted under
+  owner Option A, beadshx-m02-11): `%T` and bad-verb/EXTRA type names print `string` or
+  `map[string]interface {}` instead of upstream names such as
+  `types.DependencyType`, `types.Status`, `*types.Issue` or
+  `*types.Dependency`; whole-struct dumps (`{{.Issue}}`, `{{.Dependency}}`)
+  print map format instead of struct format; a missing field on `.Issue` or
+  `.Dependency` evaluates to `<no value>` instead of a missing-struct-field
+  error, and chaining a field off a map entry reports `in type interface {}`
+  instead of `in type string`; named-type methods such as `.Type.IsValid` are not defined on plain
+  strings; empty slices format as `[]string{}` under `%#v` rather than
+  `[]string(nil)`; and absent pointer or raw JSON fields (`StartedAt`,
+  `ClosedAt`, `DueAt`, `DeferUntil`, `EstimatedMinutes`, `ExternalRef`,
+  `Metadata`, `CompactedAtCommit`) hold `nil` map entries (`<no value>`)
+  instead of typed nil pointers (`<nil>`) or `json.RawMessage`.
 - `bdhx` refuses `ready --claim`, so it never prints upstream's colored
   claim lines (beadshx-m09-04).
 - `events tail --follow` and `events prune` report that they are not

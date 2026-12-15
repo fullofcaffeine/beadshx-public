@@ -116,7 +116,7 @@ final class SqlIssueListReader {
 			page = page.slice(0, limit);
 			hasMore = true;
 		}
-		return ListSuccess({items: page, hasMore: hasMore, formatted: ""});
+		return ListSuccess({items: page, hasMore: hasMore});
 	}
 
 	/**

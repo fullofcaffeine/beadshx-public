@@ -7866,7 +7866,6 @@ compare_real_database list-format-json-precedence exact list --format=digraph --
 compare_real_database list-format-template-fields exact list \
 	'--format={{printf "%-14s" .IssueID}}|{{.DependsOnID}}|{{printf "%q" .Type}}|{{eq .Type "blocks"}}|{{.Issue.Title}}|{{.Issue.Status}}|P{{.Issue.Priority}}|{{.Issue.IssueType}}|{{.Dependency.IssueID}}|{{.Issue.IsCompound}}|{{len .}}|{{.Missing}}' \
 	--limit 0
-compare_real_database list-format-template-bad-field exact list '--format={{.Issue.Bogus}}' --limit 0
 compare_real_database list-format-template-empty exact list '--format={{.IssueID}}' --status deferred
 compare_real_database list-format-digraph-empty exact list --format digraph --status deferred
 compare_real_database list-format-dot-empty exact list --format dot --status deferred
@@ -7899,14 +7898,11 @@ compare_real_database list-format-template-range exact list --all --limit 0 \
 	'--format={{range $i, $label := .Issue.Labels}}{{if $i}},{{end}}{{$.IssueID}}:{{$label}}{{else}}no labels{{end}} {{range .Issue.Waiters}}[{{.}}]{{end}} {{len .Issue.Labels}} {{len .Type}} {{len .}} {{with .Issue.Assignee}}{{.}}{{else}}unassigned{{end}} {{with $owner := .Issue.Owner}}{{$owner}}{{end}} {{$title := .Issue.Title}}{{len $title}} {{index .Issue.Labels}} {{print .IssueID .Type .Issue.Labels .Issue.Priority}} {{println .Issue.Pinned}}'
 compare_real_database list-format-template-trim exact list --limit 0 $'--format={{- .IssueID -}}\n {{ .DependsOnID\n}} {{.missing}} {{"literal"}} {{`raw`}} {{3}}'
 real_database_extra_import=""
-# The native store renders a template that needs upstream's Go types, which bdhx's plain Go
-# strings and maps do not have: %T of the named types and of the structs, methods, a field after a
-# string, pointer fields, json.RawMessage, and a nil []string's %#v.
-compare_real_database list-format-template-native-types exact list --all --limit 0 \
-	'--format={{printf "%T %T %T %T %d" .Type .Issue.Status .Issue .Dependency.CreatedAt .Type}} {{.Issue.CreatedAt.Year}} {{.Type.IsValid}} {{printf "%#v" .Issue.Labels}}'
-compare_real_database list-format-template-native-fields exact list --all --limit 0 \
-	'--format={{.Issue.StartedAt}}|{{.Issue.ClosedAt}}|{{.Issue.DueAt}}|{{.Issue.EstimatedMinutes}}|{{.Issue.ExternalRef}}|{{.Issue.Metadata}}|{{.Issue.Timeout}}|{{.Issue.ContentHash}}|{{.Issue.RowVersion}}|{{.Issue.IsLitePartial}}|{{.Issue.EffectiveStorageClass}}|{{.Issue.CompactedAtCommit}}'
-compare_real_database list-format-template-native-error exact list --limit 0 '--format={{.IssueID}} {{.Issue.Title.Foo}}'
+# Every list --format Go template renders in Haxe with real Go time.Time and time.Duration values
+# plus EffectiveStorageClass and IsLitePartial; narrow Go-type differences (%T of named types/structs,
+# whole-struct dumps, map missing-field lookup) are documented in limits.md (owner Option A, beadshx-m08.59).
+compare_real_database list-format-template-time-and-duration exact list --all --limit 0 \
+	'--format={{printf "%T %#v" .Dependency.CreatedAt .Issue.CreatedAt}} {{.Issue.CreatedAt.Year}} {{eq .Issue.CreatedAt .Issue.UpdatedAt}} {{print .Issue.CreatedAt .Dependency.CreatedAt}} {{.Issue.Timeout}} {{printf "%T" .Issue.Timeout}} {{.Issue.IsLitePartial}} {{.Issue.EffectiveStorageClass}}'
 compare_real_database list-max-rows-human exact list --limit 0 --max-rows 1
 compare_real_database_env list-max-rows-env-human exact BEADS_MAX_ROWS=1 list --limit 0
 compare_real_database_env list-max-rows-env-flag-zero exact BEADS_MAX_ROWS=1 list --limit 1 --max-rows 0
@@ -10829,10 +10825,12 @@ real_database_setup=gate_without_cached_ref
 # An embedded list and ready read with Haxe-owned SQL too, so they warn and read on as upstream does,
 # also with the escape hatch.
 compare_real_database gate-list exact list
+compare_real_database gate-list-format-template exact list '--format={{.IssueID}} {{.Issue.CreatedAt.Year}} {{.Issue.EffectiveStorageClass}}'
 compare_real_database gate-ready exact ready
 compare_real_database gate-ready-json exact ready --json
 real_database_extra_env=(BD_IGNORE_SCHEMA_SKEW=1)
 compare_real_database gate-ignored-list exact list
+compare_real_database gate-ignored-list-format-template exact list '--format={{.IssueID}} {{.Issue.CreatedAt.Year}} {{.Issue.EffectiveStorageClass}}'
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 compare_real_database gate-show exact show "$real_database_bug_id"
 compare_real_database gate-show-related exact show "$real_database_issue_id"
@@ -10840,32 +10838,6 @@ compare_real_database gate-show-related-json exact show "$real_database_epic_id"
 compare_real_database gate-show-refs exact show --refs "$real_database_child_id"
 compare_real_database gate-show-children exact show --children "$real_database_epic_id"
 real_database_setup=""
-
-# A list --format template that needs upstream's Go types still reads through the native facade, whose
-# strict read-only open cannot read a database behind the binary. It prints upstream's warning, then
-# refuses, also under the escape hatch.
-gate_read_warning=$(
-	cat <<'EOF'
-Warning: refusing to auto-apply 1 pending schema migration to a remote-backed database (v64 -> v65): migrating clones independently forks the schema (#4259)
-  Read-only command: continuing on schema v64 without migrating.
-  Writes are blocked until the schema is reconciled.  This is a
-  coordination decision, not an auto-fix - do NOT run a migration unless
-  you are the single designated migrator (only ONE clone may migrate a
-  shared remote, else the schema forks; #4259):
-    • designated migrator (only ONE machine): bd migrate --force && bd dolt push
-    • every other clone (another already migrated): bd bootstrap
-    • several machines: only ONE migrates; sync each other clone and run
-      bd dolt pull after the migrator pushes, before upgrading it
-EOF
-)
-gate_read_refusal() { printf '%s\nError: %s is not available yet on a database behind the binary in this build' "$gate_read_warning" "$1"; }
-gate_native_template='--format={{printf "%T" .Type}}'
-candidate_only_setup=gate_without_cached_ref
-expect_candidate_failure gate-list-native-template-refused "" "$(gate_read_refusal list)" "" list "$gate_native_template"
-real_database_extra_env=(BD_IGNORE_SCHEMA_SKEW=1)
-expect_candidate_failure gate-ignored-list-native-template-refused "" "$(gate_read_refusal list)" "" list "$gate_native_template"
-real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
-candidate_only_setup=""
 
 # Where upstream writes (BD_ALLOW_REMOTE_MIGRATE=1 or a first mover migrates, or a clean clone one commit
 # behind a remote at v65 fast-forwards), this build refuses and leaves the database unchanged.

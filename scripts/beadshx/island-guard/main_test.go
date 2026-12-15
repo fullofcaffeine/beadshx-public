@@ -147,9 +147,9 @@ func TestUnusedImportFailsUntilUpdateLowersTheBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stale := strings.Replace(string(source), "\"bytes\",", "\"archive/tar\",\n    \"bytes\",", 1)
+	stale := strings.Replace(string(source), "\"imports\": [\n", "\"imports\": [\n    \"archive/tar\",\n", 1)
 	if stale == string(source) {
-		t.Fatal("baseline does not list bytes")
+		t.Fatal("baseline does not list imports")
 	}
 	if err := os.WriteFile(baseline, []byte(stale), 0o600); err != nil {
 		t.Fatal(err)

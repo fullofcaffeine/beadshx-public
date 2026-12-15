@@ -9,8 +9,7 @@ colors. For the differences that remain, see [Limits](limits.md).
 The command handlers are authored Haxe. Some storage reads still go through
 small typed Go facades under `internal/beadshx/`, which may only shrink. In
 an embedded workspace, `list`, `ready`, `show`, `count`, `search`, `query`,
-`ping`, `info`, `status` and `orphans` read the database in authored Haxe,
-except for a `list --format` template that needs upstream's Go types. A server-mode or proxied-server
+`ping`, `info`, `status` and `orphans` read the database in authored Haxe. A server-mode or proxied-server
 workspace reads it through the facades.
 Parity tests run each command with `bdhx` and with upstream on the same
 disposable workspaces, and require the same stdout, stderr and exit code.
@@ -119,22 +118,23 @@ escaped, and a byte that is not UTF-8 prints as `\x..`.
   stops at a parent-child cycle (see [Known limits](limits.md)).
 - When stderr is a terminal and the limit hides more issues, `list` and
   `query` print upstream's hint about `--limit` on stderr. `list` prints it
-  also after `--format dot`, `--format digraph` and the templates that
-  `bdhx` renders itself.
+  also after `--format dot`, `--format digraph` and every `--format` Go
+  template.
 
 ### list --format templates
 
 Like upstream, `list --format` takes a Go template, renders it once for each
-row of the list, and prints each line as soon as it renders. `bdhx` renders the
-template itself when each use of the data gives the same text as upstream's
-Go types. That covers the strings, numbers, booleans, labels, named values
-such as `.Type` and `.Status`, and times of the issue, `printf` verbs that
-print the same text for each kind, comparisons, `and`, `or`, `not`, `len`,
-`index`, `print`, `println`, `if`, `range`, `with`, variables and trim
-markers. For these templates, `bdhx` prints the lines before a template
-error on a later issue, and the `--limit` hint, as upstream does. Other
-templates need upstream's Go types (see
-[Limits](limits.md#commands-and-output)).
+row of the list, and prints each line as soon as it renders. `bdhx` renders
+every `list --format` template itself in Haxe, across embedded, direct-server
+and proxied workspaces (including gate-stop reads). That covers the strings,
+numbers, booleans, labels, named values such as `.Type` and `.Status`, real Go
+`time.Time` and `time.Duration` values (including time methods, comparisons and
+formatting), `EffectiveStorageClass`, `IsCompound`, `printf`, comparisons,
+`and`, `or`, `not`, `len`, `index`, `print`, `println`, `if`, `range`, `with`,
+variables and trim markers, as well as partial output before a template error on
+a later issue and the `--limit` hint. Narrow Go-type differences for `%T`,
+whole-struct dumps and nil pointer/raw fields are documented in
+[Limits](limits.md#commands-and-output).
 
 ## info
 

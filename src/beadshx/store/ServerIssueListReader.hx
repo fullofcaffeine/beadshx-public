@@ -155,7 +155,7 @@ final class ServerIssueListReader {
 			}
 		];
 		SqlIssueListReader.sortSearchItems(items, request);
-		return SearchPage({items: items, hasMore: false, formatted: ""}, failures);
+		return SearchPage({items: items, hasMore: false}, failures);
 	}
 
 	/**
@@ -244,7 +244,7 @@ final class ServerIssueListReader {
 			case ServerReadFinished(Success(value), cleanup) if (cleanup.length == 0): value;
 			case ServerReadFinished(_, _) | ServerReadNotStarted(_, _): return page;
 		};
-		return {items: [for (item in page.items) withBlocking(item, blocking.get(item.id))], hasMore: page.hasMore, formatted: page.formatted};
+		return {items: [for (item in page.items) withBlocking(item, blocking.get(item.id))], hasMore: page.hasMore};
 	}
 
 	static function withBlocking(item:IssueListItem, blocking:Null<IssueBlocking>):IssueListItem {

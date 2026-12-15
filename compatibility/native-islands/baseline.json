@@ -7,13 +7,10 @@
     "internal/beadshx/readonlyfacade/embedded_nocgo.go",
     "internal/beadshx/readonlyfacade/facade.go",
     "internal/beadshx/readonlyfacade/facade_test.go",
-    "internal/beadshx/readonlyfacade/list_format.go",
-    "internal/beadshx/readonlyfacade/list_format_test.go",
     "internal/beadshx/readonlyfacade/nullable_strings_test.go"
   ],
-  "nonTestLines": 1070,
+  "nonTestLines": 919,
   "imports": [
-    "bytes",
     "context",
     "errors",
     "fmt",
@@ -26,10 +23,7 @@
     "github.com/steveyegge/beads/internal/types",
     "github.com/steveyegge/beads/issueops",
     "os",
-    "sort",
     "strconv",
-    "strings",
-    "text/template",
     "time"
   ]
 }

@@ -4564,7 +4564,7 @@ final class Application {
 							for (id in MoleculeSubgraph.collectIds(rootId, nodes))
 								if (byId.exists(id)) byId.get(id)
 						];
-						ListSuccess({items: items, hasMore: false, formatted: ""});
+						ListSuccess({items: items, hasMore: false});
 				}
 		};
 	}
@@ -4717,7 +4717,7 @@ final class Application {
 	function renderQuery(invocation:Invocation, rows:Array<beadshx.store.IssueQueryRow>, hasMore:Bool):Int {
 		final items = [for (row in rows) row.item];
 		if (invocation.output == Json) {
-			final status = writeRenderedJsonStdout(renderListJsonArray({items: items, hasMore: hasMore, formatted: ""}, false, false));
+			final status = writeRenderedJsonStdout(renderListJsonArray({items: items, hasMore: hasMore}, false, false));
 			if (status != 0)
 				return status;
 		} else if (items.length == 0) {
@@ -5508,9 +5508,8 @@ final class Application {
 		BlockingAnnotator for the other views. An embedded read of the
 		annotation makes that call itself (EmbeddedIssueListReader). Where this
 		build draws the view from the page's own rows, or prints no annotation
-		(`--long`), it opens the store as that call does. A template that the
-		Go facade renders opened its own store. An empty `--parent` tree makes
-		no such call: upstream prints "Issue 'X' has no children" before it
+		(`--long`), it opens the store as that call does. An empty `--parent` tree
+		makes no such call: upstream prints "Issue 'X' has no children" before it
 		(cmd/bd/list.go:303-311).
 	**/
 	function openForListViewRead(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort, listed:IssueListResult):Void {
@@ -5518,9 +5517,9 @@ final class Application {
 			return;
 		switch listed {
 			case ListSuccess(page) if (page.items.length == 0 && isListHierarchy(invocation)):
-			case ListSuccess(page) if (page.formatted == ""):
+			case ListSuccess(_):
 				query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
-			case ListSuccess(_) | ListFailure(_) | ListRowLimitExceeded(_, _, _):
+			case ListFailure(_) | ListRowLimitExceeded(_, _, _):
 		}
 	}
 
@@ -5592,7 +5591,7 @@ final class Application {
 								descendants.push(item);
 					}
 				}
-				ListSuccess({items: descendants, hasMore: false, formatted: ""});
+				ListSuccess({items: descendants, hasMore: false});
 		};
 	}
 
@@ -5704,8 +5703,7 @@ final class Application {
 							final rendered = renderListTemplate(page.items, source);
 							output.writeStdout(rendered.text);
 							if (rendered.error != null) return runFailure(invocation.output, untypedError(rendered.error));
-						case NativeTemplate(_) | NoListFormat:
-							output.writeStdout(page.formatted);
+						case NoListFormat:
 					}
 				} else
 					switch invocation.output {

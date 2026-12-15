@@ -180,9 +180,7 @@ applies only when the database has a Dolt remote and a recorded version.
   the database as it is. In `bdhx` these are `list`, `ready`, `show`,
   `count`, `search`, `query`, `ping`, `comments`, `blocked`, `graph`,
   `events tail`, `events export`, `dep list`, `label list`, `config list`
-  and `config show`. A `list --format` template that needs upstream's Go
-  types prints the warning and refuses (see
-  [Limits](limits.md#writes-and-migration)).
+  and `config show`.
 - Every other command, such as `types`, `dep tree`, `info` or `status`, stops
   with the gate's message on stderr, or with its JSON error on stderr under
   JSON output (also with `BD_JSON_ENVELOPE=1`), and exit code 1.

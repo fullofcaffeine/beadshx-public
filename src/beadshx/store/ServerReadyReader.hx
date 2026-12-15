@@ -127,7 +127,7 @@ final class ServerReadyReader {
 			case ReadyWork | ReadyWorkWithCounts | ReadyWorkOnly: null;
 		};
 		return ReadySuccess({
-			page: {items: items, hasMore: truncated, formatted: ""},
+			page: {items: items, hasMore: truncated},
 			truncated: truncated,
 			total: total,
 			hasOpenIssues: hasOpenIssues,

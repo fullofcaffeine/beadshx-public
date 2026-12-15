@@ -1,8 +1,7 @@
 package beadshx.store;
 
-/** One ordered list page plus an explicit truncation signal. */
+/** One read-only page of issues returned by `list` and `search`. */
 typedef IssueListPage = {
 	final items:Array<IssueListItem>;
 	final hasMore:Bool;
-	final formatted:String;
 }

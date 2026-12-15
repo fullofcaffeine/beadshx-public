@@ -4,14 +4,13 @@ import beadshx.cli.ListFormatView.visibleEdges;
 import beadshx.nativeextern.bytes.Buffer;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.template.TemplatePkg;
+import beadshx.nativeextern.time.Duration;
+import beadshx.nativeextern.time.Time;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.IssueListDependency;
 import beadshx.store.IssueListItem;
+import beadshx.store.IssueLongFields;
 import beadshx.store.JsonInteger;
-import beadshx.store.ListTemplateCheck.DependencyTemplateField;
-import beadshx.store.ListTemplateCheck.IssueTemplateField;
-import beadshx.store.ListTemplateCheck.dependencyTemplateFields;
-import beadshx.store.ListTemplateCheck.issueTemplateFields;
 import go.NativeAny;
 import go.NativeAnyMap;
 import go.NativeStringSlice;
@@ -22,11 +21,12 @@ typedef ListTemplateText = {
 	final error:Null<String>;
 }
 
-/** The Go `String()` text of the three times that one edge's template data holds. */
-private typedef EdgeTimes = {
-	final issueCreatedAt:String;
-	final issueUpdatedAt:String;
-	final dependencyCreatedAt:String;
+/** The native Go time and duration values that one edge's template data holds. */
+private typedef EdgeNativeValues = {
+	final issueCreatedAt:Time;
+	final issueUpdatedAt:Time;
+	final dependencyCreatedAt:Time;
+	final timeout:Duration;
 }
 
 /**
@@ -40,8 +40,9 @@ private typedef EdgeTimes = {
 	What: the printed text, and `invalid format template: <error>` or
 	`template execution error: <error>` when Go's text/template stops.
 	How: Go's text/template runs on a native `map[string]any` with upstream's five
-	keys. IssueListFormat sends only templates whose uses of that data agree with
-	upstream's Go values here (see templateMatchesUpstream).
+	keys (`IssueID`, `DependsOnID`, `Type`, `Issue`, `Dependency`). Real Go
+	`time.Time` and `time.Duration` values are stored via `NativeAny.ofValue` so
+	time methods, formatting, and comparisons match upstream (`beadshx-m08.59`).
 **/
 @:goNative
 function renderListTemplate(items:Array<IssueListItem>, source:String):ListTemplateText {
@@ -51,11 +52,11 @@ function renderListTemplate(items:Array<IssueListItem>, source:String):ListTempl
 	final template = parsed.value1;
 	final text = new StringBuf();
 	for (edge in visibleEdges(items)) {
-		final times = edgeTimes(edge.issue, edge.dependency);
-		if (times == null)
+		final nativeValues = edgeNativeValues(edge.issue, edge.dependency);
+		if (nativeValues == null)
 			return {text: text.toString(), error: "native store returned an invalid issue time"};
 		final rendered = new Buffer();
-		final error = template.execute(rendered, ListTemplateData.root(edge.issue, edge.dependency, times));
+		final error = template.execute(rendered, ListTemplateData.root(edge.issue, edge.dependency, nativeValues));
 		if (error != null)
 			return {text: text.toString(), error: 'template execution error: ${error.text()}'};
 		text.add(rendered.stringValue());
@@ -72,83 +73,124 @@ function renderListTemplate(items:Array<IssueListItem>, source:String):ListTempl
 @:goNative
 private final class ListTemplateData {
 	/** Upstream's data root: IssueID, DependsOnID, Type, Issue and Dependency. */
-	public static function root(issue:IssueListItem, dependency:IssueListDependency, times:EdgeTimes):NativeAnyMap {
-		final issueData = new NativeAnyMap();
-		for (field in issueTemplateFields())
-			issueData.set(field, issueValue(issue, field, times));
-		final dependencyData = new NativeAnyMap();
-		for (field in dependencyTemplateFields())
-			dependencyData.set(field, dependencyValue(dependency, field, times));
+	public static function root(issue:IssueListItem, dependency:IssueListDependency, nativeValues:EdgeNativeValues):NativeAnyMap {
 		final data = new NativeAnyMap();
 		data.set("IssueID", NativeAny.ofString(issue.id));
 		data.set("DependsOnID", NativeAny.ofString(dependency.dependsOnId));
 		data.set("Type", NativeAny.ofString(dependency.dependencyType));
-		data.set("Issue", NativeAny.ofMap(issueData));
-		data.set("Dependency", NativeAny.ofMap(dependencyData));
+		data.set("Issue", NativeAny.ofMap(issueMap(issue, nativeValues)));
+		data.set("Dependency", NativeAny.ofMap(dependencyMap(dependency, nativeValues.dependencyCreatedAt)));
 		return data;
 	}
 
-	/** One field of upstream's *types.Issue as the Go value that a template reads. */
-	static function issueValue(issue:IssueListItem, field:IssueTemplateField, times:EdgeTimes):NativeAny {
+	/** All hydrated fields and zero-arg helper methods of upstream's `*types.Issue`. */
+	static function issueMap(issue:IssueListItem, nativeValues:EdgeNativeValues):NativeAnyMap {
 		final long = issue.longFields;
-		return switch field {
-			case ID: NativeAny.ofString(issue.id);
-			case Title: NativeAny.ofString(issue.title);
-			case Description: NativeAny.ofString(issue.description);
-			case Design: NativeAny.ofString(issue.design);
-			case AcceptanceCriteria: NativeAny.ofString(issue.acceptanceCriteria);
-			case Notes: NativeAny.ofString(issue.notes);
-			case SpecID: NativeAny.ofString(issue.specId);
-			case Status: NativeAny.ofString(issue.status);
-			case Priority: NativeAny.ofInt(goInt(issue.priority));
-			case IssueType: NativeAny.ofString(issue.issueType);
-			case IsBlocked: NativeAny.ofBool(long.isBlocked);
-			case Assignee: NativeAny.ofString(issue.assignee);
-			case Owner: NativeAny.ofString(issue.owner);
-			case CreatedAt: NativeAny.ofString(times.issueCreatedAt);
-			case CreatedBy: NativeAny.ofString(issue.createdBy);
-			case UpdatedAt: NativeAny.ofString(times.issueUpdatedAt);
-			case CloseReason: NativeAny.ofString(issue.closeReason);
-			case ClosedBySession: NativeAny.ofString(issue.closedBySession);
-			case LeaseGrantedNode: NativeAny.ofString(long.leaseGrantedNode);
-			case SourceSystem: NativeAny.ofString(issue.sourceSystem);
-			case CompactionLevel: NativeAny.ofInt(goInt(long.compactionLevel));
-			case OriginalSize: NativeAny.ofInt(goInt(long.originalSize));
-			case Labels: NativeAny.ofStrings(NativeStringSlice.fromArray(issue.labels));
-			case Sender: NativeAny.ofString(long.sender);
-			case Ephemeral: NativeAny.ofBool(long.ephemeral);
-			case NoHistory: NativeAny.ofBool(long.noHistory);
-			case WispType: NativeAny.ofString(issue.wispType);
-			case StorageClass: NativeAny.ofString(long.storageClass);
-			case Pinned: NativeAny.ofBool(long.pinned);
-			case IsTemplate: NativeAny.ofBool(long.template);
-			case AwaitType: NativeAny.ofString(long.awaitType);
-			case AwaitID: NativeAny.ofString(long.awaitId);
-			case Waiters: NativeAny.ofStrings(NativeStringSlice.fromArray(long.waiters));
-			case SourceFormula: NativeAny.ofString(long.sourceFormula);
-			case SourceLocation: NativeAny.ofString(long.sourceLocation);
-			case MolType: NativeAny.ofString(issue.moleculeType);
-			case WorkType: NativeAny.ofString(long.workType);
-			case EventKind: NativeAny.ofString(long.eventKind);
-			case Actor: NativeAny.ofString(long.actor);
-			case Target: NativeAny.ofString(long.target);
-			case Payload: NativeAny.ofString(long.payload);
-			case IsCompound: NativeAny.ofBool(long.bondedFrom.length > 0);
+		final issueData = new NativeAnyMap();
+		issueData.set("ID", NativeAny.ofString(issue.id));
+		issueData.set("ContentHash", NativeAny.ofString(""));
+		issueData.set("Title", NativeAny.ofString(issue.title));
+		issueData.set("Description", NativeAny.ofString(issue.description));
+		issueData.set("Design", NativeAny.ofString(issue.design));
+		issueData.set("AcceptanceCriteria", NativeAny.ofString(issue.acceptanceCriteria));
+		issueData.set("Notes", NativeAny.ofString(issue.notes));
+		issueData.set("SpecID", NativeAny.ofString(issue.specId));
+		issueData.set("Status", NativeAny.ofString(issue.status));
+		issueData.set("Priority", NativeAny.ofInt(goInt(issue.priority)));
+		issueData.set("IssueType", NativeAny.ofString(issue.issueType));
+		issueData.set("IsBlocked", NativeAny.ofBool(long.isBlocked));
+		issueData.set("Assignee", NativeAny.ofString(issue.assignee));
+		issueData.set("Owner", NativeAny.ofString(issue.owner));
+		issueData.set("EstimatedMinutes", optionalInt(issue.estimatedMinutes));
+		issueData.set("CreatedAt", NativeAny.ofValue(nativeValues.issueCreatedAt));
+		issueData.set("CreatedBy", NativeAny.ofString(issue.createdBy));
+		issueData.set("UpdatedAt", NativeAny.ofValue(nativeValues.issueUpdatedAt));
+		issueData.set("StartedAt", optionalTime(issue.startedAt));
+		issueData.set("ClosedAt", optionalTime(issue.closedAt));
+		issueData.set("CloseReason", NativeAny.ofString(issue.closeReason));
+		issueData.set("ClosedBySession", NativeAny.ofString(issue.closedBySession));
+		issueData.set("LeaseExpiresAt", optionalTime(long.leaseExpiresAt));
+		issueData.set("HeartbeatAt", optionalTime(long.heartbeatAt));
+		issueData.set("LeaseGrantedNode", NativeAny.ofString(long.leaseGrantedNode));
+		issueData.set("RowVersion", NativeAny.ofInt(0));
+		issueData.set("DueAt", optionalTime(issue.dueAt));
+		issueData.set("DeferUntil", optionalTime(issue.deferUntil));
+		issueData.set("ExternalRef", optionalString(issue.externalRef));
+		issueData.set("SourceSystem", NativeAny.ofString(issue.sourceSystem));
+		issueData.set("Metadata", issue.metadata.isAbsent() ? NativeAny.nil() : NativeAny.ofString(issue.metadata.wireValue()));
+		issueData.set("CompactionLevel", NativeAny.ofInt(goInt(long.compactionLevel)));
+		issueData.set("CompactedAt", optionalTime(long.compactedAt));
+		issueData.set("CompactedAtCommit", optionalString(long.compactedAtCommit));
+		issueData.set("OriginalSize", NativeAny.ofInt(goInt(long.originalSize)));
+		issueData.set("SourceRepo", NativeAny.ofString(""));
+		issueData.set("IDPrefix", NativeAny.ofString(""));
+		issueData.set("PrefixOverride", NativeAny.ofString(""));
+		issueData.set("Labels", NativeAny.ofStrings(NativeStringSlice.fromArray(issue.labels)));
+		issueData.set("Sender", NativeAny.ofString(long.sender));
+		issueData.set("Ephemeral", NativeAny.ofBool(long.ephemeral));
+		issueData.set("NoHistory", NativeAny.ofBool(long.noHistory));
+		issueData.set("WispType", NativeAny.ofString(issue.wispType));
+		issueData.set("StorageClass", NativeAny.ofString(long.storageClass));
+		issueData.set("EffectiveStorageClass", NativeAny.ofString(effectiveStorageClass(long)));
+		issueData.set("Pinned", NativeAny.ofBool(long.pinned));
+		issueData.set("IsTemplate", NativeAny.ofBool(long.template));
+		issueData.set("AwaitType", NativeAny.ofString(long.awaitType));
+		issueData.set("AwaitID", NativeAny.ofString(long.awaitId));
+		issueData.set("Timeout", NativeAny.ofValue(nativeValues.timeout));
+		issueData.set("Waiters", NativeAny.ofStrings(NativeStringSlice.fromArray(long.waiters)));
+		issueData.set("SourceFormula", NativeAny.ofString(long.sourceFormula));
+		issueData.set("SourceLocation", NativeAny.ofString(long.sourceLocation));
+		issueData.set("MolType", NativeAny.ofString(issue.moleculeType));
+		issueData.set("WorkType", NativeAny.ofString(long.workType));
+		issueData.set("EventKind", NativeAny.ofString(long.eventKind));
+		issueData.set("Actor", NativeAny.ofString(long.actor));
+		issueData.set("Target", NativeAny.ofString(long.target));
+		issueData.set("Payload", NativeAny.ofString(long.payload));
+		issueData.set("IsLitePartial", NativeAny.ofBool(false));
+		issueData.set("IsCompound", NativeAny.ofBool(long.bondedFrom.length > 0));
+		return issueData;
+	}
+
+	/** All fields of upstream's `*types.Dependency`. */
+	static function dependencyMap(dependency:IssueListDependency, createdAt:Time):NativeAnyMap {
+		final dependencyData = new NativeAnyMap();
+		dependencyData.set("ID", NativeAny.ofString(dependency.id));
+		dependencyData.set("IssueID", NativeAny.ofString(dependency.issueId));
+		dependencyData.set("DependsOnID", NativeAny.ofString(dependency.dependsOnId));
+		dependencyData.set("Type", NativeAny.ofString(dependency.dependencyType));
+		dependencyData.set("CreatedAt", NativeAny.ofValue(createdAt));
+		dependencyData.set("CreatedBy", NativeAny.ofString(dependency.createdBy));
+		dependencyData.set("Metadata", NativeAny.ofString(dependency.metadata));
+		dependencyData.set("ThreadID", NativeAny.ofString(dependency.threadId));
+		return dependencyData;
+	}
+
+	static function optionalInt(value:beadshx.store.OptionalIssueInteger):NativeAny {
+		return switch value {
+			case IntegerPresent(number): NativeAny.ofInt(goInt(number));
+			case IntegerAbsent: NativeAny.nil();
 		};
 	}
 
-	/** One field of upstream's *types.Dependency as the Go value that a template reads. */
-	static function dependencyValue(dependency:IssueListDependency, field:DependencyTemplateField, times:EdgeTimes):NativeAny {
-		return switch field {
-			case ID: NativeAny.ofString(dependency.id);
-			case IssueID: NativeAny.ofString(dependency.issueId);
-			case DependsOnID: NativeAny.ofString(dependency.dependsOnId);
-			case Type: NativeAny.ofString(dependency.dependencyType);
-			case CreatedAt: NativeAny.ofString(times.dependencyCreatedAt);
-			case CreatedBy: NativeAny.ofString(dependency.createdBy);
-			case Metadata: NativeAny.ofString(dependency.metadata);
-			case ThreadID: NativeAny.ofString(dependency.threadId);
-		};
+	static function optionalString(value:Null<String>):NativeAny {
+		return value != null ? NativeAny.ofString(value) : NativeAny.nil();
+	}
+
+	static function optionalTime(instant:String):NativeAny {
+		if (instant == "")
+			return NativeAny.nil();
+		final parsed = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", instant);
+		if (parsed.value2 != null)
+			return NativeAny.nil();
+		final value:Time = parsed.value1;
+		return NativeAny.ofValue(value);
+	}
+
+	/** Matches upstream `(*types.Issue).EffectiveStorageClass()` (internal/types/types.go:1051-1059). */
+	static function effectiveStorageClass(long:IssueLongFields):String {
+		if (long.storageClass != "")
+			return long.storageClass;
+		return (long.ephemeral || long.noHistory) ? "ephemeral" : "versioned";
 	}
 }
 
@@ -158,24 +200,19 @@ private function goInt(value:JsonInteger):Int {
 	return StrconvPkg.atoi(value.wireValue()).value1;
 }
 
-/** The three times of one edge as time.Time `String()` prints them, or null when one does not parse. */
+/** Parses the required times and timeout duration of one edge as real Go `time.Time` / `time.Duration`. */
 @:goNative
-private function edgeTimes(issue:IssueListItem, dependency:IssueListDependency):Null<EdgeTimes> {
-	final issueCreatedAt = goTimeText(issue.createdAt);
-	final issueUpdatedAt = goTimeText(issue.updatedAt);
-	final dependencyCreatedAt = goTimeText(dependency.createdAt);
-	if (issueCreatedAt == null || issueUpdatedAt == null || dependencyCreatedAt == null)
+private function edgeNativeValues(issue:IssueListItem, dependency:IssueListDependency):Null<EdgeNativeValues> {
+	final issueCreated = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", issue.createdAt);
+	final issueUpdated = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", issue.updatedAt);
+	final depCreated = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", dependency.createdAt);
+	final parsedTimeout = TimePkg.parseDuration(issue.longFields.timeoutNanos.wireValue() + "ns");
+	if (issueCreated.value2 != null || issueUpdated.value2 != null || depCreated.value2 != null || parsedTimeout.value2 != null)
 		return null;
-	return {issueCreatedAt: issueCreatedAt, issueUpdatedAt: issueUpdatedAt, dependencyCreatedAt: dependencyCreatedAt};
-}
-
-/**
-	A time.Time's `String()` text for the RFC 3339 text that the native read made from it with
-	`Format(time.RFC3339Nano)`. Parsing restores the instant and, for `Z`, the UTC location
-	that the database reads give, so the zone prints as `+0000 UTC`.
-**/
-@:goNative
-private function goTimeText(instant:String):Null<String> {
-	final parsed = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", instant);
-	return parsed.value2 != null ? null : parsed.value1.stringValue();
+	return {
+		issueCreatedAt: issueCreated.value1,
+		issueUpdatedAt: issueUpdated.value1,
+		dependencyCreatedAt: depCreated.value1,
+		timeout: parsedTimeout.value1
+	};
 }

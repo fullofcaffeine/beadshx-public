@@ -126,7 +126,7 @@ final class EmbeddedIssueListReader {
 			}
 		];
 		SqlIssueListReader.sortSearchItems(items, request);
-		return SearchPage({items: items, hasMore: false, formatted: ""}, failures);
+		return SearchPage({items: items, hasMore: false}, failures);
 	}
 
 	/** One follow-up store call of search: its own session, and withConn's join of a failed read and failed release steps. */
@@ -205,7 +205,7 @@ final class EmbeddedIssueListReader {
 			case EmbeddedReadFinished(Success(value), cleanup) if (cleanup.length == 0): value;
 			case EmbeddedReadFinished(_, _) | EmbeddedReadNotStarted(_, _, _): return page;
 		};
-		return {items: [for (item in page.items) withBlocking(item, blocking.get(item.id))], hasMore: page.hasMore, formatted: page.formatted};
+		return {items: [for (item in page.items) withBlocking(item, blocking.get(item.id))], hasMore: page.hasMore};
 	}
 
 	static function withBlocking(item:IssueListItem, blocking:Null<IssueBlocking>):IssueListItem {

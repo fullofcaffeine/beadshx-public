@@ -1,7 +1,5 @@
 package beadshx.store;
 
-import beadshx.store.ListTemplateCheck.templateMatchesUpstream;
-
 /**
 	The rendering that `list --format` selects.
 
@@ -9,11 +7,8 @@ import beadshx.store.ListTemplateCheck.templateMatchesUpstream;
 	value exactly. `dot` prints the Graphviz document of outputDotFormat, the preset
 	name `digraph` stands for the template `{{.IssueID}} {{.DependsOnID}}`, and any
 	other value is a Go text/template.
-	What: Haxe renders the two built-in formats from the list page, and also a Go
-	template whose every use of the data agrees with upstream's Go values. Any other
-	Go template still goes to the native store, because upstream gives it Go values
-	(`*types.Issue`, named strings, `time.Time`) that haxe.go cannot build (see
-	templateMatchesUpstream).
+	What: Haxe renders the two built-in formats and every Go template from the list
+	page (`beadshx-m08.59`).
 **/
 enum IssueListFormat {
 	/** No `--format`: one of the list views renders the page. */
@@ -27,9 +22,6 @@ enum IssueListFormat {
 
 	/** A Go text/template that Haxe renders from the page with native Go data. */
 	PageTemplate(source:String);
-
-	/** A Go text/template that needs upstream's Go types; the native store renders it. */
-	NativeTemplate(source:String);
 }
 
 /** Selects the rendering for the `--format` value of `list`, as upstream compares it. */
@@ -38,7 +30,6 @@ function selectIssueListFormat(format:String):IssueListFormat {
 		case "": NoListFormat;
 		case "dot": GraphvizDot;
 		case "digraph": DependencyDigraph;
-		case _ if (templateMatchesUpstream(format)): PageTemplate(format);
-		case _: NativeTemplate(format);
+		case _: PageTemplate(format);
 	};
 }

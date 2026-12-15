@@ -271,8 +271,7 @@ class Main {
 		record(() -> requireResult("list page after a failed rollback",
 			listDone(EmbeddedIssueListReader.finishListRead(listWording, EmbeddedReadFinished(ListSuccess({
 				items: [],
-				hasMore: false,
-				formatted: ""
+				hasMore: false
 			}), rollback))), ROLLBACK_ERROR));
 		record(() -> requireResult("failed list page after a failed rollback",
 			listDone(EmbeddedIssueListReader.finishListRead(listWording, EmbeddedReadFinished(ListFailure('read issues: $READ_ERROR'), rollback))),
