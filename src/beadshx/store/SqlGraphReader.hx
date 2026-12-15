@@ -3,6 +3,7 @@ package beadshx.store;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.NullString;
 import beadshx.nativeextern.database.sql.NullTime;
+import beadshx.nativeextern.database.sql.Rows;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.relation.DependencyCycle.walkBlockingCycles;
 import beadshx.relation.DependencyRead.compareUtf8;
@@ -10,6 +11,7 @@ import beadshx.relation.GraphLayout.GraphEdge;
 import beadshx.relation.RelatedIssue;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.SqlCycleReader.readBlockingGraph;
+import beadshx.store.SqlGraphDependencyQuery.GraphDependencyOrder;
 import beadshx.store.SqlIssueBatchReader.readIssuesByIds;
 import beadshx.store.SqlIssueBatchReader.readWispIdSet;
 import beadshx.store.SqlIssueReader.readIssueInTx;
@@ -69,7 +71,7 @@ enum AllGraphLoad {
 **/
 @:goNative
 final class SqlGraphReader {
-	static final DEP_TARGET = "COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external)";
+	static final DEP_TARGET = SqlGraphDependencyQuery.DEP_TARGET;
 
 	/**
 		The cycles `bd graph check` and `ready --explain` report, like upstream DetectCyclesInTx.
@@ -100,7 +102,17 @@ final class SqlGraphReader {
 	}
 
 	/**
-		Loads the subgraph of an exact root ID, like upstream loadGraphSubgraph.
+		Loads the subgraph of an exact root ID, like upstream loadGraphSubgraph
+		with `issueops.GetDependencyRecordsForIssuesInTx` dependency ordering
+		(embedded and proxied stores).
+	**/
+	public static function readGraphSubgraph(context:Context, transaction:Tx, rootId:String, includeRootLabels:Bool = true):StoreResult<GraphLoad> {
+		return readGraphSubgraphWithOrder(context, transaction, rootId, OrderedByTarget, includeRootLabels);
+	}
+
+	/**
+		Loads the subgraph of an exact root ID, like upstream loadGraphSubgraph,
+		using `dependencyOrder` for each issue's outgoing dependency rows.
 
 		The root is read like GetIssueInTx. A breadth-first walk then follows every
 		dependency type in both directions: for each issue, its dependents and then its
@@ -108,7 +120,8 @@ final class SqlGraphReader {
 		Like upstream, a failed neighbor read skips the rest of that issue. Then each
 		issue's dependency rows are read like GetDependencyRecords (see readRows).
 	**/
-	public static function readGraphSubgraph(context:Context, transaction:Tx, rootId:String, includeRootLabels:Bool = true):StoreResult<GraphLoad> {
+	public static function readGraphSubgraphWithOrder(context:Context, transaction:Tx, rootId:String, dependencyOrder:GraphDependencyOrder,
+			includeRootLabels:Bool = true):StoreResult<GraphLoad> {
 		final root = switch readIssueInTx(context, transaction, rootId, includeRootLabels) {
 			case Failure(message): return Failure('failed to get issue: $message');
 			case Success(value): value;
@@ -139,18 +152,29 @@ final class SqlGraphReader {
 					}
 			}
 		}
-		return Success({root: root, issues: issues, rows: readRows(context, transaction, issues)});
+		return Success({root: root, issues: issues, rows: readRows(context, transaction, issues, dependencyOrder)});
 	}
 
 	/**
-		Loads what `bd graph --all` groups, like upstream loadAllGraphSubgraphs.
+		Loads what `bd graph --all` groups, like upstream loadAllGraphSubgraphs
+		with `issueops.GetDependencyRecordsForIssuesInTx` dependency ordering
+		(embedded and proxied stores).
+	**/
+	public static function readAllGraphs(context:Context, transaction:Tx, maxRows:Int):StoreResult<AllGraphLoad> {
+		return readAllGraphsWithOrder(context, transaction, maxRows, OrderedByTarget);
+	}
+
+	/**
+		Loads what `bd graph --all` groups, like upstream loadAllGraphSubgraphs,
+		using `dependencyOrder` for each issue's outgoing dependency rows.
 
 		The open, then the in_progress, then the blocked issues are each searched like
 		SearchIssues with only a status filter (see searchStatus); a positive `maxRows`
 		applies to each status on its own. Then each issue's rows are read as
-		readGraphSubgraph reads them.
+		readGraphSubgraphWithOrder reads them.
 	**/
-	public static function readAllGraphs(context:Context, transaction:Tx, maxRows:Int):StoreResult<AllGraphLoad> {
+	public static function readAllGraphsWithOrder(context:Context, transaction:Tx, maxRows:Int,
+			dependencyOrder:GraphDependencyOrder):StoreResult<AllGraphLoad> {
 		final issues = new Array<RelatedIssue>();
 		for (status in ["open", "in_progress", "blocked"])
 			switch searchStatus(context, transaction, status, maxRows) {
@@ -162,7 +186,7 @@ final class SqlGraphReader {
 					for (issue in found)
 						issues.push(issue);
 			}
-		return Success(AllGraphRows(issues, readRows(context, transaction, issues)));
+		return Success(AllGraphRows(issues, readRows(context, transaction, issues, dependencyOrder)));
 	}
 
 	/**
@@ -183,10 +207,10 @@ final class SqlGraphReader {
 	}
 
 	/** Each issue's dependency rows, issue by issue. Like upstream, a failed read skips that issue's rows. */
-	static function readRows(context:Context, transaction:Tx, issues:Array<RelatedIssue>):Array<GraphDependency> {
+	static function readRows(context:Context, transaction:Tx, issues:Array<RelatedIssue>, dependencyOrder:GraphDependencyOrder):Array<GraphDependency> {
 		final rows = new Array<GraphDependency>();
 		for (issue in issues)
-			switch readDependencyRows(context, transaction, issue.id) {
+			switch readDependencyRowsWithOrder(context, transaction, issue.id, dependencyOrder) {
 				case Failure(_):
 				case Success(read):
 					for (row in read)
@@ -356,11 +380,31 @@ final class SqlGraphReader {
 		GetDependencyRecordsForIssuesInTx. Like upstream's scan, a NULL created_by fails the read.
 	**/
 	public static function readDependencyRows(context:Context, transaction:Tx, id:String):StoreResult<Array<GraphDependency>> {
+		return readDependencyRowsWithOrder(context, transaction, id, OrderedByTarget);
+	}
+
+	/**
+		One issue's dependency rows from the table its wisp status selects, using
+		`dependencyOrder` to match either `issueops.GetDependencyRecordsForIssuesInTx`
+		(`OrderedByTarget`) or direct-server `DoltStore.GetDependencyRecords` /
+		`getWispDependencyRecords` (`NaturalTableOrder`).
+	**/
+	static function readDependencyRowsWithOrder(context:Context, transaction:Tx, id:String,
+			dependencyOrder:GraphDependencyOrder):StoreResult<Array<GraphDependency>> {
 		final wisps = switch readWispIdSet(context, transaction, [id]) {
 			case Failure(message): return Failure(message);
 			case Success(value): value;
 		};
-		return readDependencyBatch(context, transaction, wisps.exists(id) ? "wisp_dependencies" : "dependencies", [id]);
+		final table = wisps.exists(id) ? "wisp_dependencies" : "dependencies";
+		return switch dependencyOrder {
+			case OrderedByTarget:
+				readDependencyBatch(context, transaction, table, [id]);
+			case NaturalTableOrder:
+				final queried = transaction.queryContext(context, SqlGraphDependencyQuery.naturalSingle(table), id);
+				if (queried.value2 != null)
+					return Failure('get dependency records from $table: ${queried.value2.toString()}');
+				scanDependencyRows(queried.value1);
+		};
 	}
 
 	/**
@@ -370,12 +414,14 @@ final class SqlGraphReader {
 	**/
 	public static function readDependencyBatch(context:Context, transaction:Tx, table:String, ids:Array<String>):StoreResult<Array<GraphDependency>> {
 		final arguments:Array<Dynamic> = [for (id in ids) id];
-		final queried = transaction.queryContext(context,
-			'SELECT issue_id, $DEP_TARGET AS depends_on_id, type, created_at, created_by, metadata, thread_id FROM $table WHERE issue_id IN (${[for (_ in ids) "?"].join(",")}) ORDER BY issue_id, depends_on_id, type, id',
-			...arguments);
+		final queried = transaction.queryContext(context, SqlGraphDependencyQuery.orderedBatch(table, ids.length), ...arguments);
 		if (queried.value2 != null)
 			return Failure('get dependency records from $table: ${queried.value2.toString()}');
-		final rows = queried.value1;
+		return scanDependencyRows(queried.value1);
+	}
+
+	/** Scans the seven standard dependency columns into `GraphDependency` records and closes `rows`. */
+	static function scanDependencyRows(rows:Rows):StoreResult<Array<GraphDependency>> {
 		final records = new Array<GraphDependency>();
 		while (rows.next()) {
 			final issueId = go.NativePointer.of("");

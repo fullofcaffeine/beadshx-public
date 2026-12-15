@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/steveyegge/beads/internal/configfile"
+	"github.com/steveyegge/beads/internal/storage/depid"
 )
 
 var directServerDBSeq atomic.Int64
@@ -126,6 +127,79 @@ func TestBeadsHXDirectServerReadonly(t *testing.T) {
 	after := snapshotBeadsHXDirectServerState(t, project)
 	if !reflect.DeepEqual(after, before) {
 		t.Fatalf("BeadsHX direct-server reads changed persistent state\nbefore: %#v\n after: %#v", before, after)
+	}
+
+	t.Run("graph-dependency-order", func(t *testing.T) {
+		verifyDirectServerGraphDependencyOrder(t, upstream, candidate, port)
+	})
+}
+
+// verifyDirectServerGraphDependencyOrder deterministically constructs two
+// blocking edges on one source issue whose Dolt primary-key id order disagrees
+// with alphabetical depends_on_id order, proving both `graph <id>` and
+// `graph --all` match upstream DoltStore.GetDependencyRecords (beadshx-tauv).
+func verifyDirectServerGraphDependencyOrder(t *testing.T, upstream string, candidate string, port int) {
+	t.Helper()
+	project := newDirectServerProject(t, upstream, port, "bhxd")
+	src := bdDirectCreate(t, upstream, project, "Order source", "--id", "bhxd-ord-src")
+	targetA := "bhxd-ord-a"
+	var targetB string
+	for i := 1; i <= 100; i++ {
+		candidateID := fmt.Sprintf("bhxd-ord-b%02d", i)
+		if depid.New(src.ID, candidateID) < depid.New(src.ID, targetA) {
+			targetB = candidateID
+			break
+		}
+	}
+	if targetB == "" {
+		t.Fatalf("failed to find explicit target ID with depid < depid(%q, %q)", src.ID, targetA)
+	}
+	bdDirectCreate(t, upstream, project, "Order target A", "--id", targetA)
+	bdDirectCreate(t, upstream, project, "Order target B", "--id", targetB)
+	runDirectCommand(t, upstream, project, "dep", "add", src.ID, targetA)
+	runDirectCommand(t, upstream, project, "dep", "add", src.ID, targetB)
+
+	db := openDirectServerDB(t, project)
+	rows, err := db.Query(`SELECT COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external) FROM dependencies WHERE issue_id = ?`, src.ID)
+	if err != nil {
+		t.Fatalf("query natural dependency order: %v", err)
+	}
+	var naturalTargets []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			_ = rows.Close()
+			t.Fatalf("scan natural dependency order: %v", err)
+		}
+		naturalTargets = append(naturalTargets, target)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate natural dependency order: %v", err)
+	}
+	if !reflect.DeepEqual(naturalTargets, []string{targetB, targetA}) {
+		t.Fatalf("expected Dolt natural order [%s %s] (opposite alphabetical), got %v", targetB, targetA, naturalTargets)
+	}
+
+	before := snapshotBeadsHXDirectServerState(t, project)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"graph", []string{"graph", src.ID, "--json"}},
+		{"graph-all", []string{"graph", "--all", "--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := runDirectJSON(t, upstream, project, tc.args...)
+			got := runDirectJSON(t, candidate, project, tc.args...)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("BeadsHX direct-server %s differs from upstream\nwant: %#v\n got: %#v", tc.name, want, got)
+			}
+		})
+	}
+	after := snapshotBeadsHXDirectServerState(t, project)
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("BeadsHX direct-server graph order reads changed persistent state\nbefore: %#v\n after: %#v", before, after)
 	}
 }
 

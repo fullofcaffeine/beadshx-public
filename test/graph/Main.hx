@@ -26,6 +26,7 @@ import beadshx.relation.GraphExternal.readResolvedTarget;
 import beadshx.relation.GraphExternal.selectGraphRows;
 import beadshx.relation.GoSort.goPdqsort;
 import beadshx.relation.GoSort.goSortSlice;
+import beadshx.store.SqlGraphDependencyQuery;
 import beadshx.store.SqlRowCap;
 
 /** Generated keys for one Go sort.Slice oracle case, and the labels the oracle prints for them. */
@@ -67,6 +68,7 @@ class Main {
 		allGraphContracts();
 		externalRowContracts();
 		rowCapContracts();
+		dependencyQueryContracts();
 		Sys.println("graph Haxe contracts: PASS");
 	}
 
@@ -148,6 +150,24 @@ class Main {
 		equal(SqlRowCap.limitClause(1), " LIMIT 2");
 		equal(SqlRowCap.limitClause(2147483646), " LIMIT 2147483647");
 		equal(SqlRowCap.limitClause(2147483647), " LIMIT 2147483648");
+	}
+
+	/**
+		Embedded and proxied graph reads match issueops.GetDependencyRecordsForIssuesInTx
+		(`ORDER BY issue_id, depends_on_id, type, id`), while direct-server graph reads
+		match DoltStore.GetDependencyRecords / getWispDependencyRecords (`WHERE issue_id = ?`
+		with no `ORDER BY`) (beadshx-tauv).
+	**/
+	static function dependencyQueryContracts():Void {
+		final target = "COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external)";
+		equal(SqlGraphDependencyQuery.orderedBatch("dependencies", 1),
+			'SELECT issue_id, $target AS depends_on_id, type, created_at, created_by, metadata, thread_id FROM dependencies WHERE issue_id IN (?) ORDER BY issue_id, depends_on_id, type, id');
+		equal(SqlGraphDependencyQuery.orderedBatch("wisp_dependencies", 3),
+			'SELECT issue_id, $target AS depends_on_id, type, created_at, created_by, metadata, thread_id FROM wisp_dependencies WHERE issue_id IN (?,?,?) ORDER BY issue_id, depends_on_id, type, id');
+		equal(SqlGraphDependencyQuery.naturalSingle("dependencies"),
+			'SELECT issue_id, $target AS depends_on_id, type, created_at, created_by, metadata, thread_id FROM dependencies WHERE issue_id = ?');
+		equal(SqlGraphDependencyQuery.naturalSingle("wisp_dependencies"),
+			'SELECT issue_id, $target AS depends_on_id, type, created_at, created_by, metadata, thread_id FROM wisp_dependencies WHERE issue_id = ?');
 	}
 
 	static function cycleContracts():Void {

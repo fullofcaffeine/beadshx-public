@@ -3,6 +3,7 @@ package beadshx.store;
 import beadshx.nativeextern.context.Context;
 import beadshx.relation.RelatedIssue;
 import beadshx.store.ServerSession.ServerRead;
+import beadshx.store.SqlGraphDependencyQuery.GraphDependencyOrder;
 import beadshx.store.SqlGraphReader.AllGraphLoad;
 import beadshx.store.SqlGraphReader.GraphLoad;
 
@@ -10,6 +11,12 @@ import beadshx.store.SqlGraphReader.GraphLoad;
 	Direct and proxied Dolt SQL server `bd graph`, `bd graph --all`, and
 	`bd graph check` reads, owned by authored Haxe (`beadshx-93q9.6.10`,
 	`beadshx-93q9.6.12`).
+
+	Direct-server subgraph and `--all` reads request `NaturalTableOrder` so
+	per-issue dependency rows match upstream `DoltStore.GetDependencyRecords`
+	and `getWispDependencyRecords` (`WHERE issue_id = ?` with no `ORDER BY`)
+	(`beadshx-tauv`). Proxied-server session reads keep `OrderedByTarget` to
+	match upstream `issueops.GetDependencyRecordsForIssuesInTx`.
 **/
 @:goNative
 final class ServerGraphReader {
@@ -22,8 +29,8 @@ final class ServerGraphReader {
 	}
 
 	public static function readSubgraph(beadsDir:String, rootId:String):StoreResult<GraphLoad> {
-		return afterCallerWords(ServerSession.withRead(beadsDir, (context, transaction) -> SqlGraphReader.readGraphSubgraph(context, transaction, rootId),
-			true),
+		return afterCallerWords(ServerSession.withRead(beadsDir,
+			(context, transaction) -> SqlGraphReader.readGraphSubgraphWithOrder(context, transaction, rootId, NaturalTableOrder), true),
 			"failed to get issue");
 	}
 
@@ -47,7 +54,8 @@ final class ServerGraphReader {
 	}
 
 	public static function readAll(beadsDir:String, maxRows:Int):StoreResult<AllGraphLoad> {
-		return finishAllGraphs(ServerSession.withRead(beadsDir, (context, transaction) -> SqlGraphReader.readAllGraphs(context, transaction, maxRows), true));
+		return finishAllGraphs(ServerSession.withRead(beadsDir,
+			(context, transaction) -> SqlGraphReader.readAllGraphsWithOrder(context, transaction, maxRows, NaturalTableOrder), true));
 	}
 
 	public static function readAllFromSession(session:ServerSession, ctx:Context, maxRows:Int):StoreResult<AllGraphLoad> {

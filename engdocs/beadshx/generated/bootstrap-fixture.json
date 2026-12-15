@@ -1633,7 +1633,7 @@
       },
       {
         "path": "src/beadshx/store/ServerGraphReader.hx",
-        "sha256": "92c508378198e0c9b7ec483da020d4d92a56b0fafbc737df59f9cc9c73d80287"
+        "sha256": "dc814fde26c87a0f8051f3a2e09d713c4dfaa43173c8cfa92dab817c534a8caf"
       },
       {
         "path": "src/beadshx/store/ServerInfoReader.hx",
@@ -1736,8 +1736,12 @@
         "sha256": "254755aaa7436c6c63b773e10f2fd5efcc87ed743ba572f1a11d35b5a1f0f355"
       },
       {
+        "path": "src/beadshx/store/SqlGraphDependencyQuery.hx",
+        "sha256": "ea8213d2b0580d30525c6a6ede48ba8797477c609757733fc115874c2c908040"
+      },
+      {
         "path": "src/beadshx/store/SqlGraphReader.hx",
-        "sha256": "3ace8ced9c71800b843d9994835047852ae505f38d883268dc13461371a9dae2"
+        "sha256": "7e9df0ad46026a5670010a6580a831fe81d6d9eb010df98eeea0a2a06dda3aeb"
       },
       {
         "path": "src/beadshx/store/SqlHistoryReader.hx",
@@ -1937,11 +1941,11 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "38136e00790b3407216d3f7001ce2f520bc02d5308c078e736f6de5343b8cdfc"
+      "sha256": "7c67bc58a09c812070e8fbd38a102fa54d7bee5279ae9afe9d070e95d52aa07e"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
-      "sha256": "638a3f03a5e3ea84f055ab5364ca5acb797dea43c7c559c5e02bb6e262d79888"
+      "sha256": "e900b9f7666b063dae3ffc36fa9410f81737cf36da4fc2841737cee33f4be9da"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_bootstrap_commandprocess.go",
@@ -2841,7 +2845,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_servergraphreader.go",
-      "sha256": "ec5514806b9321b315f8a49cc918babb5bc460c3f2b4468a362089581444c83b"
+      "sha256": "1b1d04c3fe5186b38da78c523f2d0d0be77075359e17d50d40e974c754cadf57"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_serverinforeader.go",
@@ -2944,8 +2948,12 @@
       "sha256": "85994132f8fdb18cc6cf188c8cfac1f34929f8a06d431c3c5c30e33163a4a1c8"
     },
     {
+      "path": "bdhx/haxego_generated_module_beadshx_store_sqlgraphdependencyquery.go",
+      "sha256": "f825f734e5891b563afa4dc4fabf87e17550fdd69f8fc7090718f0475e1b1deb"
+    },
+    {
       "path": "bdhx/haxego_generated_module_beadshx_store_sqlgraphreader.go",
-      "sha256": "969ad074630ad239d9bfb2e9b3be739a4cb5725ec78be2484c1edb6889ad0fca"
+      "sha256": "4a688e2fbde8bfd1c0e8c2ba35e88b295fc22f34b6bed1e26e50d9d158c52d54"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_sqlhistoryreader.go",
