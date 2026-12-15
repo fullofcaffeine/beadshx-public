@@ -13334,6 +13334,7 @@
             "database/debug-help-flag",
             "database/debug-list",
             "database/debug-list-format",
+            "database/debug-list-format-go-types",
             "database/debug-list-json",
             "database/debug-local-only-list",
             "database/debug-metadata-default-database-list-json",
@@ -22911,42 +22912,6 @@
         "evidence": "ev:limits",
         "section": "Commands and output",
         "quote": "`events tail --follow` and `events prune` report that they are not available yet"
-      }
-    },
-    {
-      "id": "diff:facade-debug-config-load",
-      "summary": "With BD_DEBUG set, a read that a native facade serves logs one more config load after upstream's debug lines; with --verbose alone, the facade logs no debug line.",
-      "category": "output",
-      "disposition": "fix_planned",
-      "trackingTask": "beadshx-93q9.6",
-      "affects": [
-        "cmd:bd/children",
-        "cmd:bd/count",
-        "cmd:bd/dep/list",
-        "cmd:bd/info",
-        "cmd:bd/label/list",
-        "cmd:bd/label/list-all",
-        "cmd:bd/list",
-        "cmd:bd/orphans",
-        "cmd:bd/ping",
-        "cmd:bd/query",
-        "cmd:bd/ready",
-        "cmd:bd/search",
-        "cmd:bd/show",
-        "cmd:bd/stale",
-        "cmd:bd/status"
-      ],
-      "profiles": [
-        "prof:portable-nocgo",
-        "prof:release-cgo"
-      ],
-      "scenarios": [
-        "candidate-only/debug-list-format-go-types-facade"
-      ],
-      "source": {
-        "evidence": "ev:limits",
-        "section": "Commands and output",
-        "quote": "A read that a native facade still serves loads the config once more"
       }
     },
     {

@@ -109,10 +109,10 @@ func TestMigratingConfigLoadFails(t *testing.T) {
 
 func TestAliasedMigratingConfigLoadFails(t *testing.T) {
 	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/list_format.go", "import (\n",
+	replaceOnce(t, repository, "readonlyfacade/embedded_cgo.go", "import (\n",
 		"import (\n\tcf \"github.com/steveyegge/beads/internal/configfile\"\n")
-	appendTo(t, repository, "readonlyfacade/list_format.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
-	requireFailure(t, repository, "readonlyfacade/list_format.go", "calls configfile.Load")
+	appendTo(t, repository, "readonlyfacade/embedded_cgo.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
+	requireFailure(t, repository, "readonlyfacade/embedded_cgo.go", "calls configfile.Load")
 }
 
 func TestWritableEmbeddedOpenFails(t *testing.T) {

@@ -312,16 +312,6 @@ exists. Each item has a difference record in the
   `ready` and `children` report that they are not available yet for
   server-mode workspaces, because `bdhx` cannot count the issues for
   upstream's note there.
-- With `BD_DEBUG` set, `bdhx` prints upstream's debug lines (see
-  [Configuration](configuration.md#debug-lines)). A read that a native facade
-  still serves loads the config once more, and so prints the
-  `Debug: loaded config from ...` lines of one more load after upstream's
-  lines: every read of a server-mode workspace. With `--verbose` and
-  without `BD_DEBUG`, the facade prints no debug lines. So when a
-  server-mode workspace names a socket that does not answer and the server
-  answers over TCP, `bdhx` does not print upstream's `dolt: socket <path>
-  unreachable, falling back to TCP <address>`. These reads move to Haxe
-  with the facade (beadshx-93q9.6).
 - `bdhx` renders every `list --format` Go template in Haxe (see
   [Read commands](read-commands.md#list---format-templates)), with real Go
   `time.Time` and `time.Duration` values, upstream's `--limit` hint, and

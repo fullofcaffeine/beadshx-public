@@ -1,7 +1,7 @@
 {
   "description": "Link one refusal scenario to two differences.",
-  "filter": "(.differences[] | select(.id == \"diff:facade-debug-config-load\") | .scenarios) |= (. + [\"candidate-only/count-shared-server-unported\"] | sort)",
+  "filter": "(.differences[] | select(.id == \"diff:events-follow-and-prune\") | .scenarios) |= (. + [\"candidate-only/count-shared-server-unported\"] | sort)",
   "expect": [
-    "refusal scenario candidate-only/count-shared-server-unported is listed by 2 differences (diff:facade-debug-config-load, diff:shared-server-refusal); it must demonstrate one"
+    "refusal scenario candidate-only/count-shared-server-unported is listed by 2 differences (diff:events-follow-and-prune, diff:shared-server-refusal); it must demonstrate one"
   ]
 }

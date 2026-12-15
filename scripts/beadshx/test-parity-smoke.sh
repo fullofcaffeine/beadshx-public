@@ -10512,14 +10512,11 @@ compare_real_database embedded-status-without-native-open exact --readonly statu
 compare_real_database embedded-orphans-without-native-open exact --readonly orphans --label absent-orphan-label --json
 # The only store use of types --sections is the pre-run's open.
 compare_real_database embedded-types-sections-without-native-open exact --readonly types --sections --json
-# A list --format template that needs upstream's Go types runs in the Go facade (see the list --format
-# cases), whose store open loads config.yaml once more and logs it. The template renders once for each
-# dependency row, and the bug has none, so stdout stays empty.
-candidate_only_exit=0
-expect_candidate_failure debug-list-format-go-types-facade "" \
-	$'Debug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml\nDebug: loaded config from <work>/.beads/config.yaml' \
-	"" list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}'
-candidate_only_exit=1
+# Every list --format template now renders in authored Haxe (no Go facade config reload), so BD_DEBUG
+# matches upstream's exact config-load lines. The template renders once for each dependency row, and the
+# bug has none, so stdout stays empty.
+compare_real_database debug-list-format-go-types exact \
+	list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}'
 real_database_extra_env=(BEADSHX_PARITY_EXTRA=1)
 
 # --verbose (-v) is a root flag. Upstream's pre-run turns on the debug lines that BD_DEBUG turns on
@@ -10539,8 +10536,7 @@ compare_real_database verbose-where-json exact --verbose where --json
 compare_real_database verbose-list exact -v list
 compare_real_database verbose-list-json exact list --json --verbose
 compare_real_database verbose-list-format exact list --format '{{.ID}} {{.Title}}' -v
-# A template that needs upstream's Go types runs in the Go facade, whose own config load logs only under
-# BD_DEBUG (see debug-list-format-go-types-facade), so --verbose prints upstream's lines alone.
+# Every list --format template renders in authored Haxe, so --verbose prints upstream's lines alone.
 compare_real_database verbose-list-format-go-types exact \
 	list --id "$real_database_bug_id" --format '{{printf "%T" .Type}}' -v
 compare_real_database verbose-show exact show "$real_database_bug_id" -v
