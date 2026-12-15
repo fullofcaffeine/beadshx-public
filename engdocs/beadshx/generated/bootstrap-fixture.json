@@ -624,50 +624,6 @@
         "sha256": "c20d81a763b448e4c607ece62af6c94ebac263d576c2a294803c41258c1c93b9"
       },
       {
-        "path": "src/beadshx/nativeextern/issueops/AnchorEdges.hx",
-        "sha256": "928dd44dec5b0b26672d4e9f57414b626fcb832183ddcfa95ca21a49a0aa84ef"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/Dependency.hx",
-        "sha256": "289c4d25a0f4c09dd28b210a1c04210794043da6b9a350a3126896b18a89b1d1"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/DependencyType.hx",
-        "sha256": "b75663f48992f104b66a20dc741df9f3636f194455d29376f78454bc0e18e950"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/EdgeReadRequest.hx",
-        "sha256": "ac567af6839b67564b0965c411635eed156838b641d1a4b3f6d2b34653f59cfe"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/EdgeReadResult.hx",
-        "sha256": "949a87f4db3818e7b27bbe6d06b2e465d342818e6b3da33cce0a20a86b58f8f8"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/EdgeReader.hx",
-        "sha256": "6a5981d833711b916f4f85bc77aa4f658d9908799a10286279c77a5a6b021269"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/EdgeReaderResult.hx",
-        "sha256": "cd6b8b416140b732ffba99b35adc605f88b5b8fc664f5001171b4013ab25f28f"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/IssuePage.hx",
-        "sha256": "1c81c27d4ef668a759186a4dc3cd87949ae81a1d458e96b02a5f262a880898d8"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/ListRequest.hx",
-        "sha256": "6e1862a6be2f7b2bef6dda5e9215dabd72a42e126908f6ecc29d0af8476ac0b0"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/Reader.hx",
-        "sha256": "0288acd4ccce04504696fd03c6c24ac48faca75dbb19b2798d3ad45ce2658a01"
-      },
-      {
-        "path": "src/beadshx/nativeextern/issueops/ReaderListResult.hx",
-        "sha256": "2a4310f715fedd36fe4aea39d47ba5e160c985cf88371b8d45c09bff9d9ffa87"
-      },
-      {
         "path": "src/beadshx/nativeextern/lipgloss/LipglossPkg.hx",
         "sha256": "25a66d5e68e0856ab898169beceac7587bae3af9a7de52b593dd1632810e6d88"
       },
