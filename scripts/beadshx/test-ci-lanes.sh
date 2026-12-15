@@ -56,6 +56,8 @@ done
 for lane in bootstrap upstream-oracle parity-smoke proxied-readonly direct-server-readonly nocgo-smoke license output-contracts performance-baseline secret-scan evidence-gate; do
     grep -Fq "scripts/beadshx/ci-hosted.sh $lane" "$workflow"
 done
+sed -n '/^  bootstrap:/,/^  upstream-oracle:/p' "$workflow" |
+    grep -Fq 'include-hidden-files: true'
 sed -n '/^  secret-scan:/,/^  evidence-gate:/p' "$workflow" |
     grep -Fq 'fetch-depth: 0'
 sed -n '/^  output-contracts:/,/^  secret-scan:/p' "$workflow" |
