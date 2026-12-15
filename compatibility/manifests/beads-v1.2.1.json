@@ -74,7 +74,7 @@
       "path": "compatibility/native-pressure/policy.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "0ea1c8441c4741f781cbf2cfea94287a58c23c15313d7f888d46b7593c860a77",
+      "sha256": "1c76b362f0a572771ddab94772071dd021617ebc01ad2301942740f821f35d54",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
@@ -968,11 +968,6 @@
         "id": "nb:facade/readonlyfacade",
         "kind": "go_facade",
         "path": "internal/beadshx/readonlyfacade"
-      },
-      {
-        "id": "nb:facade/watchfacade",
-        "kind": "go_facade",
-        "path": "internal/beadshx/watchfacade"
       },
       {
         "id": "nb:feature/callback-boundaries",
@@ -13258,8 +13253,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/readonlyfacade",
-            "nb:facade/watchfacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {
@@ -19418,8 +19412,7 @@
           "state": "pending",
           "owner": "beadshx-m02.4",
           "known": [
-            "nb:facade/readonlyfacade",
-            "nb:facade/watchfacade"
+            "nb:facade/readonlyfacade"
           ]
         },
         "performance": {

@@ -67,6 +67,9 @@ extern class OsPkg {
 	/** `os.ErrProcessDone`: what signalling a process that has ended returns. */
 	@:go.name("ErrProcessDone") public static var errProcessDone(default, never):go.NativeError;
 
+	/** `os.Interrupt`: the standard process interrupt signal (`SIGINT`). */
+	@:go.name("Interrupt") public static var interrupt(default, never):Signal;
+
 	@:go.name("IsNotExist") public static function isNotExist(error:go.NativeError):Bool;
 
 	/** On Unix this always succeeds without touching the process; `Process.signal` then probes it. */

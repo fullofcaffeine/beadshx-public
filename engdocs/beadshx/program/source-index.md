@@ -42,7 +42,7 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `4ff3cd5d87490f505cbcf9bac672d04fc3025443`.
+Required BeadsHX compiler revision: `95fac793c850d1070c079cdfa13ec0e7b8875fad`.
 This revision includes the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
@@ -284,6 +284,14 @@ eliminating O(n) UTF-8 rescans on `String.charAt`, `String.charCodeAt`, and
 native + Windows `golangci-lint`, and byte-exact deep-metadata `bdhx list --json`
 benchmarks (depth=800: 19,221.65s -> 2.88s, 6,665x faster; depth=2000: 5.84s;
 depth=5000: 46.65s).
+
+Compiler tasks `haxe_go-vfp.9.1`, `haxe_go-vfp.9.3`, and `haxe_go-4etb.2`
+(PRs #169, #170, #171) add the Go-native capability matrix, the typed blocking
+Go `select` macro DSL (`go.Select.run`) plus `go.PriorityPoll`, and typed native
+Go channel carriers (`go.NativeChan<T>`, `go.NativeRecvChan<T>`,
+`go.NativeSendChan<T>`, `go.NativeValue<T>`) with direct `go.Select.run`
+integration for `os/signal.Notify` and `time.Ticker.C`, unblocking deletion of
+`internal/beadshx/watchfacade` (`beadshx-93q9.3`).
 
 Reviewed current authority:
 

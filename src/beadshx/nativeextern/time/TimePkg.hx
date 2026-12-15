@@ -40,4 +40,14 @@ extern class TimePkg {
 	@:go.valueReturn
 	@:go.name("Since")
 	public static function since(value:Time):Duration;
+
+	/** `time.Duration(nanoseconds)`: constructs a Go duration from a signed nanosecond count. */
+	@:go.valueReturn
+	@:go.name("Duration")
+	public static function duration(nanoseconds:Int):Duration;
+
+	/** `time.NewTicker`: starts a periodic Go ticker firing every `interval`. */
+	@:go.valueArgs("0")
+	@:go.name("NewTicker")
+	public static function newTicker(interval:Duration):Ticker;
 }

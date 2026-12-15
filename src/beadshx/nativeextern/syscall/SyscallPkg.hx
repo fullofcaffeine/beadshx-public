@@ -19,4 +19,7 @@ extern class SyscallPkg {
 
 	/** On Windows, the error that upstream's lockfile also counts as a held lock. */
 	@:go.name("EWOULDBLOCK") public static var ewouldblock(default, never):go.NativeError;
+
+	/** `syscall.SIGTERM`: termination signal accepted by `os/signal.Notify`. */
+	@:go.name("SIGTERM") public static var sigterm(default, never):beadshx.nativeextern.os.Signal;
 }

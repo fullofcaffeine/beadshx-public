@@ -9,11 +9,9 @@
     "internal/beadshx/readonlyfacade/facade_test.go",
     "internal/beadshx/readonlyfacade/list_format.go",
     "internal/beadshx/readonlyfacade/list_format_test.go",
-    "internal/beadshx/readonlyfacade/nullable_strings_test.go",
-    "internal/beadshx/watchfacade/facade.go",
-    "internal/beadshx/watchfacade/facade_test.go"
+    "internal/beadshx/readonlyfacade/nullable_strings_test.go"
   ],
-  "nonTestLines": 1131,
+  "nonTestLines": 1070,
   "imports": [
     "bytes",
     "context",
@@ -28,11 +26,9 @@
     "github.com/steveyegge/beads/internal/types",
     "github.com/steveyegge/beads/issueops",
     "os",
-    "os/signal",
     "sort",
     "strconv",
     "strings",
-    "syscall",
     "text/template",
     "time"
   ]

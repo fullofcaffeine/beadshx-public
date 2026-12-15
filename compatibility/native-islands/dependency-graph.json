@@ -49,8 +49,7 @@
       "github.com/steveyegge/beads/issueops",
       "github.com/steveyegge/beads/journalops",
       "github.com/steveyegge/beads/memoryops"
-    ],
-    "github.com/steveyegge/beads/internal/beadshx/watchfacade": []
+    ]
   },
   "externPackages": {},
   "upstreamExterns": 0
