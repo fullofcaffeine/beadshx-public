@@ -21,9 +21,11 @@ mkdir -p "$binary_root"
 				exit 1
 			fi
 		done
-	go test -tags gms_pure_go \
-		./internal/beadshx/... \
-		./generated/go/bdhx
+	test_packages=(./generated/go/bdhx)
+	if [[ -n "$(find "$repository_root/internal/beadshx" -type f -name '*.go' 2>/dev/null)" ]]; then
+		test_packages=(./internal/beadshx/... "${test_packages[@]}")
+	fi
+	go test -tags gms_pure_go "${test_packages[@]}"
 	go build -tags gms_pure_go -trimpath -ldflags='-s -w' \
 		-o "$binary_root/bdhx" ./generated/go/bdhx
 )

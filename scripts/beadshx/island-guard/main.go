@@ -218,9 +218,9 @@ func loadBaseline(path string) (baseline, error) {
 		return baseline{}, fmt.Errorf("parse %s: %w", baselinePath, err)
 	}
 	if recorded.SchemaVersion != 1 || recorded.Root != islandRoot || !validFiles(recorded.Files) ||
-		recorded.NonTestLines <= 0 || !sort.StringsAreSorted(recorded.Imports) {
+		recorded.NonTestLines < 0 || !sort.StringsAreSorted(recorded.Imports) {
 		return baseline{}, fmt.Errorf("%s must have schemaVersion 1, root %q, sorted distinct .go files under the root, "+
-			"positive nonTestLines and sorted imports", baselinePath, islandRoot)
+			"non-negative nonTestLines and sorted imports", baselinePath, islandRoot)
 	}
 	return recorded, nil
 }
@@ -245,7 +245,11 @@ func writeBaseline(path string, next any) error {
 }
 
 func measure(root string) (measurement, error) {
-	result := measurement{packages: map[string]*islandPackage{}}
+	result := measurement{
+		files:    []string{},
+		imports:  []string{},
+		packages: map[string]*islandPackage{},
+	}
 	imports := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -299,11 +303,8 @@ func measure(root string) (measurement, error) {
 		result.violations = append(result.violations, writeViolations(fileSet, file)...)
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return measurement{}, fmt.Errorf("scan %s: %w", islandRoot, err)
-	}
-	if result.nonTestFiles == 0 {
-		return measurement{}, errors.New("found no non-test Go files under " + islandRoot)
 	}
 	sort.Strings(result.files)
 	for importPath := range imports {

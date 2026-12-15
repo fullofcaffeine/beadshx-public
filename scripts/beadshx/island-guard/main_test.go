@@ -10,28 +10,6 @@ import (
 
 const repositoryRoot = "../../.."
 
-// copyRepository copies the islands and their baseline into a temporary
-// repository, so that a test can change them without touching the real tree.
-func copyRepository(t *testing.T) string {
-	t.Helper()
-	repository := t.TempDir()
-	if err := os.CopyFS(filepath.Join(repository, islandRoot), os.DirFS(filepath.Join(repositoryRoot, islandRoot))); err != nil {
-		t.Fatalf("copy islands: %v", err)
-	}
-	baseline, err := os.ReadFile(filepath.Join(repositoryRoot, baselinePath))
-	if err != nil {
-		t.Fatalf("read baseline: %v", err)
-	}
-	target := filepath.Join(repository, baselinePath)
-	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-		t.Fatalf("create baseline directory: %v", err)
-	}
-	if err := os.WriteFile(target, baseline, 0o600); err != nil {
-		t.Fatalf("write baseline: %v", err)
-	}
-	return repository
-}
-
 // replaceOnce replaces the first old in an island file and fails when old is
 // absent, so a moved anchor cannot make a test pass silently.
 func replaceOnce(t *testing.T, repository, file, old, replacement string) {
@@ -89,47 +67,55 @@ func TestCommittedIslandsMatchTheBaseline(t *testing.T) {
 }
 
 func TestAddedLineFails(t *testing.T) {
-	repository := copyRepository(t)
-	appendTo(t, repository, "readonlyfacade/facade.go", "// one more handwritten line\n")
+	repository := syntheticRepository(t)
+	appendTo(t, repository, "alpha/alpha.go", "// one more handwritten line\n")
 	requireFailure(t, repository, "grew from", "port the behavior to Haxe")
 }
 
 func TestAddedImportFails(t *testing.T) {
-	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/facade.go", "import (\n", "import (\n\t_ \"net/http\"\n")
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "import \"strings\"\n", "import (\n\t_ \"net/http\"\n\t\"strings\"\n)\n")
 	requireFailure(t, repository, `new import "net/http"`)
 }
 
 func TestMigratingConfigLoadFails(t *testing.T) {
-	repository := copyRepository(t)
-	appendTo(t, repository, "readonlyfacade/facade.go",
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "import \"strings\"\n",
+		"import (\n\t\"github.com/steveyegge/beads/internal/configfile\"\n\t\"strings\"\n)\n")
+	appendTo(t, repository, "alpha/alpha.go",
 		"\nfunc guardProbe() { _, _ = configfile.Load(\"\") }\n")
-	requireFailure(t, repository, "readonlyfacade/facade.go", "calls configfile.Load")
+	requireFailure(t, repository, "alpha/alpha.go", "calls configfile.Load")
 }
 
 func TestAliasedMigratingConfigLoadFails(t *testing.T) {
-	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/embedded_cgo.go", "import (\n",
-		"import (\n\tcf \"github.com/steveyegge/beads/internal/configfile\"\n")
-	appendTo(t, repository, "readonlyfacade/embedded_cgo.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
-	requireFailure(t, repository, "readonlyfacade/embedded_cgo.go", "calls configfile.Load")
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "import \"strings\"\n",
+		"import (\n\tcf \"github.com/steveyegge/beads/internal/configfile\"\n\t\"strings\"\n)\n")
+	appendTo(t, repository, "alpha/alpha.go", "\nfunc guardProbe() { _, _ = cf.Load(\"\") }\n")
+	requireFailure(t, repository, "alpha/alpha.go", "calls configfile.Load")
 }
 
 func TestWritableEmbeddedOpenFails(t *testing.T) {
-	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/embedded_cgo.go", "embeddeddolt.OpenReadOnly(", "embeddeddolt.Open(")
-	requireFailure(t, repository, "readonlyfacade/embedded_cgo.go", "embeddeddolt.Open")
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "import \"strings\"\n",
+		"import (\n\t\"github.com/steveyegge/beads/internal/storage/embeddeddolt\"\n\t\"strings\"\n)\n")
+	appendTo(t, repository, "alpha/alpha.go",
+		"\nfunc guardProbe() { _, _ = embeddeddolt.Open(nil, \"\", \"\", \"\") }\n")
+	requireFailure(t, repository, "alpha/alpha.go", "embeddeddolt.Open")
 }
 
 func TestWritableServerOpenFails(t *testing.T) {
-	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/facade.go", "ReadOnly:         true,", "ReadOnly:         false,")
-	requireFailure(t, repository, "readonlyfacade/facade.go", "dolt.NewFromConfigWithOptions", "ReadOnly: true")
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "import \"strings\"\n",
+		"import (\n\t\"github.com/steveyegge/beads/internal/storage/dolt\"\n\t\"strings\"\n)\n")
+	appendTo(t, repository, "alpha/alpha.go",
+		"\nfunc guardProbe() { _, _ = dolt.NewFromConfigWithOptions(nil, &dolt.Config{ReadOnly: false}) }\n")
+	requireFailure(t, repository, "alpha/alpha.go", "dolt.NewFromConfigWithOptions", "ReadOnly: true")
 }
 
 func TestShrinkFailsUntilUpdateLowersTheBaseline(t *testing.T) {
-	repository := copyRepository(t)
-	replaceOnce(t, repository, "readonlyfacade/facade.go", "// Package readonlyfacade exposes the smallest typed native surface needed by\n", "")
+	repository := syntheticRepository(t)
+	replaceOnce(t, repository, "alpha/alpha.go", "// Upper returns s in upper case.\n", "")
 	requireFailure(t, repository, "the islands shrank (", "baseline lines; 0 imports no longer used)",
 		"lower the baseline in this commit: go run ./scripts/beadshx/island-guard --update")
 	if _, err := runGuard(t, repository, true); err != nil {
@@ -141,7 +127,7 @@ func TestShrinkFailsUntilUpdateLowersTheBaseline(t *testing.T) {
 }
 
 func TestUnusedImportFailsUntilUpdateLowersTheBaseline(t *testing.T) {
-	repository := copyRepository(t)
+	repository := syntheticRepository(t)
 	baseline := filepath.Join(repository, baselinePath)
 	source, err := os.ReadFile(baseline)
 	if err != nil {
@@ -320,12 +306,12 @@ func TestUnrecordedFilesFailUntilUpdateRecordsThem(t *testing.T) {
 }
 
 func TestUpdateRefusesGrowth(t *testing.T) {
-	repository := copyRepository(t)
+	repository := syntheticRepository(t)
 	before, err := os.ReadFile(filepath.Join(repository, baselinePath))
 	if err != nil {
 		t.Fatal(err)
 	}
-	appendTo(t, repository, "readonlyfacade/facade.go", "// one more handwritten line\n")
+	appendTo(t, repository, "alpha/alpha.go", "// one more handwritten line\n")
 	if _, err := runGuard(t, repository, true); err == nil {
 		t.Fatal("update raised the baseline")
 	}
@@ -336,4 +322,24 @@ func TestUpdateRefusesGrowth(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("refused update still changed the baseline")
 	}
+}
+
+func TestZeroIslandsPassAndRefuseAnyNewFile(t *testing.T) {
+	repository := syntheticRepository(t)
+	if err := os.RemoveAll(filepath.Join(repository, islandRoot)); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure(t, repository, "the islands shrank (3 Go files removed; 0 of 15 baseline lines; 2 imports no longer used)", "--update")
+	if _, err := runGuard(t, repository, true); err != nil {
+		t.Fatalf("update refused zero islands: %v", err)
+	}
+	output, err := runGuard(t, repository, false)
+	if err != nil {
+		t.Fatalf("zero islands failed: %v", err)
+	}
+	if !strings.Contains(output, "native islands: PASS (0 Go files, none new; 0 non-test lines; 0 imports;") {
+		t.Fatalf("unexpected zero-island report:\n%s", output)
+	}
+	writeIslandFile(t, repository, "newfacade/facade.go", "package newfacade\n")
+	requireFailure(t, repository, "new Go file internal/beadshx/newfacade/facade.go", "ADR 0010")
 }

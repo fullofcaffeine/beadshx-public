@@ -965,11 +965,6 @@
     "owner": "beadshx-m02.4",
     "records": [
       {
-        "id": "nb:facade/readonlyfacade",
-        "kind": "go_facade",
-        "path": "internal/beadshx/readonlyfacade"
-      },
-      {
         "id": "nb:feature/callback-boundaries",
         "source": "inv:native-pressure-policy#featureRanks/callback-boundaries",
         "kind": "compiler_feature"
@@ -5036,10 +5031,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -11525,10 +11517,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -13251,10 +13240,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -16635,10 +16621,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -16740,10 +16723,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -17445,10 +17425,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -17662,10 +17639,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -18980,10 +18954,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -19410,10 +19381,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -19823,10 +19791,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",
@@ -20055,10 +20020,7 @@
         },
         "nativeBoundaries": {
           "state": "pending",
-          "owner": "beadshx-m02.4",
-          "known": [
-            "nb:facade/readonlyfacade"
-          ]
+          "owner": "beadshx-m02.4"
         },
         "performance": {
           "state": "pending",

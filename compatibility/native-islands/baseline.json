@@ -1,29 +1,7 @@
 {
   "schemaVersion": 1,
   "root": "internal/beadshx",
-  "files": [
-    "internal/beadshx/readonlyfacade/config_warning_cgo_test.go",
-    "internal/beadshx/readonlyfacade/embedded_cgo.go",
-    "internal/beadshx/readonlyfacade/embedded_nocgo.go",
-    "internal/beadshx/readonlyfacade/facade.go",
-    "internal/beadshx/readonlyfacade/facade_test.go",
-    "internal/beadshx/readonlyfacade/nullable_strings_test.go"
-  ],
-  "nonTestLines": 919,
-  "imports": [
-    "context",
-    "errors",
-    "fmt",
-    "github.com/steveyegge/beads/internal/config",
-    "github.com/steveyegge/beads/internal/configfile",
-    "github.com/steveyegge/beads/internal/storage",
-    "github.com/steveyegge/beads/internal/storage/dolt",
-    "github.com/steveyegge/beads/internal/storage/embeddeddolt",
-    "github.com/steveyegge/beads/internal/storage/issueops",
-    "github.com/steveyegge/beads/internal/types",
-    "github.com/steveyegge/beads/issueops",
-    "os",
-    "strconv",
-    "time"
-  ]
+  "files": [],
+  "nonTestLines": 0,
+  "imports": []
 }

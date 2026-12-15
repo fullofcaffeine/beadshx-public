@@ -6,11 +6,8 @@ colors. For the differences that remain, see [Limits](limits.md).
 
 ## Commands
 
-The command handlers are authored Haxe. Some storage reads still go through
-small typed Go facades under `internal/beadshx/`, which may only shrink. In
-an embedded workspace, `list`, `ready`, `show`, `count`, `search`, `query`,
-`ping`, `info`, `status` and `orphans` read the database in authored Haxe. A server-mode or proxied-server
-workspace reads it through the facades.
+The command handlers and storage reads are authored Haxe across embedded,
+server-mode, and proxied-server workspaces (with no `readonlyfacade` Go island).
 Parity tests run each command with `bdhx` and with upstream on the same
 disposable workspaces, and require the same stdout, stderr and exit code.
 

@@ -119,12 +119,10 @@ final class ServerOpen {
 	static final gatewayCache = new Map<String, CachedGatewayCredential>();
 
 	/**
-		Runs the read-only server open checks for `beadsDir`, matching
-		`readonlyfacade.openStore`'s server branch (`ReadOnly: true`,
+		Runs the read-only server open checks for `beadsDir` (`ReadOnly: true`,
 		`DisableAutoStart: true`). Warnings are buffered and emitted to stderr
-		only when this call handles the failure (so a live open that still
-		falls through to `NativeReadonlyFacade` until `beadshx-93q9.6.7` never
-		double-prints deprecation or config warnings).
+		only when this call handles the failure, so reachability probes do not
+		double-print deprecation or config warnings.
 	**/
 	public static function preflightReadOnly(beadsDir:String):ServerOpenOutcome {
 		return checkWorkspace(beadsDir, {
@@ -307,8 +305,8 @@ final class ServerOpen {
 			if (socketFallbackDebug != null)
 				writeStderr(socketFallbackDebug);
 		} else if (socketFallbackDebug != null && !bdDebugEnv && ServerOpenRules.verboseLogging) {
-			// NativeReadonlyFacade only logs under BD_DEBUG, not --verbose; emit the
-			// socket fallback notice here when --verbose alone enabled debug logging.
+			// When a caller suppresses warnings on reachable probes, still emit the
+			// socket fallback notice if --verbose alone enabled debug logging.
 			writeStderr(socketFallbackDebug);
 		}
 

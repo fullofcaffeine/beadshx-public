@@ -90,8 +90,13 @@ run_command() {
 			"$repository_root/scripts/beadshx/test-parity-hygiene.sh" \
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
-			(cd "$repository_root" && go test -tags gms_pure_go \
-				./internal/beadshx/... ./generated/go/bdhx ./scripts/beadshx/output-normalizers)
+			(cd "$repository_root" && {
+				test_packages=(./generated/go/bdhx ./scripts/beadshx/output-normalizers)
+				if [[ -n "$(find "$repository_root/internal/beadshx" -type f -name '*.go' 2>/dev/null)" ]]; then
+					test_packages=(./internal/beadshx/... "${test_packages[@]}")
+				fi
+				go test -tags gms_pure_go "${test_packages[@]}"
+			})
 		;;
 	generated) "$repository_root/scripts/beadshx/test-generated-governance.sh" ;;
 	identity) "$repository_root/scripts/beadshx/test-release-identity.sh" ;;
