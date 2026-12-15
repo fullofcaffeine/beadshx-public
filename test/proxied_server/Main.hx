@@ -8,6 +8,8 @@ import beadshx.store.ProxiedServerRules.checkUpstreamMatch;
 import beadshx.store.ProxiedServerRules.decodeProxiedClientInfo;
 import beadshx.store.ProxiedServerRules.decodeProxyPidFile;
 import beadshx.store.ProxiedServerRules.externalDoltServerId;
+import beadshx.store.ProxiedServerRules.formatUint64Halves;
+import beadshx.store.ProxiedServerRules.formatWindowsBirthToken;
 import beadshx.store.ProxiedServerRules.hmacSha256;
 import beadshx.store.ProxiedServerRules.identReplyMatchesPidFile;
 import beadshx.store.ProxiedServerRules.parseLinuxProcStatStartTime;
@@ -225,6 +227,19 @@ class Main {
 		expectContains("team schema behind", teamServerSchemaError("db", 64, 65, quote), "bts migrate");
 		expectBool("team schema current ok", teamServerSchemaError("db", 65, 65, quote) == null, true);
 		expectContains("team identity mismatch", teamServerIdentityError("db", "id-a", "id-b", quote), "PROJECT IDENTITY MISMATCH");
+
+		// Windows FILETIME unsigned 64-bit birth tokens across bit-31 sign boundary.
+		expectEqual("windows filetime zero", formatWindowsBirthToken(0, 0), "windows-v1:0");
+		expectEqual("windows filetime max signed low", formatWindowsBirthToken(0, 0x7FFFFFFF), "windows-v1:2147483647");
+		expectEqual("windows filetime bit31 low", formatWindowsBirthToken(0, 0x80000000), "windows-v1:2147483648");
+		expectEqual("windows filetime max low", formatWindowsBirthToken(0, 0xFFFFFFFF), "windows-v1:4294967295");
+		expectEqual("windows filetime high=1 low=0", formatWindowsBirthToken(1, 0), "windows-v1:4294967296");
+		expectEqual("windows filetime high=1 bit31 low", formatWindowsBirthToken(1, 0x80000000), "windows-v1:6442450944");
+		expectEqual("windows filetime realistic bit31 low", formatWindowsBirthToken(0x01DB4F2A, 0x80000000), "windows-v1:133787657892265984");
+		expectEqual("windows filetime realistic high low", formatWindowsBirthToken(0x01DB4F2A, 0xFEDCBA98), "windows-v1:133787660020660888");
+		expectEqual("windows filetime max int64", formatWindowsBirthToken(0x7FFFFFFF, 0xFFFFFFFF), "windows-v1:9223372036854775807");
+		expectEqual("windows filetime bit63 set", formatWindowsBirthToken(0x80000000, 0), "windows-v1:9223372036854775808");
+		expectEqual("windows filetime max uint64", formatUint64Halves(0xFFFFFFFF, 0xFFFFFFFF), "18446744073709551615");
 
 		Sys.println("proxied server rules: PASS");
 	}

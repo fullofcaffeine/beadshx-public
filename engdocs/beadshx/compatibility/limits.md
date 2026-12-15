@@ -137,6 +137,14 @@ exists. Each item has a difference record in the
   available yet, before it opens anything.
 - `label list-all` reports that it is not available yet in a proxied
   workspace (beadshx-m08.90).
+- In a proxied workspace whose external Dolt sidecar
+  (`proxied_server_client_info.json`) configures client mTLS (`tls_cert` and
+  `tls_key`), `bdhx` refuses before connecting with
+  `ExternalDoltConfig: client mTLS certificates (tls_cert/tls_key) are not
+  available yet in this build`, where upstream loads the client key pair onto
+  `tls.Config.Certificates`. Server-verified TLS (`tls_required`,
+  `tls_ca_cert`, `tls_server_name` and `tls_skip_verify`) matches upstream
+  (beadshx-m08.90).
 - In a server-mode or proxied workspace, `ready --mol` reads the issues of
   the molecule as one list, and `ready --gated` reads the hooked issues, the
   gates' dependents and the molecules as one list. A failed read of that

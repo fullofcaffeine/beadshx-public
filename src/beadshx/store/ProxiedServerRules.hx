@@ -518,6 +518,38 @@ function parseLinuxProcStatStartTime(stat:String):LinuxProcStatResult {
 	return LinuxProcStartTime(startTime);
 }
 
+/**
+	Formats an unsigned 64-bit Windows FILETIME (`(uint64(high) << 32) | uint64(low)`)
+	as `windows-v1:<uint64>`.
+
+	Accepts either unsigned `[0, 0xFFFFFFFF]` values (from 64-bit Go `int(uint32)`)
+	or signed 32-bit two's-complement values (from 32-bit targets / Haxe `--interp`),
+	splitting each 32-bit half into unsigned 16-bit limbs before base-10 conversion
+	so bit 31 never corrupts or sign-flips the decimal token.
+**/
+function formatWindowsBirthToken(highDateTime:Int, lowDateTime:Int):String {
+	return "windows-v1:" + formatUint64Halves(highDateTime, lowDateTime);
+}
+
+/** Formats the unsigned 64-bit integer `(uint32(high) << 32) | uint32(low)` in base 10. */
+function formatUint64Halves(high:Int, low:Int):String {
+	final limbs = [(high >>> 16) & 0xFFFF, high & 0xFFFF, (low >>> 16) & 0xFFFF, low & 0xFFFF];
+	if (limbs[0] == 0 && limbs[1] == 0 && limbs[2] == 0 && limbs[3] == 0)
+		return "0";
+	final digits = new Array<String>();
+	while (limbs[0] != 0 || limbs[1] != 0 || limbs[2] != 0 || limbs[3] != 0) {
+		var rem = 0;
+		for (index in 0...4) {
+			final current = (rem << 16) | limbs[index];
+			limbs[index] = Std.int(current / 10);
+			rem = current % 10;
+		}
+		digits.push(Std.string(rem));
+	}
+	digits.reverse();
+	return digits.join("");
+}
+
 /** Formats the preview/team-server database-not-found error (`dolt_sql_provider.go:260, 289`). */
 function proxiedDatabaseNotFoundError(database:String, teamServer:Bool, detail:String, quote:String->String):String {
 	if (teamServer)

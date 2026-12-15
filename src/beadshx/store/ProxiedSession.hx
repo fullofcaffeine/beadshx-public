@@ -68,6 +68,7 @@ import beadshx.store.ProxiedServerRules.verifyIdentReply;
 import beadshx.store.SchemaSkew.ignoresSchemaSkew;
 import beadshx.store.ServerOpen.ResolvedServerConfig;
 import beadshx.store.ServerSession.ServerSessionOpen;
+import beadshx.store.SqlCustomConfigReader;
 
 private typedef ProxyEndpoint = {
 	final host:String;
@@ -106,9 +107,17 @@ final class ProxiedSession {
 
 	/**
 		Attaches to an already-running proxied workspace and returns a live
-		read-only `ServerSession`.
+		read-only `ServerSession`, matching upstream `cmd/bd/main.go:1557`'s
+		`"failed to open uow provider: "` error wrapping on failure.
 	**/
 	public static function open(beadsDir:String, databaseOverride:String):ServerSessionOpen {
+		return switch openProvider(beadsDir, databaseOverride) {
+			case ServerSessionOpened(session, config): ServerSessionOpened(session, config);
+			case ServerSessionUnavailable(message, cleanup): ServerSessionUnavailable('failed to open uow provider: ${message}', cleanup);
+		};
+	}
+
+	static function openProvider(beadsDir:String, databaseOverride:String):ServerSessionOpen {
 		final topology = switch resolveForInspection(beadsDir, databaseOverride) {
 			case Failure(message): return ServerSessionUnavailable(message, []);
 			case Success(value): value;
@@ -282,10 +291,10 @@ final class ProxiedSession {
 			cfg.rootCAs = pool;
 		}
 		if (external.tlsCert != "") {
-			final loaded = TlsPkg.loadX509KeyPair(external.tlsCert, external.tlsKey);
-			if (loaded.value2 != null)
-				return Failure('ExternalDoltConfig: load client cert/key: ${loaded.value2.text()}');
-			return Failure("ExternalDoltConfig: client mTLS certificates (tls_cert/tls_key) are not supported yet in this build");
+			// Locked haxe.go lacks named value-element slices ([]tls.Certificate) and
+			// multi-return Go callbacks (GetClientCertificate). Documented in limits.md
+			// and compatibility/manifests/beads-v1.2.1.json (diff:proxied-external-client-mtls).
+			return Failure("ExternalDoltConfig: client mTLS certificates (tls_cert/tls_key) are not available yet in this build");
 		}
 		final name = "beads-external-" + externalDoltServerId(external, NetPkg.joinHostPort);
 		final regErr = MysqlPkg.registerTLSConfig(name, cfg);
@@ -625,7 +634,7 @@ final class ProxiedSession {
 		// 2. Project identity check (only after schema check proves metadata table exists).
 		if (expectedProjectId == "")
 			return null;
-		final dbProjectId = switch readProjectId(ctx, tx) {
+		final dbProjectId = switch SqlCustomConfigReader.readMetadata(ctx, tx, "_project_id") {
 			case Failure(message): return 'uow: init schema: uow: team-server identity check on database ${StrconvPkg.quote(database)}: ${message}';
 			case Success(v): v;
 		};
@@ -659,28 +668,5 @@ final class ProxiedSession {
 		if (rowsErr != null)
 			return Failure(rowsErr.text());
 		return Success(version);
-	}
-
-	static function readProjectId(ctx:Context, tx:Tx):StoreResult<String> {
-		final queried = tx.queryNativeContext(ctx, "SELECT value FROM metadata WHERE key = ?", "_project_id");
-		if (queried.error != null)
-			return Failure(queried.error.text());
-		final rows = queried.rows;
-		var found = "";
-		if (rows.next()) {
-			final value = new NullString();
-			final scanErr = rows.scanNative(value);
-			if (scanErr != null) {
-				rows.closeNative();
-				return Failure(scanErr.text());
-			}
-			if (value.valid)
-				found = value.string;
-		}
-		final rowsErr = rows.errNative();
-		rows.closeNative();
-		if (rowsErr != null)
-			return Failure(rowsErr.text());
-		return Success(found);
 	}
 }

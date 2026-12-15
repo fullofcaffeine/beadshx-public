@@ -31,6 +31,9 @@ extern class WindowsPkg {
 	/** The error `OpenProcess` returns when the target PID does not exist. */
 	@:go.name("ERROR_INVALID_PARAMETER") public static var errorInvalidParameter(default, never):go.NativeError;
 
+	/** The error `OpenProcess` returns when a DACL denies a requested access right such as `SYNCHRONIZE`. */
+	@:go.name("ERROR_ACCESS_DENIED") public static var errorAccessDenied(default, never):go.NativeError;
+
 	/** `windows.Open(path, mode, perm)`; callers never pass `O_CREAT`, so they pass `go.NativeUint32.fromInt(0)` as Go's `uint32` perm. */
 	@:go.tupleReturn
 	@:go.tupleValueResults("0")

@@ -2,18 +2,28 @@ package beadshx.store;
 
 import beadshx.nativeextern.errors.Errors;
 import beadshx.nativeextern.windows.Filetime;
+import beadshx.nativeextern.windows.Handle;
 import beadshx.nativeextern.windows.WindowsPkg;
 import beadshx.store.Procid.ProcidAccess;
 import beadshx.store.Procid.ProcidPort;
 import beadshx.store.Procid.ProcidVerifyResult;
+import beadshx.store.ProxiedServerRules.formatWindowsBirthToken;
 
 /**
 	Windows port of `internal/procid/procid_windows.go` (`Verify`).
 
-	Opens the process with `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`,
-	verifies liveness via `WaitForSingleObject(handle, 0) == WAIT_TIMEOUT`, and
-	compares `windows-v1:<creation_filetime_uint64>` against the recorded birth
-	token.
+	Upstream opens with `PROCESS_QUERY_LIMITED_INFORMATION` (`0x1000`) and calls
+	`GetExitCodeProcess(handle, &code)` against `STILL_ACTIVE` (`259`). Because
+	the locked `haxe.go` compiler does not yet expose `*uint32` pointers
+	(`go.NativePointer` covers `Int`, `String`, `Bool`, and `go.NativeAnyMap`),
+	this port tries `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION` first to
+	verify liveness via `WaitForSingleObject(handle, 0) == WAIT_TIMEOUT`, and
+	falls back to `PROCESS_QUERY_LIMITED_INFORMATION` alone on
+	`ERROR_ACCESS_DENIED` (checking non-zero `GetProcessTimes` `exitTime` for
+	terminated handles) so restricted DACLs that deny `SYNCHRONIZE` never turn
+	a live proxy into `ProcidUnverifiable`. Creation timestamps are formatted as
+	exact unsigned 64-bit `windows-v1:<uint64>` tokens via
+	`formatWindowsBirthToken`.
 **/
 @:goBuildConstraint("windows")
 @:keep
@@ -39,6 +49,8 @@ final class WindowsProcid implements ProcidPort {
 		if (opened.value2 != null) {
 			if (Errors.matches(opened.value2, WindowsPkg.errorInvalidParameter))
 				return ProcidNotMatched;
+			if (Errors.matches(opened.value2, WindowsPkg.errorAccessDenied))
+				return verifyQueryLimitedOnly(pid, token);
 			return ProcidUnverifiable('procid: open process ${pid}: ${opened.value2.text()}');
 		}
 		final handle = opened.value1;
@@ -56,6 +68,20 @@ final class WindowsProcid implements ProcidPort {
 			WindowsPkg.closeHandle(handle);
 			return ProcidUnverifiable('procid: unexpected wait status ${waitCode}');
 		}
+		return verifyBirthToken(handle, token, false);
+	}
+
+	static function verifyQueryLimitedOnly(pid:Int, token:String):ProcidVerifyResult {
+		final opened = WindowsPkg.openProcess(WindowsPkg.processQueryLimitedInformation, false, go.NativeUint32.fromInt(pid));
+		if (opened.value2 != null) {
+			if (Errors.matches(opened.value2, WindowsPkg.errorInvalidParameter))
+				return ProcidNotMatched;
+			return ProcidUnverifiable('procid: open process ${pid}: ${opened.value2.text()}');
+		}
+		return verifyBirthToken(opened.value1, token, true);
+	}
+
+	static function verifyBirthToken(handle:Handle, token:String, checkExitTime:Bool):ProcidVerifyResult {
 		final created = new Filetime();
 		final exited = new Filetime();
 		final kernel = new Filetime();
@@ -64,8 +90,9 @@ final class WindowsProcid implements ProcidPort {
 		WindowsPkg.closeHandle(handle);
 		if (timesErr != null)
 			return ProcidUnverifiable('procid: get process times: ${timesErr.text()}');
-		final value = haxe.Int64.make(go.NativeUint32.toInt(created.highDateTime), go.NativeUint32.toInt(created.lowDateTime));
-		final current = 'windows-v1:${haxe.Int64.toStr(value)}';
+		if (checkExitTime && (go.NativeUint32.toInt(exited.highDateTime) != 0 || go.NativeUint32.toInt(exited.lowDateTime) != 0))
+			return ProcidNotMatched;
+		final current = formatWindowsBirthToken(go.NativeUint32.toInt(created.highDateTime), go.NativeUint32.toInt(created.lowDateTime));
 		return current == token ? ProcidMatched : ProcidNotMatched;
 	}
 }

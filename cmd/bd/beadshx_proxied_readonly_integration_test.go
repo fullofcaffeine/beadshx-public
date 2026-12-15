@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -159,6 +160,91 @@ func TestBeadsHXProxiedReadonly(t *testing.T) {
 	if !reflect.DeepEqual(after, before) {
 		t.Fatalf("BeadsHX proxied reads changed persistent or lifecycle state\nbefore: %#v\n after: %#v", before, after)
 	}
+
+	// Verify dolt_team_server: true identity checks end-to-end against live Dolt:
+	// matching metadata._project_id succeeds identically to upstream; mismatched
+	// project_id refuses identically to upstream.
+	t.Run("team-server-identity", func(t *testing.T) {
+		db := openProxiedDB(t, project)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		var dbProjectID string
+		err := db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE `key` = ?", "_project_id").Scan(&dbProjectID)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && dbProjectID == "") {
+			dbProjectID = "bhxp-team-server-project-id"
+			if _, execErr := db.ExecContext(ctx, "REPLACE INTO metadata (`key`, value) VALUES (?, ?)", "_project_id", dbProjectID); execErr != nil {
+				t.Fatalf("seed metadata._project_id: %v", execErr)
+			}
+		} else if err != nil {
+			t.Fatalf("read metadata._project_id: %v", err)
+		}
+
+		metadataPath := configfile.ConfigPath(project.beadsDir)
+		rawMeta, err := os.ReadFile(metadataPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", metadataPath, err)
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(rawMeta, &meta); err != nil {
+			t.Fatalf("decode %s: %v", metadataPath, err)
+		}
+		writeMeta := func(projectID string) {
+			t.Helper()
+			meta["dolt_team_server"] = true
+			meta["project_id"] = projectID
+			encoded, err := json.MarshalIndent(meta, "", "  ")
+			if err != nil {
+				t.Fatalf("encode %s: %v", metadataPath, err)
+			}
+			if err := os.WriteFile(metadataPath, append(encoded, '\n'), 0600); err != nil {
+				t.Fatalf("write %s: %v", metadataPath, err)
+			}
+		}
+
+		t.Run("matching-project-id", func(t *testing.T) {
+			writeMeta(dbProjectID)
+			for _, tc := range []struct {
+				name string
+				args []string
+			}{
+				{"list", []string{"list", "--json", "--all"}},
+				{"count", []string{"count", "--json"}},
+			} {
+				wantOut := runProxiedJSON(t, upstream, project, tc.args...)
+				gotOut := runProxiedJSON(t, candidate, project, tc.args...)
+				if !reflect.DeepEqual(gotOut, wantOut) {
+					t.Fatalf("team-server %s differs from upstream\nwant: %#v\n got: %#v", tc.name, wantOut, gotOut)
+				}
+			}
+		})
+
+		t.Run("mismatched-project-id", func(t *testing.T) {
+			writeMeta("mismatched-project-id-00000000")
+			runFail := func(binary string) (int, string, string) {
+				t.Helper()
+				cmd := exec.Command(binary, "list", "--json", "--all")
+				cmd.Dir = project.dir
+				cmd.Env = bdProxiedEnv(project.dir)
+				stdout, stderr, err := runCommandBuffers(t, cmd)
+				exitErr, ok := err.(*exec.ExitError)
+				if !ok {
+					t.Fatalf("%s team-server mismatch expected non-zero exit, got err=%v stdout=%q stderr=%q",
+						binary, err, stdout.String(), stderr.String())
+				}
+				return exitErr.ExitCode(), stdout.String(), stderr.String()
+			}
+			upCode, upStdout, upStderr := runFail(upstream)
+			gotCode, gotStdout, gotStderr := runFail(candidate)
+			if gotCode != upCode || gotStdout != upStdout || !strings.Contains(upStderr, "PROJECT IDENTITY MISMATCH") || !strings.Contains(gotStderr, "PROJECT IDENTITY MISMATCH") {
+				t.Fatalf("team-server mismatch refusal differs\nupstream: exit=%d stdout=%q stderr=%q\ncandidate: exit=%d stdout=%q stderr=%q",
+					upCode, upStdout, upStderr, gotCode, gotStdout, gotStderr)
+			}
+			if gotStderr != upStderr {
+				t.Fatalf("team-server mismatch stderr differs\nwant:\n%s\ngot:\n%s", upStderr, gotStderr)
+			}
+		})
+	})
 }
 
 func runProxiedJSON(t *testing.T, binary string, project proxiedProject, args ...string) any {
