@@ -16,14 +16,17 @@ import beadshx.store.SqlIssueRow.scanSqlIssueFields;
 **/
 function relatedIssueFromSql(fields:SqlIssueFields, labels:Array<String>, dependencyType:String):RelatedIssue {
 	final extended:IssueLongFields = {
+		contentHash: fields.contentHash,
 		isBlocked: fields.isBlocked,
 		leaseExpiresAt: fields.leaseExpiresAt,
 		heartbeatAt: fields.heartbeatAt,
 		leaseGrantedNode: fields.leaseGrantedNode,
+		rowVersion: fields.revision,
 		compactionLevel: fields.compactionLevel,
 		compactedAt: fields.compactedAt,
 		compactedAtCommit: fields.compactedAtCommit,
 		originalSize: fields.originalSize,
+		sourceRepo: fields.sourceRepo,
 		sender: fields.sender,
 		ephemeral: fields.ephemeral,
 		noHistory: fields.noHistory,
@@ -42,7 +45,8 @@ function relatedIssueFromSql(fields:SqlIssueFields, labels:Array<String>, depend
 		eventKind: fields.eventKind,
 		actor: fields.actor,
 		target: fields.target,
-		payload: fields.payload
+		payload: fields.payload,
+		isLitePartial: false
 	};
 	return relatedIssue(fields, labels, extended, dependencyType);
 }

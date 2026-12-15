@@ -340,14 +340,17 @@ class Main {
 				wispType: record.wispType,
 				moleculeType: record.moleculeType,
 				longFields: {
+					contentHash: fields.contentHash,
 					isBlocked: fields.isBlocked,
 					leaseExpiresAt: fields.leaseExpiresAt,
 					heartbeatAt: fields.heartbeatAt,
 					leaseGrantedNode: fields.leaseGrantedNode,
+					rowVersion: fields.revision,
 					compactionLevel: fields.compactionLevel,
 					compactedAt: fields.compactedAt,
 					compactedAtCommit: fields.compactedAtCommit,
 					originalSize: fields.originalSize,
+					sourceRepo: fields.sourceRepo,
 					sender: fields.sender,
 					ephemeral: fields.ephemeral,
 					noHistory: fields.noHistory,
@@ -366,7 +369,8 @@ class Main {
 					eventKind: fields.eventKind,
 					actor: fields.actor,
 					target: fields.target,
-					payload: fields.payload
+					payload: fields.payload,
+					isLitePartial: false
 				},
 				labels: [],
 				dependencies: [],

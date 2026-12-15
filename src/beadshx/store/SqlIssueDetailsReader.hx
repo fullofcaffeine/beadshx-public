@@ -120,14 +120,17 @@ final class SqlIssueDetailsReader {
 				break;
 			}
 		final longFields:IssueLongFields = {
+			contentHash: issue.contentHash,
 			isBlocked: issue.isBlocked,
 			leaseExpiresAt: issue.leaseExpiresAt,
 			heartbeatAt: issue.heartbeatAt,
 			leaseGrantedNode: issue.leaseGrantedNode,
+			rowVersion: issue.revision,
 			compactionLevel: issue.compactionLevel,
 			compactedAt: issue.compactedAt,
 			compactedAtCommit: issue.compactedAtCommit,
 			originalSize: issue.originalSize,
+			sourceRepo: issue.sourceRepo,
 			sender: issue.sender,
 			ephemeral: issue.ephemeral,
 			noHistory: issue.noHistory,
@@ -146,7 +149,8 @@ final class SqlIssueDetailsReader {
 			eventKind: issue.eventKind,
 			actor: issue.actor,
 			target: issue.target,
-			payload: issue.payload
+			payload: issue.payload,
+			isLitePartial: false
 		};
 		return Success(DetailsFound({
 			id: issue.id,
@@ -315,14 +319,17 @@ final class SqlIssueDetailsReader {
 			moleculeType: "",
 			labels: [],
 			longFields: {
+				contentHash: "",
 				isBlocked: false,
 				leaseExpiresAt: "",
 				heartbeatAt: "",
 				leaseGrantedNode: "",
+				rowVersion: JsonInteger.fromInt(0),
 				compactionLevel: JsonInteger.fromInt(0),
 				compactedAt: "",
 				compactedAtCommit: null,
 				originalSize: JsonInteger.fromInt(0),
+				sourceRepo: "",
 				sender: "",
 				ephemeral: false,
 				noHistory: false,
@@ -341,7 +348,8 @@ final class SqlIssueDetailsReader {
 				eventKind: "",
 				actor: "",
 				target: "",
-				payload: ""
+				payload: "",
+				isLitePartial: false
 			},
 			dependencyType: row.dependencyType
 		};

@@ -47,14 +47,17 @@ class Main {
 			case Failure(message): throw message;
 		};
 		final longFields:IssueLongFields = {
+			contentHash: "",
 			isBlocked: false,
 			leaseExpiresAt: "",
 			heartbeatAt: "",
 			leaseGrantedNode: "",
+			rowVersion: zero,
 			compactionLevel: 0,
 			compactedAt: "",
 			compactedAtCommit: null,
 			originalSize: 0,
+			sourceRepo: "",
 			sender: "",
 			ephemeral: false,
 			noHistory: false,
@@ -73,7 +76,8 @@ class Main {
 			eventKind: "",
 			actor: "",
 			target: "",
-			payload: ""
+			payload: "",
+			isLitePartial: false
 		};
 		return {
 			id: "",

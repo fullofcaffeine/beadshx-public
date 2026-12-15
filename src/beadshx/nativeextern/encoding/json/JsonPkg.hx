@@ -16,4 +16,8 @@ extern class JsonPkg {
 	**/
 	@:go.tupleReturn
 	@:go.name("Marshal") public static function marshalFloat64(value:Float):MarshalResult;
+
+	/** Converts native bytes to a Go `json.RawMessage` value (`json.RawMessage(value)`). */
+	@:go.valueReturn
+	@:go.name("RawMessage") public static function rawMessage(value:go.NativeSlice<go.NativeByte>):RawMessage;
 }

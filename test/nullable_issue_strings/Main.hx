@@ -197,14 +197,17 @@ class Main {
 			epicProgress: NoEpicProgress,
 			revision: zero,
 			longFields: {
+				contentHash: "",
 				isBlocked: false,
 				leaseExpiresAt: "",
 				heartbeatAt: "",
 				leaseGrantedNode: "",
+				rowVersion: zero,
 				compactionLevel: compactionLevel,
 				compactedAt: "",
 				compactedAtCommit: value,
 				originalSize: originalSize == null ? JsonInteger.fromInt(0) : originalSize,
+				sourceRepo: "",
 				sender: "",
 				ephemeral: false,
 				noHistory: false,
@@ -223,7 +226,8 @@ class Main {
 				eventKind: "",
 				actor: "",
 				target: "",
-				payload: ""
+				payload: "",
+				isLitePartial: false
 			}
 		};
 	}

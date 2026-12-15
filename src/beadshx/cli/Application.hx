@@ -5681,9 +5681,8 @@ final class Application {
 		except the `--parent` tree then prints the truncation hint for
 		`effectiveLimit`; that tree reads each level without a limit. The tree
 		views print the --skip-labels footer after the hint. In agent mode the
-		flat view prints renderListAgent. A Go template that the native store
-		renders reports no has-more flag, so no hint follows its output yet; a
-		template that fails prints the lines before the failing edge and no hint.
+		flat view prints renderListAgent. A Go template that fails prints the
+		lines before the failing edge and no hint.
 	**/
 	function renderListResult(invocation:Invocation, result:IssueListResult, effectiveLimit:Int):Int {
 		return switch result {

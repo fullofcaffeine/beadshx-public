@@ -282,14 +282,17 @@ final class Main {
 			wispType: "",
 			moleculeType: "",
 			longFields: {
+				contentHash: "",
 				isBlocked: blockedBy.length > 0,
 				leaseExpiresAt: "",
 				heartbeatAt: "",
 				leaseGrantedNode: "",
+				rowVersion: zero,
 				compactionLevel: 0,
 				compactedAt: "",
 				compactedAtCommit: null,
 				originalSize: 0,
+				sourceRepo: "",
 				sender: "",
 				ephemeral: false,
 				noHistory: false,
@@ -308,7 +311,8 @@ final class Main {
 				eventKind: "",
 				actor: "",
 				target: "",
-				payload: ""
+				payload: "",
+				isLitePartial: false
 			},
 			labels: labels == null ? [] : labels,
 			dependencies: dependencies,

@@ -44,14 +44,17 @@ function relatedIssue(issue:IssueRecord, labels:Array<String>, longFields:IssueL
 		labels: labels.copy(),
 		// Upstream ScanIssueFrom does not hydrate the derived blocked annotation.
 		longFields: {
+			contentHash: longFields.contentHash,
 			isBlocked: false,
 			leaseExpiresAt: longFields.leaseExpiresAt,
 			heartbeatAt: longFields.heartbeatAt,
 			leaseGrantedNode: longFields.leaseGrantedNode,
+			rowVersion: longFields.rowVersion,
 			compactionLevel: longFields.compactionLevel,
 			compactedAt: longFields.compactedAt,
 			compactedAtCommit: longFields.compactedAtCommit,
 			originalSize: longFields.originalSize,
+			sourceRepo: longFields.sourceRepo,
 			sender: longFields.sender,
 			ephemeral: longFields.ephemeral,
 			noHistory: longFields.noHistory,
@@ -70,7 +73,8 @@ function relatedIssue(issue:IssueRecord, labels:Array<String>, longFields:IssueL
 			eventKind: longFields.eventKind,
 			actor: longFields.actor,
 			target: longFields.target,
-			payload: longFields.payload
+			payload: longFields.payload,
+			isLitePartial: longFields.isLitePartial
 		},
 		dependencyType: dependencyType
 	};

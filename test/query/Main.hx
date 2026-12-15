@@ -325,14 +325,17 @@ class Main {
 			case Success(value): value;
 		};
 		return {
+			contentHash: "",
 			isBlocked: false,
 			leaseExpiresAt: "",
 			heartbeatAt: "",
 			leaseGrantedNode: "",
+			rowVersion: zero,
 			compactionLevel: 0,
 			compactedAt: "",
 			compactedAtCommit: null,
 			originalSize: 0,
+			sourceRepo: "",
 			sender: "",
 			ephemeral: false,
 			noHistory: false,
@@ -351,7 +354,8 @@ class Main {
 			eventKind: "",
 			actor: "",
 			target: "",
-			payload: ""
+			payload: "",
+			isLitePartial: false
 		};
 	}
 

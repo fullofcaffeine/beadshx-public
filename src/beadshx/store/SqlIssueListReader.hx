@@ -489,14 +489,17 @@ final class SqlIssueListReader {
 
 	static function liteLongFields(fields:IssueLongFields):IssueLongFields {
 		return {
+			contentHash: fields.contentHash,
 			isBlocked: fields.isBlocked,
 			leaseExpiresAt: fields.leaseExpiresAt,
 			heartbeatAt: fields.heartbeatAt,
 			leaseGrantedNode: fields.leaseGrantedNode,
+			rowVersion: fields.rowVersion,
 			compactionLevel: fields.compactionLevel,
 			compactedAt: fields.compactedAt,
 			compactedAtCommit: fields.compactedAtCommit,
 			originalSize: fields.originalSize,
+			sourceRepo: fields.sourceRepo,
 			sender: fields.sender,
 			ephemeral: fields.ephemeral,
 			noHistory: fields.noHistory,
@@ -515,7 +518,8 @@ final class SqlIssueListReader {
 			eventKind: fields.eventKind,
 			actor: fields.actor,
 			target: fields.target,
-			payload: ""
+			payload: "",
+			isLitePartial: true
 		};
 	}
 

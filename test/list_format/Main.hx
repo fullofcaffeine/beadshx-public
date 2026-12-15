@@ -38,6 +38,11 @@ final class Main {
 		equal(describe(selectIssueListFormat("{{.IssueID}}")), "page-template:{{.IssueID}}");
 		equal(describe(selectIssueListFormat("{{printf \"%T\" .Type}}")), "page-template:{{printf \"%T\" .Type}}");
 		equal(describe(selectIssueListFormat("{{.Issue.CreatedAt.Year}}")), "page-template:{{.Issue.CreatedAt.Year}}");
+		equal(describe(selectIssueListFormat("{{.Issue.ContentHash}} {{.Issue.RowVersion}} {{.Issue.SourceRepo}}")),
+			"page-template:{{.Issue.ContentHash}} {{.Issue.RowVersion}} {{.Issue.SourceRepo}}");
+		equal(describe(selectIssueListFormat("{{len .Issue.Dependencies}} {{range .Issue.Dependencies}}{{.DependsOnID}}{{end}}")),
+			"page-template:{{len .Issue.Dependencies}} {{range .Issue.Dependencies}}{{.DependsOnID}}{{end}}");
+		equal(describe(selectIssueListFormat("{{.Issue.Metadata}} {{.Issue.IsLitePartial}}")), "page-template:{{.Issue.Metadata}} {{.Issue.IsLitePartial}}");
 	}
 
 	static function digraphContracts():Void {
@@ -180,14 +185,17 @@ final class Main {
 			wispType: "",
 			moleculeType: "",
 			longFields: {
+				contentHash: "",
 				isBlocked: false,
 				leaseExpiresAt: "",
 				heartbeatAt: "",
 				leaseGrantedNode: "",
+				rowVersion: zero,
 				compactionLevel: 0,
 				compactedAt: "",
 				compactedAtCommit: null,
 				originalSize: 0,
+				sourceRepo: "",
 				sender: "",
 				ephemeral: false,
 				noHistory: false,
@@ -206,7 +214,8 @@ final class Main {
 				eventKind: "",
 				actor: "",
 				target: "",
-				payload: ""
+				payload: "",
+				isLitePartial: false
 			},
 			labels: [],
 			dependencies: dependencies,

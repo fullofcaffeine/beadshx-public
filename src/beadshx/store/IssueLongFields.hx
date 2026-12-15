@@ -2,10 +2,12 @@ package beadshx.store;
 
 /** The issue fields beyond `IssueRecord` that a full issue read fills, which JSON and the long human view print. */
 typedef IssueLongFields = {
+	final contentHash:String;
 	final isBlocked:Bool;
 	final leaseExpiresAt:String;
 	final heartbeatAt:String;
 	final leaseGrantedNode:String;
+	final rowVersion:JsonInteger;
 	final compactionLevel:JsonInteger;
 	final compactedAt:String;
 
@@ -13,6 +15,7 @@ typedef IssueLongFields = {
 	final compactedAtCommit:Null<String>;
 
 	final originalSize:JsonInteger;
+	final sourceRepo:String;
 	final sender:String;
 	final ephemeral:Bool;
 	final noHistory:Bool;
@@ -32,4 +35,5 @@ typedef IssueLongFields = {
 	final actor:String;
 	final target:String;
 	final payload:String;
+	final isLitePartial:Bool;
 }

@@ -65,8 +65,8 @@ final METADATA_ROUTE_UNAVAILABLE = "the metadata read is not available yet for s
 	Dolt SQL server (`ServerSession` + `Server*Reader`), and proxied Dolt SQL
 	server (`ProxiedSession` + `HaxeProxiedQuerySession`).
 
-	Only Go-type-dependent `list --format` templates still cross into the
-	shrinking `readonlyfacade` island (`beadshx-m08.59` / `beadshx-93q9.6.13`).
+	Every read-only command, including `list --format` Go templates, runs in
+	Haxe with no `readonlyfacade` import (`beadshx-m08.59`).
 **/
 @:goNative
 final class GoReadonlyStore implements ReadonlyStorePort {

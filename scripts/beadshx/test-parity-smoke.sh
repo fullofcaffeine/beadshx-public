@@ -7898,11 +7898,12 @@ compare_real_database list-format-template-range exact list --all --limit 0 \
 	'--format={{range $i, $label := .Issue.Labels}}{{if $i}},{{end}}{{$.IssueID}}:{{$label}}{{else}}no labels{{end}} {{range .Issue.Waiters}}[{{.}}]{{end}} {{len .Issue.Labels}} {{len .Type}} {{len .}} {{with .Issue.Assignee}}{{.}}{{else}}unassigned{{end}} {{with $owner := .Issue.Owner}}{{$owner}}{{end}} {{$title := .Issue.Title}}{{len $title}} {{index .Issue.Labels}} {{print .IssueID .Type .Issue.Labels .Issue.Priority}} {{println .Issue.Pinned}}'
 compare_real_database list-format-template-trim exact list --limit 0 $'--format={{- .IssueID -}}\n {{ .DependsOnID\n}} {{.missing}} {{"literal"}} {{`raw`}} {{3}}'
 real_database_extra_import=""
-# Every list --format Go template renders in Haxe with real Go time.Time and time.Duration values
-# plus EffectiveStorageClass and IsLitePartial; narrow Go-type differences (%T of named types/structs,
+# Every list --format Go template renders in Haxe with real Go time.Time, time.Duration,
+# json.RawMessage, int64 RowVersion, ContentHash, SourceRepo, Dependencies/Comments/BondedFrom slices,
+# EffectiveStorageClass and IsLitePartial; narrow Go-type differences (%T of named types/structs,
 # whole-struct dumps, map missing-field lookup) are documented in limits.md (owner Option A, beadshx-m08.59).
 compare_real_database list-format-template-time-and-duration exact list --all --limit 0 \
-	'--format={{printf "%T %#v" .Dependency.CreatedAt .Issue.CreatedAt}} {{.Issue.CreatedAt.Year}} {{eq .Issue.CreatedAt .Issue.UpdatedAt}} {{print .Issue.CreatedAt .Dependency.CreatedAt}} {{.Issue.Timeout}} {{printf "%T" .Issue.Timeout}} {{.Issue.IsLitePartial}} {{.Issue.EffectiveStorageClass}}'
+	'--format={{printf "%T %#v" .Dependency.CreatedAt .Issue.CreatedAt}} {{.Issue.CreatedAt.Year}} {{eq .Issue.CreatedAt .Issue.UpdatedAt}} {{print .Issue.CreatedAt .Dependency.CreatedAt}} {{.Issue.Timeout}} {{printf "%T" .Issue.Timeout}} {{.Issue.IsLitePartial}} {{.Issue.EffectiveStorageClass}} {{.Issue.ContentHash}} {{.Issue.RowVersion}} {{printf "%T" .Issue.RowVersion}} {{.Issue.SourceRepo}} {{len .Issue.Dependencies}} {{range .Issue.Dependencies}}{{.DependsOnID}}{{end}} {{len .Issue.Comments}} {{len .Issue.BondedFrom}} {{if .Issue.Metadata}}{{.Issue.Metadata}}|{{printf "%s" .Issue.Metadata}}|{{len .Issue.Metadata}}|{{index .Issue.Metadata 0}}|{{printf "%T" .Issue.Metadata}}{{end}}'
 compare_real_database list-max-rows-human exact list --limit 0 --max-rows 1
 compare_real_database_env list-max-rows-env-human exact BEADS_MAX_ROWS=1 list --limit 0
 compare_real_database_env list-max-rows-env-flag-zero exact BEADS_MAX_ROWS=1 list --limit 1 --max-rows 0

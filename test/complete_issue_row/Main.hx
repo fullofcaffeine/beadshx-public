@@ -31,14 +31,17 @@ class Main {
 	/** Exercise the actual Application field encoder after native SQL decoding. */
 	public static function renderDecoded(fields:SqlIssueFields):String {
 		final rare:beadshx.store.IssueLongFields = {
+			contentHash: fields.contentHash,
 			isBlocked: fields.isBlocked,
 			leaseExpiresAt: fields.leaseExpiresAt,
 			heartbeatAt: fields.heartbeatAt,
 			leaseGrantedNode: fields.leaseGrantedNode,
+			rowVersion: fields.revision,
 			compactionLevel: fields.compactionLevel,
 			compactedAt: fields.compactedAt,
 			compactedAtCommit: fields.compactedAtCommit,
 			originalSize: fields.originalSize,
+			sourceRepo: fields.sourceRepo,
 			sender: fields.sender,
 			ephemeral: fields.ephemeral,
 			noHistory: fields.noHistory,
@@ -58,6 +61,7 @@ class Main {
 			actor: fields.actor,
 			target: fields.target,
 			payload: fields.payload,
+			isLitePartial: false
 		};
 		final issue:RenderedIssueInput = {
 			id: fields.id,

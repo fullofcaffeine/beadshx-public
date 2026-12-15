@@ -154,14 +154,17 @@ class Main {
 			moleculeType: "",
 			labels: [],
 			longFields: {
+				contentHash: "",
 				isBlocked: false,
 				leaseExpiresAt: "",
 				heartbeatAt: "",
 				leaseGrantedNode: "",
+				rowVersion: 0,
 				compactionLevel: 0,
 				compactedAt: "",
 				compactedAtCommit: null,
 				originalSize: 0,
+				sourceRepo: "",
 				sender: "",
 				ephemeral: false,
 				noHistory: false,
@@ -180,7 +183,8 @@ class Main {
 				eventKind: "",
 				actor: "",
 				target: "",
-				payload: ""
+				payload: "",
+				isLitePartial: false
 			},
 			dependencyType: kind
 		};
