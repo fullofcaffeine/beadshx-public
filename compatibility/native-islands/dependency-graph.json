@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "mainPackage": "github.com/steveyegge/beads/generated/go/bdhx",
+  "mainPackage": "github.com/fullofcaffeine/beadshx/generated/go/bdhx",
   "islands": {},
   "externPackages": {},
   "upstreamExterns": 0

@@ -1,12 +1,20 @@
 # Generated Go
 
-Generated Go is compiler-owned build material inside the existing Beadshx Go
-module. Git ignores the generated Go tree. Never edit generated Go to fix a
-problem. Change the owning Haxe source or the compiler instead.
+Generated Go is compiler-owned build material inside the dedicated BeadsHX Go
+module (`generated/go/go.mod`, module
+`github.com/fullofcaffeine/beadshx/generated/go`). That module does not require
+`github.com/steveyegge/beads`, so Go's `internal/` package visibility rule
+prevents generated code from importing any upstream Beads internal package
+(ADR 0010 clause 9).
+
+Git ignores all generated Go files under `generated/go/` and tracks only the
+module manifest (`generated/go/go.mod`, `generated/go/go.sum`) and
+`generated/go/.gitignore`. Never edit generated Go to fix a problem. Change the
+owning Haxe source or the compiler instead.
 
 Existing-module generation also owns the digest-listed license notices under
-the repository-root `LICENSES/` directory. The ownership manifest in
-`generated/go/bdhx` is the authority for those files.
+`generated/go/LICENSES/`. The ownership manifest in `generated/go/bdhx` is the
+authority for those files.
 
 The repository commits only the small hash fixture in
 `engdocs/beadshx/generated/bootstrap-fixture.json`. The fixture records the

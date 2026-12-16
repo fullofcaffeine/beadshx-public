@@ -58,9 +58,9 @@ files_json="$temporary_root/files.json"
 find "$generated_root" -type f -print0 | sort -z |
 	while IFS= read -r -d '' file; do
 		relative="${file#"$generated_root"/}"
-		if [[ "$relative" == ".gitignore" ]]; then
-			continue
-		fi
+		case "$relative" in
+			.gitignore|go.mod|go.sum|LICENSES/*) continue ;;
+		esac
 		digest="$(shasum -a 256 "$file" | awk '{print $1}')"
 		jq -cn --arg path "$relative" --arg sha256 "$digest" '{path:$path, sha256:$sha256}'
 	done | jq -s '.' >"$files_json"

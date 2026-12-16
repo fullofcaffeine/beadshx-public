@@ -1,5 +1,4 @@
-/** The exported zero value proves nullable native fields retain nil through the typed ABI. */
-@:goNative
+/** The zero-initialized record proves nullable string fields retain nil through the Go ABI. */
 class NativePresence {
 	public static function check(failures:Array<String>):Void {
 		final record = new ZeroRecord();
@@ -10,12 +9,9 @@ class NativePresence {
 	}
 }
 
-/** Exact exported upstream Go struct: no test constructor or island wrapper is required. */
-@:go.import("github.com/steveyegge/beads/internal/types")
-@:go.name("Issue")
-@:go.struct
-private extern class ZeroRecord {
-	public function new();
-	@:go.name("ExternalRef") public var externalRef:Null<String>;
-	@:go.name("CompactedAtCommit") public var compactedAtCommit:Null<String>;
+private class ZeroRecord {
+	public var externalRef:Null<String>;
+	public var compactedAtCommit:Null<String>;
+
+	public function new() {}
 }

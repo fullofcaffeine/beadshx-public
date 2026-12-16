@@ -23,6 +23,8 @@ jq -e '
 	.compatibilityTarget.version == "v1.2.1" and
 	.compatibilityTarget.commit == "634cbbc4bc580fa5124f63fdf65d137a46d5b4ff" and
 	.goModules.earlyInheritedModule == "github.com/steveyegge/beads" and
+	.goModules.generatedModuleRoot == "generated/go" and
+	.goModules.generatedModule == "github.com/fullofcaffeine/beadshx/generated/go" and
 	.goModules.generatedPackage == "generated/go/bdhx" and
 	.goModules.publicLibraryCandidate == "github.com/fullofcaffeine/beadshx" and
 	.goModules.finalDecisionRequiredBefore == "BHX-M21-06" and
@@ -53,7 +55,14 @@ jq -e --slurpfile policy "$policy" '
 ' engdocs/beadshx/program/source-locks.json >/dev/null
 
 [[ "$(sed -n 's/^module //p' go.mod)" == "$(jq -r '.goModules.earlyInheritedModule' "$policy")" ]]
-grep -Fqx -- '-D go_module=github.com/steveyegge/beads' compile.bootstrap.hxml
+generated_module_root="$(jq -r '.goModules.generatedModuleRoot' "$policy")"
+generated_module="$(jq -r '.goModules.generatedModule' "$policy")"
+[[ "$(sed -n 's/^module //p' "$generated_module_root/go.mod")" == "$generated_module" ]]
+if grep -Eq '(^[[:space:]]*replace([[:space:]]|$)|github\.com/steveyegge/beads)' "$generated_module_root/go.mod"; then
+	printf 'generated Go module must not require upstream Beads or declare module replacements: %s/go.mod\n' "$generated_module_root" >&2
+	exit 1
+fi
+grep -Fqx -- "-D go_module=$generated_module" compile.bootstrap.hxml
 grep -Fqx -- "-D go_output=$(jq -r '.goModules.generatedPackage' "$policy")" compile.bootstrap.hxml
 grep -Fqx -- '-D reflaxe_go_project=compile.bdhx.json' compile.bootstrap.hxml
 jq -e --arg version "$(jq -r '.product.developmentVersion' "$policy")" '.version == $version' package.json >/dev/null

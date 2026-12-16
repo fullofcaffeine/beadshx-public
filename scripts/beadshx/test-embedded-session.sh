@@ -38,9 +38,10 @@ identity="$("$oracle" version)"
     echo 'unexpected upstream oracle identity' >&2
     exit 1
 }
+export GOWORK=off
 export GOTOOLCHAIN="$(jq -er '.common.go' engdocs/beadshx/program/toolchain-locks.json)"
 npx haxe test/embedded_session/compile.hxml -D go_no_build
-CGO_ENABLED=1 go build -tags=gms_pure_go -o "$fixture_root/embedded-session-test" ./generated/go/bdhx
+(cd "$repository_root/generated/go" && CGO_ENABLED=1 go build -mod=readonly -tags=gms_pure_go -o "$fixture_root/embedded-session-test" ./bdhx)
 
 workspace="$fixture_root/work"
 missing_store="$fixture_root/nostore"

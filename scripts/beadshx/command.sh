@@ -91,12 +91,13 @@ run_command() {
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			(cd "$repository_root" && {
-				test_packages=(./generated/go/bdhx ./scripts/beadshx/output-normalizers)
+				test_packages=(./scripts/beadshx/output-normalizers)
 				if [[ -n "$(find "$repository_root/internal/beadshx" -type f -name '*.go' 2>/dev/null)" ]]; then
 					test_packages=(./internal/beadshx/... "${test_packages[@]}")
 				fi
 				go test -tags gms_pure_go "${test_packages[@]}"
-			})
+			}) &&
+			(cd "$repository_root/generated/go" && go test -mod=readonly -tags gms_pure_go ./bdhx)
 		;;
 	generated) "$repository_root/scripts/beadshx/test-generated-governance.sh" ;;
 	identity) "$repository_root/scripts/beadshx/test-release-identity.sh" ;;

@@ -146,6 +146,8 @@ bd_test
 /build/
 /generated/go/*
 !/generated/go/.gitignore
+!/generated/go/go.mod
+!/generated/go/go.sum
 /LICENSES/
 /.toolchains/
 node_modules/

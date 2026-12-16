@@ -47,7 +47,18 @@ class Main {
 	}
 
 	static function main():Void {
-		if (Sys.args().indexOf("--embedded-comment-observer") >= 0)
-			Sys.println(observeEmbeddedComments("", "", false, false));
+		final args = Sys.args();
+		if (args.length != 1 || args[0] == "")
+			throw "usage: embedded_comment_details <beads-dir>";
+		final beadsDir = args[0];
+		for (viaStore in [false, true]) {
+			for (id in ["durable-id", "wisp-id"]) {
+				for (include in [false, true]) {
+					final label = (viaStore ? "store/" : "scalar/") + id + (include ? "/include" : "/omit");
+					final result = observeEmbeddedComments(beadsDir, id, include, viaStore);
+					Sys.println('{"label":${haxe.Json.stringify(label)},"result":$result}');
+				}
+			}
+		}
 	}
 }

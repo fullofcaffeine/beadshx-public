@@ -36,9 +36,10 @@ identity="$("$oracle" version)"
     echo 'unexpected upstream oracle identity' >&2
     exit 1
 }
+export GOWORK=off
 export GOTOOLCHAIN="$(jq -er '.common.go' engdocs/beadshx/program/toolchain-locks.json)"
 npx haxe test/storage_relation/compile.hxml -D go_no_build
-CGO_ENABLED=1 go build -tags=gms_pure_go -o "$fixture_root/relation-tracer" ./generated/go/bdhx
+(cd "$repository_root/generated/go" && CGO_ENABLED=1 go build -mod=readonly -tags=gms_pure_go -o "$fixture_root/relation-tracer" ./bdhx)
 
 for plane in durable wisp; do
     workspace="$fixture_root/$plane/work"

@@ -20,6 +20,8 @@
   },
   "goModules": {
     "earlyInheritedModule": "github.com/steveyegge/beads",
+    "generatedModuleRoot": "generated/go",
+    "generatedModule": "github.com/fullofcaffeine/beadshx/generated/go",
     "generatedPackage": "generated/go/bdhx",
     "publicLibraryCandidate": "github.com/fullofcaffeine/beadshx",
     "finalDecisionRequiredBefore": "BHX-M21-06",

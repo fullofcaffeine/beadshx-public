@@ -45,12 +45,12 @@ func TestSQLContractsUseIsolatedBuildInputs(t *testing.T) {
 				}
 				write(filepath.Join(source, "scripts/beadshx", name), string(data), 0755)
 			}
-			inputs := map[string]string{"upstream/locks/haxe-go.json": "compiler pin\n", "go.mod": "module fixture\n", "go.sum": "sum input\n", ".haxerc": "scoped configuration\n", "LICENSE": "authored license\n", ".buildflags": "-tags=gms_pure_go\n", "engdocs/beadshx/program/toolchain-locks.json": "locked toolchain\n", "internal/storage/schema/migrations/one.up.sql": "embedded migration\n", "src/space and\nnewline.hx": "authored source\n"}
+			inputs := map[string]string{"upstream/locks/haxe-go.json": "compiler pin\n", "go.mod": "module fixture\n", "go.sum": "sum input\n", "generated/go/.gitignore": "*\n!.gitignore\n!go.mod\n!go.sum\n", "generated/go/go.mod": "module fixture/generated/go\n", "generated/go/go.sum": "generated sum input\n", ".haxerc": "scoped configuration\n", "LICENSE": "authored license\n", ".buildflags": "-tags=gms_pure_go\n", "engdocs/beadshx/program/toolchain-locks.json": "locked toolchain\n", "internal/storage/schema/migrations/one.up.sql": "embedded migration\n", "src/space and\nnewline.hx": "authored source\n"}
 			for _, name := range []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "git_history", "branch_worktree_deadline", "workspace_location", "profile_artifacts", "watch_lifecycle", "time_parsing", "complete_issue_row", "embedded_comment_details", "scalar_label_details"} {
 				inputs["test/"+name+"/compile.hxml"] = "contract " + name + "\n"
 			}
 			inputs["test/complete_issue_row/native_test.go.in"] = "package main // authored observer\n"
-			inputs["test/embedded_comment_details/native_test.go.in"] = "package main // embedded observer\n"
+			inputs["test/embedded_comment_details/oracle_test.go"] = "package embeddedcommentdetails_test // embedded oracle\n"
 			inputs["test/scalar_label_details/native_test.go.in"] = "package main // scalar labels observer\n"
 			for rel, data := range inputs {
 				write(filepath.Join(source, rel), data, 0644)
@@ -80,66 +80,76 @@ func TestSQLContractsUseIsolatedBuildInputs(t *testing.T) {
 			probe := filepath.Join(parent, "probe.py")
 			write(probe, `import json,os,pathlib,sys
 cwd=pathlib.Path.cwd(); source=pathlib.Path(os.environ['SQL_SOURCE']).resolve()
-assert cwd != source and (cwd/'.beadshx-disposable-fixture').is_file()
-assert not (cwd/'.git').exists() and not (cwd/'.beads').exists() and not (cwd/'private.env').exists()
-assert not (cwd/'.playwright-mcp').exists()
-assert not (cwd/'generated/root-sentinel').exists() and not (cwd/'LICENSES/generated-license').exists()
-for rel,value in json.loads(pathlib.Path(os.environ['SQL_INPUTS']).read_text()).items(): assert (cwd/rel).read_text()==value,rel
-for dep in ['node_modules','.toolchains/haxe.go']: assert (cwd/dep).resolve()==source/dep
+fixture_root = cwd.parent.parent if cwd.name == 'go' and cwd.parent.name == 'generated' else cwd
+assert fixture_root != source and (fixture_root/'.beadshx-disposable-fixture').is_file()
+assert not (fixture_root/'.git').exists() and not (fixture_root/'.beads').exists() and not (fixture_root/'private.env').exists()
+assert not (fixture_root/'.playwright-mcp').exists()
+assert not (fixture_root/'generated/root-sentinel').exists() and not (fixture_root/'LICENSES/generated-license').exists()
+for rel,value in json.loads(pathlib.Path(os.environ['SQL_INPUTS']).read_text()).items(): assert (fixture_root/rel).read_text()==value,rel
+for dep in ['node_modules','.toolchains/haxe.go']: assert (fixture_root/dep).resolve()==source/dep
 assert os.environ['GOWORK']=='off'
 for key in ['BEADS_DB','BEADS_DIR','BD_DB','GT_ROOT','GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE']: assert key not in os.environ,key
 name=pathlib.Path(sys.argv[1]).name
 if name=='jq': print('go1.26.11'); sys.exit(0)
 with open(os.environ['SQL_LOG'],'a') as out: out.write(json.dumps({'cwd':str(cwd),'tool':name,'args':sys.argv[2:]})+'\n')
 if name=='npx':
- assert sys.argv[2:4]==['--no-install','haxe']
- (cwd/'generated/go/bdhx').mkdir(parents=True,exist_ok=True)
- (cwd/'generated/fixture-output').write_text('disposable')
+ assert cwd == fixture_root and sys.argv[2:4]==['--no-install','haxe']
+ (fixture_root/'generated/go/bdhx').mkdir(parents=True,exist_ok=True)
+ (fixture_root/'generated/fixture-output').write_text('disposable')
  if os.environ['SQL_MODE'] in ['compile_failure','embedded_compile_failure','scalar_compile_failure']: sys.exit(23)
 if name=='go':
  args=sys.argv[2:]
  if args in [['env','GOMODCACHE'],['env','GOCACHE']]:
-  assert os.environ['SQL_MODE'].startswith('embedded_')
+  assert cwd == fixture_root and os.environ['SQL_MODE'].startswith('embedded_')
   print(str(source/('module-cache' if args[1]=='GOMODCACHE' else 'build-cache')))
   sys.exit(0)
- observer=cwd/'generated/go/bdhx/complete_row_test.go'
+ observer=fixture_root/'generated/go/bdhx/complete_row_test.go'
  calls=[json.loads(line) for line in pathlib.Path(os.environ['SQL_LOG']).read_text().splitlines()]
  last_compile=next(call for call in reversed(calls) if call['tool']=='npx')
  if 'test/complete_issue_row/compile.hxml' in last_compile['args']:
-  assert observer.read_bytes()==(cwd/'test/complete_issue_row/native_test.go.in').read_bytes()
+  assert observer.read_bytes()==(fixture_root/'test/complete_issue_row/native_test.go.in').read_bytes()
  else: assert not observer.exists()
  contract=pathlib.Path(last_compile['args'][2]).parent.name
- embedded_observer=cwd/'generated/go/bdhx/embedded_comment_test.go'
  if contract=='embedded_comment_details':
-  assert embedded_observer.read_bytes()==(cwd/'test/embedded_comment_details/native_test.go.in').read_bytes()
   assert os.environ['CGO_ENABLED']=='1'
-  assert pathlib.Path(os.environ['HOME']).samefile(cwd/'home') and pathlib.Path(os.environ['USERPROFILE']).samefile(cwd/'home')
-  assert pathlib.Path(os.environ['XDG_CONFIG_HOME']).samefile(cwd/'config') and (cwd/'config').is_dir()
-  assert os.environ['GIT_CONFIG_NOSYSTEM']=='1' and pathlib.Path(os.environ['GIT_CONFIG_GLOBAL']).resolve()==cwd/'gitconfig'
+  assert pathlib.Path(os.environ['HOME']).samefile(fixture_root/'home') and pathlib.Path(os.environ['USERPROFILE']).samefile(fixture_root/'home')
+  assert pathlib.Path(os.environ['XDG_CONFIG_HOME']).samefile(fixture_root/'config') and (fixture_root/'config').is_dir()
+  assert os.environ['GIT_CONFIG_NOSYSTEM']=='1' and pathlib.Path(os.environ['GIT_CONFIG_GLOBAL']).resolve()==fixture_root/'gitconfig'
   assert os.environ['GOMODCACHE']==str(source/'module-cache') and os.environ['GOCACHE']==str(source/'build-cache')
-  assert args==['test','-tags=gms_pure_go','-run','^TestEmbeddedCommentDetails$','-count=1','-timeout=300s','./generated/go/bdhx']
-  if os.environ['SQL_MODE']=='embedded_test_failure': sys.exit(29)
- else: assert not embedded_observer.exists()
- scalar_observer=cwd/'generated/go/bdhx/scalar_label_test.go'
+  if './test/embedded_comment_details' in args:
+   assert cwd == fixture_root
+   if '^TestEmbeddedCommentDetailsOracle$' in args:
+    target=pathlib.Path(os.environ['BEADSHX_EMBEDDED_COMMENT_OBSERVATIONS'])
+    assert target.parent.resolve()==fixture_root and not target.exists()
+    target.write_text(''.join(json.dumps({'label':str(i),'result':{'error':'','count':0,'omitted':False,'comments':[]}})+'\n' for i in range(8)))
+    if os.environ['SQL_MODE']=='embedded_test_failure': sys.exit(29)
+  elif args[0]=='run':
+   assert cwd == fixture_root/'generated/go'
+   for i in range(8): print(json.dumps({'label':str(i),'result':{'error':'','count':0,'omitted':False,'comments':[]}}))
+ scalar_observer=fixture_root/'generated/go/bdhx/scalar_label_test.go'
  if contract=='scalar_label_details':
-  assert scalar_observer.read_bytes()==(cwd/'test/scalar_label_details/native_test.go.in').read_bytes()
+  assert cwd == fixture_root/'generated/go'
+  assert scalar_observer.read_bytes()==(fixture_root/'test/scalar_label_details/native_test.go.in').read_bytes()
   assert os.environ['CGO_ENABLED']=='1'
-  assert args==['test','-tags=gms_pure_go','-run','^TestScalarLabelAssembly$','-count=1','-timeout=300s','./generated/go/bdhx']
+  assert args==['test','-tags=gms_pure_go','-run','^TestScalarLabelAssembly$','-count=1','-timeout=300s','./bdhx']
   if os.environ['SQL_MODE']=='scalar_test_failure': sys.exit(29)
  else: assert not scalar_observer.exists()
  if './test/sql_comment_reader' in args:
+  assert cwd == fixture_root
   key='BEADSHX_COMMENT_OBSERVATIONS' if '^TestPinnedCommentReadObserver$' in args else 'BEADSHX_COMMENT_DETAIL_OBSERVATIONS'
-  target=pathlib.Path(os.environ[key]); assert target.parent.resolve()==cwd and not target.exists()
+  target=pathlib.Path(os.environ[key]); assert target.parent.resolve()==fixture_root and not target.exists()
   count=21 if key=='BEADSHX_COMMENT_OBSERVATIONS' else 25
   target.write_text(''.join(json.dumps({'name':str(i),'count':0})+'\n' for i in range(count)))
  if './test/time_parsing' in args:
-  target=pathlib.Path(os.environ['BEADSHX_TIME_OBSERVATIONS']); assert target.parent.resolve()==cwd and not target.exists()
+  assert cwd == fixture_root
+  target=pathlib.Path(os.environ['BEADSHX_TIME_OBSERVATIONS']); assert target.parent.resolve()==fixture_root and not target.exists()
   assert os.environ['TZ']=='America/New_York'
   target.write_text('0\tcompact\t+6h\tok\n')
  if args[0]=='run' and contract=='time_parsing':
-  assert os.environ['TZ']=='America/New_York'
+  assert cwd == fixture_root/'generated/go' and os.environ['TZ']=='America/New_York'
   print('0\tcompact\t+6h\tok')
  if args[0]=='run' and contract in ['sql_comment_reader','sql_comment_details']:
+  assert cwd == fixture_root/'generated/go'
   count=21 if contract=='sql_comment_reader' else 25
   rows=[{'name':str(i),'count':0} for i in range(count)]
   if contract=='sql_comment_reader':
@@ -194,6 +204,7 @@ if name=='go':
 				t.Fatalf("no dispatches: %s", out)
 			}
 			fixture := records[0].Cwd
+			bdhxModuleDir := filepath.Join(fixture, "generated/go")
 			var expected []invocation
 			// Keep this list in the script's order; the dispatch counts below
 			// are derived from it rather than pinned by hand.
@@ -206,14 +217,30 @@ if name=='go':
 			readerRun := 0
 			for _, contract := range contracts {
 				if contract == "embedded_comment_details" {
-					expected = append(expected, invocation{fixture, "npx", []string{"--no-install", "haxe", "test/embedded_comment_details/compile.hxml", "-D", "go_no_build"}}, invocation{fixture, "go", []string{"env", "GOMODCACHE"}}, invocation{fixture, "go", []string{"env", "GOCACHE"}}, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "-run", "^TestEmbeddedCommentDetails$", "-count=1", "-timeout=300s", "./generated/go/bdhx"}})
+					expected = append(expected,
+						invocation{fixture, "npx", []string{"--no-install", "haxe", "test/embedded_comment_details/compile.hxml", "-D", "go_no_build"}},
+						invocation{fixture, "go", []string{"env", "GOMODCACHE"}},
+						invocation{fixture, "go", []string{"env", "GOCACHE"}},
+						invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/embedded_comment_details", "-run", "^TestEmbeddedCommentDetailsOracle$", "-count=1", "-timeout=300s"}},
+						invocation{bdhxModuleDir, "go", []string{"run", "-tags=gms_pure_go", "./bdhx", filepath.Join(fixture, "embedded-work/.beads")}},
+						invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/embedded_comment_details", "-run", "^TestEmbeddedCommentDetailsReadOnlyVerify$", "-count=1", "-timeout=300s"}},
+					)
 					continue
 				}
 				if contract == "scalar_label_details" {
-					expected = append(expected, invocation{fixture, "npx", []string{"--no-install", "haxe", "test/scalar_label_details/compile.hxml", "-D", "go_no_build"}}, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "-run", "^TestScalarLabelAssembly$", "-count=1", "-timeout=300s", "./generated/go/bdhx"}})
+					expected = append(expected,
+						invocation{fixture, "npx", []string{"--no-install", "haxe", "test/scalar_label_details/compile.hxml", "-D", "go_no_build"}},
+						invocation{bdhxModuleDir, "go", []string{"test", "-tags=gms_pure_go", "-run", "^TestScalarLabelAssembly$", "-count=1", "-timeout=300s", "./bdhx"}},
+					)
 					continue
 				}
-				expected = append(expected, invocation{fixture, "npx", []string{"--no-install", "haxe", "test/" + contract + "/compile.hxml", "-D", "go_no_build"}}, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./generated/go/bdhx"}})
+				expected = append(expected,
+					invocation{fixture, "npx", []string{"--no-install", "haxe", "test/" + contract + "/compile.hxml", "-D", "go_no_build"}},
+					invocation{bdhxModuleDir, "go", []string{"test", "-tags=gms_pure_go", "./bdhx"}},
+				)
+				if contract == "nullable_issue_strings" {
+					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/nullable_issue_strings", "-run", "^TestUpstreamIssueZeroNullableStrings$", "-count=1"}})
+				}
 				if contract == "sql_comment_reader" || contract == "sql_comment_details" {
 					test := "^TestPinnedCommentReadObserver$"
 					if contract == "sql_comment_details" {
@@ -224,7 +251,7 @@ if name=='go':
 				if contract == "time_parsing" {
 					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/time_parsing", "-run", "^TestPinnedTimeParsingObserver$", "-count=1"}})
 				}
-				expected = append(expected, invocation{fixture, "go", []string{"run", "-tags=gms_pure_go", "./generated/go/bdhx"}})
+				expected = append(expected, invocation{bdhxModuleDir, "go", []string{"run", "-tags=gms_pure_go", "./bdhx"}})
 				if contract == "sql_comment_reader" {
 					// The observation failure modes corrupt this contract's run
 					// output, so the wrapper stops after this dispatch.
@@ -234,6 +261,8 @@ if name=='go':
 			want := len(expected)
 			if mode == "compile_failure" || mode == "embedded_compile_failure" || mode == "scalar_compile_failure" {
 				want = 1
+			} else if mode == "embedded_test_failure" {
+				want = 4
 			} else if fail && !embedded && !scalar {
 				want = readerRun
 			}

@@ -28,14 +28,13 @@ trap 'rm -rf -- "$test_root"' EXIT
 
 binary="$test_root/bdhx-nocgo"
 (
-	cd "$repository_root"
-	test_packages=(./generated/go/bdhx)
 	if [[ -n "$(find "$repository_root/internal/beadshx" -type f -name '*.go' 2>/dev/null)" ]]; then
-		test_packages=(./internal/beadshx/... "${test_packages[@]}")
+		(cd "$repository_root" && CGO_ENABLED=0 go test -tags "$BEADS_BUILD_TAGS" ./internal/beadshx/...)
 	fi
-	CGO_ENABLED=0 go test -tags "$BEADS_BUILD_TAGS" "${test_packages[@]}"
-	CGO_ENABLED=0 go build -tags "$BEADS_BUILD_TAGS" -trimpath -ldflags='-s -w' \
-		-o "$binary" ./generated/go/bdhx
+	cd "$repository_root/generated/go"
+	CGO_ENABLED=0 go test -mod=readonly -tags "$BEADS_BUILD_TAGS" ./bdhx
+	CGO_ENABLED=0 go build -mod=readonly -tags "$BEADS_BUILD_TAGS" -trimpath -ldflags='-s -w' \
+		-o "$binary" ./bdhx
 )
 
 build_info="$test_root/build-info.txt"

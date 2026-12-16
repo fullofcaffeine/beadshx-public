@@ -97,8 +97,8 @@ func collectInputs(repository string) ([]input, error) {
 		{source: filepath.Join(repository, "release/identity-policy.json"), name: "evidence/identity-policy.json", mode: 0o644},
 		{source: filepath.Join(repository, "upstream/locks/beads-v1.2.1.json"), name: "evidence/beads-v1.2.1.json", mode: 0o644},
 		{source: filepath.Join(repository, "upstream/locks/haxe-go.json"), name: "evidence/haxe-go.json", mode: 0o644},
-		{source: filepath.Join(repository, "LICENSES/HAXE-GO-GENERATED-MIT.txt"), name: "generated/LICENSES/HAXE-GO-GENERATED-MIT.txt", mode: 0o644},
-		{source: filepath.Join(repository, "LICENSES/HAXE-STDLIB-MIT.txt"), name: "generated/LICENSES/HAXE-STDLIB-MIT.txt", mode: 0o644},
+		{source: filepath.Join(repository, "generated/go/LICENSES/HAXE-GO-GENERATED-MIT.txt"), name: "generated/LICENSES/HAXE-GO-GENERATED-MIT.txt", mode: 0o644},
+		{source: filepath.Join(repository, "generated/go/LICENSES/HAXE-STDLIB-MIT.txt"), name: "generated/LICENSES/HAXE-STDLIB-MIT.txt", mode: 0o644},
 	}
 
 	generated := filepath.Join(repository, "generated/go")
@@ -110,6 +110,9 @@ func collectInputs(repository string) ([]input, error) {
 			return fmt.Errorf("generated input is a symlink: %s", filePath)
 		}
 		if entry.IsDir() {
+			if filePath == filepath.Join(generated, "LICENSES") {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !entry.Type().IsRegular() {

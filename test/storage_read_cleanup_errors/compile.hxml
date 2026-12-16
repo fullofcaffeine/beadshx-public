@@ -3,7 +3,7 @@
 -cp test/storage_read_cleanup_errors
 -lib reflaxe.go
 -D go_output=generated/go/bdhx
--D go_module=github.com/steveyegge/beads
+-D go_module=github.com/fullofcaffeine/beadshx/generated/go
 -D reflaxe_go_project=compile.bdhx.json
 -D reflaxe_go_profile=portable
 -D reflaxe_go_hxrt_features=

@@ -20,15 +20,16 @@ package main
 // ratchet is as strict as the island ratchet: the check also fails while the
 // baseline is above the graph, until --update lowers it in the same commit.
 //
-// How: `go list -deps -json` runs once for each build target in graphTargets,
-// and the graphs are merged by import path. A package is haxe.go-generated Go
-// or the runtime only when each of its Go files is in the ownership manifest
+// How: `go list -deps -json` runs inside generated/go (with GOWORK=off and
+// -mod=readonly) once for each build target in graphTargets, and the graphs
+// are merged by import path. A package is haxe.go-generated Go or the runtime
+// only when each of its Go files is in the module-relative ownership manifest
 // that haxe.go writes. An island is a package under internal/beadshx. An
 // upstream Beads package is any other package of module
-// github.com/steveyegge/beads outside generated/go. An extern package is an
-// upstream package that a generated or runtime package imports. An extern is
-// one @:go.import or @:native metadata in authored Haxe under src whose first
-// argument names an upstream package; lines that start a comment are skipped.
+// github.com/steveyegge/beads. An extern package is an upstream package that a
+// generated or runtime package imports. An extern is one @:go.import or
+// @:native metadata in authored Haxe under src whose first argument names an
+// upstream package; lines that start a comment are skipped.
 
 import (
 	"bytes"
@@ -49,13 +50,14 @@ import (
 const (
 	graphBaselinePath = "compatibility/native-islands/dependency-graph.json"
 	haxeSourceRoot    = "src"
+	bdhxModuleRoot    = "generated/go"
 	ownershipPath     = "generated/go/bdhx/.reflaxe-go-owned.json"
 	generateCommand   = "./scripts/beadshx/generate-source.sh"
 
 	beadsModule     = "github.com/steveyegge/beads"
-	generatedImport = beadsModule + "/generated/go/bdhx"
-	runtimeImport   = beadsModule + "/generated/go/hxrt"
-	generatedTree   = beadsModule + "/generated/go"
+	bdhxModule      = "github.com/fullofcaffeine/beadshx/generated/go"
+	generatedImport = bdhxModule + "/bdhx"
+	runtimeImport   = bdhxModule + "/hxrt"
 	islandImport    = beadsModule + "/" + islandRoot
 
 	goListFields = "ImportPath,Standard,Module,Imports,GoFiles,CgoFiles,Error"
@@ -195,9 +197,9 @@ func runGraph(repository string, update bool, stdout io.Writer, list packageList
 func listGraph(repository string) ([]goPackage, error) {
 	var listed []goPackage
 	for _, target := range graphTargets {
-		command := exec.Command("go", "list", "-deps", "-json="+goListFields, "-tags=gms_pure_go", "./generated/go/bdhx")
-		command.Dir = repository
-		command.Env = append(os.Environ(), "GOOS="+target.goos, "GOARCH=amd64", "CGO_ENABLED="+target.cgo)
+		command := exec.Command("go", "list", "-mod=readonly", "-deps", "-json="+goListFields, "-tags=gms_pure_go", "./bdhx")
+		command.Dir = filepath.Join(repository, bdhxModuleRoot)
+		command.Env = append(os.Environ(), "GOWORK=off", "GOOS="+target.goos, "GOARCH=amd64", "CGO_ENABLED="+target.cgo)
 		var stderr bytes.Buffer
 		command.Stderr = &stderr
 		output, err := command.Output()
@@ -393,8 +395,8 @@ func classify(pkg *goPackage, owned map[string]bool) (packageClass, string) {
 		return ownedClass(pkg, owned, generatedClass)
 	case within(path, runtimeImport):
 		return ownedClass(pkg, owned, runtimeClass)
-	case within(path, generatedTree):
-		return unclassified, "it is under generated/go but is neither the haxe.go output nor its runtime"
+	case within(path, bdhxModule):
+		return unclassified, "it is in the bdhx module but is neither the haxe.go output nor its runtime"
 	case isIsland(path):
 		return islandClass, ""
 	case within(path, beadsModule):
@@ -404,6 +406,9 @@ func classify(pkg *goPackage, owned map[string]bool) (packageClass, string) {
 	case pkg.Module.Replace != nil && pkg.Module.Replace.Version == "":
 		return unclassified, fmt.Sprintf("module %s is replaced by the local directory %s, so it is not an independent module",
 			pkg.Module.Path, pkg.Module.Replace.Path)
+	case pkg.Module.Replace != nil:
+		return unclassified, fmt.Sprintf("module %s is replaced by %s@%s, violating the no-module-replacements lock",
+			pkg.Module.Path, pkg.Module.Replace.Path, pkg.Module.Replace.Version)
 	default:
 		return thirdPartyClass, ""
 	}
@@ -411,7 +416,7 @@ func classify(pkg *goPackage, owned map[string]bool) (packageClass, string) {
 
 // ownedClass returns class when haxe.go owns every Go file of pkg.
 func ownedClass(pkg *goPackage, owned map[string]bool, class packageClass) (packageClass, string) {
-	directory := strings.TrimPrefix(pkg.ImportPath, beadsModule+"/")
+	directory := strings.TrimPrefix(pkg.ImportPath, bdhxModule+"/")
 	var foreign []string
 	for _, file := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
 		if path := directory + "/" + file; !owned[path] {
@@ -525,9 +530,9 @@ func isIsland(path string) bool {
 }
 
 // isUpstream reports whether path names an upstream Beads package: module
-// github.com/steveyegge/beads outside generated/go and internal/beadshx.
+// github.com/steveyegge/beads outside internal/beadshx.
 func isUpstream(path string) bool {
-	return within(path, beadsModule) && !within(path, generatedTree) && !isIsland(path)
+	return within(path, beadsModule) && !isIsland(path)
 }
 
 func within(path, root string) bool {

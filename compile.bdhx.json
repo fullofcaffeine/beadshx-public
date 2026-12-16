@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "mode": "existing-module",
-  "moduleRoot": ".",
-  "packageDir": "generated/go/bdhx",
+  "moduleRoot": "generated/go",
+  "packageDir": "bdhx",
   "packageName": "main",
-  "runtimeDir": "generated/go/hxrt",
+  "runtimeDir": "hxrt",
   "entrypoint": {
     "kind": "compiler-main"
   },

@@ -15,8 +15,9 @@ class Main {
 	static inline final RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
 
 	static function main():Void {
-		final cases = lines("test/time_parsing/cases.txt");
-		final nows = lines("test/time_parsing/nows.txt");
+		final dir = sys.FileSystem.exists("test/time_parsing/cases.txt") ? "test/time_parsing" : "../../test/time_parsing";
+		final cases = lines(dir + "/cases.txt");
+		final nows = lines(dir + "/nows.txt");
 		final output = new StringBuf();
 		for (index in 0...nows.length) {
 			final parsedNow = TimePkg.parse(RFC3339_NANO, nows[index]);

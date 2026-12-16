@@ -49,6 +49,11 @@ import sys
 
 source, fixture = map(Path, sys.argv[1:])
 excluded = {".git", ".beads", ".playwright-mcp", ".toolchains", "node_modules", "generated", "LICENSES"}
+allowed_generated = {
+    Path("generated/go/.gitignore"),
+    Path("generated/go/go.mod"),
+    Path("generated/go/go.sum"),
+}
 paths = subprocess.check_output([
     "git", "-C", str(source), "ls-files", "--cached", "--others",
     "--exclude-standard", "-z",
@@ -57,7 +62,7 @@ for raw in paths:
     if not raw:
         continue
     relative = Path(raw.decode("utf-8", errors="surrogateescape"))
-    if relative.parts[0] in excluded:
+    if relative.parts[0] in excluded and relative not in allowed_generated:
         continue
     original = source / relative
     if not original.is_file() and not original.is_symlink():
@@ -65,6 +70,14 @@ for raw in paths:
     target = fixture / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(original, target, follow_symlinks=False)
+# The committed bdhx module tracks only production direct dependencies; mark
+# go-sqlmock direct inside this disposable fixture so SQL mock contracts run.
+bdhx_mod = fixture / "generated/go/go.mod"
+if bdhx_mod.is_file():
+    mod_text = bdhx_mod.read_text(encoding="utf-8")
+    updated = mod_text.replace("github.com/DATA-DOG/go-sqlmock v1.5.2 // indirect", "github.com/DATA-DOG/go-sqlmock v1.5.2")
+    if updated != mod_text:
+        bdhx_mod.write_text(updated, encoding="utf-8")
 # Setup owns these admitted dependencies. This runner only reads them: no
 # package installation or compiler checkout mutation is performed here.
 for relative in ("node_modules", ".toolchains/haxe.go"):
@@ -88,24 +101,56 @@ if [[ "$mode" != default ]]; then
     npx --no-install haxe "test/$mode/compile.hxml" -D go_no_build
     if [[ "$mode" == workspace_discovery ]]; then
         # The production object graph runs around a counting discovery and opens no database.
-        go run -tags=gms_pure_go ./generated/go/bdhx
+        (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx)
     elif [[ "$mode" == scalar_label_details ]]; then
         cp -f test/scalar_label_details/native_test.go.in generated/go/bdhx/scalar_label_test.go
         # The scalar module includes its embedded connector, so Go requires
         # CGO even though this observer uses only a mock transaction.
-        CGO_ENABLED=1 go test -tags=gms_pure_go -run '^TestScalarLabelAssembly$' -count=1 -timeout=300s ./generated/go/bdhx
+        (cd "$fixture_root/generated/go" && CGO_ENABLED=1 go test -tags=gms_pure_go -run '^TestScalarLabelAssembly$' -count=1 -timeout=300s ./bdhx)
     else
-        cp -f test/embedded_comment_details/native_test.go.in generated/go/bdhx/embedded_comment_test.go
         # Preserve admitted build caches while the real driver and its tests
         # receive an owned home/config directory, never maintainer settings.
         native_mod_cache="$(go env GOMODCACHE)"
         native_build_cache="$(go env GOCACHE)"
-        mkdir -p "$fixture_root/home" "$fixture_root/config"
-        env HOME="$fixture_root/home" USERPROFILE="$fixture_root/home" \
-            XDG_CONFIG_HOME="$fixture_root/config" GIT_CONFIG_NOSYSTEM=1 \
-            GIT_CONFIG_GLOBAL="$fixture_root/gitconfig" \
-            GOMODCACHE="$native_mod_cache" GOCACHE="$native_build_cache" \
-            CGO_ENABLED=1 go test -tags=gms_pure_go -run '^TestEmbeddedCommentDetails$' -count=1 -timeout=300s ./generated/go/bdhx
+        canonical_fixture="$(pwd -P)"
+        embedded_workspace="$canonical_fixture/embedded-work"
+        expected="$canonical_fixture/embedded_comment_details-native.jsonl"
+        actual="$canonical_fixture/embedded_comment_details-haxe.jsonl"
+        mkdir -p "$fixture_root/home" "$fixture_root/config" "$embedded_workspace"
+        touch "$embedded_workspace/.beadshx-disposable-fixture"
+        embedded_env=(
+            HOME="$fixture_root/home"
+            USERPROFILE="$fixture_root/home"
+            XDG_CONFIG_HOME="$fixture_root/config"
+            GIT_CONFIG_NOSYSTEM=1
+            GIT_CONFIG_GLOBAL="$fixture_root/gitconfig"
+            GOMODCACHE="$native_mod_cache"
+            GOCACHE="$native_build_cache"
+            CGO_ENABLED=1
+        )
+        env "${embedded_env[@]}" \
+            BEADSHX_EMBEDDED_COMMENT_WORKSPACE="$embedded_workspace" \
+            BEADSHX_EMBEDDED_COMMENT_OBSERVATIONS="$expected" \
+            go test -tags=gms_pure_go ./test/embedded_comment_details -run '^TestEmbeddedCommentDetailsOracle$' -count=1 -timeout=300s
+        (cd "$fixture_root/generated/go" && env "${embedded_env[@]}" \
+            go run -tags=gms_pure_go ./bdhx "$embedded_workspace/.beads") > "$actual"
+        python3 - "$expected" "$actual" 8 <<'PY_COMPARE'
+import json
+from pathlib import Path
+import sys
+
+expected_path, actual_path = map(Path, sys.argv[1:3])
+cases = int(sys.argv[3])
+expected = [json.loads(line) for line in expected_path.read_text().splitlines()]
+actual = [json.loads(line) for line in actual_path.read_text().splitlines()]
+expected_value = json.dumps(expected, sort_keys=True, separators=(",", ":"))
+actual_value = json.dumps(actual, sort_keys=True, separators=(",", ":"))
+if len(expected) != cases or len(actual) != cases or expected_value != actual_value:
+    raise SystemExit(f"embedded comment contract mismatch: expected {cases} ordered cases, got native={len(expected)} Haxe={len(actual)}")
+PY_COMPARE
+        env "${embedded_env[@]}" \
+            BEADSHX_EMBEDDED_COMMENT_WORKSPACE="$embedded_workspace" \
+            go test -tags=gms_pure_go ./test/embedded_comment_details -run '^TestEmbeddedCommentDetailsReadOnlyVerify$' -count=1 -timeout=300s
     fi
     exit 0
 fi
@@ -117,7 +162,7 @@ compare_comment_contract() {
     local contract="$1" observation_variable="$2" observer_test="$3" cases="$4"
     local expected="$fixture_root/$contract-native.jsonl" actual="$fixture_root/$contract-haxe.jsonl"
     env "$observation_variable=$expected" go test -tags=gms_pure_go ./test/sql_comment_reader -run "^$observer_test$" -count=1
-    go run -tags=gms_pure_go ./generated/go/bdhx > "$actual"
+    (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx) > "$actual"
     python3 - "$expected" "$actual" "$cases" <<'PY_COMPARE'
 import json
 from pathlib import Path
@@ -143,7 +188,7 @@ compare_time_contract() {
     local expected="$fixture_root/time_parsing-native.tsv" actual="$fixture_root/time_parsing-haxe.tsv"
     TZ=America/New_York BEADSHX_TIME_OBSERVATIONS="$expected" \
         go test -tags=gms_pure_go ./test/time_parsing -run '^TestPinnedTimeParsingObserver$' -count=1
-    TZ=America/New_York go run -tags=gms_pure_go ./generated/go/bdhx > "$actual"
+    (cd "$fixture_root/generated/go" && TZ=America/New_York go run -tags=gms_pure_go ./bdhx) > "$actual"
     if [[ ! -s "$expected" ]] || ! cmp -s "$expected" "$actual"; then
         printf 'time parsing contract mismatch: native=%s Haxe=%s lines\n' \
             "$(wc -l <"$expected")" "$(wc -l <"$actual")" >&2
@@ -164,11 +209,15 @@ for contract in storage_errors storage_relation_errors storage_summary_errors st
     if [[ "$contract" == complete_issue_row ]]; then
         cp -f test/complete_issue_row/native_test.go.in generated/go/bdhx/complete_row_test.go
     fi
-    go test -tags=gms_pure_go ./generated/go/bdhx
+    (cd "$fixture_root/generated/go" && go test -tags=gms_pure_go ./bdhx)
     case "$contract" in
+        nullable_issue_strings)
+            go test -tags=gms_pure_go ./test/nullable_issue_strings -run '^TestUpstreamIssueZeroNullableStrings$' -count=1
+            (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx)
+            ;;
         sql_comment_reader) compare_comment_contract "$contract" BEADSHX_COMMENT_OBSERVATIONS TestPinnedCommentReadObserver 21 ;;
         sql_comment_details) compare_comment_contract "$contract" BEADSHX_COMMENT_DETAIL_OBSERVATIONS TestPinnedCommentDetailObserver 25 ;;
         time_parsing) compare_time_contract ;;
-        *) go run -tags=gms_pure_go ./generated/go/bdhx ;;
+        *) (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx) ;;
     esac
 done

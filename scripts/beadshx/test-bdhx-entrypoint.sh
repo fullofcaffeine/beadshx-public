@@ -13,15 +13,16 @@ expected_identity="$(jq -er '.binaries.developmentIdentity' "$policy")"
 jq -e '
 	.schemaVersion == 1 and
 	.mode == "existing-module" and
-	.moduleRoot == "." and
-	.packageDir == "generated/go/bdhx" and
+	.moduleRoot == "generated/go" and
+	.packageDir == "bdhx" and
 	.packageName == "main" and
-	.runtimeDir == "generated/go/hxrt" and
+	.runtimeDir == "hxrt" and
 	.entrypoint == {"kind":"compiler-main"} and
 	.build == {"kind":"none"}
 ' "$project" >/dev/null
 
 grep -Fqx -- '-D go_output=generated/go/bdhx' "$repository_root/compile.bootstrap.hxml"
+grep -Fqx -- '-D go_module=github.com/fullofcaffeine/beadshx/generated/go' "$repository_root/compile.bootstrap.hxml"
 grep -Fqx -- '-D reflaxe_go_project=compile.bdhx.json' "$repository_root/compile.bootstrap.hxml"
 
 if [[ ! -x "$candidate" ]]; then

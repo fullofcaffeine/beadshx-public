@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,8 +14,9 @@ import (
 
 const (
 	fakeBeads     = "github.com/steveyegge/beads"
-	fakeMain      = fakeBeads + "/generated/go/bdhx"
-	fakeRuntime   = fakeBeads + "/generated/go/hxrt"
+	fakeBdhx      = "github.com/fullofcaffeine/beadshx/generated/go"
+	fakeMain      = fakeBdhx + "/bdhx"
+	fakeRuntime   = fakeBdhx + "/hxrt"
 	fakeReadonly  = fakeBeads + "/internal/beadshx/readonlyfacade"
 	fakeWatch     = fakeBeads + "/internal/beadshx/watchfacade"
 	fakeIssueops  = fakeBeads + "/issueops"
@@ -61,8 +64,12 @@ func (p listedPackage) object() map[string]any {
 	return object
 }
 
+func bdhxMainModule() map[string]any {
+	return map[string]any{"Path": fakeBdhx, "Main": true, "GoVersion": "1.26"}
+}
+
 func mainModule() map[string]any {
-	return map[string]any{"Path": fakeBeads, "Main": true, "GoVersion": "1.26"}
+	return map[string]any{"Path": fakeBeads, "Main": false, "GoVersion": "1.26"}
 }
 
 func standard(path string, imports ...string) listedPackage {
@@ -86,14 +93,14 @@ func newGraphFixture(t *testing.T) *graphFixture {
 	common := func() []listedPackage {
 		return []listedPackage{
 			standard("fmt"),
-			{path: fakeRuntime, module: mainModule(), imports: []string{"fmt"}, files: []string{"hxrt.go"}},
+			{path: fakeRuntime, module: bdhxMainModule(), imports: []string{"fmt"}, files: []string{"hxrt.go"}},
 			beadsPackage(fakeTypes, "fmt"),
 			beadsPackage(fakeStorage, fakeTypes),
 			beadsPackage(fakeIssueops, fakeTypes),
 			beadsPackage(fakeWatch, "fmt"),
 			{path: fakeCobra, module: map[string]any{"Path": fakeCobra, "Version": "v1.10.1"}, imports: []string{"fmt"},
 				files: []string{"cobra.go"}},
-			{path: fakeMain, module: mainModule(),
+			{path: fakeMain, module: bdhxMainModule(),
 				imports: []string{"fmt", fakeCobra, fakeRuntime, fakeReadonly, fakeWatch, fakeIssueops},
 				files:   []string{"haxego_generated_main.go"}},
 		}
@@ -106,7 +113,7 @@ func newGraphFixture(t *testing.T) *graphFixture {
 	repository := t.TempDir()
 	writeFile(t, repository, graphBaselinePath, `{
   "schemaVersion": 1,
-  "mainPackage": "github.com/steveyegge/beads/generated/go/bdhx",
+  "mainPackage": "github.com/fullofcaffeine/beadshx/generated/go/bdhx",
   "islands": {
     "github.com/steveyegge/beads/internal/beadshx/readonlyfacade": [
       "github.com/steveyegge/beads/internal/storage",
@@ -125,10 +132,10 @@ func newGraphFixture(t *testing.T) *graphFixture {
 `)
 	writeFile(t, repository, "generated/go/bdhx/.reflaxe-go-owned.json", `{
   "schemaVersion": 1,
-  "packageDir": "generated/go/bdhx",
+  "packageDir": "bdhx",
   "files": [
-    {"path": "generated/go/bdhx/haxego_generated_main.go", "sha256": "0"},
-    {"path": "generated/go/hxrt/hxrt.go", "sha256": "0"}
+    {"path": "bdhx/haxego_generated_main.go", "sha256": "0"},
+    {"path": "hxrt/hxrt.go", "sha256": "0"}
   ]
 }
 `)
@@ -375,17 +382,17 @@ func TestGraphUnclassifiedPackageFails(t *testing.T) {
 	t.Run("handwritten Go in the generated package", func(t *testing.T) {
 		f := newGraphFixture(t)
 		f.change(t, fakeMain, func(pkg *listedPackage) { pkg.files = append(pkg.files, "handwritten.go") })
-		f.requireFailure(t, fakeMain+" is not classified", "generated/go/bdhx/handwritten.go")
+		f.requireFailure(t, fakeMain+" is not classified", "bdhx/handwritten.go")
 	})
 	t.Run("handwritten Go in the runtime", func(t *testing.T) {
 		f := newGraphFixture(t)
 		f.change(t, fakeRuntime, func(pkg *listedPackage) { pkg.cgoFiles = append(pkg.cgoFiles, "native.go") })
-		f.requireFailure(t, fakeRuntime+" is not classified", "generated/go/hxrt/native.go")
+		f.requireFailure(t, fakeRuntime+" is not classified", "hxrt/native.go")
 	})
-	t.Run("another package under generated/go", func(t *testing.T) {
+	t.Run("another package in the bdhx module", func(t *testing.T) {
 		f := newGraphFixture(t)
-		extra := fakeBeads + "/generated/go/extra"
-		f.add(beadsPackage(extra, "fmt"), fakeMain)
+		extra := fakeBdhx + "/extra"
+		f.add(listedPackage{path: extra, module: bdhxMainModule(), imports: []string{"fmt"}, files: []string{"extra.go"}}, fakeMain)
 		f.requireFailure(t, extra+" is not classified")
 	})
 	t.Run("a module replaced by a local directory", func(t *testing.T) {
@@ -395,6 +402,14 @@ func TestGraphUnclassifiedPackageFails(t *testing.T) {
 				"Replace": map[string]any{"Path": "./third_party/cobra"}}
 		})
 		f.requireFailure(t, fakeCobra+" is not classified", "local directory")
+	})
+	t.Run("a module replaced by another module version", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.change(t, fakeCobra, func(pkg *listedPackage) {
+			pkg.module = map[string]any{"Path": fakeCobra, "Version": "v1.10.1",
+				"Replace": map[string]any{"Path": "example.invalid/cobra", "Version": "v1.10.2"}}
+		})
+		f.requireFailure(t, fakeCobra+" is not classified", "no-module-replacements")
 	})
 	t.Run("a go list error", func(t *testing.T) {
 		f := newGraphFixture(t)
@@ -533,5 +548,69 @@ func TestCommittedExternsMatchTheBaseline(t *testing.T) {
 	if count != recorded.UpstreamExterns {
 		t.Fatalf("authored Haxe has %d externs over upstream Beads packages; the baseline records %d",
 			count, recorded.UpstreamExterns)
+	}
+}
+
+func TestCommittedGeneratedModuleRefusesUpstreamImport(t *testing.T) {
+	goModBytes, err := os.ReadFile(filepath.Join(repositoryRoot, bdhxModuleRoot, "go.mod"))
+	if err != nil {
+		t.Fatalf("read %s/go.mod: %v", bdhxModuleRoot, err)
+	}
+	goMod := string(goModBytes)
+	if !strings.Contains(goMod, "module "+bdhxModule+"\n") {
+		t.Fatalf("%s/go.mod does not declare module %s", bdhxModuleRoot, bdhxModule)
+	}
+	if strings.Contains(goMod, beadsModule) {
+		t.Fatalf("%s/go.mod must not reference upstream %s", bdhxModuleRoot, beadsModule)
+	}
+	for _, line := range strings.Split(goMod, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "replace" || strings.HasPrefix(trimmed, "replace ") || strings.HasPrefix(trimmed, "replace\t") || strings.HasPrefix(trimmed, "replace(") {
+			t.Fatalf("%s/go.mod declares a module replacement: %s", bdhxModuleRoot, trimmed)
+		}
+	}
+
+	goSumBytes, err := os.ReadFile(filepath.Join(repositoryRoot, bdhxModuleRoot, "go.sum"))
+	if err != nil {
+		t.Fatalf("read %s/go.sum: %v", bdhxModuleRoot, err)
+	}
+	probeDir := t.TempDir()
+	writeFile(t, probeDir, "go.mod", goMod)
+	writeFile(t, probeDir, "go.sum", string(goSumBytes))
+	writeFile(t, probeDir, "probe/probe.go", "package probe\n\nimport _ \"github.com/steveyegge/beads/internal/types\"\n")
+	cmd := exec.Command("go", "list", "-deps", "-mod=readonly", "./probe")
+	cmd.Dir = probeDir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("Go accepted an upstream internal import inside the isolated bdhx module:\n%s", output)
+	}
+	if !strings.Contains(string(output), "cannot find module providing package github.com/steveyegge/beads/internal/types") &&
+		!strings.Contains(string(output), "no required module provides package github.com/steveyegge/beads/internal/types") {
+		t.Fatalf("unexpected Go refusal for missing upstream module:\n%s", output)
+	}
+
+	// Even if a local module resolved github.com/steveyegge/beads, Go's own
+	// internal-package visibility rule must still reject internal/... imports
+	// from the separate bdhx module path.
+	absRepoRoot, err := filepath.Abs(repositoryRoot)
+	if err != nil {
+		t.Fatalf("resolve repository root: %v", err)
+	}
+	internalProbeDir := t.TempDir()
+	writeFile(t, internalProbeDir, "go.mod", fmt.Sprintf(
+		"module %s\n\ngo 1.26.11\n\nrequire %s v0.0.0\n\nreplace %s => %s\n",
+		bdhxModule, beadsModule, beadsModule, absRepoRoot,
+	))
+	writeFile(t, internalProbeDir, "probe/probe.go", "package probe\n\nimport _ \"github.com/steveyegge/beads/internal/types\"\n")
+	internalCmd := exec.Command("go", "build", "./probe")
+	internalCmd.Dir = internalProbeDir
+	internalCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	internalOut, internalErr := internalCmd.CombinedOutput()
+	if internalErr == nil {
+		t.Fatalf("Go internal-package rule failed to reject upstream internal import:\n%s", internalOut)
+	}
+	if !strings.Contains(string(internalOut), "use of internal package github.com/steveyegge/beads/internal/types not allowed") {
+		t.Fatalf("unexpected Go internal-package refusal:\n%s", internalOut)
 	}
 }

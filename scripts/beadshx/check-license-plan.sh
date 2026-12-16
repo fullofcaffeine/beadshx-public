@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-generated_root="${BEADSHX_GENERATED_ROOT:-$repository_root}"
+generated_root="${BEADSHX_GENERATED_ROOT:-$repository_root/generated/go}"
 
 cd "$repository_root"
 

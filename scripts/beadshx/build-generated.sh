@@ -21,13 +21,16 @@ mkdir -p "$binary_root"
 				exit 1
 			fi
 		done
-	test_packages=(./generated/go/bdhx)
+	export GOWORK=off
 	if [[ -n "$(find "$repository_root/internal/beadshx" -type f -name '*.go' 2>/dev/null)" ]]; then
-		test_packages=(./internal/beadshx/... "${test_packages[@]}")
+		go test -tags gms_pure_go ./internal/beadshx/...
 	fi
-	go test -tags gms_pure_go "${test_packages[@]}"
-	go build -tags gms_pure_go -trimpath -ldflags='-s -w' \
-		-o "$binary_root/bdhx" ./generated/go/bdhx
+	(
+		cd "$repository_root/generated/go"
+		go test -mod=readonly -tags gms_pure_go ./bdhx
+		go build -mod=readonly -tags gms_pure_go -trimpath -ldflags='-s -w' \
+			-o "$binary_root/bdhx" ./bdhx
+	)
 )
 
 "$binary_root/bdhx"

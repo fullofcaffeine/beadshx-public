@@ -70,9 +70,9 @@ case "$lane" in
                     "$evidence_root/generated-drift/files"
             fi
         fi
-        if [[ -d "$repository_root/LICENSES" ]]; then
+        if [[ -d "$repository_root/generated/go/LICENSES" ]]; then
             mkdir -p "$evidence_root/LICENSES"
-            cp "$repository_root"/LICENSES/* \
+            cp "$repository_root"/generated/go/LICENSES/* \
                 "$evidence_root/LICENSES/"
         fi
         if [[ -f "$repository_root/generated/go/bdhx/.reflaxe-go-owned.json" ]]; then

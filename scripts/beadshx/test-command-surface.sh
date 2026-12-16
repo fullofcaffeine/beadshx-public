@@ -10,9 +10,9 @@ trap 'rm -rf -- "$fixture_root"' EXIT
 # upstream oracle in build/bin, the package, the generated Go and its licenses.
 build_outputs() {
 	local path
-	for path in build/bin build/packages LICENSES generated/go; do
+	for path in build/bin build/packages generated/go; do
 		if [[ -d "$repository_root/$path" ]]; then
-			(cd "$repository_root" && find "$path" -maxdepth 2 ! -type d -print)
+			(cd "$repository_root" && find "$path" -maxdepth 3 ! -type d -print)
 		fi
 	done | LC_ALL=C sort
 }
@@ -65,6 +65,8 @@ cp -f "$repository_root/.buildflags" "$clean_root/.buildflags"
 cp -f "$repository_root/engdocs/beadshx/program/toolchain-locks.json" \
 	"$clean_root/engdocs/beadshx/program/toolchain-locks.json"
 cp -f "$repository_root/generated/go/.gitignore" "$clean_root/generated/go/.gitignore"
+cp -f "$repository_root/generated/go/go.mod" "$clean_root/generated/go/go.mod"
+cp -f "$repository_root/generated/go/go.sum" "$clean_root/generated/go/go.sum"
 seeded_outputs=(
 	build/bin/bdhx
 	build/bin/bd-upstream
@@ -92,10 +94,12 @@ for output in "${seeded_outputs[@]}"; do
 		exit 1
 	fi
 done
-if [[ ! -f "$clean_root/generated/go/.gitignore" ]]; then
-	printf 'clean command removed the tracked generated/go/.gitignore\n' >&2
-	exit 1
-fi
+for tracked in .gitignore go.mod go.sum; do
+	if [[ ! -f "$clean_root/generated/go/$tracked" ]]; then
+		printf 'clean command removed the tracked generated/go/%s\n' "$tracked" >&2
+		exit 1
+	fi
+done
 
 result="$($clean_dispatcher build || true)"
 jq -e '

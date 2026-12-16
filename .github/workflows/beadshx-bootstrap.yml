@@ -30,6 +30,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - run: npm install --global npm@11.16.0
       - name: Run bootstrap and finalize evidence
         if: always()
@@ -58,6 +61,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - name: Run upstream oracle and finalize evidence
         if: always()
         run: scripts/beadshx/ci-hosted.sh upstream-oracle
@@ -113,6 +119,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: beadshx-bootstrap-${{ github.run_id }}
@@ -148,6 +157,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: beadshx-bootstrap-${{ github.run_id }}
@@ -183,6 +195,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: beadshx-bootstrap-${{ github.run_id }}
@@ -256,6 +271,9 @@ jobs:
         with:
           go-version: "1.26.11"
           cache: true
+          cache-dependency-path: |
+            go.sum
+            generated/go/go.sum
       - name: Validate performance evidence and finalize lane evidence
         if: always()
         run: scripts/beadshx/ci-hosted.sh performance-baseline

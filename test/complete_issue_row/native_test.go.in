@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/steveyegge/beads/generated/go/hxrt"
+	"github.com/fullofcaffeine/beadshx/generated/go/hxrt"
 )
 
 // Independent pinned ScanIssueFrom order; deliberately not derived from the consumer SELECT.

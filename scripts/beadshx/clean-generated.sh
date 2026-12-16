@@ -13,7 +13,7 @@ if [[ -d "$generated_root" ]]; then
 	done
 fi
 
-license_root="$repository_root/LICENSES"
+license_root="$repository_root/generated/go/LICENSES"
 if [[ -d "$license_root" ]]; then
 	for entry in \
 		'HAXE-GO-GENERATED-MIT.txt:6889cefcfdc5bf1b6fb9fc4807b0ae080db219ca3c82208c9455c1cf7e81ef94' \

@@ -25,13 +25,14 @@ touch "$fixture_root/.beadshx-disposable-fixture"
 
 (
 	cd "$repository_root"
+	export GOWORK=off
 	if [[ ! -f generated/go/bdhx/.reflaxe-go-owned.json ]]; then
 		npx haxe compile.bootstrap.hxml
 	fi
 	cp -rf generated/go "$backup_root/go"
 	npx haxe test/storage_transaction/compile.hxml
-	CGO_ENABLED=1 \
-		go run -tags=gms_pure_go ./generated/go/bdhx "$fixture_root"
+	(cd "$repository_root/generated/go" && CGO_ENABLED=1 \
+		go run -mod=readonly -tags=gms_pure_go ./bdhx "$fixture_root")
 )
 
 actual_entries="$(find "$fixture_root" -mindepth 1 -print | sort)"

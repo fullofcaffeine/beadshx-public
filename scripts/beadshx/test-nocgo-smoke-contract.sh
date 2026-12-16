@@ -109,7 +109,7 @@ BIN
 	exit 0
 	;;
 version)
-	printf '\tpath\tgithub.com/steveyegge/beads/generated/go/bdhx\n'
+	printf '\tpath\tgithub.com/fullofcaffeine/beadshx/generated/go/bdhx\n'
 	printf '\tbuild\t-tags=gms_pure_go\n'
 	printf '\tbuild\tCGO_ENABLED=%s\n' "$FAKE_CGO_META"
 	exit 0
