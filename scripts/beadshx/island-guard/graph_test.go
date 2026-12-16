@@ -570,13 +570,50 @@ func TestCommittedGeneratedModuleRefusesUpstreamImport(t *testing.T) {
 		}
 	}
 
-	goSumBytes, err := os.ReadFile(filepath.Join(repositoryRoot, bdhxModuleRoot, "go.sum"))
+	// Parse the committed generated/go/go.mod with `go mod edit -json` so the
+	// module path, absence of replacements, and absence of any upstream Beads
+	// requirement are verified structurally without requiring third-party
+	// modules (such as CGO-only go-icu-regex) to exist in GOMODCACHE.
+	modEditCmd := exec.Command("go", "mod", "edit", "-json", filepath.Join(repositoryRoot, bdhxModuleRoot, "go.mod"))
+	modEditCmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	modEditOut, err := modEditCmd.CombinedOutput()
 	if err != nil {
+		t.Fatalf("go mod edit -json %s/go.mod: %v\n%s", bdhxModuleRoot, err, modEditOut)
+	}
+	var parsedMod struct {
+		Module struct {
+			Path string `json:"Path"`
+		} `json:"Module"`
+		Go      string `json:"Go"`
+		Require []struct {
+			Path string `json:"Path"`
+		} `json:"Require"`
+		Replace []struct {
+			Old struct {
+				Path string `json:"Path"`
+			} `json:"Old"`
+		} `json:"Replace"`
+	}
+	if err := json.Unmarshal(modEditOut, &parsedMod); err != nil {
+		t.Fatalf("decode %s/go.mod json: %v", bdhxModuleRoot, err)
+	}
+	if parsedMod.Module.Path != bdhxModule {
+		t.Fatalf("%s/go.mod declares module %q, want %q", bdhxModuleRoot, parsedMod.Module.Path, bdhxModule)
+	}
+	if len(parsedMod.Replace) != 0 {
+		t.Fatalf("%s/go.mod declares %d module replacements, want 0", bdhxModuleRoot, len(parsedMod.Replace))
+	}
+	for _, req := range parsedMod.Require {
+		if req.Path == beadsModule || strings.HasPrefix(req.Path, beadsModule+"/") || strings.HasPrefix(beadsModule, req.Path+"/") {
+			t.Fatalf("%s/go.mod requires upstream-overlapping module %s", bdhxModuleRoot, req.Path)
+		}
+	}
+
+	if _, err := os.ReadFile(filepath.Join(repositoryRoot, bdhxModuleRoot, "go.sum")); err != nil {
 		t.Fatalf("read %s/go.sum: %v", bdhxModuleRoot, err)
 	}
 	probeDir := t.TempDir()
-	writeFile(t, probeDir, "go.mod", goMod)
-	writeFile(t, probeDir, "go.sum", string(goSumBytes))
+	writeFile(t, probeDir, "go.mod", fmt.Sprintf("module %s\n\ngo %s\n", parsedMod.Module.Path, parsedMod.Go))
 	writeFile(t, probeDir, "probe/probe.go", "package probe\n\nimport _ \"github.com/steveyegge/beads/internal/types\"\n")
 	cmd := exec.Command("go", "list", "-deps", "-mod=readonly", "./probe")
 	cmd.Dir = probeDir
