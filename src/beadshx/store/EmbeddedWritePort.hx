@@ -46,4 +46,12 @@ interface EmbeddedWritePort {
 		unit-of-work transaction (used by bidirectional `dep unrelate`).
 	**/
 	function removeDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyRemoveInput>, actor:String, commitNow:Bool):StoreResult<Bool>;
+
+	/**
+		Appends one comment to `issueId` inside one embedded Dolt unit-of-work
+		transaction, preserving monotonic whole-second UTC timestamps and
+		creating a Dolt version commit (`bd: comment <issueId>`) when
+		`commitNow` is true (skipped for wisps).
+	**/
+	function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String, commitNow:Bool):StoreResult<IssueComment>;
 }

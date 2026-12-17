@@ -3269,7 +3269,7 @@
       "workflowTier": "tier:D0",
       "requirementState": "required",
       "ownershipLane": "haxe",
-      "implementationState": "not_started",
+      "implementationState": "partial",
       "axes": {
         "outputs": {
           "state": "pending",
@@ -24245,7 +24245,6 @@
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m09",
       "affects": [
-        "cmd:bd/comments/add",
         "cmd:bd/config/apply",
         "cmd:bd/config/set",
         "cmd:bd/config/set-many",

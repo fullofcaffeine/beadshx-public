@@ -129,10 +129,14 @@ import beadshx.config.AutoRouting.routedListServerUnavailable;
 import beadshx.config.AutoRouting.routedListUnavailable;
 import beadshx.config.AutoRouting.routedLookupUnavailable;
 import beadshx.config.ConfigKeys.CONFIG_ROUTE_UNAVAILABLE;
+import beadshx.cli.BodyFileReader;
+import beadshx.cli.CommentsView.COMMENTS_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.CommentsView.MISPLACED_COMMENTS_LIST;
 import beadshx.cli.CommentsView.commentTimestamp;
-import beadshx.cli.CommentsView.rfc3339Millis;
+import beadshx.cli.CommentsView.renderCommentJson;
 import beadshx.cli.CommentsView.renderCommentsJson;
+import beadshx.cli.CommentsView.resolveCommentAddText;
+import beadshx.cli.CommentsView.rfc3339Millis;
 import beadshx.cli.EventsView.eventsExportHelp;
 import beadshx.cli.EventsView.eventsHelp;
 import beadshx.cli.EventsView.eventsTailHelp;
@@ -856,7 +860,7 @@ final class Application {
 				EventsTail | EventsExport: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
 				DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd |
-				LabelRemove | LabelListAll | Snapshot | Events: false;
+				LabelRemove | LabelListAll | CommentsAdd | Snapshot | Events: false;
 		};
 	}
 
@@ -878,9 +882,9 @@ final class Application {
 	static function usesStore(command:Command):Bool {
 		return switch command {
 			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate |
-				DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | History | EventsTail | EventsExport | LabelAdd |
-				LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift |
-				Snapshot: true;
+				DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History | EventsTail | EventsExport |
+				LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
+				ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
@@ -914,6 +918,7 @@ final class Application {
 			case Graph: "graph";
 			case Blocked: "blocked";
 			case Comments: "comments";
+			case CommentsAdd: "add";
 			case History: "history";
 			case Events: "events";
 			case EventsTail: "tail";
@@ -952,6 +957,7 @@ final class Application {
 			case DepCycles: "dep cycles";
 			case DepTree: "dep tree";
 			case GraphCheck: "graph check";
+			case CommentsAdd: "comments add";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
 			case ConfigGet: "config get";
@@ -1045,7 +1051,7 @@ final class Application {
 				runGraph(invocation);
 			case Blocked:
 				runBlocked(invocation);
-			case Comments:
+			case Comments | CommentsAdd:
 				runComments(invocation);
 			case History:
 				runWithIssueQuery(invocation, (query, location) -> runHistoryQuery(invocation, location, query));
@@ -3449,11 +3455,69 @@ final class Application {
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
-								final result = runCommentsQuery(invocation, location, query);
+								final result = switch invocation.command {
+									case CommentsAdd: runCommentsAdd(invocation, location, query);
+									case _: runCommentsQuery(invocation, location, query);
+								};
 								closeIssueQuery(query, result);
 						}
 				}
 		};
+	}
+
+	/**
+		Upstream `commentsAddCmd` (`cmd/bd/comments.go:168-250`) as an M09
+		embedded-only write over `EmbeddedWriteAccess` -> `SqlCommentWriter`.
+
+		Honors `--readonly` / `readonly` config (`CheckReadonly("comment add")`),
+		resolves text from positional args or `-f`/`--file` (verbatim, including
+		`-` for stdin), refuses server-mode and proxied writes in M09, resolves
+		the target issue through the shared `IssueIdResolver`, honors
+		`--dolt-auto-commit`, and renders upstream JSON or human confirmation.
+	**/
+	function runCommentsAdd(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("comment add", true));
+
+		final request = invocation.comments;
+		final commentText = switch resolveCommentAddText(request.addTextArgs, request.filePath, BodyFileReader.read, goQuote) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+
+		final commentAuthor = request.author != "" ? request.author : actor.resolve(invocation.actor);
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(COMMENTS_ADD_ROUTE_UNAVAILABLE));
+
+		final resolution = IssueIdResolver.resolveOne(issueIdLookupPort(location, invocation.global, query), request.issueId);
+		final issueId = switch resolution {
+			case ResolvedExact(summary):
+				summary.id;
+			case ResolvedPartial(id):
+				id;
+			case ResolutionMissing(_) | ResolutionAmbiguous(_, _) | ResolutionStorageError(_):
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving ${request.issueId}', resolution, goQuote));
+		};
+
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+
+		final comment = switch EmbeddedWriteAccess.addComment(location.path, location.databaseName, issueId, commentAuthor, commentText, commitNow) {
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson('adding comment: ${message}'));
+			case Success(value):
+				value;
+		};
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderCommentJson(comment, output.usesJsonEnvelope()));
+		else
+			output.writeStdout('Comment added to ${issueId}\n');
+		return 0;
 	}
 
 	/** Resolves the issue, then reads and prints its comments, in the order upstream commentsCmd does. */
@@ -9632,6 +9696,7 @@ final class Application {
 			case Graph: graphHelp();
 			case Blocked: basicCommandHelp("Show blocked issues", "blocked", "      --parent string   Filter to descendants of this bead/epic\n");
 			case Comments: commentsHelp();
+			case CommentsAdd: commentsAddHelp();
 			case History: historyHelp();
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
@@ -9711,6 +9776,28 @@ final class Application {
 			+ "\n"
 			+ upstreamGlobalFlags()
 			+ "\nUse \"bd comments [command] --help\" for more information about a command.\n";
+	}
+
+	function commentsAddHelp():String {
+		return [
+			"Add a comment to an issue.",
+			"",
+			"Examples:",
+			"  # Add a comment",
+			"  bd comments add bd-123 \"Working on this now\"",
+			"",
+			"  # Add a comment from a file",
+			"  bd comments add bd-123 -f notes.txt",
+			"",
+			"Usage:",
+			"  bd comments add [issue-id] [text...] [flags]",
+			"",
+			"Flags:",
+			"  -a, --author string   Add author to comment",
+			"  -f, --file string     Read comment text from file",
+			"  -h, --help            help for add",
+			""
+		].join("\n") + "\n" + upstreamGlobalFlags();
 	}
 
 	function labelHelp():String {

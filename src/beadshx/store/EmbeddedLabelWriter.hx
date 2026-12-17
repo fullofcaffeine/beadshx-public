@@ -7,7 +7,7 @@ import beadshx.store.uow.EmbeddedWriteSession.EmbeddedWriteConfig;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
 
-/** CGO-backed embedded Dolt implementation of M09 label and dependency writes (ADR 0009 clause 5). */
+/** CGO-backed embedded Dolt implementation of M09 Haxe-owned writes (ADR 0009 clause 5). */
 @:goBuildConstraint("cgo")
 @:goNative
 final class EmbeddedLabelWriter implements EmbeddedWritePort {
@@ -94,6 +94,20 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 		return switch result {
 			case UoWCommitted(_, _, _):
 				Success(true);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String, commitNow:Bool):StoreResult<IssueComment> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlCommentWriter.addCommentInTx(tx, issueId, author, text, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.comment);
 			case UoWFailed(failure):
 				Failure(failure.formattedMessage());
 		};

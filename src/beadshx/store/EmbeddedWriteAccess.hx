@@ -43,6 +43,11 @@ final class EmbeddedWriteAccess {
 			commitNow:Bool):StoreResult<Bool> {
 		return implementation.removeDependencies(beadsDir, databaseName, edges, actor, commitNow);
 	}
+
+	public static function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String,
+			commitNow:Bool):StoreResult<IssueComment> {
+		return implementation.addComment(beadsDir, databaseName, issueId, author, text, commitNow);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -68,6 +73,10 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 
 	public function removeDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyRemoveInput>, actor:String,
 			commitNow:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String, commitNow:Bool):StoreResult<IssueComment> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

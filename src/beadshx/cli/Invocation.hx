@@ -200,7 +200,7 @@ typedef HistoryInvocation = {
 	final events:Bool;
 }
 
-/** The `bd comments` listing arguments as typed. */
+/** The `bd comments` listing and `bd comments add` arguments as typed. */
 typedef CommentsInvocation = {
 	/** The issue ID argument as typed; it can be a partial ID. */
 	final issueId:String;
@@ -209,6 +209,15 @@ typedef CommentsInvocation = {
 	final misplacedList:Bool;
 
 	final localTime:Bool;
+
+	/** Positional text arguments after `bd comments add <issue-id>`. */
+	final addTextArgs:Array<String>;
+
+	/** `-f` / `--file` path for `bd comments add` (`"-"` reads stdin). */
+	final filePath:String;
+
+	/** `-a` / `--author` override for `bd comments add`. */
+	final author:String;
 }
 
 /**

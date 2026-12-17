@@ -1,11 +1,82 @@
 package beadshx.cli;
 
 import haxe.Json;
+import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.IssueComment;
+import beadshx.store.StoreResult;
+
+/** Server and proxied writes stay refused in M09 (ADR 0009). */
+final COMMENTS_ADD_ROUTE_UNAVAILABLE = "comments add is not available yet for server-mode or proxied workspaces in this build";
 
 /** Upstream commentsMisplacedListCmd, which runs only after the store opens. */
 final MISPLACED_COMMENTS_LIST = '"bd comments list" is not valid.\n\nTo list comments on an issue, run:\n  bd comments <issue-id>\n\n'
 	+ 'Example:\n  bd comments bd-123\n\nSee: bd comments --help';
+
+/**
+	Upstream `requireTextFromSources("comment text", "use positional args or -f to read from file", ...)`
+	(`cmd/bd/flags.go:240-330`).
+
+	Resolves comment body text from either positional args joined with spaces or
+	`-f`/`--file` (verbatim, preserving trailing newlines). Combining non-blank
+	positional text with `--file` is rejected; blank explicit input reports
+	`comment text cannot be empty`; no input reports the upstream hint.
+**/
+function resolveCommentAddText(positional:Array<String>, filePath:String, readFile:String->StoreResult<String>, quote:String->String):StoreResult<String> {
+	final joined = positional.join(" ");
+	final hasPositional = goTrimSpace(joined) != "";
+	final hasFile = filePath != "";
+	final provided = hasPositional || hasFile || positional.length > 0;
+	if (hasPositional && hasFile)
+		return Failure('cannot combine positional text ${quote(joined)} with --file');
+	final resolved = if (hasPositional) {
+		joined;
+	} else if (hasFile) {
+		switch readFile(filePath) {
+			case Failure(message): return Failure(message);
+			case Success(content): content;
+		}
+	} else {
+		"";
+	};
+	if (goTrimSpace(resolved) != "")
+		return Success(resolved);
+	if (provided)
+		return Failure("comment text cannot be empty");
+	return Failure("no comment text provided (use positional args or -f to read from file)");
+}
+
+/**
+	Upstream `outputJSON(comment)` for `bd comments add --json`.
+
+	Without `BD_JSON_ENVELOPE=1`, upstream round-trips top-level objects through
+	a Go map to add `schema_version: 1`, printing keys in byte order. With the
+	envelope, upstream skips the map round-trip and preserves Go struct field
+	order (`id`, `issue_id`, `author`, `text`, `created_at`).
+**/
+function renderCommentJson(comment:IssueComment, envelope:Bool = false):String {
+	if (envelope) {
+		return [
+			"{",
+			'  "id": ${Json.stringify(comment.id)},',
+			'  "issue_id": ${Json.stringify(comment.issueId)},',
+			'  "author": ${Json.stringify(comment.author)},',
+			'  "text": ${Json.stringify(comment.text)},',
+			'  "created_at": ${Json.stringify(comment.createdAt)},',
+			'  "schema_version": 1',
+			"}"
+		].join("\n") + "\n";
+	}
+	return [
+		"{",
+		'  "author": ${Json.stringify(comment.author)},',
+		'  "created_at": ${Json.stringify(comment.createdAt)},',
+		'  "id": ${Json.stringify(comment.id)},',
+		'  "issue_id": ${Json.stringify(comment.issueId)},',
+		'  "schema_version": 1,',
+		'  "text": ${Json.stringify(comment.text)}',
+		"}"
+	].join("\n") + "\n";
+}
 
 /** Upstream `outputJSON(comments)`: an array of Comment structs in field order, or `[]`. */
 function renderCommentsJson(comments:Array<IssueComment>):String {

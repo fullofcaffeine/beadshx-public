@@ -43,6 +43,11 @@ extern class Time {
 	@:go.valueReturn
 	@:go.name("Sub") public function sub(other:Time):Duration;
 
+	/** `Time.Truncate`: rounds this instant down to a multiple of `duration`. */
+	@:go.valueArgs("0")
+	@:go.valueReturn
+	@:go.name("Truncate") public function truncate(duration:Duration):Time;
+
 	/** Seconds since the Unix epoch; Go returns int64, so the value stays a native int64. */
 	@:go.name("Unix") public function unix():go.NativeInt64;
 

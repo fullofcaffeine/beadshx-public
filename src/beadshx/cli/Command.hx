@@ -27,6 +27,7 @@ enum Command {
 	Graph;
 	Blocked;
 	Comments;
+	CommentsAdd;
 	History;
 	Events;
 	EventsTail;

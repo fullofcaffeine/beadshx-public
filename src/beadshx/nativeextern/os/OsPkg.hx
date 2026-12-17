@@ -27,6 +27,10 @@ extern class OsPkg {
 	@:go.tupleReturn
 	@:go.name("Create") public static function create(name:String):CreateResult;
 
+	/** `os.Open`: opens `name` for reading. */
+	@:go.tupleReturn
+	@:go.name("Open") public static function open(name:String):CreateResult;
+
 	/** `os.TempDir`: TMPDIR on Unix, or `/tmp` when it is empty. */
 	@:go.name("TempDir") public static function tempDir():String;
 

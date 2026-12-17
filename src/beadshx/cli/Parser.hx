@@ -106,6 +106,8 @@ private enum ExpectedValue {
 	EventsSince;
 	EventsBefore;
 	ConfigShowSource;
+	CommentFile;
+	CommentAuthor;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -345,6 +347,8 @@ final class Parser {
 		var deferredMaxRowsWarning = "";
 		final graphViews = new Map<String, Bool>();
 		var commentsLocalTime = false;
+		var commentFile = "";
+		var commentAuthor = "";
 		var historyEvents = false;
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
@@ -570,6 +574,10 @@ final class Parser {
 						readInt64Value("--before", argument);
 					case ConfigShowSource:
 						configSource = argument;
+					case CommentFile:
+						commentFile = argument;
+					case CommentAuthor:
+						commentAuthor = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -577,9 +585,10 @@ final class Parser {
 			}
 			flagArgument = token.flagArgument;
 			final queryCommand = positional.length > 0 && positional[0] == "query";
+			final commentsAddCommand = positional.length > 1 && positional[0] == "comments" && positional[1] == "add";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -606,7 +615,7 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1089,6 +1098,16 @@ final class Parser {
 					commentsLocalTime = value;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--file=")) {
+				useCommandFlag("--file");
+				commentFile = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--author=")) {
+				useCommandFlag("--author");
+				commentAuthor = argument.substr(9);
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--verbose=")) {
 				final value = booleanValue("--verbose", argument.substr(10));
 				if (value != null)
@@ -1157,8 +1176,10 @@ final class Parser {
 					expectedValue = ShortS;
 				case "--assignee" | "-a":
 					useCommandFlag(argument);
-					if (argument == "-a" && positional.length > 0 && positional[0] == "query")
+					if (argument == "-a" && queryCommand)
 						listAll = true;
+					else if (argument == "-a" && commentsAddCommand)
+						expectedValue = CommentAuthor;
 					else
 						expectedValue = ListAssignee;
 				case "--type" | "-t":
@@ -1394,7 +1415,16 @@ final class Parser {
 					typesSections = true;
 				case "--fix" | "-f":
 					useCommandFlag(argument);
-					orphansFix = true;
+					if (argument == "-f" && commentsAddCommand)
+						expectedValue = CommentFile;
+					else
+						orphansFix = true;
+				case "--file":
+					useCommandFlag(argument);
+					expectedValue = CommentFile;
+				case "--author":
+					useCommandFlag(argument);
+					expectedValue = CommentAuthor;
 				case "--no-pager":
 					useCommandFlag(argument);
 					listNoPager = true;
@@ -1774,10 +1804,14 @@ final class Parser {
 
 		function makeCommentsInvocation():CommentsInvocation {
 			final misplacedList = positional.length > 1 && positional[0] == "comments" && positional[1] == "list";
+			final addSubcommand = positional.length > 1 && positional[0] == "comments" && positional[1] == "add";
 			return {
-				issueId: positional.length > 1 && !misplacedList ? positional[1] : "",
+				issueId: addSubcommand ? (positional.length > 2 ? positional[2] : "") : (positional.length > 1 && !misplacedList ? positional[1] : ""),
 				misplacedList: misplacedList,
-				localTime: commentsLocalTime
+				localTime: commentsLocalTime,
+				addTextArgs: addSubcommand && positional.length > 3 ? positional.slice(3) : [],
+				filePath: commentFile,
+				author: commentAuthor
 			};
 		}
 
@@ -2405,8 +2439,11 @@ final class Parser {
 			return parsedCommand(Command.Graph);
 		if (name == "comments") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
-			if (subcommand == "add")
-				return unavailableUsage("comments add is not available yet in this build");
+			if (subcommand == "add") {
+				if (!showHelp && positional.length < 3)
+					return usageFailure("requires at least 1 arg(s), only received 0");
+				return parsedCommand(Command.CommentsAdd);
+			}
 			// Upstream checks the arguments before it opens the store; `list` is a subcommand.
 			if (!showHelp && subcommand != "list" && positional.length != 2) {
 				if (positional.length < 2)
@@ -2744,11 +2781,12 @@ final class Parser {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and the --assignee of the others. */
-	static function shorthandKind(letter:String, queryCommand:Bool):ShorthandKind {
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add's --file and orphans's bool --fix. */
+	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
-			case "h" | "r" | "u" | "f" | "w" | "q" | "v" | "V": BooleanShorthand;
+			case "f": commentsAddCommand ? ValueShorthand : BooleanShorthand;
+			case "h" | "r" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
 			case _: UnknownShorthand;
 		};
@@ -2765,7 +2803,7 @@ final class Parser {
 		its value when the group holds one. The tokens stop at a letter that no
 		ported command has, where pflag stops with an error.
 	**/
-	static function expandShorthands(argument:String, queryCommand:Bool):Array<ArgumentToken> {
+	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -2773,7 +2811,7 @@ final class Parser {
 			final flagArgument = "-" + rest;
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
-			switch shorthandKind(rest.charAt(0), queryCommand) {
+			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -2839,7 +2877,9 @@ final class Parser {
 			case "--days": name != "stale";
 			// -d is --days in `stale` and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree;
-			case "--details" | "--fix" | "-f": name != "orphans";
+			case "--details" | "--fix": name != "orphans";
+			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add");
+			case "--file" | "--author": !(name == "comments" && subcommand == "add");
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -2877,6 +2917,7 @@ final class Parser {
 				&& !(graphView && (typed == "--all" || typed == "--max-rows"))
 				&& !(name == "blocked" && typed == "--parent")
 				&& !(name == "history" && typed == "--limit")
+				&& !(name == "comments" && subcommand == "add" && typed == "-a")
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"));
 		};
 	}

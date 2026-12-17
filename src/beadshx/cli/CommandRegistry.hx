@@ -35,6 +35,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"blocked",
 	"children",
 	"comments",
+	"comments add",
 	"comments list",
 	"config",
 	"config drift",
