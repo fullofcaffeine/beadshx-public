@@ -37,10 +37,11 @@ import beadshx.relation.OpenGraph.isOpenGraphStatus;
 import beadshx.cli.AgentOutput.fitsMetadataLine;
 import beadshx.cli.AgentOutput.markdownWrapWidth;
 import beadshx.cli.LeaseLine.leaseLine;
+import beadshx.cli.IssueIdResolver;
+import beadshx.cli.IssueIdResolver.BatchMutationResolution;
+import beadshx.cli.IssueIdResolver.IssueIdLookupPort;
+import beadshx.cli.IssueIdResolver.IssueIdResolution;
 import beadshx.cli.PartialIdPrefix.PartialIdPrefixes;
-import beadshx.cli.PartialIdPrefix.candidateHash;
-import beadshx.cli.PartialIdPrefix.normalizePartialId;
-import beadshx.cli.PartialIdPrefix.partialIdHash;
 import beadshx.cli.PartialIdPrefix.partialIdPrefixes;
 import beadshx.cli.GraphViews.renderAllGraphViews;
 import beadshx.cli.GraphViews.renderGraphBox;
@@ -4115,19 +4116,13 @@ final class Application {
 			}
 		}
 
-		final resolvedIds = new Array<String>();
-		for (id in parsed.issueIds) {
-			final fullId = switch resolvePartialId(location, id, invocation.global, query) {
-				case Failure(message):
-					return runFailure(invocation.output, labelAddResolutionFailure(id, parsed.issueIds.length > 1, CauseMessage(message)));
-				case Success(lookup):
-					final found = partialIdOf(lookup);
-					if (found == null)
-						return runFailure(invocation.output, labelAddResolutionFailure(id, parsed.issueIds.length > 1, issueNotFoundCause(id)));
-					found;
-			};
-			resolvedIds.push(fullId);
-		}
+		final resolvedIds = switch IssueIdResolver.resolveAllForMutation(issueIdLookupPort(location, invocation.global, query), parsed.issueIds) {
+			case BatchResolved(ids):
+				ids;
+			case BatchFailed(badId, resolution):
+				final hint = parsed.issueIds.length > 1 ? " (to add multiple labels, pass one comma-separated argument: bd label add <issue-id> label1,label2)" : "";
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${goQuote(badId)}', resolution, goQuote, hint));
+		};
 
 		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
 		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
@@ -4148,11 +4143,6 @@ final class Application {
 		else
 			output.writeStdout(renderLabelAddHuman(resolvedIds, parsed.labels, terminalStyles()));
 		return 0;
-	}
-
-	static function labelAddResolutionFailure(id:String, multipleIds:Bool, reason:DiagnosticCause):Diagnostic {
-		final hint = multipleIds ? " (to add multiple labels, pass one comma-separated argument: bd label add <issue-id> label1,label2)" : "";
-		return handleErrorRespectJson(NotFoundIssue, CauseMessage('resolving issue ID ${goQuote(id)}: ${causeText(reason)}${hint}'));
 	}
 
 	function renderRelatedDepList(invocation:Invocation, ids:Array<String>, dependencies:Array<RelatedIssue>, direction:RelationDirection):Int {
@@ -6872,31 +6862,30 @@ final class Application {
 		};
 	}
 
+	/** Builds the single `IssueIdLookupPort` shared by all read and mutation commands. */
+	function issueIdLookupPort(location:WorkspaceLocation, global:Bool, query:IssueQueryPort):IssueIdLookupPort {
+		return {
+			findExact: target -> query.issueSummary(location.path, location.databaseName, target, global),
+			prefixes: () -> lookupPrefixes(location),
+			searchIssueIds: search -> query.searchIssueIds(location.path, location.databaseName, search, global),
+			wispIssueIds: search -> query.wispIssueIds(location.path, location.databaseName, search, global)
+		};
+	}
+
 	/**
-		Upstream utils.ResolvePartialID (internal/utils/id_parser.go:52-226): the
-		exact ID, then the normalized ID (see lookupPrefixes and
-		normalizePartialId), then the ID search (see resolveAbbreviatedId).
-		Upstream reads the first two with SearchIssues and ignores a failure of
-		each, so a failed read here is a miss too, and the ID search decides.
+		Upstream utils.ResolvePartialID (internal/utils/id_parser.go:52-226),
+		delegated to the single shared `IssueIdResolver.resolveOne` so reads
+		and mutations cannot diverge on any ID shape.
 	**/
 	function resolvePartialId(location:WorkspaceLocation, id:String, global:Bool, query:IssueQueryPort):StoreResult<PartialIdLookup> {
-		switch query.issueSummary(location.path, location.databaseName, id, global) {
-			case Success(IssueFound(summary)):
-				return Success(PartialIdRead(summary));
-			case Success(IssueMissing) | Failure(_):
-		}
-		final prefixes = lookupPrefixes(location);
-		final normalized = normalizePartialId(id, prefixes);
-		if (normalized != id)
-			switch query.issueSummary(location.path, location.databaseName, normalized, global) {
-				case Success(IssueFound(summary)):
-					return Success(PartialIdRead(summary));
-				case Success(IssueMissing) | Failure(_):
-			}
-		return switch resolveAbbreviatedId(location, id, prefixes, normalized, global, query) {
-			case Failure(message): Failure(message);
-			case Success(null): Success(PartialIdMissing);
-			case Success(resolved): Success(PartialIdSearched(resolved));
+		return switch IssueIdResolver.resolveOne(issueIdLookupPort(location, global, query), id) {
+			case ResolvedExact(summary): Success(PartialIdRead(summary));
+			case ResolvedPartial(resolved): Success(PartialIdSearched(resolved));
+			case ResolutionMissing(_): Success(PartialIdMissing);
+			case ResolutionAmbiguous(input, matches):
+				Failure(causeText(identifierFailureCause(IssueIdAmbiguous(input, matches), goQuote)));
+			case ResolutionStorageError(message):
+				Failure(message);
 		};
 	}
 
@@ -6966,95 +6955,8 @@ final class Application {
 		return partialIdPrefixes(issuePrefix, storedConfigValue(location, ReadNothing, "allowed_prefixes"));
 	}
 
-	/**
-		The substring step of upstream ResolvePartialID (internal/utils/id_parser.go:121-226):
-		SearchIssueIDs with the search part of the hash (see partialIdSearchPart),
-		then the candidate whose full ID is the input, or else the last whose hash
-		(candidateHash) is the hash, or else those whose hash starts with it. When
-		none starts with it, the wisp fallback searches the wisps alone and
-		compares each wisp's hash also without its `wisp-` infix; a failure of
-		that search changes nothing. Null when nothing matches; a failed ID
-		search and an ambiguous hash fail.
-	**/
-	function resolveAbbreviatedId(location:WorkspaceLocation, input:String, prefixes:PartialIdPrefixes, normalized:String, global:Bool,
-			query:IssueQueryPort):StoreResult<Null<String>> {
-		final hashPart = partialIdHash(normalized, prefixes);
-		if (!isPartialIdHash(hashPart))
-			return Success(null);
-		final searchPart = partialIdSearchPart(hashPart);
-		final ids = switch query.searchIssueIds(location.path, location.databaseName, searchPart, global) {
-			case Failure(message): return Failure('failed to search issues: ${message}');
-			case Success(value): value;
-		};
-		final matches = new Array<String>();
-		var exactMatch = "";
-		for (candidate in ids) {
-			if (candidate == input) {
-				exactMatch = candidate;
-				break;
-			}
-			final hash = candidateHash(candidate, prefixes.known);
-			if (hash == hashPart)
-				exactMatch = candidate;
-			else if (StringTools.startsWith(hash, hashPart))
-				matches.push(candidate);
-		}
-		if (exactMatch != "")
-			return Success(exactMatch);
-		if (matches.length == 0)
-			switch query.wispIssueIds(location.path, location.databaseName, searchPart, global) {
-				case Failure(_):
-				case Success(wispIds):
-					for (candidate in wispIds) {
-						if (candidate == input)
-							return Success(candidate);
-						final wispHash = candidateHash(candidate, prefixes.known);
-						final bareHash = StringTools.startsWith(wispHash, "wisp-") ? wispHash.substr("wisp-".length) : wispHash;
-						if (wispHash == hashPart || bareHash == hashPart)
-							exactMatch = candidate;
-						else if (StringTools.startsWith(bareHash, hashPart))
-							matches.push(candidate);
-					}
-					if (exactMatch != "")
-						return Success(exactMatch);
-			}
-		if (matches.length == 0)
-			return Success(null);
-		matches.sort(compareIssueIds);
-		if (matches.length > 1)
-			return Failure(causeText(identifierFailureCause(IssueIdAmbiguous(input, matches), goQuote)));
-		return Success(matches[0]);
-	}
-
-	/**
-		Upstream partialIDSearchPart (internal/utils/id_parser.go:230-242): the
-		part after the hash's last hyphen, when it is not empty and is a hash
-		too, or else the whole hash.
-	**/
-	static function partialIdSearchPart(hashPart:String):String {
-		final dash = hashPart.lastIndexOf("-");
-		if (dash >= 0 && dash < hashPart.length - 1) {
-			final suffix = hashPart.substr(dash + 1);
-			if (isPartialIdHash(suffix))
-				return suffix;
-		}
-		return hashPart;
-	}
-
 	static function compareIssueIds(left:String, right:String):Int {
 		return left < right ? -1 : left == right ? 0 : 1;
-	}
-
-	static function isPartialIdHash(value:String):Bool {
-		if (value == "" || value.indexOf(" ") >= 0)
-			return false;
-		for (index in 0...value.length) {
-			final code = value.charCodeAt(index);
-			final accepted = code >= 48 && code <= 57 || code >= 97 && code <= 122 || code >= 65 && code <= 90 || code == 45 || code == 46;
-			if (!accepted)
-				return false;
-		}
-		return true;
 	}
 
 	function resolveCurrentIssueId(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):String {
