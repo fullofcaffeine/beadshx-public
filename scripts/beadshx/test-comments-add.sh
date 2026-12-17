@@ -171,6 +171,14 @@ compare_comment_json pos-rapid-3 comments add test-a1b2 "third rapid comment" --
 # 4. File input (-f / --file=), verbatim newlines, explicit -a / --author=, and -f - stdin.
 compare_comment_json file-short comments add test-4vzs.71.1 -f "$work_root/inputs/evidence.txt" -a reviewer-one --json
 compare_comment_json file-long-eq comments add 4vzs.71.1 --file="$work_root/inputs/evidence.txt" --author=reviewer-two --json
+# Flags placed before `add` and before `comments` (including grouped shorthands) must match Cobra exactly.
+compare_comment_json author-before-add comments -a alice add test-a1b2 "author before add" --json
+compare_comment_json author-before-comments -a bob comments add test-a1b2 "author before comments" --json
+compare_comment_json author-grouped-before-add comments -acarol add test-a1b2 "grouped author before add" --json
+compare_comment_json file-before-add comments -f "$work_root/inputs/evidence.txt" add test-4vzs.71.1 --json
+compare_comment_json file-before-comments -f "$work_root/inputs/evidence.txt" comments add test-4vzs.71.1 --json
+compare_comment_json file-eq-before-add comments -f="$work_root/inputs/evidence.txt" add test-4vzs.71.1 --json
+compare_exact local-time-before-add comments --local-time add test-a1b2 "rejected flag" --json
 o_rc=0; c_rc=0
 run_isolated "$work_root/oracle-clone" "$oracle" comments add test-4vzs.71 -f - -a stdin-author --json <"$work_root/inputs/stdin.txt" >"$work_root/stdin.oracle.out" 2>"$work_root/stdin.oracle.err" || o_rc=$?
 run_isolated "$work_root/candidate-clone" "$candidate" comments add test-4vzs.71 -f - -a stdin-author --json <"$work_root/inputs/stdin.txt" >"$work_root/stdin.candidate.out" 2>"$work_root/stdin.candidate.err" || c_rc=$?
@@ -231,4 +239,38 @@ until_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	"$work_root/oracle.state.json" \
 	"$work_root/candidate.state.json"
 
-printf 'PASS test-comments-add.sh (exact CLI + monotonic ordering + cross-binary readback + logical-state 0 diffs)\n'
+# 8. Routing parity regressions (BHX-M09-07 R2):
+# (a) Unconfigured beads.role must emit upstream's role warning on local miss.
+cp -a "$work_root/seed" "$work_root/oracle-norole"
+cp -a "$work_root/seed" "$work_root/candidate-norole"
+git -C "$work_root/oracle-norole" config --unset-all beads.role >/dev/null 2>&1 || true
+git -C "$work_root/candidate-norole" config --unset-all beads.role >/dev/null 2>&1 || true
+o_rc=0; c_rc=0
+run_isolated "$work_root/oracle-norole" "$oracle" comments add test-missing "denied" >"$work_root/norole.oracle.out" 2>"$work_root/norole.oracle.err" || o_rc=$?
+run_isolated "$work_root/candidate-norole" "$candidate" comments add test-missing "denied" >"$work_root/norole.candidate.out" 2>"$work_root/norole.candidate.err" || c_rc=$?
+if [[ "$o_rc" -ne "$c_rc" ]]; then
+	printf 'FAIL norole-missing: exit code oracle=%d candidate=%d\n' "$o_rc" "$c_rc" >&2
+	exit 1
+fi
+diff -u "$work_root/norole.oracle.out" "$work_root/norole.candidate.out" >&2
+diff -u "$work_root/norole.oracle.err" "$work_root/norole.candidate.err" >&2
+grep -q "beads.role not configured" "$work_root/norole.candidate.err"
+
+# (b) Cross-repo prefix route in .beads/routes.jsonl must trigger routed-lookup refusal, not NotFoundIssue.
+cp -a "$work_root/seed" "$work_root/candidate-routed"
+mkdir -p "$work_root/candidate-routed/rig/.beads"
+printf '{"backend":"dolt","dolt_mode":"embedded","dolt_database":"rig"}\n' >"$work_root/candidate-routed/rig/.beads/metadata.json"
+printf '{"prefix":"other-","path":"rig"}\n' >"$work_root/candidate-routed/.beads/routes.jsonl"
+r_rc=0
+run_isolated "$work_root/candidate-routed" "$candidate" comments add other-f1 "routed" >"$work_root/routed.out" 2>"$work_root/routed.err" || r_rc=$?
+if [[ "$r_rc" -eq 0 ]]; then
+	printf 'FAIL routed-refusal: expected non-zero exit for cross-repo routed comment\n' >&2
+	exit 1
+fi
+want_routed_err="Error: comments add of an issue in another repository is not available yet in this build"
+if [[ "$(<"$work_root/routed.err")" != "$want_routed_err" ]]; then
+	printf 'FAIL routed-refusal: got:\n%s\nwant:\n%s\n' "$(<"$work_root/routed.err")" "$want_routed_err" >&2
+	exit 1
+fi
+
+printf 'PASS test-comments-add.sh (exact CLI + pre-add flags + routing + monotonic ordering + cross-binary readback + logical-state 0 diffs)\n'

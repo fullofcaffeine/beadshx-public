@@ -468,6 +468,12 @@ final class Parser {
 		final commandIndex = searchCommandIndex(args);
 		if (commandIndex >= 0)
 			positional.push(args[commandIndex]);
+		// Pre-detect `comments add` before reading flags so `-a` and `-f`
+		// placed before `add` (or before `comments`) bind to CommentAuthor /
+		// CommentFile, matching Cobra's command search before ParseFlags.
+		final commentsAddCommand = commandIndex >= 0
+			&& args[commandIndex] == "comments"
+			&& searchCommentsSubcommand(args, commandIndex) == "add";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -585,7 +591,6 @@ final class Parser {
 			}
 			flagArgument = token.flagArgument;
 			final queryCommand = positional.length > 0 && positional[0] == "query";
-			final commentsAddCommand = positional.length > 1 && positional[0] == "comments" && positional[1] == "add";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand) {
@@ -2774,6 +2779,38 @@ final class Parser {
 				return index - 1;
 		}
 		return -1;
+	}
+
+	/**
+		Cobra's second-level `stripFlags` when `args[commandIndex] == "comments"`:
+		removes `args[commandIndex]` (matching `argsMinusFirstX`), skips root
+		bool flags and `comments`'s own `--local-time` bool flag, skips the
+		argument after any `searchTakesValue` flag, stops at `--`, and returns
+		the first remaining positional token (e.g. `"add"` or `"list"`), or `""`.
+	**/
+	static function searchCommentsSubcommand(args:Array<String>, commandIndex:Int):String {
+		final remaining = new Array<String>();
+		for (i in 0...args.length)
+			if (i != commandIndex)
+				remaining.push(args[i]);
+		var index = 0;
+		while (index < remaining.length) {
+			final argument = remaining[index];
+			index++;
+			if (argument == "--")
+				return "";
+			if (argument == "--local-time")
+				continue;
+			if (searchTakesValue(argument)) {
+				if (remaining.length - index <= 1)
+					return "";
+				index++;
+				continue;
+			}
+			if (argument != "" && !StringTools.startsWith(argument, "-"))
+				return argument;
+		}
+		return "";
 	}
 
 	/** An argument that pflag reads as a group of shorthands, such as `-tbug`, `-rn1` or `-r=false`. */

@@ -3492,14 +3492,12 @@ final class Application {
 		if (location.proxiedServer || opensServerStore(location))
 			return runFailure(invocation.output, unavailableInBuild(COMMENTS_ADD_ROUTE_UNAVAILABLE));
 
-		final resolution = IssueIdResolver.resolveOne(issueIdLookupPort(location, invocation.global, query), request.issueId);
-		final issueId = switch resolution {
-			case ResolvedExact(summary):
-				summary.id;
-			case ResolvedPartial(id):
-				id;
-			case ResolutionMissing(_) | ResolutionAmbiguous(_, _) | ResolutionStorageError(_):
-				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving ${request.issueId}', resolution, goQuote));
+		final issueId = switch lookupIssueWithRouting(location, request.issueId, invocation.global, query) {
+			case ReadElsewhere: return runRoutedLookupRefusal(invocation);
+			case ReadHere(Failure(message)): return runFailure(invocation.output, resolutionFailure('resolving ${request.issueId}', message));
+			case ReadHere(Success(IssueMissing)):
+				return runFailure(invocation.output, issueNotFound('resolving ${request.issueId}', request.issueId));
+			case ReadHere(Success(IssueFound(summary))): summary.id;
 		};
 
 		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
