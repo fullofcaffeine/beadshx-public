@@ -2,6 +2,7 @@ import SqlTestValues.DriverValue;
 import beadshx.domain.NativeRevision;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
+import beadshx.store.SqlDependencyWriter;
 import beadshx.store.SqlLabelWriter;
 import beadshx.store.uow.DerivedRowId;
 import beadshx.store.uow.SqlUnitOfWorkRunner;
@@ -89,6 +90,10 @@ extern class UowExpectedClose {
 	@:go.name("New") public static function create(message:String):go.NativeError;
 }
 
+@:go.import("strings") @:go.package("strings") extern class UowGoStrings {
+	@:go.name("Contains") public static function contains(s:String, substr:String):Bool;
+}
+
 /**
 	Fault-injection and contract suite for `beadshx.store.uow` (BHX-M09-01).
 
@@ -120,6 +125,8 @@ class Main {
 		record("dirtyTableTracker", checkDirtyTableTracker);
 		record("derivedRowIdContracts", checkDerivedRowIdContracts);
 		record("sqlLabelWriterContracts", checkSqlLabelWriterContracts);
+		record("sqlLabelRemoveContracts", checkSqlLabelRemoveContracts);
+		record("sqlDependencyWriterContracts", checkSqlDependencyWriterContracts);
 		record("writeBoundaryConfinement", checkWriteBoundaryConfinement);
 
 		if (failures.length > 0) {
@@ -875,6 +882,111 @@ class Main {
 		}
 	}
 
+	static function checkSqlLabelRemoveContracts():Void {
+		// 1. Idempotent remove of absent label makes zero SQL writes and skips Dolt commit.
+		final absent = openMock();
+		absent.mock.expectBegin();
+		absent.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		absent.mock.expectQuery("SELECT 1 FROM issues WHERE id = \\? LIMIT 1")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])).addRow(...SqlTestValues.fromStrings(["1"])));
+		absent.mock.expectQuery("SELECT label FROM labels WHERE issue_id = \\? ORDER BY label")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["label"])).addRow(...SqlTestValues.fromStrings(["smoke"])));
+		absent.mock.expectCommit();
+		absent.mock.expectClose();
+		final rAbsent = SqlUnitOfWorkRunner.runOnce(absent.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlLabelWriter.removeLabelsInTx(tx, "bd-1", ["missing"], "alice", true, "2026-01-02 03:04:05"));
+		verifyMock(absent);
+		switch rAbsent {
+			case UoWCommitted(res, null, false) if (!res.changed && res.removedLabels.length == 0):
+			case other:
+				throw 'absent label remove unexpected: $other';
+		}
+
+		// 2. Durable label remove deletes label, records label_removed event, and commits selectively.
+		final durable = openMock();
+		durable.mock.expectBegin();
+		durable.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		durable.mock.expectQuery("SELECT 1 FROM issues WHERE id = \\? LIMIT 1")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])).addRow(...SqlTestValues.fromStrings(["1"])));
+		durable.mock.expectQuery("SELECT label FROM labels WHERE issue_id = \\? ORDER BY label")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["label"])).addRow(...SqlTestValues.fromStrings(["smoke"])));
+		durable.mock.expectExec("DELETE FROM labels WHERE issue_id = \\? AND label = \\?").result(okResult(1));
+		durable.mock.expectQuery("SELECT id FROM events WHERE").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["id"])));
+		durable.mock.expectExec("INSERT INTO events").result(okResult(1));
+		durable.mock.expectCommit();
+		durable.mock.expectQuery("SELECT COUNT\\(\\*\\) FROM dolt_status s").rows(countRows(2));
+		durable.mock.expectExec("CALL DOLT_ADD").result(okResult(0));
+		durable.mock.expectExec("CALL DOLT_ADD").result(okResult(0));
+		durable.mock.expectQuery("SELECT COUNT\\(\\*\\) FROM dolt_status WHERE staged = 1").rows(countRows(2));
+		durable.mock.expectQuery("CALL DOLT_COMMIT").rows(hashRows(SAMPLE_HASH));
+		durable.mock.expectClose();
+		final rDurable = SqlUnitOfWorkRunner.runOnce(durable.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlLabelWriter.removeLabelsInTx(tx, "bd-1", ["smoke"], "alice", true, "2026-01-02 03:04:05"));
+		verifyMock(durable);
+		switch rDurable {
+			case UoWCommitted(res, rev, true) if (res.changed && !res.isWisp && res.removedLabels.length == 1 && rev != null && rev.toString() == SAMPLE_HASH):
+			case other:
+				throw 'durable label remove unexpected: $other';
+		}
+	}
+
+	static function checkSqlDependencyWriterContracts():Void {
+		// 1. Pinned depid + parent-child coordination shard parity with Go upstream.
+		final gotDepId = DerivedRowId.newDependencyId("test-bbb", "test-aaa");
+		if (gotDepId != "8a99e46e-d1a3-5f36-9430-3894622c06c5")
+			throw 'depid mismatch: got=$gotDepId';
+		final gotCoordKey = DerivedRowId.dependencyCoordinationKey("test-aaa", "dependencies");
+		if (gotCoordKey != "dependency-coordination/v1/dependencies/65e")
+			throw 'coordKey mismatch: got=$gotCoordKey';
+
+		// 2. Self-dependency aborts cleanly before any SQL query.
+		final selfDep = openMock();
+		selfDep.mock.expectBegin();
+		selfDep.mock.expectRollback();
+		selfDep.mock.expectClose();
+		final rSelf = SqlUnitOfWorkRunner.runOnce(selfDep.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlDependencyWriter.addDependenciesInTx(tx, [{issueId: "test-aaa", dependsOnId: "test-aaa", depType: "blocks"}], "alice", false, true,
+				"2026-01-02 03:04:05"));
+		verifyMock(selfDep);
+		switch rSelf {
+			case UoWFailed(f) if (f.kind == ValidationFailed && f.message.indexOf("cannot depend on itself") >= 0):
+			case other:
+				throw 'self dependency unexpected: $other';
+		}
+
+		// 3. Missing edge removal succeeds as a no-op with zero SQL writes and no Dolt commit.
+		final missingRm = openMock();
+		missingRm.mock.expectBegin();
+		missingRm.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		missingRm.mock.expectQuery("SELECT type FROM dependencies WHERE issue_id = \\?").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["type"])));
+		missingRm.mock.expectCommit();
+		missingRm.mock.expectClose();
+		final rMissingRm = SqlUnitOfWorkRunner.runOnce(missingRm.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlDependencyWriter.removeDependencyInTx(tx, "test-bbb", "test-aaa", "alice", true, "2026-01-02 03:04:05"));
+		verifyMock(missingRm);
+		switch rMissingRm {
+			case UoWCommitted(res, null, false) if (!res.removed && !res.isWisp):
+			case other:
+				throw 'missing dep remove unexpected: $other';
+		}
+	}
+
 	/**
 		Enforces ADR 0009 clause 5: `Commit` and `ExecContext` extern bindings exist
 		ONLY in `src/beadshx/store/uow/SqlWriteBoundary.hx`, and ONLY files inside
@@ -889,14 +1001,14 @@ class Main {
 			final normalized = StringTools.replace(path, "\\", "/");
 			final content = File.getContent(path);
 			final isBoundary = StringTools.endsWith(normalized, "/store/uow/SqlWriteBoundary.hx");
-			final isUowPkg = normalized.indexOf("/store/uow/") >= 0;
+			final isUowPkg = UowGoStrings.contains(normalized, "/store/uow/");
 			if (!isBoundary) {
-				if (content.indexOf('@:go.name("Commit")') >= 0)
+				if (UowGoStrings.contains(content, '@:go.name("Commit")'))
 					violations.push('disallowed @:go.name("Commit") outside SqlWriteBoundary.hx: $normalized');
-				if (content.indexOf('@:go.name("ExecContext")') >= 0)
+				if (UowGoStrings.contains(content, '@:go.name("ExecContext")'))
 					violations.push('disallowed @:go.name("ExecContext") outside SqlWriteBoundary.hx: $normalized');
 			}
-			if (!isUowPkg && content.indexOf("SqlWriteBoundary") >= 0)
+			if (!isUowPkg && UowGoStrings.contains(content, "SqlWriteBoundary"))
 				violations.push('disallowed SqlWriteBoundary reference outside beadshx.store.uow: $normalized');
 		});
 		if (violations.length > 0)

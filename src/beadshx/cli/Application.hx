@@ -199,6 +199,7 @@ import beadshx.cli.HistoryView.renderHistoryText;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
+import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.countLabels;
 import beadshx.cli.LabelsView.parseLabelAddArgs;
 import beadshx.cli.LabelsView.renderIssueLabelsHuman;
@@ -207,7 +208,32 @@ import beadshx.cli.LabelsView.renderLabelAddHuman;
 import beadshx.cli.LabelsView.renderLabelAddJson;
 import beadshx.cli.LabelsView.renderLabelCountsHuman;
 import beadshx.cli.LabelsView.renderLabelCountsJson;
+import beadshx.cli.LabelsView.renderLabelRemoveHuman;
+import beadshx.cli.LabelsView.renderLabelRemoveJson;
+import beadshx.cli.DepsView.DEP_ADD_ROUTE_UNAVAILABLE;
+import beadshx.cli.DepsView.DEP_BLOCKS_ROUTE_UNAVAILABLE;
+import beadshx.cli.DepsView.DEP_RELATE_ROUTE_UNAVAILABLE;
+import beadshx.cli.DepsView.DEP_REMOVE_ROUTE_UNAVAILABLE;
+import beadshx.cli.DepsView.DEP_UNRELATE_ROUTE_UNAVAILABLE;
+import beadshx.cli.DepsView.canonicalDependencyType;
+import beadshx.cli.DepsView.isDisallowedHierarchicalDependency;
+import beadshx.cli.DepsView.renderBulkDepAddHuman;
+import beadshx.cli.DepsView.renderBulkDepAddJson;
+import beadshx.cli.DepsView.renderDepAddHuman;
+import beadshx.cli.DepsView.renderDepAddJson;
+import beadshx.cli.DepsView.renderDepBlocksHuman;
+import beadshx.cli.DepsView.renderDepBlocksJson;
+import beadshx.cli.DepsView.renderDepRelateHuman;
+import beadshx.cli.DepsView.renderDepRelateJson;
+import beadshx.cli.DepsView.renderDepRemoveHuman;
+import beadshx.cli.DepsView.renderDepRemoveJson;
+import beadshx.cli.DepsView.renderDepUnrelateHuman;
+import beadshx.cli.DepsView.renderDepUnrelateJson;
+import beadshx.cli.DepsView.validateDependencyType;
+import beadshx.cli.DepsView.validateExternalRef;
 import beadshx.store.EmbeddedWriteAccess;
+import beadshx.store.SqlDependencyWriter;
+import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlGraphReader.AllGraphLoad;
 import beadshx.store.SqlGraphReader.GraphDependency;
 import beadshx.store.SqlGraphReader.GraphSubgraph;
@@ -824,8 +850,9 @@ final class Application {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				EventsTail | EventsExport: true;
-			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | DepCycles | DepTree | GraphCheck | History | Types | Statuses |
-				Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelListAll | Snapshot | Events: false;
+			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
+				DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd |
+				LabelRemove | LabelListAll | Snapshot | Events: false;
 		};
 	}
 
@@ -846,9 +873,10 @@ final class Application {
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | DepList | DepCycles | DepTree | GraphCheck | Graph |
-				Blocked | Comments | History | EventsTail | EventsExport | LabelAdd | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet |
-				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
+			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate |
+				DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | History | EventsTail | EventsExport | LabelAdd |
+				LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift |
+				Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
@@ -870,6 +898,11 @@ final class Application {
 			case Stale: "stale";
 			case Orphans: "orphans";
 			case Children: "children";
+			case DepAdd: "add";
+			case DepRemove: "remove";
+			case DepRelate: "relate";
+			case DepUnrelate: "unrelate";
+			case DepBlocks: "dep";
 			case DepList: "list";
 			case DepCycles: "cycles";
 			case DepTree: "tree";
@@ -891,6 +924,7 @@ final class Application {
 			case ConfigDrift: "drift";
 			case Label: "label";
 			case LabelAdd: "add";
+			case LabelRemove: "remove";
 			case LabelList: "list";
 			case LabelListAll: "list-all";
 			case List: "list";
@@ -905,6 +939,11 @@ final class Application {
 	/** The full command name, such as `dep tree` or `config get`, as the store refusals print it. */
 	static function commandPath(command:Command):String {
 		return switch command {
+			case DepAdd: "dep add";
+			case DepRemove: "dep remove";
+			case DepRelate: "dep relate";
+			case DepUnrelate: "dep unrelate";
+			case DepBlocks: "dep";
 			case DepList: "dep list";
 			case DepCycles: "dep cycles";
 			case DepTree: "dep tree";
@@ -917,6 +956,7 @@ final class Application {
 			case ConfigValidate: "config validate";
 			case ConfigDrift: "config drift";
 			case LabelAdd: "label add";
+			case LabelRemove: "label remove";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | Graph | Blocked | Comments | History | Events | Types |
@@ -979,6 +1019,16 @@ final class Application {
 				runOrphans(invocation);
 			case Children:
 				runList(invocation);
+			case DepAdd:
+				runWithIssueQuery(invocation, (query, location) -> runDepAdd(invocation, location, query));
+			case DepRemove:
+				runWithIssueQuery(invocation, (query, location) -> runDepRemove(invocation, location, query));
+			case DepRelate:
+				runWithIssueQuery(invocation, (query, location) -> runDepRelate(invocation, location, query));
+			case DepUnrelate:
+				runWithIssueQuery(invocation, (query, location) -> runDepUnrelate(invocation, location, query));
+			case DepBlocks:
+				runWithIssueQuery(invocation, (query, location) -> runDepBlocks(invocation, location, query));
 			case DepList:
 				runDepList(invocation);
 			case DepCycles:
@@ -1020,7 +1070,7 @@ final class Application {
 				runConfigValidate(invocation);
 			case ConfigDrift:
 				runConfigDrift(invocation);
-			case LabelAdd | LabelList | LabelListAll:
+			case LabelAdd | LabelRemove | LabelList | LabelListAll:
 				runLabel(invocation);
 			case List:
 				runList(invocation);
@@ -4013,6 +4063,7 @@ final class Application {
 							case Success(query):
 								final result = switch invocation.command {
 									case LabelAdd: runLabelAdd(invocation, location, query);
+									case LabelRemove: runLabelRemove(invocation, location, query);
 									case LabelListAll: runLabelListAll(invocation, location, query);
 									case _: runLabelList(invocation, location, query);
 								};
@@ -4142,6 +4193,414 @@ final class Application {
 			writeJsonStdout(renderLabelAddJson(resolvedIds, parsed.labels));
 		else
 			output.writeStdout(renderLabelAddHuman(resolvedIds, parsed.labels, terminalStyles()));
+		return 0;
+	}
+
+	/**
+		Upstream `runLabelRemove` + `applyLabelEdit` (`cmd/bd/label.go:109-145, 511-521`).
+	**/
+	function runLabelRemove(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("label remove", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(LABEL_REMOVE_ROUTE_UNAVAILABLE));
+
+		final parsed = parseLabelAddArgs(invocation.showIds);
+		if (parsed.labels.length == 0)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage("label cannot be empty")));
+
+		final resolvedIds = switch IssueIdResolver.resolveAllForMutation(issueIdLookupPort(location, invocation.global, query), parsed.issueIds) {
+			case BatchResolved(ids):
+				ids;
+			case BatchFailed(badId, resolution):
+				final hint = parsed.issueIds.length > 1 ? " (to remove multiple labels, pass one comma-separated argument: bd label remove <issue-id> label1,label2)" : "";
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${goQuote(badId)}', resolution, goQuote, hint));
+		};
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+
+		for (issueId in resolvedIds) {
+			switch EmbeddedWriteAccess.removeLabels(location.path, location.databaseName, issueId, parsed.labels, currentActor, commitNow) {
+				case Success(_):
+				case Failure(message):
+					return runFailure(invocation.output,
+						untypedErrorRespectJson('label removed: removed label \'${parsed.labels.join("\', \'")}\' on ${issueId}: ${message}'));
+			}
+		}
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderLabelRemoveJson(resolvedIds, parsed.labels));
+		else
+			output.writeStdout(renderLabelRemoveHuman(resolvedIds, parsed.labels, terminalStyles()));
+		return 0;
+	}
+
+	function shouldAutoCommitEmbedded(invocation:Invocation, config:LayeredConfig):Bool {
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		return autoCommitMode == "" || autoCommitMode == "on";
+	}
+
+	function lookupIssueTitleForFeedback(location:WorkspaceLocation, global:Bool, query:IssueQueryPort, issueId:String):String {
+		return switch query.issueSummary(location.path, location.databaseName, issueId, global) {
+			case Success(IssueFound(summary)): summary.title;
+			case _: "";
+		};
+	}
+
+	function resolveDepTargetForAdd(location:WorkspaceLocation, global:Bool, query:IssueQueryPort, fromId:String, rawTarget:String):StoreResult<String> {
+		if (StringTools.startsWith(rawTarget, "external:")) {
+			final err = validateExternalRef(rawTarget);
+			return err != null ? Failure(err) : Success(rawTarget);
+		}
+		final lookup = issueIdLookupPort(location, global, query);
+		final resolution = IssueIdResolver.resolveOne(lookup, rawTarget);
+		final resolved = IssueIdResolver.resolvedId(resolution);
+		if (resolved != null)
+			return Success(resolved);
+		final srcPrefix = SqlDependencyWriter.extractPrefix(fromId);
+		final tgtPrefix = SqlDependencyWriter.extractPrefix(rawTarget);
+		if (srcPrefix != "" && tgtPrefix != "" && srcPrefix != tgtPrefix)
+			return Success(rawTarget);
+		return Failure('resolving dependency ID $rawTarget: ${causeText(IssueIdResolver.failureCause(resolution, goQuote))}');
+	}
+
+	/** Upstream `dep add` (`cmd/bd/dep.go:319-435`), including bulk `--file` JSONL wiring. */
+	function runDepAdd(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("dep add", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(DEP_ADD_ROUTE_UNAVAILABLE));
+
+		if (invocation.depWrite.file != "")
+			return runBulkDepAdd(invocation, location, config, query);
+
+		final depArgs = invocation.showIds;
+		final dependsOnArg = if (invocation.depWrite.blockedBy != "") invocation.depWrite.blockedBy else if (invocation.depWrite.dependsOn != "")
+			invocation.depWrite.dependsOn else depArgs[1];
+
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final fromResolution = IssueIdResolver.resolveOne(lookup, depArgs[0]);
+		final fromId = IssueIdResolver.resolvedId(fromResolution);
+		if (fromId == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+
+		final toId = switch resolveDepTargetForAdd(location, invocation.global, query, fromId, dependsOnArg) {
+			case Success(id): id;
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		};
+
+		final dt = canonicalDependencyType(invocation.depType);
+		if (isDisallowedHierarchicalDependency(fromId, toId, dt))
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidArguments,
+					CauseMessage('cannot add dependency: $fromId is already a child of $toId. Children inherit dependency on parent completion via hierarchy. Adding an explicit dependency would create a deadlock')));
+
+		final typeErr = validateDependencyType(dt);
+		if (typeErr != null)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(typeErr)));
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		final edges:Array<DependencyEdgeInput> = [{issueId: fromId, dependsOnId: toId, depType: dt}];
+		final pendingMsg = SqlDependencyWriter.formatDoltAutoCommitMessage("dep add", currentActor, [fromId, toId]);
+
+		switch EmbeddedWriteAccess.addDependencies(location.path, location.databaseName, edges, currentActor, false, commitNow, pendingMsg) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json) {
+			writeJsonStdout(renderDepAddJson(fromId, toId, dt));
+		} else {
+			final fromTitle = lookupIssueTitleForFeedback(location, invocation.global, query, fromId);
+			final toTitle = lookupIssueTitleForFeedback(location, invocation.global, query, toId);
+			output.writeStdout(renderDepAddHuman(fromId, fromTitle, toId, toTitle, dt, terminalStyles()));
+		}
+		return 0;
+	}
+
+	function runBulkDepAdd(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig, query:IssueQueryPort):Int {
+		final file = invocation.depWrite.file;
+		final content = try {
+			file == "-" ? Sys.stdin().readAll().toString() : sys.io.File.getContent(file);
+		} catch (e:Dynamic) {
+			return runFailure(invocation.output, untypedErrorRespectJson('open dependency file: $e'));
+		};
+
+		final defaultType = invocation.depType != "" ? invocation.depType : "blocks";
+		final rawLines = content.split("\n");
+		final parsedEdges = new Array<DependencyEdgeInput>();
+		final parseErrors = new Array<String>();
+		var lineNo = 0;
+		for (rawLine in rawLines) {
+			lineNo++;
+			final trimmed = goTrimSpace(rawLine);
+			if (trimmed == "")
+				continue;
+			var obj:Dynamic = null;
+			var parseFailed = false;
+			try {
+				obj = haxe.Json.parse(trimmed);
+			} catch (e:Dynamic) {
+				parseErrors.push('line $lineNo: invalid JSON: $e');
+				parseFailed = true;
+			}
+			if (parseFailed || obj == null)
+				continue;
+			final rawFrom = Reflect.field(obj,
+				"from") != null ? Std.string(Reflect.field(obj,
+					"from")) : (Reflect.field(obj, "issue_id") != null ? Std.string(Reflect.field(obj, "issue_id")) : "");
+			final rawTo = Reflect.field(obj,
+				"to") != null ? Std.string(Reflect.field(obj,
+					"to")) : (Reflect.field(obj, "depends_on_id") != null ? Std.string(Reflect.field(obj, "depends_on_id")) : "");
+			final rawType = Reflect.field(obj, "type") != null ? Std.string(Reflect.field(obj, "type")) : "";
+			final fromVal = goTrimSpace(rawFrom);
+			final toVal = goTrimSpace(rawTo);
+			final dt = canonicalDependencyType(goTrimSpace(rawType) != "" ? goTrimSpace(rawType) : defaultType);
+			if (fromVal == "")
+				parseErrors.push('line $lineNo: missing from');
+			if (toVal == "")
+				parseErrors.push('line $lineNo: missing to');
+			final typeErr = validateDependencyType(dt);
+			if (typeErr != null)
+				parseErrors.push('line $lineNo: $typeErr');
+			if (fromVal == "" || toVal == "" || typeErr != null)
+				continue;
+			parsedEdges.push({issueId: fromVal, dependsOnId: toVal, depType: dt});
+		}
+		if (parseErrors.length > 0)
+			return runFailure(invocation.output, untypedErrorRespectJson('invalid dependency input (no edges added):\n  ' + parseErrors.join("\n  ")));
+		if (parsedEdges.length == 0)
+			return runFailure(invocation.output, untypedErrorRespectJson("no dependency edges found"));
+
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final resolvedEdges = new Array<DependencyEdgeInput>();
+		final resolveErrors = new Array<String>();
+		for (index in 0...parsedEdges.length) {
+			final edge = parsedEdges[index];
+			final fromResolution = IssueIdResolver.resolveOne(lookup, edge.issueId);
+			final fromId = IssueIdResolver.resolvedId(fromResolution);
+			if (fromId == null) {
+				resolveErrors.push('edge ${index + 1}: resolving issue ID ${edge.issueId}: ${causeText(IssueIdResolver.failureCause(fromResolution, goQuote))}');
+				continue;
+			}
+			final toId = switch resolveDepTargetForAdd(location, invocation.global, query, fromId, edge.dependsOnId) {
+				case Success(id): id;
+				case Failure(message):
+					resolveErrors.push('edge ${index + 1}: $message');
+					continue;
+			};
+			if (isDisallowedHierarchicalDependency(fromId, toId, edge.depType)) {
+				resolveErrors.push('edge ${index + 1}: cannot add dependency: $fromId is already a child of $toId');
+				continue;
+			}
+			resolvedEdges.push({issueId: fromId, dependsOnId: toId, depType: edge.depType});
+		}
+		if (resolveErrors.length > 0)
+			return runFailure(invocation.output, untypedErrorRespectJson('invalid dependency input (no edges added):\n  ' + resolveErrors.join("\n  ")));
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		switch EmbeddedWriteAccess.addDependencies(location.path, location.databaseName, resolvedEdges, currentActor, invocation.depWrite.noCycleCheck,
+			commitNow) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderBulkDepAddJson(resolvedEdges));
+		else
+			output.writeStdout(renderBulkDepAddHuman(resolvedEdges.length, terminalStyles()));
+		return 0;
+	}
+
+	/** Upstream `dep <blocker> --blocks <blocked>` (`cmd/bd/dep.go:178-246`). */
+	function runDepBlocks(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (invocation.depWrite.blocks == "") {
+			output.writeStdout(depHelp());
+			return 0;
+		}
+		if (invocation.showIds.length != 1)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidArguments, CauseMessage("--blocks requires exactly one issue ID argument")));
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("dep --blocks", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(DEP_BLOCKS_ROUTE_UNAVAILABLE));
+
+		final blockerArg = invocation.showIds[0];
+		final blockedArg = invocation.depWrite.blocks;
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final fromResolution = IssueIdResolver.resolveOne(lookup, blockedArg);
+		final fromId = IssueIdResolver.resolvedId(fromResolution);
+		if (fromId == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockedArg', fromResolution, goQuote, ""));
+		final toResolution = IssueIdResolver.resolveOne(lookup, blockerArg);
+		final toId = IssueIdResolver.resolvedId(toResolution);
+		if (toId == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockerArg', toResolution, goQuote, ""));
+		if (isDisallowedHierarchicalDependency(fromId, toId, "blocks"))
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidArguments,
+					CauseMessage('cannot add dependency: $fromId is already a child of $toId. Children inherit dependency on parent completion via hierarchy. Adding an explicit dependency would create a deadlock')));
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		final edges:Array<DependencyEdgeInput> = [{issueId: fromId, dependsOnId: toId, depType: "blocks"}];
+		final pendingMsg = SqlDependencyWriter.formatDoltAutoCommitMessage("dep add", currentActor, [fromId, toId]);
+		switch EmbeddedWriteAccess.addDependencies(location.path, location.databaseName, edges, currentActor, false, commitNow, pendingMsg) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json) {
+			writeJsonStdout(renderDepBlocksJson(toId, fromId, "blocks"));
+		} else {
+			final blockerTitle = lookupIssueTitleForFeedback(location, invocation.global, query, toId);
+			final blockedTitle = lookupIssueTitleForFeedback(location, invocation.global, query, fromId);
+			output.writeStdout(renderDepBlocksHuman(toId, blockerTitle, fromId, blockedTitle, terminalStyles()));
+		}
+		return 0;
+	}
+
+	/** Upstream `dep remove` / `dep rm` (`cmd/bd/dep.go:968-1070`), honoring exact raw target matches before partial-ID resolution (GH#5005). */
+	function runDepRemove(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("dep remove", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(DEP_REMOVE_ROUTE_UNAVAILABLE));
+
+		final depArgs = invocation.showIds;
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final fromResolution = IssueIdResolver.resolveOne(lookup, depArgs[0]);
+		final fromId = IssueIdResolver.resolvedId(fromResolution);
+		if (fromId == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+
+		final rawTarget = depArgs[1];
+		var matchedExactRaw = false;
+		if (!StringTools.startsWith(rawTarget, "external:")) {
+			switch query.dependencyEdges(location.path, location.databaseName, [fromId], [], invocation.global) {
+				case DependencyEdges(anchors):
+					for (anchor in anchors)
+						for (edge in anchor.edges)
+							if (edge.dependsOnId == rawTarget)
+								matchedExactRaw = true;
+				case _:
+			}
+		}
+
+		final toId = if (matchedExactRaw) {
+			rawTarget;
+		} else {
+			switch resolveDepTargetForAdd(location, invocation.global, query, fromId, rawTarget) {
+				case Success(id): id;
+				case Failure(message):
+					return runFailure(invocation.output, untypedErrorRespectJson(message));
+			}
+		};
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		final pendingMsg = SqlDependencyWriter.formatDoltAutoCommitMessage("dep remove", currentActor, [fromId, toId]);
+		switch EmbeddedWriteAccess.removeDependency(location.path, location.databaseName, fromId, toId, currentActor, commitNow, pendingMsg) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json) {
+			writeJsonStdout(renderDepRemoveJson(fromId, toId));
+		} else {
+			final fromTitle = lookupIssueTitleForFeedback(location, invocation.global, query, fromId);
+			final toTitle = lookupIssueTitleForFeedback(location, invocation.global, query, toId);
+			output.writeStdout(renderDepRemoveHuman(fromId, fromTitle, toId, toTitle, terminalStyles()));
+		}
+		return 0;
+	}
+
+	/** Upstream `dep relate <id1> <id2>` (`cmd/bd/relate.go:54-140`). */
+	function runDepRelate(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("relate", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(DEP_RELATE_ROUTE_UNAVAILABLE));
+
+		final depArgs = invocation.showIds;
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final res1 = IssueIdResolver.resolveOne(lookup, depArgs[0]);
+		final id1 = IssueIdResolver.resolvedId(res1);
+		if (id1 == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('failed to resolve ${depArgs[0]}', res1, goQuote, ""));
+		final res2 = IssueIdResolver.resolveOne(lookup, depArgs[1]);
+		final id2 = IssueIdResolver.resolvedId(res2);
+		if (id2 == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('failed to resolve ${depArgs[1]}', res2, goQuote, ""));
+		if (id1 == id2)
+			return runFailure(invocation.output, untypedErrorRespectJson("cannot relate an issue to itself"));
+
+		final edges:Array<DependencyEdgeInput> = [
+			{issueId: id1, dependsOnId: id2, depType: "relates-to"},
+			{issueId: id2, dependsOnId: id1, depType: "relates-to"}
+		];
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		switch EmbeddedWriteAccess.addDependencies(location.path, location.databaseName, edges, currentActor, false, commitNow) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderDepRelateJson(id1, id2));
+		else
+			output.writeStdout(renderDepRelateHuman(id1, id2, terminalStyles()));
+		return 0;
+	}
+
+	/** Upstream `dep unrelate <id1> <id2>` (`cmd/bd/relate.go:142-214`). */
+	function runDepUnrelate(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("unrelate", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(DEP_UNRELATE_ROUTE_UNAVAILABLE));
+
+		final depArgs = invocation.showIds;
+		final lookup = issueIdLookupPort(location, invocation.global, query);
+		final res1 = IssueIdResolver.resolveOne(lookup, depArgs[0]);
+		final id1 = IssueIdResolver.resolvedId(res1);
+		if (id1 == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('failed to resolve ${depArgs[0]}', res1, goQuote, ""));
+		final res2 = IssueIdResolver.resolveOne(lookup, depArgs[1]);
+		final id2 = IssueIdResolver.resolvedId(res2);
+		if (id2 == null)
+			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('failed to resolve ${depArgs[1]}', res2, goQuote, ""));
+
+		final edges = [{issueId: id1, dependsOnId: id2}, {issueId: id2, dependsOnId: id1}];
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		switch EmbeddedWriteAccess.removeDependencies(location.path, location.databaseName, edges, currentActor, commitNow) {
+			case Success(_):
+			case Failure(message):
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+		}
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderDepUnrelateJson(id1, id2));
+		else
+			output.writeStdout(renderDepUnrelateHuman(id1, id2, terminalStyles()));
 		return 0;
 	}
 
@@ -9152,6 +9611,18 @@ final class Application {
 			case Stale: staleHelp();
 			case Orphans: orphansHelp();
 			case Children: childrenHelp();
+			case DepAdd: basicCommandHelp("Add a dependency", "dep add [issue-id] [depends-on-id]",
+					"      --blocked-by string   Issue ID that blocks the first issue\n"
+					+ "      --depends-on string   Issue ID that the first issue depends on\n"
+					+ "      --file string         Read dependency edges from JSONL file, or '-' for stdin\n"
+					+ "      --no-cycle-check      Skip per-edge cycle checks for speed (bulk wiring)\n"
+					+ "  -t, --type string         Dependency type (default \"blocks\")\n");
+			case DepRemove: basicCommandHelp("Remove a dependency", "dep remove [issue-id] [depends-on-id]", "");
+			case DepRelate: basicCommandHelp("Create a loose 'see also' relationship between two issues.\n\nThe relates_to link is bidirectional - both issues will reference each other.\nThis enables knowledge graph connections without blocking or hierarchy.\n\nExamples:\n  bd relate bd-abc bd-xyz    # Link two related issues\n  bd relate bd-123 bd-456    # Create see-also connection",
+					"dep relate <id1> <id2>", "");
+			case DepUnrelate: basicCommandHelp("Remove a relates_to relationship between two issues.\n\nRemoves the link in both directions.\n\nExample:\n  bd unrelate bd-abc bd-xyz",
+					"dep unrelate <id1> <id2>", "");
+			case DepBlocks: depHelp();
 			case DepList: depListHelp();
 			case DepCycles: basicCommandHelp("Detect dependency cycles", "dep cycles", "");
 			case DepTree: depTreeHelp();
@@ -9174,6 +9645,8 @@ final class Application {
 			case ConfigDrift: configDriftHelp(upstreamGlobalFlags());
 			case LabelAdd: labelSubcommandHelp("Add labels to issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label add bd-123 label1,label2",
 					"add [issue-id...] [label[,label...]]", "add");
+			case LabelRemove: labelSubcommandHelp("Remove labels from issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label remove bd-123 label1,label2",
+					"remove [issue-id...] [label[,label...]]", "remove");
 			case LabelList: labelSubcommandHelp("List labels for an issue", "list [issue-id]", "list");
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();
@@ -9316,6 +9789,22 @@ final class Application {
 			+ "      --reverse            Show dependent tree (deprecated: use --direction=up)\n"
 			+ "      --show-all-paths     Deprecated no-op: accepted and ignored. A node reached by two paths is shown once, under the first.\n"
 			+ "      --status string      Filter to only show issues with this status (open, in_progress, blocked, deferred, closed)\n\n"
+			+ supportedGlobalFlags();
+	}
+
+	function depHelp():String {
+		return "Manage dependencies between issues.\n\n"
+			+ "Usage:\n  bd dep [issue-id] [flags]\n  bd dep [command]\n\n"
+			+ "Available Commands:\n"
+			+ "  add         Add a dependency\n"
+			+ "  cycles      Detect dependency cycles\n"
+			+ "  list        List dependencies or dependents of one or more issues\n"
+			+ "  remove      Remove a dependency\n"
+			+ "  tree        Show dependency tree\n\n"
+			+ "Flags:\n"
+			+ "  -b, --blocks string    Issue ID that this issue blocks (shorthand for: bd dep add <blocked> <blocker>)\n"
+			+ "  -h, --help             help for dep\n"
+			+ "      --no-cycle-check   Skip per-edge cycle checks for speed (bulk wiring)\n\n"
 			+ supportedGlobalFlags();
 	}
 

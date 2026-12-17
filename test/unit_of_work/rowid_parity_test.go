@@ -1,9 +1,12 @@
 package unitofwork_test
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"testing"
 
+	"github.com/steveyegge/beads/internal/storage/depid"
 	"github.com/steveyegge/beads/internal/storage/rowid"
 )
 
@@ -45,5 +48,23 @@ func TestDerivedRowIdMatchesUpstream(t *testing.T) {
 	}
 	if got := rowid.New("wisp_events", 0, wispDigest); got != wantWispID0 {
 		t.Fatalf("wispId0 = %q, want %q", got, wantWispID0)
+	}
+}
+
+// TestDerivedDepIdAndCoordinationKeyMatchesUpstream pins upstream depid.New and
+// dependencyCoordinationKey outputs so Haxe's DerivedRowId stays byte-for-byte
+// identical for dependency primary keys and parent-child conflict shards.
+func TestDerivedDepIdAndCoordinationKeyMatchesUpstream(t *testing.T) {
+	const (
+		wantDepID    = "8a99e46e-d1a3-5f36-9430-3894622c06c5"
+		wantCoordKey = "dependency-coordination/v1/dependencies/65e"
+	)
+	if gotDepID := depid.New("test-bbb", "test-aaa"); gotDepID != wantDepID {
+		t.Fatalf("depid.New(test-bbb, test-aaa) = %q, want %q", gotDepID, wantDepID)
+	}
+	sum := sha256.Sum256([]byte("test-aaa"))
+	shard := uint16(sum[0])<<4 | uint16(sum[1])>>4
+	if gotKey := fmt.Sprintf("dependency-coordination/v1/dependencies/%03x", shard); gotKey != wantCoordKey {
+		t.Fatalf("coordKey(test-aaa) = %q, want %q", gotKey, wantCoordKey)
 	}
 }

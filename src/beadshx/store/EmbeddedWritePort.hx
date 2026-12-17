@@ -1,5 +1,8 @@
 package beadshx.store;
 
+import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
+import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
+
 /**
 	Platform-selected embedded Dolt write boundary (M09).
 
@@ -14,4 +17,33 @@ interface EmbeddedWritePort {
 		commit (`bd: update <issueId>`) when `commitNow` is true.
 	**/
 	function addLabels(beadsDir:String, databaseName:String, issueId:String, labels:Array<String>, actor:String, commitNow:Bool):StoreResult<Bool>;
+
+	/**
+		Removes `labels` from `issueId` inside one embedded Dolt unit-of-work
+		transaction, recording `label_removed` events and creating a Dolt version
+		commit (`bd: update <issueId>`) when `commitNow` is true.
+	**/
+	function removeLabels(beadsDir:String, databaseName:String, issueId:String, labels:Array<String>, actor:String, commitNow:Bool):StoreResult<Bool>;
+
+	/**
+		Adds `edges` atomically inside one embedded Dolt unit-of-work transaction,
+		validating endpoints, hierarchy deadlocks, and cycles, updating `is_blocked`,
+		and committing when `commitNow` is true.
+	**/
+	function addDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyEdgeInput>, actor:String, skipPerEdgeCycleCheck:Bool, commitNow:Bool,
+		?autoCommitMessage:String):StoreResult<Bool>;
+
+	/**
+		Removes `(issueId -> dependsOnId)` inside one embedded Dolt unit-of-work
+		transaction, recording `dependency_removed`, recomputing `is_blocked`,
+		and committing when `commitNow` is true.
+	**/
+	function removeDependency(beadsDir:String, databaseName:String, issueId:String, dependsOnId:String, actor:String, commitNow:Bool,
+		?autoCommitMessage:String):StoreResult<Bool>;
+
+	/**
+		Removes one or more dependency edges atomically inside one embedded Dolt
+		unit-of-work transaction (used by bidirectional `dep unrelate`).
+	**/
+	function removeDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyRemoveInput>, actor:String, commitNow:Bool):StoreResult<Bool>;
 }

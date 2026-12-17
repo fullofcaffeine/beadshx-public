@@ -88,8 +88,6 @@ check_case() {
 	unknown | refused | refused-started)
 		if [[ "$expectation" == unknown ]]; then
 			expected="Error: unknown command \"$1\" for \"bd\""$'\n'"Run 'bd --help' for usage."
-		elif [[ "$1" == dep ]]; then
-			expected="Error: dep requires the read-only subcommand 'list', 'cycles' or 'tree'"
 		else
 			expected="Error: $path is not available yet in this build"
 		fi

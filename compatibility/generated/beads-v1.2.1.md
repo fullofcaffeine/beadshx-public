@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 263 |
-| partial | 39 |
+| not_started | 258 |
+| partial | 44 |
 | implemented | 3 |
 
 ### Requirement state
@@ -77,7 +77,7 @@ A sampled pass covers only the listed scenarios, on that profile only.
 
 Pass results cite 4038 parity scenarios. Each one is a scenario that the
 gate reads from the suite and attributes to the command that it runs. The
-256 refusal scenarios never count as a pass: each one demonstrates one of
+255 refusal scenarios never count as a pass: each one demonstrates one of
 18 differences below.
 
 A profile with a pending lane has no lane that verifies it, so none of
@@ -146,14 +146,14 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/context` | not_started | unknown | unknown |
 | `cmd:bd/count` | partial | unknown | pass, sampled (482 scenarios) |
 | `cmd:bd/create` | not_started | unknown | unknown |
-| `cmd:bd/dep/add` | not_started | unknown | unknown |
+| `cmd:bd/dep/add` | partial | unknown | unknown |
 | `cmd:bd/dep/list` | partial | unknown | pass, sampled (51 scenarios) |
-| `cmd:bd/dep/remove` | not_started | unknown | unknown |
+| `cmd:bd/dep/remove` | partial | unknown | unknown |
 | `cmd:bd/heartbeat` | not_started | unknown | unknown |
 | `cmd:bd/info` | partial | unknown | pass, sampled (119 scenarios) |
 | `cmd:bd/label/add` | partial | unknown | unknown |
 | `cmd:bd/label/list` | partial | unknown | pass, sampled (38 scenarios) |
-| `cmd:bd/label/remove` | not_started | unknown | unknown |
+| `cmd:bd/label/remove` | partial | unknown | unknown |
 | `cmd:bd/list` | partial | unknown | pass, sampled (621 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
 | `cmd:bd/ready` | partial | unknown | pass, sampled (319 scenarios) |
@@ -183,9 +183,13 @@ verification is unknown or blocked:
 - `cmd:bd/config/validate`: `portable-nocgo`
 - `cmd:bd/count`: `portable-nocgo`
 - `cmd:bd/dep`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dep/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep/cycles`: `portable-nocgo`
 - `cmd:bd/dep/list`: `portable-nocgo`
+- `cmd:bd/dep/relate`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dep/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep/tree`: `portable-nocgo`
+- `cmd:bd/dep/unrelate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/events`: `portable-nocgo`
 - `cmd:bd/events/export`: `portable-nocgo`
 - `cmd:bd/events/prune`: `portable-nocgo`
@@ -199,6 +203,7 @@ verification is unknown or blocked:
 - `cmd:bd/label/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/label/list`: `portable-nocgo`
 - `cmd:bd/label/list-all`: `portable-nocgo`
+- `cmd:bd/label/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/list`: `portable-nocgo`
 - `cmd:bd/orphans`: `portable-nocgo`
 - `cmd:bd/ping`: `portable-nocgo`
@@ -272,7 +277,7 @@ visibly non-green.
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
 | `diff:version-bump-tracking` | fix_planned | beadshx-m12-03 | persistent-state | 33 | 0 | bdhx does not record the bd version in .local_version, print the upgrade notice or log the automatic migration step. |
-| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 8 | 6 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
+| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 7 | 5 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
 
 ## Waivers
 
@@ -394,13 +399,13 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/defer` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/delete` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dep` | no | haxe | partial | D2 | unknown | unknown | 19 |
-| `cmd:bd/dep/add` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/dep/add` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/dep/cycles` | no | haxe | partial | D2 | unknown | pass, sampled (20 scenarios) | 18 |
 | `cmd:bd/dep/list` | no | haxe | partial | D0 | unknown | pass, sampled (51 scenarios) | 20 |
-| `cmd:bd/dep/relate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dep/remove` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/dep/relate` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dep/remove` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 21 |
-| `cmd:bd/dep/unrelate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dep/unrelate` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/diff` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/doctor` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/dolt` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -500,7 +505,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/label/list` | no | haxe | partial | D0 | unknown | pass, sampled (38 scenarios) | 19 |
 | `cmd:bd/label/list-all` | no | haxe | partial | D2 | unknown | pass, sampled (37 scenarios) | 19 |
 | `cmd:bd/label/propagate` | no | haxe | not_started | D2 | unknown | unknown | 1 |
-| `cmd:bd/label/remove` | no | haxe | not_started | D0 | unknown | unknown | 1 |
+| `cmd:bd/label/remove` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/linear` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/linear/pull` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/linear/push` | no | haxe | not_started | D2 | unknown | unknown | 0 |

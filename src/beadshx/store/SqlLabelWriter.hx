@@ -16,6 +16,13 @@ typedef LabelAddTxResult = {
 	final addedLabels:Array<String>;
 }
 
+/** Result of applying a label-remove patch inside one unit-of-work transaction. */
+typedef LabelRemoveTxResult = {
+	final changed:Bool;
+	final isWisp:Bool;
+	final removedLabels:Array<String>;
+}
+
 /**
 	Haxe-owned SQL implementation of `label add` inside a unit-of-work transaction.
 
@@ -34,6 +41,7 @@ final class SqlLabelWriter {
 	public static inline final MAX_LABEL_RUNES = 255;
 	static inline final AUX_TIME_LAYOUT = "2006-01-02 15:04:05";
 	static inline final EVENT_LABEL_ADDED = "label_added";
+	static inline final EVENT_LABEL_REMOVED = "label_removed";
 
 	/**
 		Matches upstream `types.CheckFieldLen("label", value)`:
@@ -144,7 +152,7 @@ final class SqlLabelWriter {
 			if (inserted.error != null)
 				return TxAbort(StorageError, 'add label: ${inserted.error.text()}');
 
-			final eventErr = insertLabelAddedEvent(tx, eventTable, isWisp, issueId, actor, label, createdAt);
+			final eventErr = insertLabelEvent(tx, eventTable, isWisp, issueId, EVENT_LABEL_ADDED, actor, 'Added label: $label', createdAt);
 			if (eventErr != null)
 				return TxAbort(StorageError, 'add label: record event: $eventErr');
 		}
@@ -153,6 +161,71 @@ final class SqlLabelWriter {
 		tx.markDirty(eventTable);
 		final commitMessage = commitNow ? 'bd: update $issueId' : "";
 		return TxCommit({changed: true, isWisp: isWisp, addedLabels: toAdd}, commitMessage);
+	}
+
+	/**
+		Applies a subtractive label patch to `issueId` inside `tx`:
+		1. Resolves plane (`wisps` vs `issues`) inside the transaction.
+		2. Computes the sorted intersection with existing labels (idempotent no-op if absent).
+		3. Deletes each present label and records its deterministic UUIDv5
+		   `label_removed` audit event in `events` or `wisp_events`.
+		4. Marks the touched label and event tables dirty for selective Dolt staging.
+	**/
+	public static function removeLabelsInTx(tx:UnitOfWorkTx, issueId:String, labels:Array<String>, actor:String, commitNow:Bool,
+			?createdAtOverride:String):UnitOfWorkBodyOutcome<LabelRemoveTxResult> {
+		if (issueId == "" || actor == "")
+			return TxAbort(ValidationFailed, "update requires actor and issue ID");
+
+		final candidateLabels = new Map<String, Bool>();
+		for (label in labels) {
+			if (label == "")
+				continue;
+			candidateLabels.set(label, true);
+		}
+
+		final plane = resolveIssuePlane(tx, issueId);
+		final isWisp = switch plane {
+			case PlaneFound(wisp): wisp;
+			case PlaneNotFound:
+				return TxAbort(NotFound, 'not found: issue $issueId');
+			case PlaneError(message):
+				return TxAbort(StorageError, message);
+		};
+
+		final labelTable = isWisp ? "wisp_labels" : "labels";
+		final eventTable = isWisp ? "wisp_events" : "events";
+
+		final existing = switch readExistingLabels(tx, labelTable, issueId) {
+			case ExistingLabels(set): set;
+			case ExistingLabelsError(message):
+				return TxAbort(StorageError, message);
+		};
+
+		final toRemove = new Array<String>();
+		for (label in candidateLabels.keys())
+			if (existing.exists(label))
+				toRemove.push(label);
+		toRemove.sort((left, right) -> left < right ? -1 : left == right ? 0 : 1);
+
+		if (toRemove.length == 0)
+			return TxCommit({changed: false, isWisp: isWisp, removedLabels: []}, "");
+
+		final createdAt = (createdAtOverride != null && createdAtOverride != "") ? createdAtOverride : TimePkg.now().utc().format(AUX_TIME_LAYOUT);
+
+		for (label in toRemove) {
+			final deleted = tx.execNative('DELETE FROM $labelTable WHERE issue_id = ? AND label = ?', issueId, label);
+			if (deleted.error != null)
+				return TxAbort(StorageError, 'remove label: ${deleted.error.text()}');
+
+			final eventErr = insertLabelEvent(tx, eventTable, isWisp, issueId, EVENT_LABEL_REMOVED, actor, 'Removed label: $label', createdAt);
+			if (eventErr != null)
+				return TxAbort(StorageError, 'remove label: record event: $eventErr');
+		}
+
+		tx.markDirty(labelTable);
+		tx.markDirty(eventTable);
+		final commitMessage = commitNow ? 'bd: update $issueId' : "";
+		return TxCommit({changed: true, isWisp: isWisp, removedLabels: toRemove}, commitMessage);
 	}
 
 	static function resolveIssuePlane(tx:UnitOfWorkTx, issueId:String):PlaneLookup {
@@ -213,15 +286,25 @@ final class SqlLabelWriter {
 		return ExistingLabels(set);
 	}
 
-	static function insertLabelAddedEvent(tx:UnitOfWorkTx, eventTable:String, isWisp:Bool, issueId:String, actor:String, label:String,
+	/**
+		Records a deterministic UUIDv5 audit event in `events` or `wisp_events`
+		inside `tx`, matching `issueops.InsertDerivedEvent`. Shared by label and
+		dependency writers so every auxiliary history row uses the exact same
+		ordinal collision scan and null/empty `old_value`/`new_value` encoding.
+	**/
+	public static function insertDerivedAuditEvent(tx:UnitOfWorkTx, eventTable:String, isWisp:Bool, issueId:String, eventType:String, actor:String,
+			comment:String, createdAt:String):Null<String> {
+		return insertLabelEvent(tx, eventTable, isWisp, issueId, eventType, actor, comment, createdAt);
+	}
+
+	static function insertLabelEvent(tx:UnitOfWorkTx, eventTable:String, isWisp:Bool, issueId:String, eventType:String, actor:String, comment:String,
 			createdAt:String):Null<String> {
-		final comment = 'Added label: $label';
 		final oldVal:Null<String> = isWisp ? "" : null;
 		final newVal:Null<String> = isWisp ? "" : null;
-		final digest = DerivedRowId.digest([issueId, EVENT_LABEL_ADDED, actor, oldVal, newVal, comment, createdAt]);
+		final digest = DerivedRowId.digest([issueId, eventType, actor, oldVal, newVal, comment, createdAt]);
 
 		final scanSql = isWisp ? 'SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = \'\' AND new_value = \'\' AND comment = ? AND created_at = ?' : 'SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value IS NULL AND new_value IS NULL AND comment = ? AND created_at = ?';
-		final queried = tx.queryNative(scanSql, issueId, EVENT_LABEL_ADDED, actor, comment, createdAt);
+		final queried = tx.queryNative(scanSql, issueId, eventType, actor, comment, createdAt);
 		if (queried.error != null)
 			return 'scan same-content events in $eventTable: ${queried.error.text()}';
 
@@ -246,7 +329,7 @@ final class SqlLabelWriter {
 
 		final id = DerivedRowId.firstFree(eventTable, digest, taken);
 		final insertSql = isWisp ? 'INSERT INTO $eventTable (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, \'\', \'\', ?, ?)' : 'INSERT INTO $eventTable (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)';
-		final inserted = tx.execNative(insertSql, id, issueId, EVENT_LABEL_ADDED, actor, comment, createdAt);
+		final inserted = tx.execNative(insertSql, id, issueId, eventType, actor, comment, createdAt);
 		if (inserted.error != null)
 			return 'record event in $eventTable: ${inserted.error.text()}';
 		return null;

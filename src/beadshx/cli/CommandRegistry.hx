@@ -44,9 +44,13 @@ final OWNED_COMMANDS:Array<String> = [
 	"config validate",
 	"count",
 	"dep",
+	"dep add",
 	"dep cycles",
 	"dep list",
+	"dep relate",
+	"dep remove",
 	"dep tree",
+	"dep unrelate",
 	"events",
 	"events export",
 	"events prune",
@@ -60,6 +64,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"label add",
 	"label list",
 	"label list-all",
+	"label remove",
 	"list",
 	"orphans",
 	"ping",
@@ -76,7 +81,11 @@ final OWNED_COMMANDS:Array<String> = [
 ];
 
 /** The upstream aliases of owned commands. */
-final COMMAND_ALIASES:Array<CommandAlias> = [{name: "stats", command: "status"}, {name: "view", command: "show"}];
+final COMMAND_ALIASES:Array<CommandAlias> = [
+	{name: "rm", command: "dep remove"},
+	{name: "stats", command: "status"},
+	{name: "view", command: "show"}
+];
 
 /** The BeadsHX extensions. `snapshot` is hidden, so the root help stays byte-equal to upstream's. */
 final COMMAND_EXTENSIONS:Array<CommandExtension> = [{path: "snapshot", waiver: "waiver:snapshot-extension"}];

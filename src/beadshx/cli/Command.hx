@@ -15,6 +15,11 @@ enum Command {
 	Stale;
 	Orphans;
 	Children;
+	DepAdd;
+	DepRemove;
+	DepRelate;
+	DepUnrelate;
+	DepBlocks;
 	DepList;
 	DepCycles;
 	DepTree;
@@ -36,6 +41,7 @@ enum Command {
 	ConfigDrift;
 	Label;
 	LabelAdd;
+	LabelRemove;
 	LabelList;
 	LabelListAll;
 	List;

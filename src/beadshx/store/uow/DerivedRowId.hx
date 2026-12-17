@@ -27,6 +27,15 @@ final class DerivedRowId {
 		0x92, 0xda, 0x14, 0xb5, 0x20, 0xa8, 0x52, 0x52, 0x8e, 0xb2, 0x38, 0x39, 0xe9, 0x7b, 0x21, 0x56
 	];
 
+	/**
+		Fixed UUIDv5 namespace `bdd74eb9-a20a-554a-985b-54b8f3e64d8b`
+		(`internal/storage/depid/depid.go`,
+		`uuid.NewSHA1(uuid.NameSpaceURL, "https://github.com/gastownhall/beads#dependency-id")`).
+	**/
+	static final DEP_NAMESPACE_BYTES:Array<Int> = [
+		0xbd, 0xd7, 0x4e, 0xb9, 0xa2, 0x0a, 0x55, 0x4a, 0x98, 0x5b, 0x54, 0xb8, 0xf3, 0xe6, 0x4d, 0x8b
+	];
+
 	static inline final SEPARATOR = "\x1f";
 	static inline final HEX = "0123456789abcdef";
 
@@ -55,10 +64,37 @@ final class DerivedRowId {
 		`uuid.NewSHA1(Namespace, []byte(table + "\x1f" + ordinal + "\x1f" + contentDigest))`.
 	**/
 	public static function newId(table:String, ordinal:Int, contentDigest:String):String {
+		return uuidV5(NAMESPACE_BYTES, '$table$SEPARATOR$ordinal$SEPARATOR$contentDigest');
+	}
+
+	/**
+		Deterministic RFC-4122 v5 UUID (`depid.New`):
+		`uuid.NewSHA1(depid.Namespace, []byte(issueID + "\x1f" + target))`.
+	**/
+	public static function newDependencyId(issueId:String, target:String):String {
+		return uuidV5(DEP_NAMESPACE_BYTES, '$issueId$SEPARATOR$target');
+	}
+
+	/**
+		Clone-local coordination key for parent-child edges
+		(`issueops.dependencyCoordinationKey`):
+		`dependency-coordination/v1/<table>/<3-lowercase-hex-sha256-shard>`.
+	**/
+	public static function dependencyCoordinationKey(parentId:String, table:String):String {
+		final sum = Sha256.make(Bytes.ofString(parentId));
+		final shard = (sum.get(0) << 4) | (sum.get(1) >> 4);
+		final hex = new StringBuf();
+		hex.addChar(HEX.charCodeAt((shard >> 8) & 0x0f));
+		hex.addChar(HEX.charCodeAt((shard >> 4) & 0x0f));
+		hex.addChar(HEX.charCodeAt(shard & 0x0f));
+		return 'dependency-coordination/v1/$table/${hex.toString()}';
+	}
+
+	static function uuidV5(namespaceBytes:Array<Int>, name:String):String {
 		final payload = new BytesBuffer();
-		for (byte in NAMESPACE_BYTES)
+		for (byte in namespaceBytes)
 			payload.addByte(byte);
-		payload.add(Bytes.ofString('$table$SEPARATOR$ordinal$SEPARATOR$contentDigest'));
+		payload.add(Bytes.ofString(name));
 		final hash = Sha1.make(payload.getBytes());
 		final uuid = Bytes.alloc(16);
 		uuid.blit(0, hash, 0, 16);

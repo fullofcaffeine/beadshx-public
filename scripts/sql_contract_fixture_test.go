@@ -239,7 +239,7 @@ if name=='go':
 					invocation{bdhxModuleDir, "go", []string{"test", "-tags=gms_pure_go", "./bdhx"}},
 				)
 				if contract == "unit_of_work" {
-					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/unit_of_work", "-run", "^TestDerivedRowIdMatchesUpstream$", "-count=1"}})
+					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/unit_of_work", "-run", "^TestDerived", "-count=1"}})
 				}
 				if contract == "nullable_issue_strings" {
 					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/nullable_issue_strings", "-run", "^TestUpstreamIssueZeroNullableStrings$", "-count=1"}})

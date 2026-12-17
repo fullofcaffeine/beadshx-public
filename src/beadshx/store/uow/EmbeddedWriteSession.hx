@@ -101,6 +101,24 @@ final class EmbeddedWriteSession {
 	}
 
 	/**
+		Port of upstream `EmbeddedDoltStore.Commit` (`internal/storage/embeddeddolt/version_control.go:113-154`):
+		stages and commits any remaining working-set changes via `CALL DOLT_COMMIT('-Am', ?)`,
+		tolerating Dolt's "nothing to commit" response as a clean no-op.
+	**/
+	public static function commitPending(config:EmbeddedWriteConfig, message:String):UnitOfWorkResult<Bool> {
+		return run(config, tx -> {
+			final res = tx.execNative("CALL DOLT_COMMIT('-Am', ?)", message);
+			if (res.error != null) {
+				final text = res.error.text();
+				if (UnitOfWorkRetry.isNothingToCommitError(text))
+					return TxCommit(false, "");
+				return TxAbort(CommitIndeterminate(DoltVersionCommit), 'dolt commit: $text');
+			}
+			return TxCommit(true, "");
+		});
+	}
+
+	/**
 		Port of upstream `embeddeddolt.OpenSQL` (`internal/storage/embeddeddolt/open.go`):
 		opens connector with backoff, pings, validates database identifier, runs
 		`USE <db>`, and optionally sets `@@<db>_head_ref`.

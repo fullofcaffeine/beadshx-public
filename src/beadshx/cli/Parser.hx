@@ -5,6 +5,7 @@ import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
+import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
@@ -98,6 +99,10 @@ private enum ExpectedValue {
 	ReadyMolecule;
 	SearchQuery;
 	DepDirection;
+	DepBlockedBy;
+	DepDependsOn;
+	DepBlocks;
+	DepFile;
 	EventsSince;
 	EventsBefore;
 	ConfigShowSource;
@@ -332,6 +337,11 @@ final class Parser {
 		var depDirection = "down";
 		var depDirectionUsed = false;
 		var depTreeMaxDepth = 50;
+		var depBlockedBy = "";
+		var depDependsOn = "";
+		var depBlocks = "";
+		var depFile = "";
+		var depNoCycleCheck = false;
 		var deferredMaxRowsWarning = "";
 		final graphViews = new Map<String, Bool>();
 		var commentsLocalTime = false;
@@ -544,6 +554,14 @@ final class Parser {
 						searchQueryFlag = argument;
 					case DepDirection:
 						depDirection = argument;
+					case DepBlockedBy:
+						depBlockedBy = argument;
+					case DepDependsOn:
+						depDependsOn = argument;
+					case DepBlocks:
+						depBlocks = argument;
+					case DepFile:
+						depFile = argument;
 					case EventsSince:
 						final value = readInt64Value("--since", argument);
 						if (value != null)
@@ -687,6 +705,33 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--type=")) {
 				useCommandFlag("--type");
 				typeFlag = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--blocked-by=")) {
+				useCommandFlag("--blocked-by");
+				depBlockedBy = argument.substr(13);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--depends-on=")) {
+				useCommandFlag("--depends-on");
+				depDependsOn = argument.substr(13);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--blocks=")) {
+				useCommandFlag("--blocks");
+				depBlocks = argument.substr(9);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--file=")) {
+				useCommandFlag("--file");
+				depFile = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--no-cycle-check=")) {
+				useCommandFlag("--no-cycle-check");
+				final value = booleanValue("--no-cycle-check", argument.substr(17));
+				if (value != null)
+					depNoCycleCheck = value;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--priority=")) {
@@ -1119,6 +1164,21 @@ final class Parser {
 				case "--type" | "-t":
 					useCommandFlag(argument);
 					expectedValue = ListIssueType;
+				case "--blocked-by":
+					useCommandFlag(argument);
+					expectedValue = DepBlockedBy;
+				case "--depends-on":
+					useCommandFlag(argument);
+					expectedValue = DepDependsOn;
+				case "--blocks" | "-b":
+					useCommandFlag(argument);
+					expectedValue = DepBlocks;
+				case "--file":
+					useCommandFlag(argument);
+					expectedValue = DepFile;
+				case "--no-cycle-check":
+					useCommandFlag(argument);
+					depNoCycleCheck = true;
 				case "--priority" | "-p":
 					useCommandFlag(argument);
 					expectedValue = IntegerValue(PriorityFlag, argument);
@@ -1672,6 +1732,16 @@ final class Parser {
 			};
 		}
 
+		function makeDepWriteInvocation():DepWriteInvocation {
+			return {
+				blockedBy: depBlockedBy,
+				dependsOn: depDependsOn,
+				blocks: depBlocks,
+				file: depFile,
+				noCycleCheck: depNoCycleCheck
+			};
+		}
+
 		function makeDepTreeInvocation():DepTreeInvocation {
 			// Upstream applies --reverse only when --direction is empty.
 			final explicitDirection = depDirectionUsed ? depDirection : "";
@@ -1818,6 +1888,7 @@ final class Parser {
 				showBriefDependencies: showBriefDependencies,
 				showIds: showIds,
 				depType: typeFlag,
+				depWrite: makeDepWriteInvocation(),
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -1837,21 +1908,57 @@ final class Parser {
 			helpCommand = true;
 		}
 		final name = positional[0];
-		final depCycles = name == "dep" && positional.length > 1 && positional[1] == "cycles";
-		final depTree = name == "dep" && positional.length > 1 && positional[1] == "tree";
+		final depSubcommand = name == "dep" && positional.length > 1 ? positional[1] : "";
+		final depCycles = depSubcommand == "cycles";
+		final depTree = depSubcommand == "tree";
+		final depAdd = depSubcommand == "add";
+		final depRemove = depSubcommand == "remove" || depSubcommand == "rm";
+		final depRelate = depSubcommand == "relate";
+		final depUnrelate = depSubcommand == "unrelate";
+		final depBlocksMode = name == "dep" && !depCycles && !depTree && !depAdd && !depRemove && !depRelate && !depUnrelate && depSubcommand != "list";
 		// Upstream `bd graph check` takes any arguments and ignores them.
 		final graphCheck = name == "graph" && positional.length > 1 && positional[1] == "check";
 		final graphView = name == "graph" && !graphCheck;
 		if (name == "dep" && !depCycles && !depTree) {
-			if (positional.length < 2) {
-				if (!showHelp)
-					return unavailableUsage("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
-			} else if (positional[1] != "list") {
-				return unavailableUsage("dep requires the read-only subcommand 'list', 'cycles' or 'tree'");
-			} else if (!showHelp && positional.length < 3) {
-				return usageFailure("requires at least 1 arg(s), only received 0");
+			if (depAdd) {
+				final depArgs = positional.slice(2);
+				final hasFlag = depBlockedBy != "" || depDependsOn != "";
+				if (!showHelp) {
+					if (depFile != "") {
+						if (depArgs.length != 0)
+							return usageFailure("--file cannot be used with positional issue IDs");
+						if (hasFlag)
+							return usageFailure("--file cannot be used with --blocked-by or --depends-on");
+					} else if (hasFlag) {
+						if (depArgs.length < 1)
+							return usageFailure('requires at least 1 arg(s), only received ${depArgs.length}');
+						if (depArgs.length > 1)
+							return usageFailure("cannot use both positional depends-on-id and --blocked-by/--depends-on flag");
+					} else if (depArgs.length != 2) {
+						return usageFailure('requires 2 arg(s), only received ${depArgs.length} (or use --blocked-by/--depends-on flag)');
+					}
+				}
+				showIds = depArgs;
+			} else if (depRemove || depRelate || depUnrelate) {
+				final depArgs = positional.slice(2);
+				if (!showHelp && depArgs.length != 2)
+					return usageFailure('accepts 2 arg(s), received ${depArgs.length}');
+				showIds = depArgs;
+			} else if (depSubcommand == "list") {
+				if (!showHelp && positional.length < 3)
+					return usageFailure("requires at least 1 arg(s), only received 0");
+				showIds = positional.length > 2 ? positional.slice(2) : [];
+			} else if (depBlocks != "") {
+				final depArgs = positional.slice(1);
+				if (!showHelp && depArgs.length > 1)
+					return usageFailure('accepts at most 1 arg(s), received ${depArgs.length}');
+				showIds = depArgs;
+			} else if (positional.length < 2) {
+				showHelp = true;
+				showIds = [];
+			} else {
+				return unavailableUsage('dep ${depSubcommand} is not available yet in this build');
 			}
-			showIds = positional.length > 2 ? positional.slice(2) : [];
 		}
 		if (name == "children" && !showHelp) {
 			final received = positional.length - 1;
@@ -2247,6 +2354,7 @@ final class Parser {
 				showBriefDependencies: showBriefDependencies,
 				showIds: showIds,
 				depType: typeFlag,
+				depWrite: makeDepWriteInvocation(),
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -2283,7 +2391,8 @@ final class Parser {
 		if (name == "children")
 			return parsedCommand(Command.Children);
 		if (name == "dep")
-			return parsedCommand(depCycles ? Command.DepCycles : (depTree ? Command.DepTree : Command.DepList));
+			return
+				parsedCommand(depCycles ? Command.DepCycles : (depTree ? Command.DepTree : (depAdd ? Command.DepAdd : (depRemove ? Command.DepRemove : (depRelate ? Command.DepRelate : (depUnrelate ? Command.DepUnrelate : (depBlocksMode ? Command.DepBlocks : Command.DepList)))))));
 		if (name == "blocked")
 			return parsedCommand(Command.Blocked);
 		if (name == "types")
@@ -2316,7 +2425,12 @@ final class Parser {
 						return usageFailure('requires at least 2 arg(s), only received ${positional.length - 2}');
 					showIds = positional.slice(2);
 					return parsedCommand(Command.LabelAdd);
-				case "remove" | "propagate":
+				case "remove":
+					if (!showHelp && positional.length < 4)
+						return usageFailure('requires at least 2 arg(s), only received ${positional.length - 2}');
+					showIds = positional.slice(2);
+					return parsedCommand(Command.LabelRemove);
+				case "propagate":
 					return unavailableUsage('label ${subcommand} is not available yet in this build');
 				case "list":
 					if (!showHelp && positional.length != 3)
@@ -2635,7 +2749,7 @@ final class Parser {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "h" | "r" | "u" | "f" | "w" | "q" | "v" | "V": BooleanShorthand;
-			case "C" | "s" | "t" | "p" | "n" | "l" | "d": ValueShorthand;
+			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
 			case _: UnknownShorthand;
 		};
 	}
@@ -2712,6 +2826,10 @@ final class Parser {
 		final name = path.length > 0 ? path[0] : "";
 		final subcommand = path.length > 1 ? path[1] : "";
 		final depTree = name == "dep" && subcommand == "tree";
+		final depAdd = name == "dep" && subcommand == "add";
+		final depList = name == "dep" && subcommand == "list";
+		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "list"
+			&& subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
@@ -2727,7 +2845,10 @@ final class Parser {
 			case "--events": name != "history";
 			case "--since" | "--follow": !(name == "events" && subcommand == "tail");
 			case "--before": !(name == "events" && subcommand == "prune");
-			case "--direction": name != "dep";
+			case "--direction": !depList && !depTree;
+			case "--blocked-by" | "--depends-on" | "--file": !depAdd;
+			case "--blocks" | "-b": !depRoot;
+			case "--no-cycle-check": !depAdd && !depRoot;
 			case "--max-depth" | "--show-all-paths": !depTree;
 			case "--open" | "--dot" | "--html" | "--compact" | "--box": !graphView;
 			// --local-time belongs to the listing alone, not to its `list` or `add` subcommands.
@@ -2751,7 +2872,7 @@ final class Parser {
 				&& !(name == "query" && isQueryFilterFlag(typed))
 				&& !(name == "stale" && isStaleFilterFlag(typed))
 				&& !(name == "orphans" && isOrphansFilterFlag(typed))
-				&& !(name == "dep" && !depTree && (typed == "--type" || typed == "-t"))
+				&& !((depList || depAdd) && (typed == "--type" || typed == "-t"))
 				&& !(depTree && isDepTreeFilterFlag(typed))
 				&& !(graphView && (typed == "--all" || typed == "--max-rows"))
 				&& !(name == "blocked" && typed == "--parent")

@@ -163,6 +163,7 @@ typedef Invocation = {
 	final showBriefDependencies:Bool;
 	final showIds:Array<String>;
 	final depType:String;
+	final depWrite:DepWriteInvocation;
 	final depListSelection:DepListSelection;
 	final depTree:DepTreeInvocation;
 	final graph:GraphInvocation;
@@ -231,6 +232,15 @@ typedef GraphInvocation = {
 
 	/** The warning for a malformed BEADS_MAX_ROWS, printed when upstream reads the cap. */
 	final maxRowsWarning:String;
+}
+
+/** The `bd dep add`, `bd dep remove`, and `bd dep --blocks` flags as typed. */
+typedef DepWriteInvocation = {
+	final blockedBy:String;
+	final dependsOn:String;
+	final blocks:String;
+	final file:String;
+	final noCycleCheck:Bool;
 }
 
 /**

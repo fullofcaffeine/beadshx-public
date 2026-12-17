@@ -15,6 +15,8 @@ final LABEL_LIST_ALL_ROUTE_UNAVAILABLE = "label list-all is not available yet fo
 /** Server and proxied writes stay refused in M09 (ADR 0009). */
 final LABEL_ADD_ROUTE_UNAVAILABLE = "label add is not available yet for server-mode or proxied workspaces in this build";
 
+final LABEL_REMOVE_ROUTE_UNAVAILABLE = "label remove is not available yet for server-mode or proxied workspaces in this build";
+
 /** Parsed positional arguments for `bd label add [issue-id...] [label[,label...]]`. */
 typedef LabelAddArgs = {
 	final issueIds:Array<String>;
@@ -131,17 +133,37 @@ function parseLabelAddArgs(args:Array<String>):LabelAddArgs {
 
 /** Upstream `reportLabelEdit` human output (`cmd/bd/label.go:172-184`). */
 function renderLabelAddHuman(issueIds:Array<String>, labels:Array<String>, styles:TerminalStyles):String {
+	return renderLabelEditHuman(issueIds, labels, false, styles);
+}
+
+/** Upstream `reportLabelEdit` human output for `label remove` (`cmd/bd/label.go:172-184`). */
+function renderLabelRemoveHuman(issueIds:Array<String>, labels:Array<String>, styles:TerminalStyles):String {
+	return renderLabelEditHuman(issueIds, labels, true, styles);
+}
+
+function renderLabelEditHuman(issueIds:Array<String>, labels:Array<String>, removed:Bool, styles:TerminalStyles):String {
 	final noun = labels.length > 1 ? "labels" : "label";
 	final labelDesc = labels.join("', '");
 	final check = styles.renderPass("✓");
+	final verb = removed ? "Removed" : "Added";
+	final prep = removed ? "from" : "to";
 	final rendered = new StringBuf();
 	for (issueId in issueIds)
-		rendered.add('${check} Added ${noun} \'${labelDesc}\' to ${issueId}\n');
+		rendered.add('${check} ${verb} ${noun} \'${labelDesc}\' ${prep} ${issueId}\n');
 	return rendered.toString();
 }
 
 /** Upstream `reportLabelEdit` JSON output (`cmd/bd/label.go:159-170`, keys in alphabetical order). */
 function renderLabelAddJson(issueIds:Array<String>, labels:Array<String>):String {
+	return renderLabelEditJson(issueIds, labels, "added");
+}
+
+/** Upstream `reportLabelEdit` JSON output for `label remove` (`cmd/bd/label.go:159-170`). */
+function renderLabelRemoveJson(issueIds:Array<String>, labels:Array<String>):String {
+	return renderLabelEditJson(issueIds, labels, "removed");
+}
+
+function renderLabelEditJson(issueIds:Array<String>, labels:Array<String>, status:String):String {
 	final total = issueIds.length * labels.length;
 	if (total == 0)
 		return "[]\n";
@@ -153,7 +175,7 @@ function renderLabelAddJson(issueIds:Array<String>, labels:Array<String>):String
 			lines.push("  {");
 			lines.push('    "issue_id": ${Json.stringify(issueId)},');
 			lines.push('    "label": ${Json.stringify(label)},');
-			lines.push('    "status": "added"');
+			lines.push('    "status": ${Json.stringify(status)}');
 			lines.push(written == total ? "  }" : "  },");
 		}
 	lines.push("]");

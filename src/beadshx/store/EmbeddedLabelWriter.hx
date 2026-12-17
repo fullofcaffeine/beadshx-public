@@ -1,10 +1,13 @@
 package beadshx.store;
 
+import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
+import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.uow.EmbeddedWriteSession;
+import beadshx.store.uow.EmbeddedWriteSession.EmbeddedWriteConfig;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
 
-/** CGO-backed embedded Dolt implementation of the `label add` tracer write (ADR 0009 clause 5). */
+/** CGO-backed embedded Dolt implementation of M09 label and dependency writes (ADR 0009 clause 5). */
 @:goBuildConstraint("cgo")
 @:goNative
 final class EmbeddedLabelWriter implements EmbeddedWritePort {
@@ -16,6 +19,78 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 			selectedDatabase: databaseName,
 			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
 		}, tx -> SqlLabelWriter.addLabelsInTx(tx, issueId, labels, actor, commitNow));
+		return switch result {
+			case UoWCommitted(_, _, _):
+				Success(true);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function removeLabels(beadsDir:String, databaseName:String, issueId:String, labels:Array<String>, actor:String, commitNow:Bool):StoreResult<Bool> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlLabelWriter.removeLabelsInTx(tx, issueId, labels, actor, commitNow));
+		return switch result {
+			case UoWCommitted(_, _, _):
+				Success(true);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function addDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyEdgeInput>, actor:String, skipPerEdgeCycleCheck:Bool,
+			commitNow:Bool, ?autoCommitMessage:String):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
+		final result = EmbeddedWriteSession.run(cfg, tx -> SqlDependencyWriter.addDependenciesInTx(tx, edges, actor, skipPerEdgeCycleCheck, commitNow));
+		switch result {
+			case UoWCommitted(_, _, _):
+			case UoWFailed(failure):
+				return Failure(failure.formattedMessage());
+		}
+		return finishAutoCommitPending(cfg, commitNow, autoCommitMessage);
+	}
+
+	public function removeDependency(beadsDir:String, databaseName:String, issueId:String, dependsOnId:String, actor:String, commitNow:Bool,
+			?autoCommitMessage:String):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
+		final result = EmbeddedWriteSession.run(cfg, tx -> SqlDependencyWriter.removeDependencyInTx(tx, issueId, dependsOnId, actor, commitNow));
+		switch result {
+			case UoWCommitted(_, _, _):
+			case UoWFailed(failure):
+				return Failure(failure.formattedMessage());
+		}
+		return finishAutoCommitPending(cfg, commitNow, autoCommitMessage);
+	}
+
+	static function finishAutoCommitPending(cfg:EmbeddedWriteConfig, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
+		if (!commitNow || autoCommitMessage == null || autoCommitMessage == "")
+			return Success(true);
+		return switch EmbeddedWriteSession.commitPending(cfg, autoCommitMessage) {
+			case UoWCommitted(_, _, _):
+				Success(true);
+			case UoWFailed(failure):
+				Failure('failed to commit: ${failure.formattedMessage()}');
+		};
+	}
+
+	public function removeDependencies(beadsDir:String, databaseName:String, edges:Array<DependencyRemoveInput>, actor:String,
+			commitNow:Bool):StoreResult<Bool> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlDependencyWriter.removeDependenciesInTx(tx, edges, actor, commitNow));
 		return switch result {
 			case UoWCommitted(_, _, _):
 				Success(true);

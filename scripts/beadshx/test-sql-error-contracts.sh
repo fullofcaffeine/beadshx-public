@@ -212,7 +212,7 @@ for contract in storage_errors storage_relation_errors storage_summary_errors st
     (cd "$fixture_root/generated/go" && go test -tags=gms_pure_go ./bdhx)
     case "$contract" in
         unit_of_work)
-            go test -tags=gms_pure_go ./test/unit_of_work -run '^TestDerivedRowIdMatchesUpstream$' -count=1
+            go test -tags=gms_pure_go ./test/unit_of_work -run '^TestDerived' -count=1
             (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx)
             ;;
         nullable_issue_strings)
