@@ -8343,8 +8343,6 @@ UPDATE issues SET title = 'Retitled bug', updated_at = updated_at WHERE id = '$r
 real_database_extra_import=""
 compare_real_database_sql label-list-all-empty-human exact "DELETE FROM labels" label list-all
 compare_real_database_sql label-list-all-empty-json exact "DELETE FROM labels" label list-all --json
-expect_candidate_failure label-add-unported "" "Error: label add is not available yet in this build" "" \
-	label add "$real_database_issue_id" fresh
 expect_candidate_failure label-remove-unported "" "Error: label remove is not available yet in this build" "" \
 	label remove "$real_database_issue_id" parity
 expect_candidate_failure label-propagate-unported "" "Error: label propagate is not available yet in this build" "" \

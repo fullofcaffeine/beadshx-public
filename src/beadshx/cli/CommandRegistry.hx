@@ -57,6 +57,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"history",
 	"info",
 	"label",
+	"label add",
 	"label list",
 	"label list-all",
 	"list",

@@ -11,4 +11,8 @@ extern class Connector {
 
 	@:go.name("Close")
 	public function close():go.Error;
+
+	/** Lossless close error so cleanup can filter Dolt's spurious `context.Canceled` shutdown error. */
+	@:go.name("Close")
+	public function closeNative():go.NativeError;
 }

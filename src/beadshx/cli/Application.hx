@@ -196,12 +196,17 @@ import beadshx.cli.HistoryView.renderHistoryEventsText;
 import beadshx.cli.HistoryView.renderHistoryJson;
 import beadshx.cli.HistoryView.renderHistoryText;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
+import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.countLabels;
+import beadshx.cli.LabelsView.parseLabelAddArgs;
 import beadshx.cli.LabelsView.renderIssueLabelsHuman;
 import beadshx.cli.LabelsView.renderIssueLabelsJson;
+import beadshx.cli.LabelsView.renderLabelAddHuman;
+import beadshx.cli.LabelsView.renderLabelAddJson;
 import beadshx.cli.LabelsView.renderLabelCountsHuman;
 import beadshx.cli.LabelsView.renderLabelCountsJson;
+import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.SqlGraphReader.AllGraphLoad;
 import beadshx.store.SqlGraphReader.GraphDependency;
 import beadshx.store.SqlGraphReader.GraphSubgraph;
@@ -819,7 +824,7 @@ final class Application {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				EventsTail | EventsExport: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | DepCycles | DepTree | GraphCheck | History | Types | Statuses |
-				Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelListAll | Snapshot | Events: false;
+				Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelListAll | Snapshot | Events: false;
 		};
 	}
 
@@ -841,7 +846,7 @@ final class Application {
 	static function usesStore(command:Command):Bool {
 		return switch command {
 			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | DepList | DepCycles | DepTree | GraphCheck | Graph |
-				Blocked | Comments | History | EventsTail | EventsExport | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet |
+				Blocked | Comments | History | EventsTail | EventsExport | LabelAdd | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet |
 				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
@@ -884,6 +889,7 @@ final class Application {
 			case ConfigValidate: "validate";
 			case ConfigDrift: "drift";
 			case Label: "label";
+			case LabelAdd: "add";
 			case LabelList: "list";
 			case LabelListAll: "list-all";
 			case List: "list";
@@ -909,6 +915,7 @@ final class Application {
 			case ConfigShow: "config show";
 			case ConfigValidate: "config validate";
 			case ConfigDrift: "config drift";
+			case LabelAdd: "label add";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | Graph | Blocked | Comments | History | Events | Types |
@@ -1012,7 +1019,7 @@ final class Application {
 				runConfigValidate(invocation);
 			case ConfigDrift:
 				runConfigDrift(invocation);
-			case LabelList | LabelListAll:
+			case LabelAdd | LabelList | LabelListAll:
 				runLabel(invocation);
 			case List:
 				runList(invocation);
@@ -4003,8 +4010,11 @@ final class Application {
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
 							case Success(query):
-								final result = invocation.command == LabelListAll ? runLabelListAll(invocation, location,
-									query) : runLabelList(invocation, location, query);
+								final result = switch invocation.command {
+									case LabelAdd: runLabelAdd(invocation, location, query);
+									case LabelListAll: runLabelListAll(invocation, location, query);
+									case _: runLabelList(invocation, location, query);
+								};
 								closeIssueQuery(query, result);
 						}
 				}
@@ -4072,6 +4082,77 @@ final class Application {
 		else
 			output.writeStdout(renderLabelCountsHuman(counts, terminalStyles()));
 		return 0;
+	}
+
+	/**
+		Upstream `runLabelAdd` + `applyLabelEdit` (`cmd/bd/label.go:109-145, 486-509`)
+		as the M09 embedded-only tracer write (ADR 0009 clause 5).
+
+		Honors `--readonly` / `readonly` config, refuses server-mode and proxied
+		writes in M09, validates empty / `provides:` labels before resolving IDs,
+		resolves partial IDs with upstream's multi-ID hint, honors
+		`--dolt-auto-commit` (`on` commits per issue; `batch`/`off` defers Dolt
+		version commit), and executes each issue update through `EmbeddedWriteAccess`
+		-> `EmbeddedWriteSession` -> `SqlUnitOfWorkRunner`.
+	**/
+	function runLabelAdd(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("label add", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(LABEL_ADD_ROUTE_UNAVAILABLE));
+
+		final parsed = parseLabelAddArgs(invocation.showIds);
+		if (parsed.labels.length == 0)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage("label cannot be empty")));
+
+		for (label in parsed.labels) {
+			if (StringTools.startsWith(label, "provides:")) {
+				final capability = label.substr("provides:".length);
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidArguments,
+						CauseMessage('\'provides:\' labels are reserved for cross-project capabilities. Hint: use \'bd ship ${capability}\' instead')));
+			}
+		}
+
+		final resolvedIds = new Array<String>();
+		for (id in parsed.issueIds) {
+			final fullId = switch resolvePartialId(location, id, invocation.global, query) {
+				case Failure(message):
+					return runFailure(invocation.output, labelAddResolutionFailure(id, parsed.issueIds.length > 1, CauseMessage(message)));
+				case Success(lookup):
+					final found = partialIdOf(lookup);
+					if (found == null)
+						return runFailure(invocation.output, labelAddResolutionFailure(id, parsed.issueIds.length > 1, issueNotFoundCause(id)));
+					found;
+			};
+			resolvedIds.push(fullId);
+		}
+
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+		final currentActor = actor.resolve(invocation.actor);
+
+		for (issueId in resolvedIds) {
+			switch EmbeddedWriteAccess.addLabels(location.path, location.databaseName, issueId, parsed.labels, currentActor, commitNow) {
+				case Success(_):
+				case Failure(message):
+					return runFailure(invocation.output,
+						untypedErrorRespectJson('label added: added label \'${parsed.labels.join("\', \'")}\' on ${issueId}: ${message}'));
+			}
+		}
+
+		if (invocation.output == Json)
+			writeJsonStdout(renderLabelAddJson(resolvedIds, parsed.labels));
+		else
+			output.writeStdout(renderLabelAddHuman(resolvedIds, parsed.labels, terminalStyles()));
+		return 0;
+	}
+
+	static function labelAddResolutionFailure(id:String, multipleIds:Bool, reason:DiagnosticCause):Diagnostic {
+		final hint = multipleIds ? " (to add multiple labels, pass one comma-separated argument: bd label add <issue-id> label1,label2)" : "";
+		return handleErrorRespectJson(NotFoundIssue, CauseMessage('resolving issue ID ${goQuote(id)}: ${causeText(reason)}${hint}'));
 	}
 
 	function renderRelatedDepList(invocation:Invocation, ids:Array<String>, dependencies:Array<RelatedIssue>, direction:RelationDirection):Int {
@@ -9189,6 +9270,8 @@ final class Application {
 			case ConfigShow: configShowHelp(upstreamGlobalFlags());
 			case ConfigValidate: configValidateHelp(upstreamGlobalFlags());
 			case ConfigDrift: configDriftHelp(upstreamGlobalFlags());
+			case LabelAdd: labelSubcommandHelp("Add labels to issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label add bd-123 label1,label2",
+					"add [issue-id...] [label[,label...]]", "add");
 			case LabelList: labelSubcommandHelp("List labels for an issue", "list [issue-id]", "list");
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();

@@ -12,6 +12,15 @@ import beadshx.store.IssueListItem;
 **/
 final LABEL_LIST_ALL_ROUTE_UNAVAILABLE = "label list-all is not available yet for proxied workspaces in this build";
 
+/** Server and proxied writes stay refused in M09 (ADR 0009). */
+final LABEL_ADD_ROUTE_UNAVAILABLE = "label add is not available yet for server-mode or proxied workspaces in this build";
+
+/** Parsed positional arguments for `bd label add [issue-id...] [label[,label...]]`. */
+typedef LabelAddArgs = {
+	final issueIds:Array<String>;
+	final labels:Array<String>;
+}
+
 /** One label and the number of issues that carry it. */
 typedef LabelCount = {
 	final label:String;
@@ -97,6 +106,56 @@ function renderLabelCountsJson(counts:Array<LabelCount>):String {
 		lines.push('    "count": ${entry.count}');
 		lines.push(index == counts.length - 1 ? "  }" : "  },");
 	}
+	lines.push("]");
+	return lines.join("\n") + "\n";
+}
+
+/**
+	Upstream `parseLabelArgs` + `splitLabelArg` (`cmd/bd/label.go:189-207`):
+	all arguments before the last are issue IDs; the last argument is split on
+	commas, trimmed, with empty entries dropped.
+**/
+function parseLabelAddArgs(args:Array<String>):LabelAddArgs {
+	if (args.length < 2)
+		return {issueIds: [], labels: []};
+	final issueIds = args.slice(0, args.length - 1);
+	final rawLabels = args[args.length - 1].split(",");
+	final labels = new Array<String>();
+	for (part in rawLabels) {
+		final trimmed = StringTools.trim(part);
+		if (trimmed != "")
+			labels.push(trimmed);
+	}
+	return {issueIds: issueIds, labels: labels};
+}
+
+/** Upstream `reportLabelEdit` human output (`cmd/bd/label.go:172-184`). */
+function renderLabelAddHuman(issueIds:Array<String>, labels:Array<String>, styles:TerminalStyles):String {
+	final noun = labels.length > 1 ? "labels" : "label";
+	final labelDesc = labels.join("', '");
+	final check = styles.renderPass("✓");
+	final rendered = new StringBuf();
+	for (issueId in issueIds)
+		rendered.add('${check} Added ${noun} \'${labelDesc}\' to ${issueId}\n');
+	return rendered.toString();
+}
+
+/** Upstream `reportLabelEdit` JSON output (`cmd/bd/label.go:159-170`, keys in alphabetical order). */
+function renderLabelAddJson(issueIds:Array<String>, labels:Array<String>):String {
+	final total = issueIds.length * labels.length;
+	if (total == 0)
+		return "[]\n";
+	final lines = ["["];
+	var written = 0;
+	for (issueId in issueIds)
+		for (label in labels) {
+			written++;
+			lines.push("  {");
+			lines.push('    "issue_id": ${Json.stringify(issueId)},');
+			lines.push('    "label": ${Json.stringify(label)},');
+			lines.push('    "status": "added"');
+			lines.push(written == total ? "  }" : "  },");
+		}
 	lines.push("]");
 	return lines.join("\n") + "\n";
 }
