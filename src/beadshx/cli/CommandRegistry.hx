@@ -80,6 +80,8 @@ final OWNED_COMMANDS:Array<String> = [
 	"status",
 	"statuses",
 	"types",
+	"unclaim",
+	"update",
 	"version",
 	"where"
 ];

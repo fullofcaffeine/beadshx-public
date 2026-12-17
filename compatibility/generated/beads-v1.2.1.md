@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 254 |
-| partial | 48 |
+| not_started | 252 |
+| partial | 50 |
 | implemented | 3 |
 
 ### Requirement state
@@ -161,7 +161,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/search` | partial | unknown | pass, sampled (83 scenarios) |
 | `cmd:bd/show` | partial | unknown | pass, sampled (294 scenarios) |
 | `cmd:bd/status` | partial | unknown | pass, sampled (57 scenarios) |
-| `cmd:bd/update` | not_started | unknown | unknown |
+| `cmd:bd/update` | partial | unknown | unknown |
 
 D0 holds 24 commands.
 
@@ -219,6 +219,8 @@ verification is unknown or blocked:
 - `cmd:bd/status`: `portable-nocgo`
 - `cmd:bd/statuses`: `portable-nocgo`
 - `cmd:bd/types`: `portable-nocgo`
+- `cmd:bd/unclaim`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/update`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/version`: `portable-nocgo`
 - `cmd:bd/where`: `portable-nocgo`
 
@@ -268,7 +270,7 @@ visibly non-green.
 | `diff:no-tips` | decision_pending | beadshx-m02-11 | output | 3 | 0 | bdhx prints no tips and records no tip time in the database. |
 | `diff:prefix-fallback` | fix_planned | beadshx-m08.88 | behavior | 10 | 0 | In a server-mode or proxied workspace, partial issue IDs resolve with the config.yaml prefix instead of the stored issue_prefix and allowed_prefixes. |
 | `diff:proxied-external-client-mtls` | fix_planned | beadshx-m08.90 | behavior | 19 | 0 | In a proxied workspace whose external Dolt sidecar configures client mTLS (tls_cert/tls_key), bdhx refuses before connecting instead of presenting a client certificate. |
-| `diff:ready-claim-refused` | fix_planned | beadshx-m09-04 | behavior | 1 | 0 | bdhx refuses ready --claim. |
+| `diff:ready-claim-refused` | fix_planned | beadshx-m10 | behavior | 1 | 0 | bdhx refuses ready --claim on server-mode and proxied workspaces (embedded workspaces support ready --claim in M09). |
 | `diff:release-step-error-words` | fix_planned | beadshx-83m4 | error | 8 | 0 | Before-read failures and some failures after the read keep bdhx's own words or stop at a different step than upstream's store calls. |
 | `diff:remote-migrate-gate-stop` | fix_planned | beadshx-m12 | persistent-state | 33 | 6 | Where the remote-migrate gate lets upstream migrate or fast-forward, bdhx stops with a not-available error. |
 | `diff:routed-reads` | fix_planned | beadshx-m13-07 | behavior | 8 | 29 | Commands refuse where upstream would read an issue or planning store of another repository through routing. |
@@ -627,9 +629,9 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/todo/done` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/todo/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/types` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 20 |
-| `cmd:bd/unclaim` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/unclaim` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/undefer` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/update` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/update` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/upgrade` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/upgrade/ack` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/upgrade/review` | no | haxe | not_started | D2 | unknown | unknown | 0 |

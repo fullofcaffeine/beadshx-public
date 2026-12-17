@@ -50,6 +50,8 @@ enum Command {
 	LabelListAll;
 	List;
 	Show;
+	Unclaim;
+	Update;
 
 	/** The hidden BeadsHX snapshot extension (BHX-M08-09); upstream has no such command. */
 	Snapshot;

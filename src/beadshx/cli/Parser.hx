@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.cli.AgentOutput.isAgentMode;
+import beadshx.cli.ClaimView.UPDATE_NON_CLAIM_UNAVAILABLE;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.CreateView.resolveCreateTitle;
@@ -13,6 +14,8 @@ import beadshx.cli.Invocation.EventsInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
+import beadshx.cli.Invocation.UnclaimInvocation;
+import beadshx.cli.Invocation.UpdateInvocation;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
@@ -146,6 +149,9 @@ private enum ExpectedValue {
 	CloseComment;
 	CloseReasonFile;
 	CloseSession;
+	UnclaimReason;
+	IfAssignee;
+	IfStatus;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -494,6 +500,14 @@ final class Parser {
 		var showIncludeComments = false;
 		var showBriefDependencies = false;
 		var showIds = new Array<String>();
+		var claimForce = false;
+		var claimForceSet = false;
+		var claimIfAssignee = "";
+		var claimIfAssigneeSet = false;
+		var claimIfStatus = "";
+		var claimIfStatusSet = false;
+		var unclaimReason = "";
+		var updateClaim = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -815,6 +829,14 @@ final class Parser {
 						closeReasonFilePath = argument;
 					case CloseSession:
 						closeSession = argument;
+					case UnclaimReason:
+						unclaimReason = argument;
+					case IfAssignee:
+						claimIfAssignee = argument;
+						claimIfAssigneeSet = true;
+					case IfStatus:
+						claimIfStatus = argument;
+						claimIfStatusSet = true;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -822,9 +844,10 @@ final class Parser {
 			}
 			flagArgument = token.flagArgument;
 			final queryCommand = positional.length > 0 && positional[0] == "query";
+			final unclaimCommand = positional.length > 0 && positional[0] == "unclaim";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -851,7 +874,8 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
+						unclaimCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1166,6 +1190,8 @@ final class Parser {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
+				if (flag == "--force")
+					claimForceSet = true;
 				final value = booleanValue(flag, argument.substr(sep + 1));
 				if (value == null)
 					continue;
@@ -1179,6 +1205,7 @@ final class Parser {
 						createForce = enabled;
 						createForceSet = true;
 						closeForce = enabled;
+						claimForce = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -1208,7 +1235,9 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--reason=")) {
 				useCommandFlag("--reason");
 				final val = argument.substr(9);
-				if (closeCommand)
+				if (unclaimCommand)
+					unclaimReason = val;
+				else if (closeCommand)
 					closeReasons.push(val);
 				else
 					reopenReason = val;
@@ -1506,6 +1535,7 @@ final class Parser {
 							readyPlain = enabled;
 						case "--claim":
 							readyClaim = enabled;
+							updateClaim = enabled;
 						case "--gated":
 							readyGated = enabled;
 						case "--explain":
@@ -1569,6 +1599,18 @@ final class Parser {
 				final value = booleanValue("--sandbox", argument.substr(10));
 				if (value != null)
 					sandbox = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--if-assignee=")) {
+				useCommandFlag("--if-assignee");
+				claimIfAssignee = argument.substr(14);
+				claimIfAssigneeSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--if-status=")) {
+				useCommandFlag("--if-status");
+				claimIfStatus = argument.substr(12);
+				claimIfStatusSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--watch=")
@@ -1817,6 +1859,8 @@ final class Parser {
 					createForce = true;
 					createForceSet = true;
 					closeForce = true;
+					claimForce = true;
+					claimForceSet = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -1974,15 +2018,23 @@ final class Parser {
 				case "--max-rows":
 					useCommandFlag(argument);
 					expectedValue = IntegerValue(MaxRowsFlag, argument);
+				case "--if-assignee":
+					useCommandFlag(argument);
+					expectedValue = IfAssignee;
+				case "--if-status":
+					useCommandFlag(argument);
+					expectedValue = IfStatus;
 				case "--reverse" | "-r":
 					useCommandFlag(argument);
-					if (argument == "-r" && closeOrReopenCommand)
+					if (argument == "-r" && unclaimCommand)
+						expectedValue = UnclaimReason;
+					else if (argument == "-r" && closeOrReopenCommand)
 						expectedValue = CloseReason;
 					else
 						listReverse = true;
 				case "--reason":
 					useCommandFlag(argument);
-					expectedValue = CloseReason;
+					expectedValue = unclaimCommand ? UnclaimReason : CloseReason;
 				case "--resolution":
 					useCommandFlag(argument);
 					expectedValue = CloseResolution;
@@ -2078,6 +2130,7 @@ final class Parser {
 				case "--claim":
 					useCommandFlag(argument);
 					readyClaim = true;
+					updateClaim = true;
 				case "--gated":
 					useCommandFlag(argument);
 					readyGated = true;
@@ -2698,7 +2751,24 @@ final class Parser {
 				events: makeEventsInvocation(),
 				typesSections: typesSections,
 				configKey: "",
-				configSource: configSource
+				configSource: configSource,
+				unclaim: {
+					issueIds: [],
+					force: false,
+					ifAssignee: "",
+					ifAssigneeSet: false,
+					reason: ""
+				},
+				update: {
+					issueIds: [],
+					claim: false,
+					force: false,
+					ifAssignee: "",
+					ifAssigneeSet: false,
+					ifStatus: "",
+					ifStatusSet: false,
+					hasNonClaimFlag: false
+				}
 			});
 		}
 		var helpCommand = false;
@@ -3181,7 +3251,24 @@ final class Parser {
 				events: makeEventsInvocation(),
 				typesSections: typesSections,
 				configKey: name == "config" && positional.length > 2 ? positional[2] : "",
-				configSource: configSource
+				configSource: configSource,
+				unclaim: {
+					issueIds: name == "unclaim" ? positional.slice(1) : [],
+					force: claimForce,
+					ifAssignee: claimIfAssignee,
+					ifAssigneeSet: claimIfAssigneeSet,
+					reason: unclaimReason
+				},
+				update: {
+					issueIds: name == "update" ? positional.slice(1) : [],
+					claim: updateClaim,
+					force: claimForce,
+					ifAssignee: claimIfAssignee,
+					ifAssigneeSet: claimIfAssigneeSet,
+					ifStatus: claimIfStatus,
+					ifStatusSet: claimIfStatusSet,
+					hasNonClaimFlag: false
+				}
 			});
 		}
 		if (name == "version")
@@ -3360,6 +3447,18 @@ final class Parser {
 		}
 		if (name == "show" || name == "view")
 			return parsedCommand(Command.Show);
+		if (name == "unclaim") {
+			if (!showHelp && claimForceSet && claimIfAssigneeSet)
+				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Unclaim);
+		}
+		if (name == "update") {
+			if (!showHelp && !updateClaim)
+				return unavailableUsage(UPDATE_NON_CLAIM_UNAVAILABLE);
+			return parsedCommand(Command.Update);
+		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).
 		if (name == "snapshot") {
 			if (!showHelp && positional.length > 1)
@@ -3639,14 +3738,14 @@ final class Parser {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen --reason and bool elsewhere, -m is create/close --message. */
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close --message. */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool):ShorthandKind {
+			closeCommand:Bool, unclaimCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
 			case "e": createCommand ? ValueShorthand : UnknownShorthand;
-			case "r": closeOrReopenCommand ? ValueShorthand : BooleanShorthand;
+			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand) ? ValueShorthand : UnknownShorthand;
 			case "h" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
@@ -3666,7 +3765,7 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -3674,7 +3773,7 @@ final class Parser {
 			final flagArgument = "-" + rest;
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
-			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand) {
+			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -3743,10 +3842,11 @@ final class Parser {
 			case "-d": name != "stale" && !depTree && !isCreate;
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
-			case "--force" | "--message" | "-m": !isCreate && name != "close" && name != "done";
+			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update";
+			case "--message" | "-m": !isCreate && name != "close" && name != "done";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next" | "--session":
 				name != "close" && name != "done";
-			case "--reason": name != "close" && name != "done" && name != "reopen";
+			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
 			case "--author": !(name == "comments" && subcommand == "add");
 			case "--graph" | "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--design" | "--design-file" | "--acceptance" |
@@ -3774,6 +3874,10 @@ final class Parser {
 			case "--watch" | "-w": name != "show" && name != "view" && name != "list";
 			case "--short" | "--current" | "--thread" | "--refs" | "--children" | "--include-dependents" | "--include-comments" | "--brief-deps":
 				name != "show" && name != "view";
+			case "--if-assignee": name != "unclaim" && name != "update";
+			case "--if-status": name != "update";
+			case "-r" if (name == "unclaim"): false;
+			case "--claim": name != "ready" && name != "update";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
 			case _:

@@ -247,6 +247,18 @@ import beadshx.cli.HistoryView.renderHistoryEventsText;
 import beadshx.cli.HistoryView.renderHistoryJson;
 import beadshx.cli.HistoryView.renderHistoryText;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
+import beadshx.cli.ClaimView.READY_CLAIM_ROUTE_UNAVAILABLE;
+import beadshx.cli.ClaimView.UNCLAIM_ROUTE_UNAVAILABLE;
+import beadshx.cli.ClaimView.UPDATE_CLAIM_ROUTE_UNAVAILABLE;
+import beadshx.cli.ClaimView.UpdateClaimFailure;
+import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
+import beadshx.cli.ClaimView.renderReadyClaimHuman;
+import beadshx.cli.ClaimView.renderUnclaimHuman;
+import beadshx.cli.ClaimView.renderUpdateClaimHuman;
+import beadshx.cli.ClaimView.renderUpdateFailuresHuman;
+import beadshx.cli.ClaimView.renderUpdateFailuresJson;
+import beadshx.cli.ClaimView.unclaimHelp;
+import beadshx.cli.ClaimView.updateHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
@@ -906,7 +918,7 @@ final class Application {
 				EventsTail | EventsExport: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
-				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Snapshot | Events: false;
+				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -929,8 +941,8 @@ final class Application {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList |
-				ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Unclaim | Update | Types | Statuses | ConfigGet |
+				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
@@ -987,6 +999,8 @@ final class Application {
 			case LabelListAll: "list-all";
 			case List: "list";
 			case Show: "show";
+			case Unclaim: "unclaim";
+			case Update: "update";
 			case Snapshot: "snapshot";
 			case RootHelp: "bd";
 			case Version: "version";
@@ -1019,7 +1033,7 @@ final class Application {
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Events | Types | Statuses | Config | Label | List | Show | Snapshot | RootHelp | Version | Where:
+				History | Events | Types | Statuses | Config | Label | List | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1146,6 +1160,10 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
+			case Unclaim:
+				runWithIssueQuery(invocation, (query, location) -> runUnclaim(invocation, location, query));
+			case Update:
+				runWithIssueQuery(invocation, (query, location) -> runUpdateClaim(invocation, location, query));
 			case Snapshot:
 				runSnapshot(invocation);
 		};
@@ -5806,7 +5824,7 @@ final class Application {
 			if (filterExit != null)
 				return filterExit;
 			if (invocation.readyClaim)
-				return runReadyClaimRefusal();
+				return runReadyClaim(invocation, location);
 			return runReadyView(invocation, location, query);
 		}
 		if (offset > 0)
@@ -5830,7 +5848,7 @@ final class Application {
 		if (deferredExit != null)
 			return deferredExit;
 		if (invocation.readyClaim)
-			return runReadyClaimRefusal();
+			return runReadyClaim(invocation, location);
 		// Upstream's pre-run opened the store before the command body.
 		query.openForStoreCalls(location.path, location.databaseName, 1, invocation.global);
 		// Upstream's openRoutedReadStore asks for the user's role before it reads.
@@ -5841,13 +5859,207 @@ final class Application {
 	}
 
 	/**
-		`ready --claim` writes, so this build refuses it where upstream claims.
-		That is also where upstream's CheckReadonly refuses it under --readonly,
-		with this message.
+		Upstream `bd ready --claim` (`cmd/bd/ready.go`): honors `--readonly` /
+		`readonly` config first (identical to upstream `CheckReadonly`), refuses
+		server-mode and proxied workspaces in M09 (ADR 0009), and atomically
+		claims the first matching ready issue inside one unit-of-work transaction.
 	**/
-	function runReadyClaimRefusal():Int {
-		// CheckReadonly prints text in every output mode.
-		return runFailure(Human, readOnlyRefusal("ready --claim", true));
+	function runReadyClaim(invocation:Invocation, location:WorkspaceLocation):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("ready --claim", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(READY_CLAIM_ROUTE_UNAVAILABLE));
+
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+		final currentActor = actor.resolve(invocation.actor);
+		final nodeId = goTrimSpace(config.getString("node_id"));
+
+		return switch EmbeddedWriteAccess.claimReady(location.path, location.databaseName, invocation.readyRequest, currentActor, nodeId, commitNow) {
+			case Failure(message):
+				runFailure(invocation.output, untypedErrorRespectJson('claiming ready work: ${message}'));
+			case Success(null):
+				if (invocation.output == Json)
+					writeJsonStdout("[]\n");
+				else
+					output.writeStdout(renderReadyClaimEmptyHuman(terminalStyles()));
+				0;
+			case Success(claimed):
+				if (invocation.output == Json) {
+					return writeRenderedJsonStdout(renderListJsonArray({items: [claimed], hasMore: false}, false, false));
+				}
+				output.writeStdout(renderReadyClaimHuman(claimed.id, claimed.title, terminalStyles()));
+				0;
+		};
+	}
+
+	/**
+		Upstream `bd unclaim [id...] [--force] [--if-assignee <actor>] [-r <reason>]`
+		(`cmd/bd/unclaim.go`): honors `--readonly` / `readonly` config, refuses
+		server-mode and proxied writes in M09, validates `--if-assignee`, resolves
+		each ID with routing checks, and releases each issue atomically through
+		`EmbeddedWriteAccess.unclaimIssue`.
+	**/
+	function runUnclaim(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("unclaim", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(UNCLAIM_ROUTE_UNAVAILABLE));
+
+		final args = invocation.unclaim;
+		if (args.ifAssigneeSet && args.ifAssignee == "")
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue,
+					CauseMessage("--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it")));
+
+		final resolvedEntries = new Array<{rawId:String, resolvedId:Null<String>, lookupError:Null<String>}>();
+		for (rawId in args.issueIds) {
+			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
+				case ReadElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case ReadHere(Failure(message)):
+					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: message});
+				case ReadHere(Success(IssueMissing)):
+					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: 'no issue found matching ${goQuote(rawId)}'});
+				case ReadHere(Success(IssueFound(found))):
+					resolvedEntries.push({rawId: rawId, resolvedId: found.id, lookupError: null});
+			}
+		}
+
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+		final currentActor = actor.resolve(invocation.actor);
+		final expectedAssignee:Null<String> = args.ifAssigneeSet ? args.ifAssignee : null;
+		final unclaimedIssues = new Array<IssueListItem>();
+		var hasFailure = false;
+
+		for (entry in resolvedEntries) {
+			if (entry.resolvedId == null) {
+				output.writeStderr('Error unclaiming ${entry.rawId}: ${entry.lookupError}\n');
+				hasFailure = true;
+				continue;
+			}
+			switch EmbeddedWriteAccess.unclaimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, args.force, expectedAssignee,
+				args.reason, commitNow) {
+				case Failure(message):
+					output.writeStderr('Error unclaiming ${entry.resolvedId}: ${message}\n');
+					hasFailure = true;
+				case Success(unclaimed):
+					unclaimedIssues.push(unclaimed);
+					if (invocation.output == Human)
+						output.writeStdout(renderUnclaimHuman(unclaimed.id, args.reason, terminalStyles()));
+			}
+		}
+
+		if (invocation.output == Json && unclaimedIssues.length > 0) {
+			final writeExit = writeRenderedJsonStdout(renderBareIssuesJsonArray(unclaimedIssues));
+			if (writeExit != 0)
+				return writeExit;
+		}
+		return hasFailure ? 1 : 0;
+	}
+
+	/**
+		Upstream `bd update [id...] --claim` (`cmd/bd/update.go`): honors
+		`--readonly` / `readonly` config, refuses server-mode and proxied writes
+		in M09, rejects `--claim` combined with `--if-assignee`/`--if-status`,
+		resolves each ID with routing checks, and claims each issue atomically
+		through `EmbeddedWriteAccess.claimIssue`.
+	**/
+	function runUpdateClaim(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("update", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(UPDATE_CLAIM_ROUTE_UNAVAILABLE));
+
+		final args = invocation.update;
+		if (args.ifAssigneeSet)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--if-assignee cannot be combined with --claim")));
+		if (args.ifStatusSet)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--if-status cannot be combined with --claim")));
+		if (args.issueIds.length == 0)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage("no issue ID provided")));
+
+		final resolvedEntries = new Array<{rawId:String, resolvedId:Null<String>, lookupError:Null<String>}>();
+		for (rawId in args.issueIds) {
+			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
+				case ReadElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case ReadHere(Failure(message)):
+					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: message});
+				case ReadHere(Success(IssueMissing)):
+					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: 'no issue found matching ${goQuote(rawId)}'});
+				case ReadHere(Success(IssueFound(found))):
+					resolvedEntries.push({rawId: rawId, resolvedId: found.id, lookupError: null});
+			}
+		}
+
+		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
+		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
+		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+		final currentActor = actor.resolve(invocation.actor);
+		final nodeId = goTrimSpace(config.getString("node_id"));
+		final updatedIssues = new Array<IssueListItem>();
+		final failures = new Array<UpdateClaimFailure>();
+
+		for (entry in resolvedEntries) {
+			if (entry.resolvedId == null) {
+				final message = entry.lookupError != null ? entry.lookupError : 'no issue found matching ${goQuote(entry.rawId)}';
+				output.writeStderr('Error updating ${entry.rawId}: ${message}\n');
+				failures.push({id: entry.rawId, message: message});
+				continue;
+			}
+			switch EmbeddedWriteAccess.claimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, nodeId, commitNow) {
+				case Failure(message):
+					output.writeStderr('Error updating ${entry.resolvedId}: ${message}\n');
+					failures.push({id: entry.resolvedId, message: message});
+				case Success(claimed):
+					updatedIssues.push(claimed);
+					if (invocation.output == Human)
+						output.writeStdout(renderUpdateClaimHuman(claimed.id, claimed.title, terminalStyles()));
+			}
+		}
+
+		if (invocation.output == Json && updatedIssues.length > 0) {
+			final writeExit = writeRenderedJsonStdout(renderBareIssuesJsonArray(updatedIssues));
+			if (writeExit != 0)
+				return writeExit;
+		}
+		if (failures.length > 0) {
+			if (invocation.output == Json)
+				output.writeStderr(renderUpdateFailuresJson(failures, args.issueIds.length));
+			else
+				output.writeStderr(renderUpdateFailuresHuman(failures, args.issueIds.length));
+			return 1;
+		}
+		return 0;
+	}
+
+	/** Renders bare `[]*types.Issue` JSON (without `*WithCounts` counts or dependencies), as `bd update --json` and `bd unclaim --json` print. */
+	static function renderBareIssuesJsonArray(issues:Array<IssueListItem>):StoreResult<String> {
+		if (issues.length == 0)
+			return Success("[]\n");
+		final lines = ["["];
+		for (index in 0...issues.length) {
+			final issue = issues[index];
+			final fields = switch renderIssueFields(issue, false, "    ", issue.labels) {
+				case Failure(message): return Failure(message);
+				case Success(value): value;
+			};
+			lines.push("  {");
+			for (fieldIndex in 0...fields.length) {
+				final suffix = fieldIndex == fields.length - 1 ? "" : ",";
+				lines.push('    ${fields[fieldIndex]}${suffix}');
+			}
+			lines.push(index == issues.length - 1 ? "  }" : "  },");
+		}
+		lines.push("]");
+		return Success(lines.join("\n") + "\n");
 	}
 
 	/** The proxied route's view, after it gathered its input. */
@@ -10713,6 +10925,8 @@ final class Application {
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();
 			case Show: showHelp();
+			case Unclaim: unclaimHelp(upstreamGlobalFlags());
+			case Update: updateHelp(upstreamGlobalFlags());
 			case Snapshot: snapshotHelp();
 		};
 	}

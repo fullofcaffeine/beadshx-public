@@ -2,6 +2,7 @@ package beadshx.store.uow;
 
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.NativeTxQueryResult;
+import beadshx.nativeextern.database.sql.Tx;
 import beadshx.store.uow.SqlWriteBoundary.WriteExecResult;
 import beadshx.store.uow.SqlWriteBoundary.WriteTx;
 import beadshx.store.uow.UnitOfWorkTypes.DirtyTableTracker;
@@ -51,5 +52,15 @@ final class UnitOfWorkTx {
 	/** Whether the transaction context has already been cancelled or timed out. */
 	public function isCancelled():Bool {
 		return context.errNative() != null;
+	}
+
+	/**
+		Confined read-only transaction view for reusing existing SQL readers
+		(such as `SqlReadyWorkReader` and `SqlCustomConfigReader`) inside the
+		active unit-of-work transaction without exposing `Commit` or `ExecContext`.
+	**/
+	@:allow(beadshx.store)
+	function readTxForQuery():Tx {
+		return tx;
 	}
 }

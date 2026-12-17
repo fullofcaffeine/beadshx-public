@@ -75,6 +75,21 @@ final class EmbeddedWriteAccess {
 	public static function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
 		return implementation.commitPending(beadsDir, databaseName, message);
 	}
+
+	public static function claimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, nodeId:String,
+			commitNow:Bool):StoreResult<IssueListItem> {
+		return implementation.claimIssue(beadsDir, databaseName, issueId, actor, nodeId, commitNow);
+	}
+
+	public static function claimReady(beadsDir:String, databaseName:String, request:ReadyRequest, actor:String, nodeId:String,
+			commitNow:Bool):StoreResult<Null<IssueListItem>> {
+		return implementation.claimReady(beadsDir, databaseName, request, actor, nodeId, commitNow);
+	}
+
+	public static function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>,
+			reason:String, commitNow:Bool):StoreResult<IssueListItem> {
+		return implementation.unclaimIssue(beadsDir, databaseName, issueId, actor, force, expectedAssignee, reason, commitNow);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -126,6 +141,20 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 	}
 
 	public function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function claimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, nodeId:String, commitNow:Bool):StoreResult<IssueListItem> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function claimReady(beadsDir:String, databaseName:String, request:ReadyRequest, actor:String, nodeId:String,
+			commitNow:Bool):StoreResult<Null<IssueListItem>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
+			commitNow:Bool):StoreResult<IssueListItem> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

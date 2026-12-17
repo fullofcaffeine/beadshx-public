@@ -34,6 +34,14 @@ typedef UnitOfWorkRunOptions = {
 
 	/** When true, skips closing `db` after the attempt (used only when the caller manages db lifetime). */
 	final ?keepDatabaseOpen:Bool;
+
+	/**
+		Optional Dolt commit `--author` override. Omitted (`null`) uses
+		`COMMIT_AUTHOR` (`beads <beads@local>`); empty string `""` omits
+		`--author` (matching upstream `CommitPending` where Dolt uses its
+		default session user `root <root@%>`).
+	**/
+	final ?commitAuthor:String;
 }
 
 /**
@@ -136,7 +144,7 @@ final class SqlUnitOfWorkRunner {
 				var doltCommitted = false;
 				var revision:Null<NativeRevision> = null;
 				if (commitMessage != "" && dirty.hasVersionedTables()) {
-					switch stageAndCommit(context, database, dirty.tables(), commitMessage) {
+					switch stageAndCommit(context, database, dirty.tables(), commitMessage, options.commitAuthor) {
 						case StageCommitted(captured):
 							doltCommitted = true;
 							revision = captured;
@@ -194,7 +202,8 @@ final class SqlUnitOfWorkRunner {
 						validate: null,
 						captureHeadRevisionOnNoOp: options.captureHeadRevisionOnNoOp,
 						closeConnector: closeConnector != null ? closeConnector : options.closeConnector,
-						keepDatabaseOpen: options.keepDatabaseOpen
+						keepDatabaseOpen: options.keepDatabaseOpen,
+						commitAuthor: options.commitAuthor
 					};
 					runOnce(database, attemptOptions, body);
 			};
@@ -282,7 +291,7 @@ final class SqlUnitOfWorkRunner {
 		4. Commit via `CALL DOLT_COMMIT('-m', ?, '--author', ?)` and capture the hash.
 		   `IsNothingToCommitError` is treated as a clean no-op.
 	**/
-	static function stageAndCommit(context:Context, database:WriteDB, tables:Array<String>, commitMessage:String):StageCommitOutcome {
+	static function stageAndCommit(context:Context, database:WriteDB, tables:Array<String>, commitMessage:String, ?commitAuthor:String):StageCommitOutcome {
 		switch queryCount(context, database, PENDING_CHANGES_QUERY, "failed to check status") {
 			case CountError(message):
 				return StageFailed(message);
@@ -305,7 +314,9 @@ final class SqlUnitOfWorkRunner {
 			case CountValue(_):
 		}
 
-		final committed = database.queryNativeContext(context, "CALL DOLT_COMMIT('-m', ?, '--author', ?)", commitMessage, COMMIT_AUTHOR);
+		final committed = if (commitAuthor != null && commitAuthor == "") database.queryNativeContext(context, "CALL DOLT_COMMIT('-m', ?)",
+			commitMessage); else database.queryNativeContext(context, "CALL DOLT_COMMIT('-m', ?, '--author', ?)", commitMessage,
+			commitAuthor != null ? commitAuthor : COMMIT_AUTHOR);
 		if (committed.error != null) {
 			final text = committed.error.text();
 			if (UnitOfWorkRetry.isNothingToCommitError(text))

@@ -100,4 +100,27 @@ interface EmbeddedWritePort {
 		`commitPendingIfEmbedded`.
 	**/
 	function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool>;
+
+	/**
+		Atomically claims `issueId` for `actor` inside one embedded Dolt
+		unit-of-work transaction using `row_lock` CAS, granting a 5m lease on
+		durable issues and recording a `claimed` event.
+	**/
+	function claimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, nodeId:String, commitNow:Bool):StoreResult<IssueListItem>;
+
+	/**
+		Atomically claims the first ready issue matching `request` for `actor`
+		inside one embedded Dolt unit-of-work transaction (`bd ready --claim`),
+		returning `Success(null)` when no matching ready issue is claimable.
+	**/
+	function claimReady(beadsDir:String, databaseName:String, request:ReadyRequest, actor:String, nodeId:String,
+		commitNow:Bool):StoreResult<Null<IssueListItem>>;
+
+	/**
+		Atomically releases `issueId` inside one embedded Dolt unit-of-work
+		transaction (`bd unclaim`), supporting owner check / `--force` /
+		`--if-assignee` CAS and optional `--reason` comment append.
+	**/
+	function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
+		commitNow:Bool):StoreResult<IssueListItem>;
 }

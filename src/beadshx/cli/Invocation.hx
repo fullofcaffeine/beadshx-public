@@ -182,6 +182,33 @@ typedef Invocation = {
 
 	/** The `bd config show --source` prefix; empty keeps every row. */
 	final configSource:String;
+
+	/** The `bd unclaim` arguments and flags as typed. */
+	final unclaim:UnclaimInvocation;
+
+	/** The `bd update` arguments and flags as typed. */
+	final update:UpdateInvocation;
+}
+
+/** The `bd unclaim` arguments and flags as typed. */
+typedef UnclaimInvocation = {
+	final issueIds:Array<String>;
+	final force:Bool;
+	final ifAssignee:String;
+	final ifAssigneeSet:Bool;
+	final reason:String;
+}
+
+/** The `bd update` arguments and flags as typed (M09-04 covers `--claim`). */
+typedef UpdateInvocation = {
+	final issueIds:Array<String>;
+	final claim:Bool;
+	final force:Bool;
+	final ifAssignee:String;
+	final ifAssigneeSet:Bool;
+	final ifStatus:String;
+	final ifStatusSet:Bool;
+	final hasNonClaimFlag:Bool;
 }
 
 /** The `bd events tail` and `bd events export` arguments; export has no --since and reads from 0. */

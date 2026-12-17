@@ -21045,7 +21045,7 @@
       "workflowTier": "tier:D2",
       "requirementState": "required",
       "ownershipLane": "haxe",
-      "implementationState": "not_started",
+      "implementationState": "partial",
       "axes": {
         "outputs": {
           "state": "pending",
@@ -21155,7 +21155,7 @@
       "workflowTier": "tier:D0",
       "requirementState": "required",
       "ownershipLane": "haxe",
-      "implementationState": "not_started",
+      "implementationState": "partial",
       "axes": {
         "outputs": {
           "state": "pending",
@@ -23688,10 +23688,10 @@
     },
     {
       "id": "diff:ready-claim-refused",
-      "summary": "bdhx refuses ready --claim.",
+      "summary": "bdhx refuses ready --claim on server-mode and proxied workspaces (embedded workspaces support ready --claim in M09).",
       "category": "behavior",
       "disposition": "fix_planned",
-      "trackingTask": "beadshx-m09-04",
+      "trackingTask": "beadshx-m10",
       "affects": [
         "cmd:bd/ready"
       ],
@@ -23702,7 +23702,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Commands and output",
-        "quote": "`bdhx` refuses `ready --claim`"
+        "quote": "`bdhx` refuses `ready --claim` on server-mode and proxied workspaces"
       }
     },
     {

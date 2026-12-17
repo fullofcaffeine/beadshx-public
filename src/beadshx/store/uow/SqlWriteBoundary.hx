@@ -3,6 +3,7 @@ package beadshx.store.uow;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.database.sql.NativeTxQueryResult;
 import beadshx.nativeextern.database.sql.Row;
+import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.database.sql.TxOptions;
 import beadshx.nativeextern.doltdriver.Connector;
 import beadshx.nativeextern.time.Duration;
@@ -81,9 +82,7 @@ final class WriteBeginTxResult {
 @:go.struct
 @:goNative
 @:allow(beadshx.store.uow)
-extern class WriteTx {
-	public function new();
-
+extern class WriteTx extends Tx {
 	@:go.name("Commit")
 	private function commitNative():go.NativeError;
 
@@ -93,13 +92,6 @@ extern class WriteTx {
 	@:go.tupleReturn
 	@:go.name("ExecContext")
 	private function execNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):WriteExecResult;
-
-	@:go.tupleReturn
-	@:go.name("QueryContext")
-	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
-
-	@:go.name("QueryRowContext")
-	private function queryRowContext(context:Context, query:String, argument:String):Row;
 }
 
 /**

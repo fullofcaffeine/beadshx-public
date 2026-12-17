@@ -39,6 +39,7 @@ typedef EmbeddedWriteConfig = {
 	final ?skipSchemaCheck:Bool;
 	final ?captureHeadRevisionOnNoOp:Bool;
 	final ?retryPolicy:RetryPolicy;
+	final ?commitAuthor:String;
 }
 
 /**
@@ -94,7 +95,8 @@ final class EmbeddedWriteSession {
 			readOnly: false,
 			closed: false,
 			validate: null,
-			captureHeadRevisionOnNoOp: config.captureHeadRevisionOnNoOp
+			captureHeadRevisionOnNoOp: config.captureHeadRevisionOnNoOp,
+			commitAuthor: config.commitAuthor
 		};
 
 		return SqlUnitOfWorkRunner.runWithRetry(policy, () -> openWriteDatabase(config, context), runOptions, body, delayMs -> Sys.sleep(delayMs / 1000.0));

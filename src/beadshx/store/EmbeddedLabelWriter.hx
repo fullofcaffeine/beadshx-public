@@ -208,4 +208,56 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 				Failure(failure.formattedMessage());
 		};
 	}
+
+	public function claimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, nodeId:String, commitNow:Bool):StoreResult<IssueListItem> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlClaimWriter.claimIssueInTx(tx, issueId, actor, nodeId, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.issue);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function claimReady(beadsDir:String, databaseName:String, request:ReadyRequest, actor:String, nodeId:String,
+			commitNow:Bool):StoreResult<Null<IssueListItem>> {
+		final filter = switch SqlReadyWorkReader.buildReadyFilter(request) {
+			case Failure(message):
+				return Failure(message);
+			case Success(built):
+				built;
+		};
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlClaimWriter.claimReadyIssueInTx(tx, filter, actor, nodeId, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.claimed);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
+			commitNow:Bool):StoreResult<IssueListItem> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY,
+			commitAuthor: ""
+		},
+			tx -> SqlClaimWriter.unclaimIssueInTx(tx, issueId, actor, force, expectedAssignee, reason, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.issue);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
 }

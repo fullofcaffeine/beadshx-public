@@ -331,8 +331,9 @@ exists. Each item has a difference record in the
   `ClosedAt`, `DueAt`, `DeferUntil`, `EstimatedMinutes`, `ExternalRef`,
   `Metadata`, `CompactedAtCommit`) hold `nil` map entries (`<no value>`)
   instead of typed nil pointers (`<nil>`) or `json.RawMessage`.
-- `bdhx` refuses `ready --claim`, so it never prints upstream's colored
-  claim lines (beadshx-m09-04).
+- `bdhx` refuses `ready --claim` on server-mode and proxied workspaces
+  (embedded workspaces support `ready --claim` in M09; server-mode and proxied
+  writes wait for M10/M11).
 - `events tail --follow` and `events prune` report that they are not
   available yet (beadshx-m09.3).
 - In a server-mode or proxied workspace, when an issue ID does not match
