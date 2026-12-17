@@ -35,6 +35,7 @@ enum Command {
 	ConfigValidate;
 	ConfigDrift;
 	Label;
+	LabelAdd;
 	LabelList;
 	LabelListAll;
 	List;

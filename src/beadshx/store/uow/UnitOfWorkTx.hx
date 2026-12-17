@@ -1,0 +1,50 @@
+package beadshx.store.uow;
+
+import beadshx.nativeextern.context.Context;
+import beadshx.nativeextern.database.sql.NativeTxQueryResult;
+import beadshx.store.uow.SqlWriteBoundary.WriteExecResult;
+import beadshx.store.uow.SqlWriteBoundary.WriteTx;
+import beadshx.store.uow.UnitOfWorkTypes.DirtyTableTracker;
+
+/**
+	Confined transaction handle passed to unit-of-work callbacks.
+
+	Why: callbacks must read, write, and declare dirty tables inside an active
+	transaction without ever reaching `Commit` or `Rollback` directly. Transaction
+	termination, panic containment, and selective Dolt staging belong solely to
+	`SqlUnitOfWorkRunner`.
+**/
+@:goNative
+final class UnitOfWorkTx {
+	public final context:Context;
+
+	final tx:WriteTx;
+	final dirty:DirtyTableTracker;
+
+	@:allow(beadshx.store.uow)
+	function new(context:Context, tx:WriteTx, dirty:DirtyTableTracker) {
+		this.context = context;
+		this.tx = tx;
+		this.dirty = dirty;
+	}
+
+	/** Executes a parameterized SQL query inside the active transaction. */
+	public function queryNative(query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult {
+		return tx.queryNativeContext(context, query, ...arguments);
+	}
+
+	/** Executes a parameterized SQL statement inside the active transaction. */
+	public function execNative(query:String, arguments:haxe.Rest<Dynamic>):WriteExecResult {
+		return tx.execNativeContext(context, query, ...arguments);
+	}
+
+	/** Records `table` for selective `DOLT_ADD` staging after SQL commit (`wisps`/`wisp_*` skipped). */
+	public function markDirty(table:String):Void {
+		dirty.markDirty(table);
+	}
+
+	/** Whether the transaction context has already been cancelled or timed out. */
+	public function isCancelled():Bool {
+		return context.errNative() != null;
+	}
+}

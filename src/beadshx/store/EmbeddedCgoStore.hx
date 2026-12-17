@@ -12,6 +12,7 @@ import beadshx.relation.RelatedIssue;
 @:goNative
 final class EmbeddedCgoStore implements EmbeddedStorePort {
 	static final installed:Bool = EmbeddedStoreAccess.install(new EmbeddedCgoStore());
+	static final writerInstalled:Bool = EmbeddedWriteAccess.install(new EmbeddedLabelWriter());
 
 	public function new() {}
 

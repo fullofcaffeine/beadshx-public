@@ -2311,7 +2311,12 @@ final class Parser {
 		if (name == "label") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
-				case "add" | "remove" | "propagate":
+				case "add":
+					if (!showHelp && positional.length < 4)
+						return usageFailure('requires at least 2 arg(s), only received ${positional.length - 2}');
+					showIds = positional.slice(2);
+					return parsedCommand(Command.LabelAdd);
+				case "remove" | "propagate":
 					return unavailableUsage('label ${subcommand} is not available yet in this build');
 				case "list":
 					if (!showHelp && positional.length != 3)
