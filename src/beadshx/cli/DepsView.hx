@@ -1,8 +1,24 @@
 package beadshx.cli;
 
 import beadshx.config.LayeredConfig.goQuote;
+import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
+import beadshx.store.StoreResult;
 import haxe.Json;
+
+/** One parsed JSONL edge from `bd dep add --file`, carrying its 1-based source line number. */
+typedef BulkDepParsedEdge = {
+	final line:Int;
+	final issueId:String;
+	final dependsOnId:String;
+	final depType:String;
+}
+
+/** Result of parsing a `bd dep add --file` JSONL document (`cmd/bd/dep.go:parseBulkDepFile`). */
+enum BulkDepParseOutcome {
+	BulkDepParsed(edges:Array<BulkDepParsedEdge>);
+	BulkDepParseErrors(errors:Array<String>);
+}
 
 /** Server and proxied writes stay refused in M09 (ADR 0009). */
 final DEP_ADD_ROUTE_UNAVAILABLE = "dep add is not available yet for server-mode or proxied workspaces in this build";
@@ -194,6 +210,141 @@ function renderDepRelateHuman(id1:String, id2:String, styles:TerminalStyles):Str
 /** Upstream `dep unrelate --json` output (alphabetical keys). */
 function renderDepUnrelateJson(id1:String, id2:String):String {
 	return "{\n" + '  "id1": ${Json.stringify(id1)},\n' + '  "id2": ${Json.stringify(id2)},\n' + '  "unrelated": true\n' + "}\n";
+}
+
+/** Formats bulk `--file` validation errors (`cmd/bd/dep.go:bulkDepValidationError`). */
+function formatBulkDepValidationError(errors:Array<String>):String {
+	return 'bulk dependency validation failed:\n  ' + errors.join("\n  ");
+}
+
+/**
+	Parses `bd dep add --file` JSONL input matching upstream `cmd/bd/dep.go:551-608`:
+	- Skips blank/whitespace-only lines while preserving 1-based file line numbers.
+	- Rejects non-object JSON lines (`123`, `[]`, `true`, `"text"`) and non-string
+	  field values (`from`, `to`, `type`, `issue_id`, `depends_on_id`) as
+	  `line <N>: invalid JSON: ...`.
+	- Trims `from` / `to` before falling back to `issue_id` / `depends_on_id`.
+**/
+function parseBulkDepJsonl(content:String, defaultType:String):BulkDepParseOutcome {
+	final effectiveDefault = goTrimSpace(defaultType) != "" ? goTrimSpace(defaultType) : "blocks";
+	final rawLines = content.split("\n");
+	final parsedEdges = new Array<BulkDepParsedEdge>();
+	final parseErrors = new Array<String>();
+	var lineNo = 0;
+	for (rawLine in rawLines) {
+		lineNo++;
+		final trimmed = goTrimSpace(rawLine);
+		if (trimmed == "")
+			continue;
+		var obj:Dynamic = null;
+		var parseFailed = false;
+		try {
+			obj = Json.parse(trimmed);
+		} catch (e:Dynamic) {
+			parseErrors.push('line $lineNo: invalid JSON: $e');
+			parseFailed = true;
+		}
+		if (parseFailed)
+			continue;
+
+		var fromField = "";
+		var issueIdField = "";
+		var toField = "";
+		var dependsOnField = "";
+		var typeField = "";
+
+		if (obj != null) {
+			if (!isJsonObject(obj)) {
+				parseErrors.push('line $lineNo: invalid JSON: cannot unmarshal value into Go value of type main.bulkDepInput');
+				continue;
+			}
+			final fieldErrs = new Array<String>();
+			switch readBulkStringField(obj, "from") {
+				case Success(v):
+					fromField = v;
+				case Failure(e):
+					fieldErrs.push(e);
+			}
+			switch readBulkStringField(obj, "issue_id") {
+				case Success(v):
+					issueIdField = v;
+				case Failure(e):
+					fieldErrs.push(e);
+			}
+			switch readBulkStringField(obj, "to") {
+				case Success(v):
+					toField = v;
+				case Failure(e):
+					fieldErrs.push(e);
+			}
+			switch readBulkStringField(obj, "depends_on_id") {
+				case Success(v):
+					dependsOnField = v;
+				case Failure(e):
+					fieldErrs.push(e);
+			}
+			switch readBulkStringField(obj, "type") {
+				case Success(v):
+					typeField = v;
+				case Failure(e):
+					fieldErrs.push(e);
+			}
+			if (fieldErrs.length > 0) {
+				parseErrors.push('line $lineNo: invalid JSON: ${fieldErrs[0]}');
+				continue;
+			}
+		}
+
+		var fromVal = goTrimSpace(fromField);
+		if (fromVal == "")
+			fromVal = goTrimSpace(issueIdField);
+		var toVal = goTrimSpace(toField);
+		if (toVal == "")
+			toVal = goTrimSpace(dependsOnField);
+		var depTypeRaw = goTrimSpace(typeField);
+		if (depTypeRaw == "")
+			depTypeRaw = effectiveDefault;
+
+		if (fromVal == "")
+			parseErrors.push('line $lineNo: missing from');
+		if (toVal == "")
+			parseErrors.push('line $lineNo: missing to');
+		final dt = canonicalDependencyType(depTypeRaw);
+		final typeErr = validateDependencyType(dt);
+		if (typeErr != null)
+			parseErrors.push('line $lineNo: $typeErr');
+		if (fromVal == "" || toVal == "" || typeErr != null)
+			continue;
+
+		parsedEdges.push({
+			line: lineNo,
+			issueId: fromVal,
+			dependsOnId: toVal,
+			depType: dt
+		});
+	}
+	if (parseErrors.length > 0)
+		return BulkDepParseErrors(parseErrors);
+	return BulkDepParsed(parsedEdges);
+}
+
+private function isJsonObject(value:Dynamic):Bool {
+	if (value == null)
+		return false;
+	if (Std.isOfType(value, String) || Std.isOfType(value, Array) || Std.isOfType(value, Bool) || Std.isOfType(value, Int) || Std.isOfType(value, Float))
+		return false;
+	return Reflect.isObject(value);
+}
+
+private function readBulkStringField(obj:Dynamic, fieldName:String):StoreResult<String> {
+	if (!Reflect.hasField(obj, fieldName))
+		return Success("");
+	final value:Dynamic = Reflect.field(obj, fieldName);
+	if (value == null)
+		return Success("");
+	if (!Std.isOfType(value, String))
+		return Failure('cannot unmarshal non-string into Go struct field bulkDepInput.$fieldName of type string');
+	return Success((value : String));
 }
 
 /** Upstream `dep unrelate` human output (`cmd/bd/relate.go:212`). */

@@ -1,4 +1,16 @@
 import SqlTestValues.DriverValue;
+import beadshx.cli.Command;
+import beadshx.cli.DepsView.BulkDepParseOutcome;
+import beadshx.cli.DepsView.formatBulkDepValidationError;
+import beadshx.cli.DepsView.parseBulkDepJsonl;
+import beadshx.cli.EnvironmentPort;
+import beadshx.cli.JsonSettingPort;
+import beadshx.cli.JsonSettingPort.WorkspaceSelection;
+import beadshx.cli.ParseResult;
+import beadshx.cli.Parser;
+import beadshx.config.DatabaseVariableSelection;
+import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
+import beadshx.diagnostic.Diagnostic.diagnosticMessage;
 import beadshx.domain.NativeRevision;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
@@ -127,6 +139,7 @@ class Main {
 		record("sqlLabelWriterContracts", checkSqlLabelWriterContracts);
 		record("sqlLabelRemoveContracts", checkSqlLabelRemoveContracts);
 		record("sqlDependencyWriterContracts", checkSqlDependencyWriterContracts);
+		record("depCliAndBulkJsonlContracts", checkDepCliAndBulkJsonlContracts);
 		record("writeBoundaryConfinement", checkWriteBoundaryConfinement);
 
 		if (failures.length > 0) {
@@ -987,6 +1000,67 @@ class Main {
 		}
 	}
 
+	static function checkDepCliAndBulkJsonlContracts():Void {
+		// 1. Parser flag boundary for dep relate / dep unrelate vs dep root / dep add.
+		final parser = new Parser(new UowNoopEnv(), new UowNoopJsonSetting());
+		switch parser.parse(["dep", "relate", "bd-1", "bd-2", "--blocks", "bd-3"]) {
+			case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), "unknown flag: --blocks")):
+			case other:
+				throw 'dep relate --blocks should fail as unknown flag, got $other';
+		}
+		switch parser.parse(["dep", "relate", "-b", "bd-1", "bd-2"]) {
+			case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), "unknown shorthand flag: 'b' in -b")):
+			case other:
+				throw 'dep relate -b should fail as unknown shorthand flag, got $other';
+		}
+		switch parser.parse(["dep", "unrelate", "bd-1", "bd-2", "--no-cycle-check"]) {
+			case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), "unknown flag: --no-cycle-check")):
+			case other:
+				throw 'dep unrelate --no-cycle-check should fail as unknown flag, got $other';
+		}
+		switch parser.parse(["dep", "bd-1", "--blocks", "bd-2"]) {
+			case Parsed(inv) if (inv.command == Command.DepBlocks && inv.depWrite.blocks == "bd-2"):
+			case other:
+				throw 'dep --blocks positive parse failed: $other';
+		}
+		switch parser.parse(["dep", "add", "bd-1", "bd-2", "--no-cycle-check"]) {
+			case Parsed(inv) if (inv.command == Command.DepAdd && inv.depWrite.noCycleCheck):
+			case other:
+				throw 'dep add --no-cycle-check positive parse failed: $other';
+		}
+
+		// 2. Bulk --file JSONL: empty/whitespace from/to falls back to issue_id/depends_on_id, preserves 1-based line numbers.
+		final fallbackDoc = "\n"
+			+ '{"from":"","to":"  ","issue_id":"bd-42","depends_on_id":"bd-41"}'
+			+ "\n\n"
+			+ '{"from":"bd-10","to":"bd-11","type":"related"}';
+		switch parseBulkDepJsonl(fallbackDoc, "blocks") {
+			case BulkDepParsed(edges)
+				if (edges.length == 2 && edges[0].line == 2 && edges[0].issueId == "bd-42" && edges[0].dependsOnId == "bd-41"
+					&& edges[0].depType == "blocks" && edges[1].line == 4 && edges[1].depType == "related"):
+			case other:
+				throw 'bulk JSONL alias fallback failed: $other';
+		}
+
+		// 3. Bulk --file JSONL: non-object JSON lines and non-string fields rejected with upstream error header.
+		final badDoc = '123\n[]\ntrue\n{"from":123,"to":true}\nnull';
+		switch parseBulkDepJsonl(badDoc, "blocks") {
+			case BulkDepParseErrors(errs):
+				final formatted = formatBulkDepValidationError(errs);
+				if (!UowGoStrings.contains(formatted, "bulk dependency validation failed:\n  "))
+					throw 'missing upstream bulk validation header: $formatted';
+				if (!UowGoStrings.contains(formatted, "line 1: invalid JSON:")
+					|| !UowGoStrings.contains(formatted, "line 2: invalid JSON:")
+					|| !UowGoStrings.contains(formatted, "line 3: invalid JSON:")
+					|| !UowGoStrings.contains(formatted, "line 4: invalid JSON:")
+					|| !UowGoStrings.contains(formatted, "line 5: missing from")
+					|| !UowGoStrings.contains(formatted, "line 5: missing to"))
+					throw 'unexpected bulk JSONL validation errors: $formatted';
+			case other:
+				throw 'expected bulk JSONL parse errors, got $other';
+		}
+	}
+
 	/**
 		Enforces ADR 0009 clause 5: `Commit` and `ExecContext` extern bindings exist
 		ONLY in `src/beadshx/store/uow/SqlWriteBoundary.hx`, and ONLY files inside
@@ -1023,5 +1097,25 @@ class Main {
 			else if (StringTools.endsWith(entry, ".hx"))
 				visit(full);
 		}
+	}
+}
+
+private final class UowNoopEnv implements EnvironmentPort {
+	public function new() {}
+
+	public function value(name:String):String {
+		return "";
+	}
+
+	public function selectWorkspace(selection:WorkspaceSelection, use:DatabaseVariableUse):DatabaseVariableSelection {
+		return DatabaseVariableSelection.NoVariable;
+	}
+}
+
+private final class UowNoopJsonSetting implements JsonSettingPort {
+	public function new() {}
+
+	public function enabled(selection:WorkspaceSelection, use:DatabaseVariableUse):Bool {
+		return false;
 	}
 }

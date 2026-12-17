@@ -210,13 +210,17 @@ import beadshx.cli.LabelsView.renderLabelCountsHuman;
 import beadshx.cli.LabelsView.renderLabelCountsJson;
 import beadshx.cli.LabelsView.renderLabelRemoveHuman;
 import beadshx.cli.LabelsView.renderLabelRemoveJson;
+import beadshx.cli.DepsView.BulkDepParseOutcome;
+import beadshx.cli.DepsView.BulkDepParsedEdge;
 import beadshx.cli.DepsView.DEP_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.DepsView.DEP_BLOCKS_ROUTE_UNAVAILABLE;
 import beadshx.cli.DepsView.DEP_RELATE_ROUTE_UNAVAILABLE;
 import beadshx.cli.DepsView.DEP_REMOVE_ROUTE_UNAVAILABLE;
 import beadshx.cli.DepsView.DEP_UNRELATE_ROUTE_UNAVAILABLE;
 import beadshx.cli.DepsView.canonicalDependencyType;
+import beadshx.cli.DepsView.formatBulkDepValidationError;
 import beadshx.cli.DepsView.isDisallowedHierarchicalDependency;
+import beadshx.cli.DepsView.parseBulkDepJsonl;
 import beadshx.cli.DepsView.renderBulkDepAddHuman;
 import beadshx.cli.DepsView.renderBulkDepAddJson;
 import beadshx.cli.DepsView.renderDepAddHuman;
@@ -4250,21 +4254,41 @@ final class Application {
 		};
 	}
 
-	function resolveDepTargetForAdd(location:WorkspaceLocation, global:Bool, query:IssueQueryPort, fromId:String, rawTarget:String):StoreResult<String> {
-		if (StringTools.startsWith(rawTarget, "external:")) {
-			final err = validateExternalRef(rawTarget);
-			return err != null ? Failure(err) : Success(rawTarget);
-		}
+	function resolveDepEndpointWithRouting(location:WorkspaceLocation, global:Bool, query:IssueQueryPort, rawId:String):DepEndpointResolution {
 		final lookup = issueIdLookupPort(location, global, query);
-		final resolution = IssueIdResolver.resolveOne(lookup, rawTarget);
+		final resolution = IssueIdResolver.resolveOne(lookup, rawId);
 		final resolved = IssueIdResolver.resolvedId(resolution);
 		if (resolved != null)
-			return Success(resolved);
-		final srcPrefix = SqlDependencyWriter.extractPrefix(fromId);
-		final tgtPrefix = SqlDependencyWriter.extractPrefix(rawTarget);
-		if (srcPrefix != "" && tgtPrefix != "" && srcPrefix != tgtPrefix)
-			return Success(rawTarget);
-		return Failure('resolving dependency ID $rawTarget: ${causeText(IssueIdResolver.failureCause(resolution, goQuote))}');
+			return DepEndpointResolved(resolved);
+		if (resolution.match(ResolutionMissing(_))) {
+			switch lookupIssueWithRouting(location, rawId, global, query) {
+				case ReadElsewhere:
+					return DepEndpointRoutedElsewhere;
+				case ReadHere(_):
+			}
+		}
+		return DepEndpointFailed(resolution);
+	}
+
+	function resolveDepTargetForAdd(location:WorkspaceLocation, global:Bool, query:IssueQueryPort, fromId:String, rawTarget:String):DepTargetResolution {
+		if (StringTools.startsWith(rawTarget, "external:")) {
+			final err = validateExternalRef(rawTarget);
+			return err != null ? DepTargetFailed(err) : DepTargetResolved(rawTarget);
+		}
+		return switch resolveDepEndpointWithRouting(location, global, query, rawTarget) {
+			case DepEndpointResolved(id):
+				DepTargetResolved(id);
+			case DepEndpointRoutedElsewhere:
+				DepTargetRoutedElsewhere;
+			case DepEndpointFailed(resolution):
+				final srcPrefix = SqlDependencyWriter.extractPrefix(fromId);
+				final tgtPrefix = SqlDependencyWriter.extractPrefix(rawTarget);
+				if (resolution.match(ResolutionMissing(_)) && srcPrefix != "" && tgtPrefix != "" && srcPrefix != tgtPrefix) {
+					DepTargetResolved(rawTarget);
+				} else {
+					DepTargetFailed('resolving dependency ID $rawTarget: ${causeText(IssueIdResolver.failureCause(resolution, goQuote))}');
+				}
+		};
 	}
 
 	/** Upstream `dep add` (`cmd/bd/dep.go:319-435`), including bulk `--file` JSONL wiring. */
@@ -4282,15 +4306,19 @@ final class Application {
 		final dependsOnArg = if (invocation.depWrite.blockedBy != "") invocation.depWrite.blockedBy else if (invocation.depWrite.dependsOn != "")
 			invocation.depWrite.dependsOn else depArgs[1];
 
-		final lookup = issueIdLookupPort(location, invocation.global, query);
-		final fromResolution = IssueIdResolver.resolveOne(lookup, depArgs[0]);
-		final fromId = IssueIdResolver.resolvedId(fromResolution);
-		if (fromId == null)
-			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+		final fromId = switch resolveDepEndpointWithRouting(location, invocation.global, query, depArgs[0]) {
+			case DepEndpointResolved(id): id;
+			case DepEndpointRoutedElsewhere:
+				return runRoutedLookupRefusal(invocation);
+			case DepEndpointFailed(fromResolution):
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+		};
 
 		final toId = switch resolveDepTargetForAdd(location, invocation.global, query, fromId, dependsOnArg) {
-			case Success(id): id;
-			case Failure(message):
+			case DepTargetResolved(id): id;
+			case DepTargetRoutedElsewhere:
+				return runRoutedLookupRefusal(invocation);
+			case DepTargetFailed(message):
 				return runFailure(invocation.output, untypedErrorRespectJson(message));
 		};
 
@@ -4334,76 +4362,41 @@ final class Application {
 		};
 
 		final defaultType = invocation.depType != "" ? invocation.depType : "blocks";
-		final rawLines = content.split("\n");
-		final parsedEdges = new Array<DependencyEdgeInput>();
-		final parseErrors = new Array<String>();
-		var lineNo = 0;
-		for (rawLine in rawLines) {
-			lineNo++;
-			final trimmed = goTrimSpace(rawLine);
-			if (trimmed == "")
-				continue;
-			var obj:Dynamic = null;
-			var parseFailed = false;
-			try {
-				obj = haxe.Json.parse(trimmed);
-			} catch (e:Dynamic) {
-				parseErrors.push('line $lineNo: invalid JSON: $e');
-				parseFailed = true;
-			}
-			if (parseFailed || obj == null)
-				continue;
-			final rawFrom = Reflect.field(obj,
-				"from") != null ? Std.string(Reflect.field(obj,
-					"from")) : (Reflect.field(obj, "issue_id") != null ? Std.string(Reflect.field(obj, "issue_id")) : "");
-			final rawTo = Reflect.field(obj,
-				"to") != null ? Std.string(Reflect.field(obj,
-					"to")) : (Reflect.field(obj, "depends_on_id") != null ? Std.string(Reflect.field(obj, "depends_on_id")) : "");
-			final rawType = Reflect.field(obj, "type") != null ? Std.string(Reflect.field(obj, "type")) : "";
-			final fromVal = goTrimSpace(rawFrom);
-			final toVal = goTrimSpace(rawTo);
-			final dt = canonicalDependencyType(goTrimSpace(rawType) != "" ? goTrimSpace(rawType) : defaultType);
-			if (fromVal == "")
-				parseErrors.push('line $lineNo: missing from');
-			if (toVal == "")
-				parseErrors.push('line $lineNo: missing to');
-			final typeErr = validateDependencyType(dt);
-			if (typeErr != null)
-				parseErrors.push('line $lineNo: $typeErr');
-			if (fromVal == "" || toVal == "" || typeErr != null)
-				continue;
-			parsedEdges.push({issueId: fromVal, dependsOnId: toVal, depType: dt});
-		}
-		if (parseErrors.length > 0)
-			return runFailure(invocation.output, untypedErrorRespectJson('invalid dependency input (no edges added):\n  ' + parseErrors.join("\n  ")));
+		final parsedEdges:Array<BulkDepParsedEdge> = switch parseBulkDepJsonl(content, defaultType) {
+			case BulkDepParsed(edges): edges;
+			case BulkDepParseErrors(parseErrors):
+				return runFailure(invocation.output, untypedErrorRespectJson(formatBulkDepValidationError(parseErrors)));
+		};
 		if (parsedEdges.length == 0)
 			return runFailure(invocation.output, untypedErrorRespectJson("no dependency edges found"));
 
-		final lookup = issueIdLookupPort(location, invocation.global, query);
 		final resolvedEdges = new Array<DependencyEdgeInput>();
 		final resolveErrors = new Array<String>();
-		for (index in 0...parsedEdges.length) {
-			final edge = parsedEdges[index];
-			final fromResolution = IssueIdResolver.resolveOne(lookup, edge.issueId);
-			final fromId = IssueIdResolver.resolvedId(fromResolution);
-			if (fromId == null) {
-				resolveErrors.push('edge ${index + 1}: resolving issue ID ${edge.issueId}: ${causeText(IssueIdResolver.failureCause(fromResolution, goQuote))}');
-				continue;
-			}
+		for (edge in parsedEdges) {
+			final fromId = switch resolveDepEndpointWithRouting(location, invocation.global, query, edge.issueId) {
+				case DepEndpointResolved(id): id;
+				case DepEndpointRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepEndpointFailed(fromResolution):
+					resolveErrors.push('line ${edge.line}: resolving issue ID ${edge.issueId}: ${causeText(IssueIdResolver.failureCause(fromResolution, goQuote))}');
+					continue;
+			};
 			final toId = switch resolveDepTargetForAdd(location, invocation.global, query, fromId, edge.dependsOnId) {
-				case Success(id): id;
-				case Failure(message):
-					resolveErrors.push('edge ${index + 1}: $message');
+				case DepTargetResolved(id): id;
+				case DepTargetRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepTargetFailed(message):
+					resolveErrors.push('line ${edge.line}: $message');
 					continue;
 			};
 			if (isDisallowedHierarchicalDependency(fromId, toId, edge.depType)) {
-				resolveErrors.push('edge ${index + 1}: cannot add dependency: $fromId is already a child of $toId');
+				resolveErrors.push('line ${edge.line}: cannot add dependency: $fromId is already a child of $toId');
 				continue;
 			}
 			resolvedEdges.push({issueId: fromId, dependsOnId: toId, depType: edge.depType});
 		}
 		if (resolveErrors.length > 0)
-			return runFailure(invocation.output, untypedErrorRespectJson('invalid dependency input (no edges added):\n  ' + resolveErrors.join("\n  ")));
+			return runFailure(invocation.output, untypedErrorRespectJson(formatBulkDepValidationError(resolveErrors)));
 
 		final commitNow = shouldAutoCommitEmbedded(invocation, config);
 		final currentActor = actor.resolve(invocation.actor);
@@ -4438,15 +4431,20 @@ final class Application {
 
 		final blockerArg = invocation.showIds[0];
 		final blockedArg = invocation.depWrite.blocks;
-		final lookup = issueIdLookupPort(location, invocation.global, query);
-		final fromResolution = IssueIdResolver.resolveOne(lookup, blockedArg);
-		final fromId = IssueIdResolver.resolvedId(fromResolution);
-		if (fromId == null)
-			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockedArg', fromResolution, goQuote, ""));
-		final toResolution = IssueIdResolver.resolveOne(lookup, blockerArg);
-		final toId = IssueIdResolver.resolvedId(toResolution);
-		if (toId == null)
-			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockerArg', toResolution, goQuote, ""));
+		final fromId = switch resolveDepEndpointWithRouting(location, invocation.global, query, blockedArg) {
+			case DepEndpointResolved(id): id;
+			case DepEndpointRoutedElsewhere:
+				return runRoutedLookupRefusal(invocation);
+			case DepEndpointFailed(fromResolution):
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockedArg', fromResolution, goQuote, ""));
+		};
+		final toId = switch resolveDepEndpointWithRouting(location, invocation.global, query, blockerArg) {
+			case DepEndpointResolved(id): id;
+			case DepEndpointRoutedElsewhere:
+				return runRoutedLookupRefusal(invocation);
+			case DepEndpointFailed(toResolution):
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID $blockerArg', toResolution, goQuote, ""));
+		};
 		if (isDisallowedHierarchicalDependency(fromId, toId, "blocks"))
 			return runFailure(invocation.output,
 				handleErrorRespectJson(UsageInvalidArguments,
@@ -4481,11 +4479,13 @@ final class Application {
 			return runFailure(invocation.output, unavailableInBuild(DEP_REMOVE_ROUTE_UNAVAILABLE));
 
 		final depArgs = invocation.showIds;
-		final lookup = issueIdLookupPort(location, invocation.global, query);
-		final fromResolution = IssueIdResolver.resolveOne(lookup, depArgs[0]);
-		final fromId = IssueIdResolver.resolvedId(fromResolution);
-		if (fromId == null)
-			return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+		final fromId = switch resolveDepEndpointWithRouting(location, invocation.global, query, depArgs[0]) {
+			case DepEndpointResolved(id): id;
+			case DepEndpointRoutedElsewhere:
+				return runRoutedLookupRefusal(invocation);
+			case DepEndpointFailed(fromResolution):
+				return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving issue ID ${depArgs[0]}', fromResolution, goQuote, ""));
+		};
 
 		final rawTarget = depArgs[1];
 		var matchedExactRaw = false;
@@ -4504,8 +4504,10 @@ final class Application {
 			rawTarget;
 		} else {
 			switch resolveDepTargetForAdd(location, invocation.global, query, fromId, rawTarget) {
-				case Success(id): id;
-				case Failure(message):
+				case DepTargetResolved(id): id;
+				case DepTargetRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepTargetFailed(message):
 					return runFailure(invocation.output, untypedErrorRespectJson(message));
 			}
 		};
@@ -10461,4 +10463,18 @@ private enum MoleculeRootLookup {
 
 	/** GetIssue found no issue under the resolved ID. */
 	MoleculeRootMissing(id:String);
+}
+
+/** Result of resolving a routed dependency endpoint (`dep add`, `dep --blocks`, `dep remove`). */
+private enum DepEndpointResolution {
+	DepEndpointResolved(id:String);
+	DepEndpointRoutedElsewhere;
+	DepEndpointFailed(resolution:beadshx.cli.IssueIdResolver.IssueIdResolution);
+}
+
+/** Result of resolving a dependency target with routing before raw cross-prefix fallback. */
+private enum DepTargetResolution {
+	DepTargetResolved(id:String);
+	DepTargetRoutedElsewhere;
+	DepTargetFailed(message:String);
 }

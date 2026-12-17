@@ -2828,8 +2828,8 @@ final class Parser {
 		final depTree = name == "dep" && subcommand == "tree";
 		final depAdd = name == "dep" && subcommand == "add";
 		final depList = name == "dep" && subcommand == "list";
-		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "list"
-			&& subcommand != "cycles" && subcommand != "tree";
+		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "relate"
+			&& subcommand != "unrelate" && subcommand != "list" && subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
