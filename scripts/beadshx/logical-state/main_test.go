@@ -319,6 +319,48 @@ func TestRandomTokenComparesWithTheBaseline(t *testing.T) {
 	requireDifference(t, compare(normalizedLeft, mustNormalize(t, baseState(), options)), `column row_lock: left "<fresh>", right "<kept>"`)
 }
 
+func TestRunTimeNormalizesLeaseExpiry(t *testing.T) {
+	runWindow := &Window{
+		Since: time.Date(2026, 11, 26, 15, 0, 0, 0, time.UTC),
+		Until: time.Date(2026, 11, 26, 15, 0, 10, 0, time.UTC),
+	}
+
+	makeState := func(leaseExpiryDolt, snapshotExpiryRFC3339, updatedAtRFC3339 string) State {
+		state := baseState()
+		state.Tables = append(state.Tables, Table{
+			Name:       "leases",
+			Columns:    []Column{{Name: "issue_id", Type: "VARCHAR"}, {Name: "lease_expires_at", Type: "DATETIME"}},
+			PrimaryKey: []string{"issue_id"},
+			Rows:       [][]*string{{text("test-a"), text(leaseExpiryDolt)}},
+		})
+		table(&state, "events").Rows = append(table(&state, "events").Rows, []*string{
+			text("test-a"),
+			text("unclaimed"),
+			text("fixture"),
+			text(`{"id":"test-a","updated_at":"` + updatedAtRFC3339 + `","lease_expires_at":"` + snapshotExpiryRFC3339 + `"}`),
+			text(`{"assignee":"","status":"open"}`),
+			nil,
+			text("2026-11-26 15:00:05"),
+			text("e-unclaim"),
+		})
+		return state
+	}
+
+	options := Options{Rules: []string{ruleRunTime}, Window: runWindow}
+	left := mustNormalize(t, makeState("2026-11-26 15:05:02", "2026-11-26T15:05:02.123456Z", "2026-11-26T15:00:02.123456Z"), options)
+	right := mustNormalize(t, makeState("2026-11-26 15:05:07", "2026-11-26T15:05:07.654321Z", "2026-11-26T15:00:07.654321Z"), options)
+	if diffs := compare(left, right); len(diffs) != 0 {
+		t.Fatalf("two runs with DefaultLeaseTTL expiry differ:\n%s", differenceText(diffs))
+	}
+	if got := *table(&left, "leases").Rows[0][1]; got != leaseExpiryPlaceholder {
+		t.Fatalf("leases.lease_expires_at = %q, want %q", got, leaseExpiryPlaceholder)
+	}
+	// A wrong TTL (+1h instead of +5m) must NOT normalize to <run-time+5m>.
+	wrongTTL := mustNormalize(t, makeState("2026-11-26 16:00:02", "2026-11-26T16:00:02Z", "2026-11-26T15:00:02Z"), options)
+	requireDifference(t, compare(left, wrongTTL), "2026-11-26 16:00:02")
+	requireDifference(t, compare(left, wrongTTL), "2026-11-26T16:00:02Z")
+}
+
 func TestRandomTokenCoversOnlyTheCoordinationKeys(t *testing.T) {
 	withMetadata := func(create, dependency, version string) State {
 		state := baseState()

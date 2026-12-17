@@ -23,10 +23,15 @@ const (
 	ruleGeneratedID  = "generated-id"
 	ruleCommitAuthor = "commit-author"
 
-	runTimeToken = "<run-time>"
-	derivedToken = "<derived>"
-	keptToken    = "<kept>"
-	freshToken   = "<fresh>"
+	runTimeToken           = "<run-time>"
+	leaseExpiryPlaceholder = "<run-time+5m>"
+	derivedToken           = "<derived>"
+	keptToken              = "<kept>"
+	freshToken             = "<fresh>"
+
+	// defaultLeaseTTL matches issueops.DefaultLeaseTTL (5m). Lease expiry
+	// timestamps written during a claim sit at now + defaultLeaseTTL.
+	defaultLeaseTTL = 5 * time.Minute
 )
 
 // declaredRules lists every rule, with the reason that justifies it, in the
@@ -43,8 +48,10 @@ var declaredRules = []RuleNote{
 		Name: ruleRunTime,
 		Reason: "A write stamps the wall clock of its own run, and the two sides run at different moments. Each timestamp " +
 			"inside the --since/--until window becomes <run-time>: in cells (Dolt datetimes, and RFC 3339 or Dolt text " +
-			"inside text), in commit and tag dates and in commit messages. Timestamps outside the window, such as seed " +
-			"rows or a time that a command copies, stay exact.",
+			"inside text), in commit and tag dates and in commit messages. Lease expiry timestamps stamped at " +
+			"now + DefaultLeaseTTL (5m) in leases.lease_expires_at or in \"lease_expires_at\" fields of event issue " +
+			"snapshots become <run-time+5m> when shifting back by 5m lands inside the window. Timestamps outside the " +
+			"window, such as seed rows or a time that a command copies, stay exact.",
 	},
 	{
 		Name: ruleDerivedRowID,
@@ -57,8 +64,8 @@ var declaredRules = []RuleNote{
 		Name: ruleRandomToken,
 		Reason: "issues.row_lock and wisps.row_lock are random numbers that every mutating path rewrites (migration " +
 			"0054). Creates and dependency writes store fresh random numbers under the local_metadata keys " +
-			"issue-create/v1/<shard> and dependency-coordination/v1/<table>/<shard> to make concurrent writes " +
-			"conflict (issueops.EnsureIssueIDAvailableInTx and TouchDependencyCoordinationTableInTx). Each such value " +
+			"issue-create/v1/<shard> and dependency-coordination/v1/<table>/<shard> to make concurrent writes conflict " +
+			"(issueops.EnsureIssueIDAvailableInTx and TouchDependencyCoordinationTableInTx). Each such value " +
 			"becomes <kept> when it equals the --baseline state's value for the same row, and <fresh> otherwise, so a " +
 			"missing or an extra rewrite still shows.",
 	},
@@ -405,14 +412,67 @@ func isDigit(character byte) bool {
 	return character >= '0' && character <= '9'
 }
 
+var leaseExpiryJSONPattern = regexp.MustCompile(`"lease_expires_at":"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?)"`)
+
+func parseStoredTimestamp(raw string) (time.Time, bool) {
+	value := strings.Replace(raw, " ", "T", 1)
+	layout := "2006-01-02T15:04:05"
+	if strings.HasSuffix(value, "Z") || (len(value) >= 6 && (value[len(value)-6] == '+' || value[len(value)-6] == '-')) {
+		layout = time.RFC3339
+	}
+	moment, err := time.ParseInLocation(layout, value, time.UTC)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return moment, true
+}
+
+func replaceLeaseExpiryJSON(text string, window Window) string {
+	if !strings.Contains(text, `"lease_expires_at":"`) {
+		return text
+	}
+	return leaseExpiryJSONPattern.ReplaceAllStringFunc(text, func(match string) string {
+		sub := leaseExpiryJSONPattern.FindStringSubmatch(match)
+		if len(sub) != 2 {
+			return match
+		}
+		moment, ok := parseStoredTimestamp(sub[1])
+		if !ok || !window.contains(moment.Add(-defaultLeaseTTL)) {
+			return match
+		}
+		return `"lease_expires_at":"` + leaseExpiryPlaceholder + `"`
+	})
+}
+
 func applyRunTime(state *State, window Window) {
 	for _, table := range state.Tables {
+		leaseExpiryCol := -1
+		if table.Name == "leases" {
+			leaseExpiryCol = columnIndex(table, "lease_expires_at")
+		}
+		eventOldCol, eventNewCol := -1, -1
+		if table.Name == "events" || table.Name == "wisp_events" {
+			eventOldCol = columnIndex(table, "old_value")
+			eventNewCol = columnIndex(table, "new_value")
+		}
 		for _, row := range table.Rows {
 			for index, cell := range row {
-				if cell != nil {
-					replaced := replaceRunTimes(*cell, window)
-					row[index] = &replaced
+				if cell == nil {
+					continue
 				}
+				value := *cell
+				if index == leaseExpiryCol {
+					if moment, ok := parseStoredTimestamp(value); ok && window.contains(moment.Add(-defaultLeaseTTL)) {
+						placeholder := leaseExpiryPlaceholder
+						row[index] = &placeholder
+						continue
+					}
+				}
+				if index == eventOldCol || index == eventNewCol {
+					value = replaceLeaseExpiryJSON(value, window)
+				}
+				replaced := replaceRunTimes(value, window)
+				row[index] = &replaced
 			}
 		}
 	}

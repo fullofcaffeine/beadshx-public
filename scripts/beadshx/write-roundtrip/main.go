@@ -1,0 +1,107 @@
+// Command write-roundtrip runs BeadsHX M09 differential write-parity,
+// bidirectional cross-binary write round trips (candidate->oracle and
+// oracle->candidate), and failed-write non-mutation fault-injection checks over
+// disposable embedded Dolt workspaces (BHX-M09-10 / ADR 0009).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+func main() {
+	os.Exit(runCLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("write-roundtrip", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		oracleBin       = fs.String("oracle", "", "path to pinned upstream oracle binary (bd-upstream)")
+		candidateBin    = fs.String("candidate", "", "path to candidate binary (bdhx)")
+		logicalStateBin = fs.String("logical-state", "", "path to built scripts/beadshx/logical-state binary")
+		guardScript     = fs.String("guard", "", "path to scripts/beadshx/assert-disposable-workspace.sh")
+		scenariosSpec   = fs.String("scenarios", "all", "comma-separated scenario names or 'all'")
+		modesSpec       = fs.String("modes", "differential,roundtrip,fault-injection", "comma-separated modes: differential,roundtrip,fault-injection")
+		workRoot        = fs.String("work-root", "", "optional disposable root directory (defaults to a fresh mktemp directory)")
+		reportPath      = fs.String("report", "", "optional path to write structured JSON summary")
+		expectFail      = fs.Bool("expect-fail", false, "require every selected mutating scenario to fail while fault-injection still passes (M09 red-baseline proof)")
+		keepWork        = fs.Bool("keep-work", false, "retain temporary disposable workspace on exit")
+		listOnly        = fs.Bool("list", false, "list all declared M09 write scenarios and exit")
+	)
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *listOnly {
+		for _, sc := range AllScenarios() {
+			_, _ = fmt.Fprintf(stdout, "%-20s %-16s %s\n", sc.Name, sc.MilestoneTask, sc.Description)
+		}
+		return 0
+	}
+
+	scenarios, err := SelectScenarios(*scenariosSpec)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "write-roundtrip: %v\n", err)
+		return 2
+	}
+	modes, err := parseModes(*modesSpec)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "write-roundtrip: %v\n", err)
+		return 2
+	}
+	if *oracleBin == "" || *candidateBin == "" || *logicalStateBin == "" || *guardScript == "" {
+		_, _ = fmt.Fprintln(stderr, "write-roundtrip: --oracle, --candidate, --logical-state, and --guard are required")
+		return 2
+	}
+
+	summary, err := runHarness(ctx, Config{
+		OracleBin:       *oracleBin,
+		CandidateBin:    *candidateBin,
+		LogicalStateBin: *logicalStateBin,
+		GuardScript:     *guardScript,
+		WorkRoot:        *workRoot,
+		Scenarios:       scenarios,
+		Modes:           modes,
+		ExpectFail:      *expectFail,
+		KeepWork:        *keepWork,
+		ReportPath:      *reportPath,
+	}, stdout)
+	if err != nil {
+		//nolint:gosec // G705: plain CLI stderr output, no browser context
+		_, _ = fmt.Fprintf(stderr, "write-roundtrip: FAIL (%d/%d passed): %v\n", summary.Passed, summary.Total, err)
+		return 1
+	}
+	//nolint:gosec // G705: plain CLI stdout output, no browser context
+	_, _ = fmt.Fprintf(stdout, "write-roundtrip: PASS (%d/%d checks passed, expect-fail=%v)\n", summary.Passed, summary.Total, summary.ExpectFail)
+	return 0
+}
+
+func parseModes(spec string) ([]Mode, error) {
+	var modes []Mode
+	seen := make(map[Mode]bool)
+	for _, raw := range strings.Split(spec, ",") {
+		m := Mode(strings.TrimSpace(raw))
+		if m == "" {
+			continue
+		}
+		switch m {
+		case ModeDifferential, ModeRoundTrip, ModeFaultInjection:
+			if !seen[m] {
+				seen[m] = true
+				modes = append(modes, m)
+			}
+		default:
+			return nil, fmt.Errorf("unknown mode %q (want differential, roundtrip, or fault-injection)", m)
+		}
+	}
+	if len(modes) == 0 {
+		return nil, fmt.Errorf("at least one mode is required")
+	}
+	return modes, nil
+}
