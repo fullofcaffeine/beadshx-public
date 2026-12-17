@@ -208,7 +208,7 @@ if name=='go':
 			var expected []invocation
 			// Keep this list in the script's order; the dispatch counts below
 			// are derived from it rather than pinned by hand.
-			contracts := []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "storage_read_cleanup_errors", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "server_open_native", "git_history", "branch_worktree_deadline", "workspace_location", "profile_artifacts", "watch_lifecycle", "time_parsing", "complete_issue_row"}
+			contracts := []string{"storage_errors", "storage_relation_errors", "storage_summary_errors", "storage_read_cleanup_errors", "unit_of_work", "render_metadata", "raw_metadata_output", "nullable_issue_strings", "native_issue_math", "sql_comment_reader", "sql_comment_details", "server_driver_timeouts", "server_open_native", "git_history", "branch_worktree_deadline", "workspace_location", "profile_artifacts", "watch_lifecycle", "time_parsing", "complete_issue_row"}
 			if embedded {
 				contracts = []string{"embedded_comment_details"}
 			} else if scalar {
@@ -238,6 +238,9 @@ if name=='go':
 					invocation{fixture, "npx", []string{"--no-install", "haxe", "test/" + contract + "/compile.hxml", "-D", "go_no_build"}},
 					invocation{bdhxModuleDir, "go", []string{"test", "-tags=gms_pure_go", "./bdhx"}},
 				)
+				if contract == "unit_of_work" {
+					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/unit_of_work", "-run", "^TestDerivedRowIdMatchesUpstream$", "-count=1"}})
+				}
 				if contract == "nullable_issue_strings" {
 					expected = append(expected, invocation{fixture, "go", []string{"test", "-tags=gms_pure_go", "./test/nullable_issue_strings", "-run", "^TestUpstreamIssueZeroNullableStrings$", "-count=1"}})
 				}
