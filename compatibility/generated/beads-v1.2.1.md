@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 258 |
-| partial | 44 |
+| not_started | 257 |
+| partial | 45 |
 | implemented | 3 |
 
 ### Requirement state
@@ -141,7 +141,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/blocked` | partial | unknown | pass, sampled (27 scenarios) |
 | `cmd:bd/children` | partial | unknown | pass, sampled (34 scenarios) |
 | `cmd:bd/close` | not_started | unknown | unknown |
-| `cmd:bd/comments/add` | not_started | unknown | unknown |
+| `cmd:bd/comments/add` | partial | unknown | unknown |
 | `cmd:bd/comments/list` | partial | unknown | pass, sampled (4 scenarios) |
 | `cmd:bd/context` | not_started | unknown | unknown |
 | `cmd:bd/count` | partial | unknown | pass, sampled (482 scenarios) |
@@ -174,6 +174,7 @@ verification is unknown or blocked:
 - `cmd:bd/blocked`: `portable-nocgo`
 - `cmd:bd/children`: `portable-nocgo`
 - `cmd:bd/comments`: `portable-nocgo`
+- `cmd:bd/comments/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/comments/list`: `portable-nocgo`
 - `cmd:bd/config`: `portable-nocgo`
 - `cmd:bd/config/drift`: `portable-nocgo`
@@ -277,7 +278,7 @@ visibly non-green.
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
 | `diff:version-bump-tracking` | fix_planned | beadshx-m12-03 | persistent-state | 33 | 0 | bdhx does not record the bd version in .local_version, print the upgrade notice or log the automatic migration step. |
-| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 7 | 5 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
+| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 6 | 5 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
 
 ## Waivers
 
@@ -367,7 +368,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (76 scenarios) | 19 |
-| `cmd:bd/comments/add` | no | haxe | not_started | D0 | unknown | unknown | 1 |
+| `cmd:bd/comments/add` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/comments/list` | no | haxe | partial | D0 | unknown | pass, sampled (4 scenarios) | 19 |
 | `cmd:bd/compact` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/completion` | no | haxe | not_started | D2 | unknown | unknown | 0 |

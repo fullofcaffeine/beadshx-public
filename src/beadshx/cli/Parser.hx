@@ -738,7 +738,10 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--file=")) {
 				useCommandFlag("--file");
-				depFile = argument.substr(7);
+				if (commentsAddCommand)
+					commentFile = argument.substr(7);
+				else
+					depFile = argument.substr(7);
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--no-cycle-check=")) {
@@ -1103,11 +1106,6 @@ final class Parser {
 					commentsLocalTime = value;
 				continue;
 			}
-			if (StringTools.startsWith(argument, "--file=")) {
-				useCommandFlag("--file");
-				commentFile = argument.substr(7);
-				continue;
-			}
 			if (StringTools.startsWith(argument, "--author=")) {
 				useCommandFlag("--author");
 				commentAuthor = argument.substr(9);
@@ -1201,7 +1199,7 @@ final class Parser {
 					expectedValue = DepBlocks;
 				case "--file":
 					useCommandFlag(argument);
-					expectedValue = DepFile;
+					expectedValue = commentsAddCommand ? CommentFile : DepFile;
 				case "--no-cycle-check":
 					useCommandFlag(argument);
 					depNoCycleCheck = true;
@@ -1424,9 +1422,6 @@ final class Parser {
 						expectedValue = CommentFile;
 					else
 						orphansFix = true;
-				case "--file":
-					useCommandFlag(argument);
-					expectedValue = CommentFile;
 				case "--author":
 					useCommandFlag(argument);
 					expectedValue = CommentAuthor;
@@ -2916,14 +2911,15 @@ final class Parser {
 			case "-d": name != "stale" && !depTree;
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add");
-			case "--file" | "--author": !(name == "comments" && subcommand == "add");
+			case "--file": !depAdd && !(name == "comments" && subcommand == "add");
+			case "--author": !(name == "comments" && subcommand == "add");
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
 			case "--since" | "--follow": !(name == "events" && subcommand == "tail");
 			case "--before": !(name == "events" && subcommand == "prune");
 			case "--direction": !depList && !depTree;
-			case "--blocked-by" | "--depends-on" | "--file": !depAdd;
+			case "--blocked-by" | "--depends-on": !depAdd;
 			case "--blocks" | "-b": !depRoot;
 			case "--no-cycle-check": !depAdd && !depRoot;
 			case "--max-depth" | "--show-all-paths": !depTree;
