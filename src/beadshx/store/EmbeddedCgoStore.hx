@@ -78,6 +78,18 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 			EmbeddedSession.openForStoreCall(beadsDir, databaseName);
 	}
 
+	public function beginCommandScope():Void {
+		EmbeddedSession.beginCommandScope();
+	}
+
+	public function endCommandScope():Void {
+		EmbeddedSession.endCommandScope();
+	}
+
+	public function closeCached():Void {
+		EmbeddedSession.closeCached();
+	}
+
 	public function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
 		return EmbeddedCustomConfigReader.readMetadata(beadsDir, databaseName, key);
 	}

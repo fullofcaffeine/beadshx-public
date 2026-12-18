@@ -168,3 +168,30 @@ function missingDatabaseEntry(beadsDir:String, name:String):MissingDatabaseEntry
 		return EntryIncomplete;
 	return EntryDirectory;
 }
+
+/**
+	Whether `<beadsDir>/embeddeddolt` contains any unfinished database directory
+	that makes Dolt emit a warning on every store open.
+
+	Why: Dolt prints a warning for each incomplete sibling directory on every
+	connector open. Normal workspaces have none, so `EmbeddedSession` can reuse
+	one read-only session across all reads of a command without altering
+	stderr. Workspaces with an incomplete sibling directory preserve per-call
+	opens so warning-count parity tests (`unfinished-*`) stay exact.
+**/
+function hasIncompleteDatabaseDirectory(beadsDir:String):Bool {
+	final storeRoot = Path.join([beadsDir, "embeddeddolt"]);
+	if (!FileSystem.exists(storeRoot) || !FileSystem.isDirectory(storeRoot))
+		return false;
+	final entries = try FileSystem.readDirectory(storeRoot) catch (_:haxe.Exception) return false;
+	for (entry in entries) {
+		if (entry == "" || StringTools.startsWith(entry, "."))
+			continue;
+		final candidate = Path.join([storeRoot, entry]);
+		if (!FileSystem.isDirectory(candidate))
+			continue;
+		if (missingDatabaseEntry(beadsDir, entry) == EntryIncomplete)
+			return true;
+	}
+	return false;
+}

@@ -88,6 +88,8 @@ final class EmbeddedWriteSession {
 		if (config.skipSchemaCheck != true && !SchemaSkewChecks.isChecked(config.beadsDir)) {
 			EmbeddedSession.openForCommand(config.beadsDir, config.selectedDatabase);
 		}
+		// Release any command-scoped cached read-only session before opening a writable Dolt handle.
+		EmbeddedSession.closeCached();
 
 		final policy = config.retryPolicy != null ? config.retryPolicy : UnitOfWorkRetry.NO_RETRY_POLICY;
 		final runOptions:UnitOfWorkRunOptions = {

@@ -16,6 +16,7 @@ import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isDatabaseNotFound;
 import beadshx.store.DatabaseErrors.isTableNotExist;
+import beadshx.store.EmbeddedDatabaseLookup.hasIncompleteDatabaseDirectory;
 import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
 import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
@@ -135,6 +136,11 @@ final class EmbeddedSession {
 	/** Upstream `db.SetMaxOpenConns(2)` and `db.SetMaxIdleConns(2)`. */
 	static inline final MAX_CONNECTIONS = 2;
 
+	static var commandScopeActive:Bool = false;
+	static var cachedBeadsDir:String = "";
+	static var cachedDatabase:String = "";
+	static var cachedSession:Null<EmbeddedSession> = null;
+
 	final connector:Connector;
 	final database:DB;
 	final context:Context;
@@ -168,12 +174,66 @@ final class EmbeddedSession {
 		database behind the binary (`openWithGate`).
 	**/
 	public static function open(beadsDir:String, selectedDatabase:String, ?context:Context):EmbeddedSessionOpen {
+		closeCached();
 		return openSession(beadsDir, selectedDatabase, true, context);
 	}
 
 	/** Opens the session like `open`, without the schema check. */
 	public static function openWithoutCheck(beadsDir:String, selectedDatabase:String):EmbeddedSessionOpen {
+		closeCached();
 		return openSession(beadsDir, selectedDatabase, false);
+	}
+
+	/** Enables command-scoped read-only session reuse for a single CLI invocation. */
+	public static function beginCommandScope():Void {
+		commandScopeActive = true;
+	}
+
+	/** Disables command-scoped read-only session reuse and closes any cached session. */
+	public static function endCommandScope():Array<EmbeddedSessionCleanupFailure> {
+		commandScopeActive = false;
+		return closeCached();
+	}
+
+	/**
+		Closes and clears any command-scoped cached read-only session.
+
+		Must be called before opening a writable `EmbeddedWriteSession`, before
+		parking inside a `--watch` loop, and before process exit so no Dolt
+		connector lock is ever held across writes, waits, or `os.Exit`.
+	**/
+	public static function closeCached():Array<EmbeddedSessionCleanupFailure> {
+		final session = cachedSession;
+		cachedBeadsDir = "";
+		cachedDatabase = "";
+		cachedSession = null;
+		if (session == null)
+			return [];
+		return session.close();
+	}
+
+	static function canReuseCached(beadsDir:String, context:Null<Context>):Bool {
+		return commandScopeActive && context == null && !hasIncompleteDatabaseDirectory(beadsDir);
+	}
+
+	static function cachedMatches(beadsDir:String, resolvedDatabase:String):Bool {
+		return cachedSession != null && !cachedSession.closed && cachedBeadsDir == beadsDir && cachedDatabase == resolvedDatabase;
+	}
+
+	static function acquireCached(beadsDir:String, selectedDatabase:String):EmbeddedSessionOpen {
+		final resolvedDb = resolveEmbeddedDatabaseName(beadsDir, selectedDatabase);
+		if (cachedMatches(beadsDir, resolvedDb))
+			return EmbeddedSessionOpened(cachedSession);
+		closeCached();
+		return switch open(beadsDir, selectedDatabase, null) {
+			case EmbeddedSessionUnavailable(stage, error, cleanup):
+				EmbeddedSessionUnavailable(stage, error, cleanup);
+			case EmbeddedSessionOpened(session):
+				cachedBeadsDir = beadsDir;
+				cachedDatabase = resolvedDb;
+				cachedSession = session;
+				EmbeddedSessionOpened(session);
+		};
 	}
 
 	static function openSession(beadsDir:String, selectedDatabase:String, checks:Bool, ?context:Context):EmbeddedSessionOpen {
@@ -369,6 +429,10 @@ final class EmbeddedSession {
 		first read, which opens it again and reports the error in its words.
 	**/
 	public static function openForCommand(beadsDir:String, selectedDatabase:String):Void {
+		if (canReuseCached(beadsDir, null)) {
+			acquireCached(beadsDir, selectedDatabase);
+			return;
+		}
 		openAndClose(beadsDir, selectedDatabase);
 	}
 
@@ -389,6 +453,15 @@ final class EmbeddedSession {
 		opens anything, so that refusal never reaches here.
 	**/
 	public static function openForPreRun(beadsDir:String, selectedDatabase:String):StoreResult<Bool> {
+		if (canReuseCached(beadsDir, null)) {
+			return switch acquireCached(beadsDir, selectedDatabase) {
+				case EmbeddedSessionOpened(_):
+					Success(true);
+				case EmbeddedSessionUnavailable(_, error, cleanup):
+					final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+					Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
+			};
+		}
 		return switch open(beadsDir, selectedDatabase) {
 			case EmbeddedSessionOpened(session):
 				session.close();
@@ -412,6 +485,11 @@ final class EmbeddedSession {
 		open is left to the command's own reads.
 	**/
 	public static function openForStoreCall(beadsDir:String, selectedDatabase:String):Void {
+		if (canReuseCached(beadsDir, null)) {
+			if (!SchemaSkewChecks.isChecked(beadsDir))
+				acquireCached(beadsDir, selectedDatabase);
+			return;
+		}
 		openAndClose(beadsDir, selectedDatabase);
 	}
 
@@ -431,11 +509,17 @@ final class EmbeddedSession {
 		switch SchemaSkewBoundary.openIntent() {
 			case StrictReadOnlyOpen | NoEmbeddedOpen:
 			case ReadOnlyCommandOpen | PlainOpen:
+				if (canReuseCached(beadsDir, null)) {
+					if (!SchemaSkewChecks.isChecked(beadsDir))
+						acquireCached(beadsDir, selectedDatabase);
+					return;
+				}
 				openAndClose(beadsDir, selectedDatabase);
 		}
 	}
 
 	static function openAndClose(beadsDir:String, selectedDatabase:String):Void {
+		closeCached();
 		switch open(beadsDir, selectedDatabase) {
 			case EmbeddedSessionOpened(session):
 				session.close();
@@ -444,13 +528,30 @@ final class EmbeddedSession {
 	}
 
 	/**
-		Opens a session, runs `body` in one read transaction and closes the
-		session, like upstream `withConn(ctx, false, fn)`, with `context` as
-		its `ctx` (see `open`). The session is closed on every path. If the
-		body throws, the transaction is rolled back and the session closed
-		before the exception goes on.
+		Runs `body` in one read transaction. On clean workspaces with no custom
+		`context`, reuses the command-scoped read-only `EmbeddedSession` (rolling
+		back the read transaction without tearing down the embedded Dolt engine);
+		otherwise opens, reads, and closes a dedicated session.
 	**/
 	public static function withRead<T>(beadsDir:String, selectedDatabase:String, body:(Context, Tx) -> T, ?context:Context):EmbeddedRead<T> {
+		if (canReuseCached(beadsDir, context)) {
+			return switch acquireCached(beadsDir, selectedDatabase) {
+				case EmbeddedSessionUnavailable(stage, error, cleanup):
+					EmbeddedReadNotStarted(stage, error, cleanup);
+				case EmbeddedSessionOpened(session):
+					final outcome = try session.read(body) catch (error:haxe.Exception) {
+						closeCached();
+						throw error;
+					}
+					switch outcome {
+						case EmbeddedReadNotStarted(stage, error, cleanup):
+							EmbeddedReadNotStarted(stage, error, cleanup.concat(closeCached()));
+						case EmbeddedReadFinished(value, cleanup):
+							EmbeddedReadFinished(value, cleanup);
+					}
+			};
+		}
+		closeCached();
 		return switch open(beadsDir, selectedDatabase, context) {
 			case EmbeddedSessionUnavailable(stage, error, cleanup):
 				EmbeddedReadNotStarted(stage, error, cleanup);

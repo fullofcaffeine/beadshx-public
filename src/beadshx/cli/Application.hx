@@ -299,6 +299,7 @@ import beadshx.cli.DepsView.renderDepUnrelateHuman;
 import beadshx.cli.DepsView.renderDepUnrelateJson;
 import beadshx.cli.DepsView.validateDependencyType;
 import beadshx.cli.DepsView.validateExternalRef;
+import beadshx.store.EmbeddedStoreAccess;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.SqlDependencyWriter;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
@@ -7442,6 +7443,7 @@ final class Application {
 		watch.start();
 		var stopped = false;
 		while (!stopped) {
+			EmbeddedStoreAccess.closeCached();
 			stopped = watch.waitForStop();
 			if (stopped)
 				continue;
@@ -8040,6 +8042,7 @@ final class Application {
 		watch.start();
 		var stopped = false;
 		while (!stopped) {
+			EmbeddedStoreAccess.closeCached();
 			stopped = watch.waitForStop();
 			if (stopped)
 				continue;

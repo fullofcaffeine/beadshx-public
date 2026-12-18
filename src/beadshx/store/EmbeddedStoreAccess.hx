@@ -93,6 +93,18 @@ final class EmbeddedStoreAccess {
 		implementation.openForStoreCalls(beadsDir, databaseName, count);
 	}
 
+	public static function beginCommandScope():Void {
+		implementation.beginCommandScope();
+	}
+
+	public static function endCommandScope():Void {
+		implementation.endCommandScope();
+	}
+
+	public static function closeCached():Void {
+		implementation.closeCached();
+	}
+
 	public static function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
 		return implementation.metadataValue(beadsDir, databaseName, key);
 	}
@@ -282,6 +294,12 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function openForStoreCalls(beadsDir:String, databaseName:String, count:Int):Void {}
+
+	public function beginCommandScope():Void {}
+
+	public function endCommandScope():Void {}
+
+	public function closeCached():Void {}
 
 	public function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>> {
 		return null;

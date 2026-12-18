@@ -60,6 +60,15 @@ interface EmbeddedStorePort {
 	/** Opens and closes the store `count` times (EmbeddedSession.openForStoreCall); without embedded access it does nothing. */
 	function openForStoreCalls(beadsDir:String, databaseName:String, count:Int):Void;
 
+	/** Enables command-scoped embedded read-only session reuse for one CLI invocation. */
+	function beginCommandScope():Void;
+
+	/** Disables command-scoped embedded read-only session reuse and closes any cached session. */
+	function endCommandScope():Void;
+
+	/** Closes any command-scoped cached embedded read-only session; no-op without embedded access. */
+	function closeCached():Void;
+
 	/** Upstream GetMetadata(`key`) in a session of its own: the value, or "" for a missing key. */
 	function metadataValue(beadsDir:String, databaseName:String, key:String):Null<StoreResult<String>>;
 

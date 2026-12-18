@@ -127,6 +127,7 @@ final class GoReadonlyStore implements ReadonlyStorePort {
 	}
 
 	public function close():StoreResult<Bool> {
+		EmbeddedStoreAccess.closeCached();
 		return Success(true);
 	}
 

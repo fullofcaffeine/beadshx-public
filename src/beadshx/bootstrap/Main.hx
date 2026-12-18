@@ -2,6 +2,7 @@ package beadshx.bootstrap;
 
 import beadshx.store.DarwinProcid;
 import beadshx.store.EmbeddedCgoStore;
+import beadshx.store.EmbeddedStoreAccess;
 import beadshx.store.LinuxProcid;
 import beadshx.store.WindowsProcid;
 import beadshx.workspace.DarwinKernelPaths;
@@ -22,6 +23,14 @@ import beadshx.workspace.GoWorkspace;
 @:goNative
 class Main {
 	static function main():Void {
-		Sys.exit(commandApplication(new GoWorkspace(), new SystemOutput()).run(Sys.args()));
+		EmbeddedStoreAccess.beginCommandScope();
+		final exitCode = try {
+			commandApplication(new GoWorkspace(), new SystemOutput()).run(Sys.args());
+		} catch (error:haxe.Exception) {
+			EmbeddedStoreAccess.endCommandScope();
+			throw error;
+		}
+		EmbeddedStoreAccess.endCommandScope();
+		Sys.exit(exitCode);
 	}
 }
