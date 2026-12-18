@@ -3752,8 +3752,7 @@ final class Parser {
 			case "--graph" | "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--design" | "--design-file" | "--acceptance" |
 				"--notes" | "--append-notes" | "--spec-id" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" |
 				"--estimate" | "-e" | "--storage-class" | "--event-category" | "--event-actor" | "--event-target" | "--event-payload" | "--due" | "--defer" |
-				"--metadata" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels" | "--ephemeral" | "--no-history" |
-				"--allow-empty-description": !isCreate;
+				"--metadata" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels" | "--ephemeral" | "--no-history" | "--allow-empty-description": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
