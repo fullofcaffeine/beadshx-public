@@ -30,7 +30,7 @@ import beadshx.workspace.WorkspacePort;
 function commandApplication(discovery:WorkspacePort, output:OutputPort):Application {
 	final workspace = new InvocationWorkspace(discovery);
 	final lookups = new RedirectLookups();
-	final parser = new Parser(new SystemEnvironment(workspace, lookups), new LayeredJsonSetting(workspace));
+	final parser = new Parser(new SystemEnvironment(workspace, lookups), new LayeredJsonSetting(workspace), SystemEnvironment.stdinIsTerminal);
 	return new Application(parser, output, new SystemActor(), new GoGitHistory(), workspace, new GoReadonlyStore(), new GoProfiler(), new SystemWatch(),
 		lookups);
 }

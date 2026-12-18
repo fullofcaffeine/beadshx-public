@@ -12,6 +12,7 @@ import beadshx.store.ClaimRules.actorMatches;
 import beadshx.store.ClaimRules.checkActorLength;
 import beadshx.store.ClaimRules.formatAutoCommitMessage;
 import beadshx.store.ClaimRules.isPoolAssignee;
+import beadshx.store.ClaimRules.isReleasableStatus;
 import beadshx.store.ClaimRules.parseClaimPools;
 import beadshx.store.CustomConfig.DatabaseCustomStatuses;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -140,7 +141,7 @@ final class SqlClaimWriter {
 		filter.maxRows = 0;
 		filter.maxRowsSource = "";
 
-		final readyIssues = switch SqlReadyWorkReader.readReadyWork(tx.context, tx.readTxForQuery(), filter) {
+		final readyIssues = switch SqlReadyWorkReader.readReadyIssues(tx.context, tx.readTxForQuery(), filter) {
 			case SearchRows(items): items;
 			case SearchStopped(SearchFailed(message, _)):
 				return TxAbort(StorageError, message);
@@ -214,7 +215,7 @@ final class SqlClaimWriter {
 		final newRowLock = rowLockOverride != null ? parseNativeInt64(rowLockOverride) : freshRowLock();
 		final oldRowLock = parseNativeInt64(oldIssue.revision.wireValue());
 
-		final updated = tx.execNative('UPDATE $issueTable SET assignee = \'\', status = \'open\', updated_at = ?, started_at = NULL, row_lock = ? WHERE id = ? AND status <> \'closed\' AND row_lock = ?',
+		final updated = tx.execNative('UPDATE $issueTable SET assignee = \'\', status = \'open\', updated_at = ?, started_at = NULL, row_lock = ? WHERE id = ? AND status IN (\'open\', \'in_progress\') AND row_lock = ?',
 			nowAux, newRowLock, issueId, oldRowLock);
 		if (updated.error != null)
 			return TxAbort(StorageError, 'failed to unclaim issue: ${updated.error.text()}');
@@ -224,12 +225,13 @@ final class SqlClaimWriter {
 			return TxAbort(StorageError, 'failed to get rows affected: ${affected.error.text()}');
 
 		if (affected.value == parseNativeInt64("0")) {
-			// Row changed underneath us: re-read to disambiguate holder vs status race.
+			// Row changed underneath us or sits in a non-releasable status: re-read to disambiguate holder vs status.
 			return switch readClaimState(tx, issueTable, issueId) {
 				case ClaimStateError(_):
 					TxAbort(CallbackFailed, 'failed to unclaim issue $issueId: no matching row');
-				case ClaimStateValue(currentAssignee, _):
-					if (expectedAssignee != null
+				case ClaimStateValue(currentAssignee, currentStatus):
+					if (!isReleasableStatus(currentStatus)) TxAbort(CallbackFailed,
+						'failed to unclaim issue $issueId: no matching row'); else if (expectedAssignee != null
 						&& !actorMatches(currentAssignee,
 							expectedAssignee)) TxAbort(CallbackFailed,
 							'assignee mismatch: $issueId is held by ${goQuote(currentAssignee)}, expected ${goQuote(expectedAssignee)}'); else
@@ -265,7 +267,7 @@ final class SqlClaimWriter {
 		final afterLoaded = loadIssueAndLabels(tx, issueId);
 		final afterItem = switch afterLoaded {
 			case LoadedIssue(_, fields, labels):
-				issueListItemFromFields(fields, labels, 0, 0, 0, "");
+				issueListItemFromFields(fields, labels, [], 0, 0, 0, "");
 			case LoadNotFound:
 				return TxAbort(StorageError, 'release $issueId: read back the released row: not found');
 			case LoadError(message):
@@ -402,33 +404,61 @@ final class SqlClaimWriter {
 	static function buildReturnedItem(tx:UnitOfWorkTx, fields:SqlIssueFields, labels:Array<String>, isWisp:Bool,
 			hydrateReadyCounts:Bool):StoreResult<IssueListItem> {
 		if (!hydrateReadyCounts)
-			return Success(issueListItemFromFields(fields, labels, 0, 0, 0, ""));
+			return Success(issueListItemFromFields(fields, labels, [], 0, 0, 0, ""));
 
 		final depTable = isWisp ? "wisp_dependencies" : "dependencies";
 		final commentTable = isWisp ? "wisp_comments" : "comments";
 
-		final depCount = switch readScalarCount(tx, 'SELECT COUNT(*) FROM $depTable WHERE issue_id = ? AND type = \'blocks\'', fields.id) {
-			case Failure(message): return Failure('hydrate ready row ${fields.id}: dependency counts: $message');
+		final depRecords = switch SqlReadyWorkReader.readDependencyRecords(tx.context, tx.readTxForQuery(), [fields.id]) {
+			case Failure(message): return Failure('hydrate ready row ${fields.id}: dependency records: $message');
 			case Success(value): value;
 		};
-		final dependentCount = switch readScalarCount(tx,
+		final rawDeps = depRecords.get(fields.id);
+		final dependencies = new Array<IssueListDependency>();
+		var depCount = 0;
+		var parentId = "";
+		if (rawDeps != null) {
+			for (row in rawDeps) {
+				dependencies.push({
+					id: "",
+					issueId: row.issueId,
+					dependsOnId: row.dependsOnId,
+					dependencyType: row.type,
+					createdAt: row.createdAt,
+					createdBy: row.createdBy,
+					metadata: row.metadata,
+					threadId: row.threadId
+				});
+				if (row.type == "blocks")
+					depCount++;
+				if (row.type == "parent-child" && parentId == "")
+					parentId = row.dependsOnId;
+			}
+		}
+
+		final primaryDependents = switch readScalarCount(tx,
 			'SELECT COUNT(*) FROM $depTable WHERE ${SqlIssueFilter.DEPENDENCY_TARGET} = ? AND type = \'blocks\'', fields.id) {
 			case Failure(message): return Failure('hydrate ready row ${fields.id}: dependent counts: $message');
 			case Success(value): value;
 		};
+		final crossPlaneDependents = if (isWisp) {
+			0;
+		} else switch readScalarCount(tx, 'SELECT COUNT(*) FROM wisp_dependencies WHERE ${SqlIssueFilter.DEPENDENCY_TARGET} = ? AND type = \'blocks\'',
+			fields.id) {
+			case Failure(message): return Failure('hydrate ready row ${fields.id}: wisp dependent counts: $message');
+			case Success(value): value;
+		};
+		final dependentCount = primaryDependents + crossPlaneDependents;
+
 		final commentCount = switch readScalarCount(tx, 'SELECT COUNT(*) FROM $commentTable WHERE issue_id = ?', fields.id) {
 			case Failure(message): return Failure('hydrate ready row ${fields.id}: comment counts: $message');
 			case Success(value): value;
 		};
-		final parentId = switch readParentId(tx, depTable, fields.id) {
-			case Failure(message): return Failure('hydrate ready row ${fields.id}: dependency records: $message');
-			case Success(value): value;
-		};
-		return Success(issueListItemFromFields(fields, labels, depCount, dependentCount, commentCount, parentId));
+		return Success(issueListItemFromFields(fields, labels, dependencies, depCount, dependentCount, commentCount, parentId));
 	}
 
-	static function issueListItemFromFields(fields:SqlIssueFields, labels:Array<String>, dependencyCount:Int, dependentCount:Int, commentCount:Int,
-			parent:String):IssueListItem {
+	static function issueListItemFromFields(fields:SqlIssueFields, labels:Array<String>, dependencies:Array<IssueListDependency>, dependencyCount:Int,
+			dependentCount:Int, commentCount:Int, parent:String):IssueListItem {
 		final related = relatedIssueFromSql(fields, labels, "");
 		return {
 			id: related.id,
@@ -460,7 +490,7 @@ final class SqlClaimWriter {
 			moleculeType: related.moleculeType,
 			longFields: related.longFields,
 			labels: related.labels,
-			dependencies: [],
+			dependencies: dependencies,
 			dependencyCount: dependencyCount,
 			dependentCount: dependentCount,
 			commentCount: commentCount,
@@ -653,35 +683,6 @@ final class SqlClaimWriter {
 			return Success(0);
 		final parsed = Std.parseInt(NativeIntegers.fromInt64(count.value).wireValue());
 		return Success(parsed == null ? 0 : parsed);
-	}
-
-	static function readParentId(tx:UnitOfWorkTx, depTable:String, issueId:String):StoreResult<String> {
-		final queried = tx.queryNative('SELECT ${SqlIssueFilter.DEPENDENCY_TARGET} FROM $depTable WHERE issue_id = ? AND type = \'parent-child\' LIMIT 1',
-			issueId);
-		if (queried.error != null) {
-			if (isTableNotExist(queried.error))
-				return Success("");
-			return Failure(queried.error.text());
-		}
-		final rows = queried.rows;
-		var parent = "";
-		if (rows.next()) {
-			final value = new NullString();
-			final scanErr = rows.scanNative(value);
-			if (scanErr != null) {
-				rows.closeNative();
-				return Failure(scanErr.text());
-			}
-			if (value.valid)
-				parent = value.string;
-		}
-		final rowErr = rows.errNative();
-		final closeErr = rows.closeNative();
-		if (rowErr != null)
-			return Failure(rowErr.text());
-		if (closeErr != null)
-			return Failure(closeErr.text());
-		return Success(parent);
 	}
 
 	/**

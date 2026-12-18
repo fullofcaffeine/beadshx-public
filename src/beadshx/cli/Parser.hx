@@ -222,10 +222,12 @@ private final RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
 final class Parser {
 	final environment:EnvironmentPort;
 	final jsonSetting:JsonSettingPort;
+	final stdinIsTerminal:() -> Bool;
 
-	public function new(environment:EnvironmentPort, jsonSetting:JsonSettingPort) {
+	public function new(environment:EnvironmentPort, jsonSetting:JsonSettingPort, ?stdinIsTerminal:() -> Bool) {
 		this.environment = environment;
 		this.jsonSetting = jsonSetting;
+		this.stdinIsTerminal = stdinIsTerminal != null ? stdinIsTerminal : () -> false;
 	}
 
 	public function parse(args:Array<String>):ParseResult {
@@ -3455,6 +3457,15 @@ final class Parser {
 			return parsedCommand(Command.Unclaim);
 		}
 		if (name == "update") {
+			if (!showHelp && claimForceSet && claimIfAssigneeSet)
+				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
+			if (!showHelp && positional.length < 2) {
+				final fallbackEnv = environment.value("BD_LAST_TOUCHED_FALLBACK");
+				final allowFallback = if (fallbackEnv == "1") true; else if (fallbackEnv == "0") false; else stdinIsTerminal();
+				if (!allowFallback)
+					return
+						usageFailure("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)");
+			}
 			if (!showHelp && !updateClaim)
 				return unavailableUsage(UPDATE_NON_CLAIM_UNAVAILABLE);
 			return parsedCommand(Command.Update);

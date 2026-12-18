@@ -132,6 +132,8 @@ import beadshx.config.ConfigKeys.ConfigSource;
 import beadshx.config.ConfigOverrides.FlagOverride;
 import beadshx.config.ConfigOverrides.FlagOverrideValue;
 import beadshx.config.ConfigOverrides.overrideLines;
+import beadshx.store.ClaimRules.formatAutoCommitMessage;
+import beadshx.store.CustomConfig.DatabaseCustomStatuses;
 import beadshx.store.CustomConfig.effectiveCustomStatuses;
 import beadshx.store.CustomConfig.effectiveCustomTypes;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -5932,6 +5934,7 @@ final class Application {
 		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
 		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
 		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
+		final batchCommit = commitNow && resolvedEntries.length > 1;
 		final currentActor = actor.resolve(invocation.actor);
 		final expectedAssignee:Null<String> = args.ifAssigneeSet ? args.ifAssignee : null;
 		final unclaimedIssues = new Array<IssueListItem>();
@@ -5939,12 +5942,12 @@ final class Application {
 
 		for (entry in resolvedEntries) {
 			if (entry.resolvedId == null) {
-				output.writeStderr('Error unclaiming ${entry.rawId}: ${entry.lookupError}\n');
+				output.writeStderr('Error resolving ${entry.rawId}: ${entry.lookupError}\n');
 				hasFailure = true;
 				continue;
 			}
 			switch EmbeddedWriteAccess.unclaimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, args.force, expectedAssignee,
-				args.reason, commitNow) {
+				args.reason, commitNow && !batchCommit) {
 				case Failure(message):
 					output.writeStderr('Error unclaiming ${entry.resolvedId}: ${message}\n');
 					hasFailure = true;
@@ -5952,6 +5955,17 @@ final class Application {
 					unclaimedIssues.push(unclaimed);
 					if (invocation.output == Human)
 						output.writeStdout(renderUnclaimHuman(unclaimed.id, args.reason, terminalStyles()));
+			}
+		}
+
+		if (batchCommit && unclaimedIssues.length > 0) {
+			final dirtyTables = args.reason != "" ? ["issues", "events", "comments"] : ["issues", "events"];
+			switch EmbeddedWriteAccess.commitPendingTables(location.path, location.databaseName, dirtyTables,
+				formatAutoCommitMessage("unclaim", currentActor, []), "") {
+				case Success(_):
+				case Failure(message):
+					output.writeStderr('Error committing unclaim changes: ${message}\n');
+					hasFailure = true;
 			}
 		}
 
@@ -5966,9 +5980,11 @@ final class Application {
 	/**
 		Upstream `bd update [id...] --claim` (`cmd/bd/update.go`): honors
 		`--readonly` / `readonly` config, refuses server-mode and proxied writes
-		in M09, rejects `--claim` combined with `--if-assignee`/`--if-status`,
-		resolves each ID with routing checks, and claims each issue atomically
-		through `EmbeddedWriteAccess.claimIssue`.
+		in M09, checks stray `=` positionals, validates `--if-status` before
+		rejecting `--claim` combined with `--if-assignee`/`--if-status`, supports
+		`BD_LAST_TOUCHED_FALLBACK` when 0 IDs are given, resolves each ID with
+		routing checks, and claims each issue atomically through
+		`EmbeddedWriteAccess.claimIssue`.
 	**/
 	function runUpdateClaim(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final config = LayeredConfig.forWorkspace(location.path);
@@ -5978,15 +5994,38 @@ final class Application {
 			return runFailure(invocation.output, unavailableInBuild(UPDATE_CLAIM_ROUTE_UNAVAILABLE));
 
 		final args = invocation.update;
-		if (args.ifAssigneeSet)
-			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--if-assignee cannot be combined with --claim")));
-		if (args.ifStatusSet)
-			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("--if-status cannot be combined with --claim")));
-		if (args.issueIds.length == 0)
-			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage("no issue ID provided")));
+		for (rawId in args.issueIds) {
+			if (rawId.indexOf("=") >= 0) {
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidArguments,
+						CauseMessage('positional argument ${goQuote(rawId)} contains \'=\', which no issue id does — this is a mis-typed flag value; repeat the flag per pair, e.g. --set-metadata a=1 --set-metadata b=2')));
+			}
+		}
+
+		if (args.ifStatusSet && !isValidUpdateStatus(args.ifStatus, location, config, query, invocation.global)) {
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidFlagValue,
+					CauseMessage('invalid --if-status ${goQuote(args.ifStatus)} (built-in: open, in_progress, blocked, deferred, closed, pinned, hooked; or configure custom statuses via \'bd config set status.custom\')')));
+		}
+		if (args.ifAssigneeSet || args.ifStatusSet) {
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict,
+					CauseMessage("cannot combine --if-assignee/--if-status with --claim (--claim is already an atomic compare-and-set)")));
+		}
+
+		final rawIds = if (args.issueIds.length > 0) {
+			args.issueIds;
+		} else {
+			final lastTouchedPath = Path.join([location.path, "last-touched"]);
+			final lastTouched = sys.FileSystem.exists(lastTouchedPath) ? goTrimSpace(sys.io.File.getContent(lastTouchedPath)) : "";
+			if (lastTouched == "")
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidArguments, CauseMessage("no issue ID provided and no last touched issue")));
+			[lastTouched];
+		};
 
 		final resolvedEntries = new Array<{rawId:String, resolvedId:Null<String>, lookupError:Null<String>}>();
-		for (rawId in args.issueIds) {
+		for (rawId in rawIds) {
 			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
 				case ReadElsewhere:
 					return runRoutedLookupRefusal(invocation);
@@ -6010,14 +6049,14 @@ final class Application {
 		for (entry in resolvedEntries) {
 			if (entry.resolvedId == null) {
 				final message = entry.lookupError != null ? entry.lookupError : 'no issue found matching ${goQuote(entry.rawId)}';
-				output.writeStderr('Error updating ${entry.rawId}: ${message}\n');
-				failures.push({id: entry.rawId, message: message});
+				output.writeStderr('Error resolving ${entry.rawId}: ${message}\n');
+				failures.push({id: entry.rawId, action: "resolving issue", message: message});
 				continue;
 			}
 			switch EmbeddedWriteAccess.claimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, nodeId, commitNow) {
 				case Failure(message):
-					output.writeStderr('Error updating ${entry.resolvedId}: ${message}\n');
-					failures.push({id: entry.resolvedId, message: message});
+					output.writeStderr('Error updating ${entry.rawId}: ${message}\n');
+					failures.push({id: entry.rawId, action: "updating issue", message: message});
 				case Success(claimed):
 					updatedIssues.push(claimed);
 					if (invocation.output == Human)
@@ -6032,12 +6071,32 @@ final class Application {
 		}
 		if (failures.length > 0) {
 			if (invocation.output == Json)
-				output.writeStderr(renderUpdateFailuresJson(failures, args.issueIds.length));
+				output.writeStderr(renderUpdateFailuresJson(failures, rawIds.length, output.usesJsonEnvelope()));
 			else
-				output.writeStderr(renderUpdateFailuresHuman(failures, args.issueIds.length));
+				output.writeStderr(renderUpdateFailuresHuman(failures, rawIds.length));
 			return 1;
 		}
 		return 0;
+	}
+
+	/** Whether `status` is a built-in Beads status or a configured custom status (`updateGuardsFromFlags`). */
+	static function isValidUpdateStatus(status:String, location:WorkspaceLocation, config:LayeredConfig, query:IssueQueryPort, global:Bool):Bool {
+		switch status {
+			case "open" | "in_progress" | "blocked" | "deferred" | "closed" | "pinned" | "hooked":
+				return true;
+			case _:
+		}
+		switch query.customStatuses(location.path, location.databaseName, global) {
+			case Failure(_):
+				for (custom in effectiveCustomStatuses(NoStoredStatuses, config.list("status.custom")))
+					if (custom.name == status)
+						return true;
+			case Success(stored):
+				for (custom in effectiveCustomStatuses(stored, config.list("status.custom")))
+					if (custom.name == status)
+						return true;
+		}
+		return false;
 	}
 
 	/** Renders bare `[]*types.Issue` JSON (without `*WithCounts` counts or dependencies), as `bd update --json` and `bd unclaim --json` print. */

@@ -164,6 +164,7 @@ class Main {
 		record("unclaimWrongActorAndIfAssigneeMismatchRefuse", checkUnclaimWrongActorAndIfAssigneeMismatchRefuse);
 		record("unclaimClosedAndUnassignedRefuse", checkUnclaimClosedAndUnassignedRefuse);
 		record("unclaimForceOverridesForeignHolder", checkUnclaimForceOverridesForeignHolder);
+		record("unclaimNonReleasableStatusRefuses", checkUnclaimNonReleasableStatusRefuses);
 		record("unclaimWispSkipsDoltCommit", checkUnclaimWispSkipsDoltCommit);
 
 		if (failures.length > 0) {
@@ -639,6 +640,26 @@ class Main {
 			case UoWCommitted(out, null, false) if (out.issue.assignee == "" && out.issue.status == "open"):
 			case other:
 				throw 'force unclaim unexpected: $other';
+		}
+	}
+
+	static function checkUnclaimNonReleasableStatusRefuses():Void {
+		final conn = openMock();
+		conn.mock.expectBegin();
+		expectLoadDurable(conn.mock, "bd-11", "Blocked task", "blocked", "alice", "51");
+		conn.mock.expectExec("UPDATE issues SET assignee = '', status = 'open'").result(okResult(0));
+		conn.mock.expectQuery("SELECT assignee, status FROM issues WHERE id = \\?")
+			.rows(ClaimSqlMocks.rows(go.NativeStringSlice.fromArray(["assignee", "status"])).addRow(...SqlTestValues.fromStrings(["alice", "blocked"])));
+		conn.mock.expectRollback();
+		conn.mock.expectClose();
+
+		final res = SqlUnitOfWorkRunner.runOnce(conn.database, {context: ContextPkg.background(), readOnly: false, closed: false},
+			tx -> SqlClaimWriter.unclaimIssueInTx(tx, "bd-11", "alice", false, null, "", true, fixedNow(), "52"));
+		verifyMock(conn);
+		switch res {
+			case UoWFailed(f) if (f.kind == CallbackFailed && f.message == "failed to unclaim issue bd-11: no matching row"):
+			case other:
+				throw 'non-releasable status unclaim unexpected: $other';
 		}
 	}
 

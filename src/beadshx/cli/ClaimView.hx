@@ -17,6 +17,7 @@ final UPDATE_NON_CLAIM_UNAVAILABLE = "update without --claim is not available ye
 /** One failed issue in `bd update [id...] --claim`. */
 typedef UpdateClaimFailure = {
 	final id:String;
+	final action:String;
 	final message:String;
 }
 
@@ -157,15 +158,16 @@ function renderUpdateFailuresHuman(failures:Array<UpdateClaimFailure>, total:Int
 	final rendered = new StringBuf();
 	rendered.add('Error: ${failures.length} of ${total} issues failed to update\n');
 	for (entry in failures)
-		rendered.add('  ${entry.id}: updating issue: ${entry.message}\n');
+		rendered.add('  ${entry.id}: ${entry.action}: ${entry.message}\n');
 	return rendered.toString();
 }
 
-/** Upstream `bd update --json` failure payload written to stderr (`cmd/bd/update.go`). */
-function renderUpdateFailuresJson(failures:Array<UpdateClaimFailure>, total:Int):String {
+/** Upstream `bd update --json` failure payload written to stderr (`cmd/bd/update.go:867-875`). */
+function renderUpdateFailuresJson(failures:Array<UpdateClaimFailure>, total:Int, envelope:Bool = false):String {
 	final summary = '${failures.length} of ${total} issues failed to update';
 	final items = new Array<String>();
 	for (entry in failures)
-		items.push('{"id":${Json.stringify(entry.id)},"error":${Json.stringify('updating issue: ${entry.message}')}}');
-	return '{"error":${Json.stringify(summary)},"failed":[${items.join(",")}],"schema_version":1}\n';
+		items.push('{"id":${Json.stringify(entry.id)},"error":${Json.stringify('${entry.action}: ${entry.message}')}}');
+	final core = '"error":${Json.stringify(summary)},"failed":[${items.join(",")}]';
+	return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core,"schema_version":1}\n';
 }

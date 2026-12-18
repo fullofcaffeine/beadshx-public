@@ -9,6 +9,7 @@ import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.uow.EmbeddedWriteSession;
 import beadshx.store.uow.EmbeddedWriteSession.EmbeddedWriteConfig;
+import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
 
@@ -256,6 +257,26 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 		return switch result {
 			case UoWCommitted(outcome, _, _):
 				Success(outcome.issue);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function commitPendingTables(beadsDir:String, databaseName:String, tables:Array<String>, commitMessage:String,
+			commitAuthor:String):StoreResult<Bool> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY,
+			commitAuthor: commitAuthor
+		}, tx -> {
+			for (table in tables)
+				tx.markDirty(table);
+			TxCommit(true, commitMessage);
+		});
+		return switch result {
+			case UoWCommitted(_, _, committed):
+				Success(committed);
 			case UoWFailed(failure):
 				Failure(failure.formattedMessage());
 		};
