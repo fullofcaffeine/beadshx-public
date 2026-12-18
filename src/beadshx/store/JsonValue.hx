@@ -49,6 +49,61 @@ abstract JsonValue(String) {
 		};
 	}
 
+	/**
+		Merges `--metadata` overlay JSON and applies `--set-metadata` /
+		`--unset-metadata` edits onto `existingRaw`, returning canonical sorted
+		compact JSON and whether the canonical representation changed
+		(`issueops.ApplyMetadataPatch` / `storage.MergeMetadataJSON`).
+	**/
+	public static function applyMetadataPatch(existingRaw:String, mergeJson:Null<String>, setEntries:Array<{key:String, rawJsonValue:String}>,
+			unsetKeys:Array<String>):StoreResult<{json:String, changed:Bool}> {
+		final existingTrimmed = StringTools.trim(existingRaw);
+		final baseFields = new Map<String, ParsedJsonValue>();
+		var currentCanonical = "{}";
+		if (existingTrimmed != "" && existingTrimmed != "null") {
+			switch new TypedJsonParser(existingTrimmed).parse() {
+				case Parsed(ObjectValue(fields)):
+					for (field in fields)
+						baseFields.set(field.key, field.value);
+					currentCanonical = renderCompact(ObjectValue(fields.copy()));
+				case Parsed(_) | Invalid:
+					return Failure("existing metadata is not a JSON object");
+			}
+		}
+
+		if (mergeJson != null) {
+			final trimmedMerge = StringTools.trim(mergeJson);
+			if (trimmedMerge == "null")
+				return Failure("metadata merge must be a JSON object");
+			switch new TypedJsonParser(trimmedMerge).parse() {
+				case Parsed(ObjectValue(overlayFields)):
+					for (field in overlayFields)
+						baseFields.set(field.key, field.value);
+				case Parsed(_):
+					return Failure("metadata merge: new metadata is not a JSON object");
+				case Invalid:
+					return Failure("metadata merge: invalid JSON");
+			}
+		}
+
+		for (entry in setEntries) {
+			switch new TypedJsonParser(entry.rawJsonValue).parse() {
+				case Parsed(parsedValue):
+					baseFields.set(entry.key, parsedValue);
+				case Invalid:
+					return Failure('metadata value for key "${entry.key}" is not valid JSON');
+			}
+		}
+		for (key in unsetKeys)
+			baseFields.remove(key);
+
+		final mergedList = new Array<JsonField>();
+		for (key => val in baseFields)
+			mergedList.push({key: key, value: val, raw: ""});
+		final nextCanonical = renderCompact(ObjectValue(mergedList));
+		return Success({json: nextCanonical, changed: currentCanonical != nextCanonical});
+	}
+
 	/** Decodes a JSON string array without exposing an untyped JSON shape. */
 	public static function parseStringArray(raw:String, context:String):StoreResult<Array<String>> {
 		return decodeStringArray(raw, context, false);

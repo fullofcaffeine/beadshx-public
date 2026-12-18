@@ -141,7 +141,7 @@ final class SqlBlockedState {
 		return {issueIds: removeId(affected.issueIds, source), wispIds: affected.wispIds};
 	}
 
-	/** Computes durable and ephemeral IDs whose `is_blocked` may change after closing or reopening `id`. */
+	/** Computes durable and ephemeral IDs whose `is_blocked` may change after `id` flips active <-> closed/pinned (`AffectedByStatusChangeInTx`). */
 	public static function affectedByStatusChangeInTx(tx:UnitOfWorkTx, id:String, isWisp:Bool):AffectedBlockedLookup {
 		final issueSeed = isWisp ? new Array<String>() : [id];
 		final issueSeen = new Map<String, Bool>();
@@ -164,7 +164,6 @@ final class SqlBlockedState {
 		final spawnerWaitErr = loadWaitersOnSpawnerIdsInTx(tx, [id], issueSeed, issueSeen, wispSeed, wispSeen);
 		if (spawnerWaitErr != null)
 			return AffectedError(spawnerWaitErr);
-
 		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
 	}
 
@@ -259,6 +258,50 @@ final class SqlBlockedState {
 				blockers.push(e.dependsOnId);
 		}
 		return Blocked(blockers);
+	}
+
+	/**
+		Returns live open direct blockers of `id` when `is_blocked = 1`
+		(`issueops.IsBlockedInTx`, used by `EnforceClosePolicyInTx`).
+	**/
+	public static function listLiveDirectBlockersInTx(tx:UnitOfWorkTx, id:String, isWisp:Bool):StoreResult<Array<String>> {
+		final depTable = isWisp ? "wisp_dependencies" : "dependencies";
+		final blockers = new Array<String>();
+		final seen = new Map<String, Bool>();
+		final queries = [
+			'SELECT DISTINCT d.depends_on_issue_id FROM $depTable d JOIN issues t ON t.id = d.depends_on_issue_id WHERE d.issue_id = ? AND (d.type = \'blocks\' OR d.type = \'conditional-blocks\') AND t.status <> \'closed\' AND t.status <> \'pinned\'',
+			'SELECT DISTINCT d.depends_on_wisp_id FROM $depTable d JOIN wisps t ON t.id = d.depends_on_wisp_id WHERE d.issue_id = ? AND (d.type = \'blocks\' OR d.type = \'conditional-blocks\') AND t.status <> \'closed\' AND t.status <> \'pinned\'',
+			'SELECT DISTINCT COALESCE(d.depends_on_issue_id, d.depends_on_wisp_id) FROM $depTable d WHERE d.issue_id = ? AND d.type = \'waits-for\' AND ($WAITS_FOR_GATE_BLOCKED_SQL)'
+		];
+		for (qIndex in 0...queries.length) {
+			final queried = tx.queryNative(queries[qIndex], id);
+			if (queried.error != null) {
+				if ((isWisp || qIndex == 1) && isTableNotExist(queried.error))
+					continue;
+				return Failure('list live blockers for $id: ${queried.error.text()}');
+			}
+			final rows = queried.rows;
+			while (rows.next()) {
+				final blocker = new NullString();
+				final scanErr = rows.scanNative(blocker);
+				if (scanErr != null) {
+					rows.closeNative();
+					return Failure('list live blockers: scan: ${scanErr.text()}');
+				}
+				if (blocker.valid && blocker.string != "" && !seen.exists(blocker.string)) {
+					seen.set(blocker.string, true);
+					blockers.push(blocker.string);
+				}
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return Failure('list live blockers: rows: ${rowErr.text()}');
+			if (closeErr != null)
+				return Failure('list live blockers: close: ${closeErr.text()}');
+		}
+		blockers.sort((a, b) -> a < b ? -1 : a == b ? 0 : 1);
+		return Success(blockers);
 	}
 
 	/**
@@ -652,6 +695,73 @@ final class SqlBlockedState {
 				return 'expand children: close: ${closeErr.text()}';
 		}
 		return null;
+	}
+
+	static function loadBlockingDependersInTx(tx:UnitOfWorkTx, targetCol:String, targetId:String, issueSeed:Array<String>, issueSeen:Map<String, Bool>,
+			wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
+		for (isWisp in [false, true]) {
+			final depTable = isWisp ? "wisp_dependencies" : "dependencies";
+			final query = 'SELECT issue_id FROM $depTable WHERE (type = \'blocks\' OR type = \'conditional-blocks\') AND $targetCol = ?';
+			final queried = tx.queryNative(query, targetId);
+			if (queried.error != null) {
+				if (isWisp && isTableNotExist(queried.error))
+					continue;
+				return 'load blocking dependers from $depTable: ${queried.error.text()}';
+			}
+			final rows = queried.rows;
+			final targetSeed = isWisp ? wispSeed : issueSeed;
+			final targetSeen = isWisp ? wispSeen : issueSeen;
+			while (rows.next()) {
+				final depender = new NullString();
+				final scanErr = rows.scanNative(depender);
+				if (scanErr != null) {
+					rows.closeNative();
+					return 'load blocking dependers: scan: ${scanErr.text()}';
+				}
+				if (depender.valid && !targetSeen.exists(depender.string)) {
+					targetSeen.set(depender.string, true);
+					targetSeed.push(depender.string);
+				}
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return 'load blocking dependers: rows: ${rowErr.text()}';
+			if (closeErr != null)
+				return 'load blocking dependers: close: ${closeErr.text()}';
+		}
+		return null;
+	}
+
+	static function loadWaitersWhoseSpawnerIsParentOfInTx(tx:UnitOfWorkTx, childId:String, childIsWisp:Bool, issueSeed:Array<String>,
+			issueSeen:Map<String, Bool>, wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
+		final depTable = childIsWisp ? "wisp_dependencies" : "dependencies";
+		final query = 'SELECT COALESCE(depends_on_issue_id, depends_on_wisp_id) FROM $depTable WHERE issue_id = ? AND type = \'parent-child\'';
+		final queried = tx.queryNative(query, childId);
+		if (queried.error != null) {
+			if (childIsWisp && isTableNotExist(queried.error))
+				return null;
+			return 'load parents of $childId: ${queried.error.text()}';
+		}
+		final rows = queried.rows;
+		final spawners = new Array<String>();
+		while (rows.next()) {
+			final parent = new NullString();
+			final scanErr = rows.scanNative(parent);
+			if (scanErr != null) {
+				rows.closeNative();
+				return 'load parents: scan: ${scanErr.text()}';
+			}
+			if (parent.valid && parent.string != "")
+				spawners.push(parent.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return 'load parents: rows: ${rowErr.text()}';
+		if (closeErr != null)
+			return 'load parents: close: ${closeErr.text()}';
+		return loadWaitersOnSpawnerIdsInTx(tx, spawners, issueSeed, issueSeen, wispSeed, wispSeen);
 	}
 
 	static function loadWaitersOnSpawnerIdsInTx(tx:UnitOfWorkTx, spawnerIds:Array<String>, issueSeed:Array<String>, issueSeen:Map<String, Bool>,

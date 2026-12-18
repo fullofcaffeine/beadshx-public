@@ -8,6 +8,8 @@ import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
 import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
+import beadshx.store.UpdateRules.UpdateIssueRequest;
+import beadshx.store.UpdateRules.UpdateTxResult;
 
 /**
 	Owns platform selection for Haxe-authored embedded Dolt writes (M09).
@@ -95,6 +97,14 @@ final class EmbeddedWriteAccess {
 			commitAuthor:String):StoreResult<Bool> {
 		return implementation.commitPendingTables(beadsDir, databaseName, tables, commitMessage, commitAuthor);
 	}
+
+	public static function updateIssue(beadsDir:String, databaseName:String, request:UpdateIssueRequest, commitNow:Bool):StoreResult<UpdateTxResult> {
+		return implementation.updateIssue(beadsDir, databaseName, request, commitNow);
+	}
+
+	public static function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool> {
+		return implementation.commitPendingUpdate(beadsDir, databaseName, actor, issueIds, commitNow);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -165,6 +175,14 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 
 	public function commitPendingTables(beadsDir:String, databaseName:String, tables:Array<String>, commitMessage:String,
 			commitAuthor:String):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function updateIssue(beadsDir:String, databaseName:String, request:UpdateIssueRequest, commitNow:Bool):StoreResult<UpdateTxResult> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

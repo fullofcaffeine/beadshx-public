@@ -199,16 +199,78 @@ typedef UnclaimInvocation = {
 	final reason:String;
 }
 
-/** The `bd update` arguments and flags as typed (M09-04 covers `--claim`). */
+/** The `bd update` arguments and flags as typed (BHX-M09-05). */
 typedef UpdateInvocation = {
 	final issueIds:Array<String>;
+	final status:String;
+	final statusSet:Bool;
+	final priority:String;
+	final prioritySet:Bool;
+	final title:String;
+	final titleSet:Bool;
+	final issueType:String;
+	final issueTypeSet:Bool;
+	final assignee:String;
+	final assigneeSet:Bool;
+	final description:String;
+	final descriptionSet:Bool;
+	final body:String;
+	final bodySet:Bool;
+	final message:String;
+	final messageSet:Bool;
+	final bodyFile:String;
+	final bodyFileSet:Bool;
+	final descriptionFile:String;
+	final descriptionFileSet:Bool;
+	final stdinFlag:Bool;
+	final allowEmptyDescription:Bool;
+	final design:String;
+	final designSet:Bool;
+	final designFile:String;
+	final designFileSet:Bool;
+	final notes:String;
+	final notesSet:Bool;
+	final appendNotes:String;
+	final appendNotesSet:Bool;
+	final acceptance:String;
+	final acceptanceSet:Bool;
+	final acceptanceCriteria:String;
+	final acceptanceCriteriaSet:Bool;
+	final externalRef:String;
+	final externalRefSet:Bool;
+	final specId:String;
+	final specIdSet:Bool;
+	final estimate:OptionalInt;
+	final addLabels:Array<String>;
+	final addLabelsSet:Bool;
+	final removeLabels:Array<String>;
+	final removeLabelsSet:Bool;
+	final setLabels:Array<String>;
+	final setLabelsSet:Bool;
+	final parent:String;
+	final parentSet:Bool;
+	final awaitId:String;
+	final awaitIdSet:Bool;
+	final due:String;
+	final dueSet:Bool;
+	final defer:String;
+	final deferSet:Bool;
+	final ephemeralSet:Bool;
+	final persistentSet:Bool;
+	final noHistorySet:Bool;
+	final historySet:Bool;
+	final metadataRaw:String;
+	final metadataSet:Bool;
+	final setMetadata:Array<String>;
+	final unsetMetadata:Array<String>;
 	final claim:Bool;
 	final force:Bool;
 	final ifAssignee:String;
 	final ifAssigneeSet:Bool;
 	final ifStatus:String;
 	final ifStatusSet:Bool;
-	final hasNonClaimFlag:Bool;
+	final session:String;
+	final sessionSet:Bool;
 }
 
 /** The `bd events tail` and `bd events export` arguments; export has no --since and reads from 0. */

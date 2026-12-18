@@ -101,6 +101,20 @@ abstract StoredMetadata(String) {
 		};
 	}
 
+	/** Compact JSON bytes matching Go's `json.Marshal(json.RawMessage)` for audit event snapshots. */
+	public function renderCompact():String {
+		if (this == "")
+			return "";
+		#if (go || go_output)
+		final source:go.NativeSlice<go.NativeByte> = BytesPkg.newBufferString(this).bytes();
+		final output = new Buffer();
+		final err = JsonPkg.compact(output, source);
+		if (err == null)
+			return output.stringValue();
+		#end
+		return this;
+	}
+
 	static function indentDepth(baseIndent:String, indentUnit:String):Int {
 		return indentUnit == "" ? 0 : Std.int(baseIndent.length / indentUnit.length);
 	}

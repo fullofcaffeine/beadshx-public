@@ -152,6 +152,30 @@ private enum ExpectedValue {
 	UnclaimReason;
 	IfAssignee;
 	IfStatus;
+	UpdateDescription;
+	UpdateBody;
+	UpdateMessage;
+	UpdateBodyFile;
+	UpdateDescriptionFile;
+	UpdateDesign;
+	UpdateDesignFile;
+	UpdateNotes;
+	UpdateAppendNotes;
+	UpdateAcceptance;
+	UpdateAcceptanceCriteria;
+	UpdateSpecId;
+	UpdateAddLabel;
+	UpdateRemoveLabel;
+	UpdateSetLabels;
+	UpdateAwaitId;
+	UpdateDue;
+	UpdateDefer;
+	UpdateMetadata;
+	UpdateSetMetadata;
+	UpdateUnsetMetadata;
+	UpdateIfAssignee;
+	UpdateIfStatus;
+	UpdateSession;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -462,6 +486,67 @@ final class Parser {
 		var closeClaimNext = false;
 		var closeSession = "";
 		var reopenReason = "";
+		var updateStatusSet = false;
+		var updatePrioritySet = false;
+		var updateTitleSet = false;
+		var updateTypeSet = false;
+		var updateAssigneeSet = false;
+		var updateDescription = "";
+		var updateDescriptionSet = false;
+		var updateBody = "";
+		var updateBodySet = false;
+		var updateMessage = "";
+		var updateMessageSet = false;
+		var updateBodyFile = "";
+		var updateBodyFileSet = false;
+		var updateDescriptionFile = "";
+		var updateDescriptionFileSet = false;
+		var updateStdin = false;
+		var updateAllowEmptyDescription = false;
+		var updateDesign = "";
+		var updateDesignSet = false;
+		var updateDesignFile = "";
+		var updateDesignFileSet = false;
+		var updateNotes = "";
+		var updateNotesSet = false;
+		var updateAppendNotes = "";
+		var updateAppendNotesSet = false;
+		var updateAcceptance = "";
+		var updateAcceptanceSet = false;
+		var updateAcceptanceCriteria = "";
+		var updateAcceptanceCriteriaSet = false;
+		var updateExternalRefSet = false;
+		var updateSpecId = "";
+		var updateSpecIdSet = false;
+		var updateEstimate = OptionalInt.IntAbsent;
+		final updateAddLabels = new Array<String>();
+		var updateAddLabelsSet = false;
+		final updateRemoveLabels = new Array<String>();
+		var updateRemoveLabelsSet = false;
+		final updateSetLabels = new Array<String>();
+		var updateSetLabelsSet = false;
+		var updateParentSet = false;
+		var updateAwaitId = "";
+		var updateAwaitIdSet = false;
+		var updateDue = "";
+		var updateDueSet = false;
+		var updateDefer = "";
+		var updateDeferSet = false;
+		var updateEphemeral = false;
+		var updatePersistent = false;
+		var updateNoHistory = false;
+		var updateHistory = false;
+		var updateMetadataRaw = "";
+		var updateMetadataSet = false;
+		final updateSetMetadata = new Array<String>();
+		final updateUnsetMetadata = new Array<String>();
+		var updateForce = false;
+		var updateIfAssignee = "";
+		var updateIfAssigneeSet = false;
+		var updateIfStatus = "";
+		var updateIfStatusSet = false;
+		var updateSession = "";
+		var updateSessionSet = false;
 		var historyEvents = false;
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
@@ -520,6 +605,7 @@ final class Parser {
 				switch flag {
 					case PriorityFlag:
 						listPriorityRaw = raw;
+						updatePrioritySet = true;
 					case PriorityMinFlag:
 						listPriorityMinRaw = raw;
 					case PriorityMaxFlag:
@@ -554,6 +640,7 @@ final class Parser {
 						case EstimateFlag:
 							createEstimate = IntPresent(value);
 							markCreateSingleIssueFlag("estimate");
+							updateEstimate = IntPresent(value);
 					}
 			}
 			return null;
@@ -602,6 +689,7 @@ final class Parser {
 		final createCommand = commandIndex >= 0 && (args[commandIndex] == "create" || args[commandIndex] == "new");
 		final closeCommand = commandIndex >= 0 && (args[commandIndex] == "close" || args[commandIndex] == "done");
 		final closeOrReopenCommand = closeCommand || (commandIndex >= 0 && args[commandIndex] == "reopen");
+		final updateCommand = commandIndex >= 0 && args[commandIndex] == "update";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -643,12 +731,15 @@ final class Parser {
 					case ListStatus:
 						listStatus = argument;
 						markCreateSingleIssueFlag("status");
+						updateStatusSet = true;
 					case ListAssignee:
 						listAssignee = argument;
 						markCreateSingleIssueFlag("assignee");
+						updateAssigneeSet = true;
 					case ListIssueType:
 						typeFlag = argument;
 						markCreateSingleIssueFlag("type");
+						updateTypeSet = true;
 					case IntegerValue(flag, typed):
 						readIntegerValue(flag, typed, argument);
 						if (flag == PriorityFlag)
@@ -658,6 +749,7 @@ final class Parser {
 					case ListTitle:
 						listTitle = argument;
 						markCreateSingleIssueFlag("title");
+						updateTitleSet = true;
 					case ListSpec:
 						listSpec = argument;
 					case ListLabel:
@@ -685,11 +777,13 @@ final class Parser {
 					case ListExternalRef:
 						listExternalRef = argument;
 						markCreateSingleIssueFlag("external-ref");
+						updateExternalRefSet = true;
 					case ListExcludeType:
 						addCommaSeparated(listExcludeTypes, argument);
 					case ListParent:
 						listParent = argument;
 						markCreateSingleIssueFlag("parent");
+						updateParentSet = true;
 					case ListMoleculeType:
 						listMoleculeTypeRaw = argument;
 						createMolTypeSet = true;
@@ -839,6 +933,76 @@ final class Parser {
 					case IfStatus:
 						claimIfStatus = argument;
 						claimIfStatusSet = true;
+					case UpdateDescription:
+						updateDescription = argument;
+						updateDescriptionSet = true;
+					case UpdateBody:
+						updateBody = argument;
+						updateBodySet = true;
+					case UpdateMessage:
+						updateMessage = argument;
+						updateMessageSet = true;
+					case UpdateBodyFile:
+						updateBodyFile = argument;
+						updateBodyFileSet = true;
+					case UpdateDescriptionFile:
+						updateDescriptionFile = argument;
+						updateDescriptionFileSet = true;
+					case UpdateDesign:
+						updateDesign = argument;
+						updateDesignSet = true;
+					case UpdateDesignFile:
+						updateDesignFile = argument;
+						updateDesignFileSet = true;
+					case UpdateNotes:
+						updateNotes = argument;
+						updateNotesSet = true;
+					case UpdateAppendNotes:
+						updateAppendNotes = argument;
+						updateAppendNotesSet = true;
+					case UpdateAcceptance:
+						updateAcceptance = argument;
+						updateAcceptanceSet = true;
+					case UpdateAcceptanceCriteria:
+						updateAcceptanceCriteria = argument;
+						updateAcceptanceCriteriaSet = true;
+					case UpdateSpecId:
+						updateSpecId = argument;
+						updateSpecIdSet = true;
+					case UpdateAddLabel:
+						addCommaSeparated(updateAddLabels, argument);
+						updateAddLabelsSet = true;
+					case UpdateRemoveLabel:
+						addCommaSeparated(updateRemoveLabels, argument);
+						updateRemoveLabelsSet = true;
+					case UpdateSetLabels:
+						addCommaSeparated(updateSetLabels, argument);
+						updateSetLabelsSet = true;
+					case UpdateAwaitId:
+						updateAwaitId = argument;
+						updateAwaitIdSet = true;
+					case UpdateDue:
+						updateDue = argument;
+						updateDueSet = true;
+					case UpdateDefer:
+						updateDefer = argument;
+						updateDeferSet = true;
+					case UpdateMetadata:
+						updateMetadataRaw = argument;
+						updateMetadataSet = true;
+					case UpdateSetMetadata:
+						updateSetMetadata.push(argument);
+					case UpdateUnsetMetadata:
+						updateUnsetMetadata.push(argument);
+					case UpdateIfAssignee:
+						updateIfAssignee = argument;
+						updateIfAssigneeSet = true;
+					case UpdateIfStatus:
+						updateIfStatus = argument;
+						updateIfStatusSet = true;
+					case UpdateSession:
+						updateSession = argument;
+						updateSessionSet = true;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -849,7 +1013,7 @@ final class Parser {
 			final unclaimCommand = positional.length > 0 && positional[0] == "unclaim";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand, updateCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -876,7 +1040,8 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
+						updateCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -967,18 +1132,21 @@ final class Parser {
 				useCommandFlag("--status");
 				listStatus = argument.substr(9);
 				markCreateSingleIssueFlag("status");
+				updateStatusSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--assignee=")) {
 				useCommandFlag("--assignee");
 				listAssignee = argument.substr(11);
 				markCreateSingleIssueFlag("assignee");
+				updateAssigneeSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--type=")) {
 				useCommandFlag("--type");
 				typeFlag = argument.substr(7);
 				markCreateSingleIssueFlag("type");
+				updateTypeSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--blocked-by=")) {
@@ -1013,16 +1181,22 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--description=")) {
 				useCommandFlag("--description");
-				createDescription = argument.substr(14);
+				final val = argument.substr(14);
+				createDescription = val;
 				createDescriptionSet = true;
 				markCreateSingleIssueFlag("description");
+				updateDescription = val;
+				updateDescriptionSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--body=")) {
 				useCommandFlag("--body");
-				createBody = argument.substr(7);
+				final val = argument.substr(7);
+				createBody = val;
 				createBodySet = true;
 				markCreateSingleIssueFlag("body");
+				updateBody = val;
+				updateBodySet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--message=")) {
@@ -1034,59 +1208,85 @@ final class Parser {
 					createMessage = val;
 					createMessageSet = true;
 					markCreateSingleIssueFlag("message");
+					updateMessage = val;
+					updateMessageSet = true;
 				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--body-file=")) {
 				useCommandFlag("--body-file");
-				createBodyFile = argument.substr(12);
+				final val = argument.substr(12);
+				createBodyFile = val;
 				createBodyFileSet = true;
 				markCreateSingleIssueFlag("body-file");
+				updateBodyFile = val;
+				updateBodyFileSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--description-file=")) {
 				useCommandFlag("--description-file");
-				createDescriptionFile = argument.substr(19);
+				final val = argument.substr(19);
+				createDescriptionFile = val;
 				createDescriptionFileSet = true;
 				markCreateSingleIssueFlag("description-file");
+				updateDescriptionFile = val;
+				updateDescriptionFileSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--design=")) {
 				useCommandFlag("--design");
-				createDesign = argument.substr(9);
+				final val = argument.substr(9);
+				createDesign = val;
 				createDesignSet = true;
 				markCreateSingleIssueFlag("design");
+				updateDesign = val;
+				updateDesignSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--design-file=")) {
 				useCommandFlag("--design-file");
-				createDesignFile = argument.substr(14);
+				final val = argument.substr(14);
+				createDesignFile = val;
 				createDesignFileSet = true;
 				markCreateSingleIssueFlag("design-file");
+				updateDesignFile = val;
+				updateDesignFileSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--acceptance=")) {
 				useCommandFlag("--acceptance");
-				createAcceptance = argument.substr(13);
+				final val = argument.substr(13);
+				createAcceptance = val;
 				markCreateSingleIssueFlag("acceptance");
+				updateAcceptance = val;
+				updateAcceptanceSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--notes=")) {
 				useCommandFlag("--notes");
-				createNotes = argument.substr(8);
+				final val = argument.substr(8);
+				createNotes = val;
 				markCreateSingleIssueFlag("notes");
+				updateNotes = val;
+				updateNotesSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--append-notes=")) {
 				useCommandFlag("--append-notes");
-				createAppendNotes = argument.substr(15);
+				final val = argument.substr(15);
+				createAppendNotes = val;
 				markCreateSingleIssueFlag("append-notes");
+				updateAppendNotes = val;
+				updateAppendNotesSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--spec-id=")) {
 				useCommandFlag("--spec-id");
-				createSpecId = argument.substr(10);
+				final val = argument.substr(10);
+				createSpecId = val;
 				markCreateSingleIssueFlag("spec-id");
+				updateSpecId = val;
+				updateSpecIdSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--labels=")) {
@@ -1162,21 +1362,30 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--due=")) {
 				useCommandFlag("--due");
-				createDue = argument.substr(6);
+				final val = argument.substr(6);
+				createDue = val;
 				markCreateSingleIssueFlag("due");
+				updateDue = val;
+				updateDueSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--defer=")) {
 				useCommandFlag("--defer");
-				createDefer = argument.substr(8);
+				final val = argument.substr(8);
+				createDefer = val;
 				markCreateSingleIssueFlag("defer");
+				updateDefer = val;
+				updateDeferSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--metadata=")) {
 				useCommandFlag("--metadata");
-				createMetadata = argument.substr(11);
+				final val = argument.substr(11);
+				createMetadata = val;
 				createMetadataSet = true;
 				markCreateSingleIssueFlag("metadata");
+				updateMetadataRaw = val;
+				updateMetadataSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--silent=")
@@ -1185,7 +1394,9 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--validate=")
 				|| StringTools.startsWith(argument, "--no-inherit-labels=")
 				|| StringTools.startsWith(argument, "--ephemeral=")
+				|| StringTools.startsWith(argument, "--persistent=")
 				|| StringTools.startsWith(argument, "--no-history=")
+				|| StringTools.startsWith(argument, "--history=")
 				|| StringTools.startsWith(argument, "--stdin=")
 				|| StringTools.startsWith(argument, "--allow-empty-description=")) {
 				final sep = argument.indexOf("=");
@@ -1207,6 +1418,7 @@ final class Parser {
 						createForceSet = true;
 						closeForce = enabled;
 						claimForce = enabled;
+						updateForce = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -1214,14 +1426,22 @@ final class Parser {
 						markCreateSingleIssueFlag("no-inherit-labels");
 					case "--ephemeral":
 						createEphemeral = enabled;
+						updateEphemeral = enabled;
+					case "--persistent":
+						updatePersistent = enabled;
 					case "--no-history":
 						createNoHistory = enabled;
+						updateNoHistory = enabled;
+					case "--history":
+						updateHistory = enabled;
 					case "--stdin":
 						createStdin = enabled;
 						markCreateSingleIssueFlag("stdin");
+						updateStdin = enabled;
 					case "--allow-empty-description":
 						createAllowEmptyDescription = enabled;
 						markCreateSingleIssueFlag("allow-empty-description");
+						updateAllowEmptyDescription = enabled;
 					case _:
 				}
 				continue;
@@ -1262,7 +1482,10 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--session=")) {
 				useCommandFlag("--session");
-				closeSession = argument.substr(10);
+				final val = argument.substr(10);
+				closeSession = val;
+				updateSession = val;
+				updateSessionSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--continue=")) {
@@ -1313,6 +1536,7 @@ final class Parser {
 				useCommandFlag("--title");
 				listTitle = argument.substr(8);
 				markCreateSingleIssueFlag("title");
+				updateTitleSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--spec=")) {
@@ -1370,6 +1594,7 @@ final class Parser {
 				useCommandFlag("--external-ref");
 				listExternalRef = argument.substr(15);
 				markCreateSingleIssueFlag("external-ref");
+				updateExternalRefSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--priority-min=")) {
@@ -1391,6 +1616,7 @@ final class Parser {
 				useCommandFlag("--parent");
 				listParent = argument.substr(9);
 				markCreateSingleIssueFlag("parent");
+				updateParentSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--mol-type=")) {
@@ -1604,14 +1830,20 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--if-assignee=")) {
 				useCommandFlag("--if-assignee");
-				claimIfAssignee = argument.substr(14);
+				final val = argument.substr(14);
+				claimIfAssignee = val;
 				claimIfAssigneeSet = true;
+				updateIfAssignee = val;
+				updateIfAssigneeSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--if-status=")) {
 				useCommandFlag("--if-status");
-				claimIfStatus = argument.substr(12);
+				final val = argument.substr(12);
+				claimIfStatus = val;
 				claimIfStatusSet = true;
+				updateIfStatus = val;
+				updateIfStatusSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--watch=")
@@ -1676,6 +1908,46 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--author=")) {
 				useCommandFlag("--author");
 				commentAuthor = argument.substr(9);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--acceptance-criteria=")) {
+				useCommandFlag("--acceptance-criteria");
+				updateAcceptanceCriteria = argument.substr(22);
+				updateAcceptanceCriteriaSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--add-label=")) {
+				useCommandFlag("--add-label");
+				addCommaSeparated(updateAddLabels, argument.substr(12));
+				updateAddLabelsSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--remove-label=")) {
+				useCommandFlag("--remove-label");
+				addCommaSeparated(updateRemoveLabels, argument.substr(15));
+				updateRemoveLabelsSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--set-labels=")) {
+				useCommandFlag("--set-labels");
+				addCommaSeparated(updateSetLabels, argument.substr(13));
+				updateSetLabelsSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--await-id=")) {
+				useCommandFlag("--await-id");
+				updateAwaitId = argument.substr(11);
+				updateAwaitIdSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--set-metadata=")) {
+				useCommandFlag("--set-metadata");
+				updateSetMetadata.push(argument.substr(15));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--unset-metadata=")) {
+				useCommandFlag("--unset-metadata");
+				updateUnsetMetadata.push(argument.substr(17));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--verbose=")) {
@@ -1743,7 +2015,7 @@ final class Parser {
 					expectedValue = ListStatus;
 				case "-s":
 					useCommandFlag(argument);
-					expectedValue = ShortS;
+					expectedValue = updateCommand ? ListStatus : ShortS;
 				case "--assignee" | "-a":
 					useCommandFlag(argument);
 					if (argument == "-a" && queryCommand)
@@ -1772,37 +2044,37 @@ final class Parser {
 					expectedValue = CreateGraphFile;
 				case "--description":
 					useCommandFlag(argument);
-					expectedValue = CreateDescription;
+					expectedValue = updateCommand ? UpdateDescription : CreateDescription;
 				case "--body":
 					useCommandFlag(argument);
-					expectedValue = CreateBody;
+					expectedValue = updateCommand ? UpdateBody : CreateBody;
 				case "--message" | "-m":
 					useCommandFlag(argument);
-					expectedValue = closeCommand ? CloseMessage : CreateMessage;
+					expectedValue = closeCommand ? CloseMessage : (updateCommand ? UpdateMessage : CreateMessage);
 				case "--body-file":
 					useCommandFlag(argument);
-					expectedValue = CreateBodyFile;
+					expectedValue = updateCommand ? UpdateBodyFile : CreateBodyFile;
 				case "--description-file":
 					useCommandFlag(argument);
-					expectedValue = CreateDescriptionFile;
+					expectedValue = updateCommand ? UpdateDescriptionFile : CreateDescriptionFile;
 				case "--design":
 					useCommandFlag(argument);
-					expectedValue = CreateDesign;
+					expectedValue = updateCommand ? UpdateDesign : CreateDesign;
 				case "--design-file":
 					useCommandFlag(argument);
-					expectedValue = CreateDesignFile;
+					expectedValue = updateCommand ? UpdateDesignFile : CreateDesignFile;
 				case "--acceptance":
 					useCommandFlag(argument);
-					expectedValue = CreateAcceptance;
+					expectedValue = updateCommand ? UpdateAcceptance : CreateAcceptance;
 				case "--notes":
 					useCommandFlag(argument);
-					expectedValue = CreateNotes;
+					expectedValue = updateCommand ? UpdateNotes : CreateNotes;
 				case "--append-notes":
 					useCommandFlag(argument);
-					expectedValue = CreateAppendNotes;
+					expectedValue = updateCommand ? UpdateAppendNotes : CreateAppendNotes;
 				case "--spec-id":
 					useCommandFlag(argument);
-					expectedValue = CreateSpecId;
+					expectedValue = updateCommand ? UpdateSpecId : CreateSpecId;
 				case "--labels":
 					useCommandFlag(argument);
 					markCreateSingleIssueFlag("labels");
@@ -1842,13 +2114,13 @@ final class Parser {
 					expectedValue = CreateEventPayload;
 				case "--due":
 					useCommandFlag(argument);
-					expectedValue = CreateDue;
+					expectedValue = updateCommand ? UpdateDue : CreateDue;
 				case "--defer":
 					useCommandFlag(argument);
-					expectedValue = CreateDefer;
+					expectedValue = updateCommand ? UpdateDefer : CreateDefer;
 				case "--metadata":
 					useCommandFlag(argument);
-					expectedValue = CreateMetadata;
+					expectedValue = updateCommand ? UpdateMetadata : CreateMetadata;
 				case "--silent":
 					useCommandFlag(argument);
 					createSilent = true;
@@ -1862,6 +2134,7 @@ final class Parser {
 					closeForce = true;
 					claimForce = true;
 					claimForceSet = true;
+					updateForce = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -1872,16 +2145,26 @@ final class Parser {
 				case "--ephemeral":
 					useCommandFlag(argument);
 					createEphemeral = true;
+					updateEphemeral = true;
+				case "--persistent":
+					useCommandFlag(argument);
+					updatePersistent = true;
 				case "--no-history":
 					useCommandFlag(argument);
 					createNoHistory = true;
+					updateNoHistory = true;
+				case "--history":
+					useCommandFlag(argument);
+					updateHistory = true;
 				case "--stdin":
 					useCommandFlag(argument);
 					createStdin = true;
+					updateStdin = true;
 					markCreateSingleIssueFlag("stdin");
 				case "--allow-empty-description":
 					useCommandFlag(argument);
 					createAllowEmptyDescription = true;
+					updateAllowEmptyDescription = true;
 					markCreateSingleIssueFlag("allow-empty-description");
 				case "--no-cycle-check":
 					useCommandFlag(argument);
@@ -1965,12 +2248,35 @@ final class Parser {
 					useCommandFlag(argument);
 					queryParseOnly = true;
 				case "--days" | "-d":
-					// -d is --description on `create`, --max-depth on `dep tree`, and --days on `stale`.
+					// -d is --description on `create`/`update`, --max-depth on `dep tree`, and --days on `stale`.
 					useCommandFlag(argument);
 					if (argument == "-d" && createCommand)
 						expectedValue = CreateDescription;
+					else if (argument == "-d" && updateCommand)
+						expectedValue = UpdateDescription;
 					else
 						expectedValue = IntegerValue(DaysFlag, argument);
+				case "--acceptance-criteria":
+					useCommandFlag(argument);
+					expectedValue = UpdateAcceptanceCriteria;
+				case "--add-label":
+					useCommandFlag(argument);
+					expectedValue = UpdateAddLabel;
+				case "--remove-label":
+					useCommandFlag(argument);
+					expectedValue = UpdateRemoveLabel;
+				case "--set-labels":
+					useCommandFlag(argument);
+					expectedValue = UpdateSetLabels;
+				case "--await-id":
+					useCommandFlag(argument);
+					expectedValue = UpdateAwaitId;
+				case "--set-metadata":
+					useCommandFlag(argument);
+					expectedValue = UpdateSetMetadata;
+				case "--unset-metadata":
+					useCommandFlag(argument);
+					expectedValue = UpdateUnsetMetadata;
 				case "--max-depth":
 					useCommandFlag(argument);
 					expectedValue = IntegerValue(MaxDepthFlag, argument);
@@ -2021,10 +2327,10 @@ final class Parser {
 					expectedValue = IntegerValue(MaxRowsFlag, argument);
 				case "--if-assignee":
 					useCommandFlag(argument);
-					expectedValue = IfAssignee;
+					expectedValue = updateCommand ? UpdateIfAssignee : IfAssignee;
 				case "--if-status":
 					useCommandFlag(argument);
-					expectedValue = IfStatus;
+					expectedValue = updateCommand ? UpdateIfStatus : IfStatus;
 				case "--reverse" | "-r":
 					useCommandFlag(argument);
 					if (argument == "-r" && unclaimCommand)
@@ -2047,7 +2353,7 @@ final class Parser {
 					expectedValue = CloseReasonFile;
 				case "--session":
 					useCommandFlag(argument);
-					expectedValue = CloseSession;
+					expectedValue = updateCommand ? UpdateSession : CloseSession;
 				case "--continue":
 					useCommandFlag(argument);
 					closeContinue = true;
@@ -2619,6 +2925,81 @@ final class Parser {
 			};
 		}
 
+		function makeUpdateInvocation():UpdateInvocation {
+			return {
+				issueIds: positional.length > 1 ? positional.slice(1) : [],
+				status: listStatus,
+				statusSet: updateStatusSet,
+				priority: listPriorityRaw == null ? "" : listPriorityRaw,
+				prioritySet: updatePrioritySet,
+				title: listTitle,
+				titleSet: updateTitleSet,
+				issueType: typeFlag,
+				issueTypeSet: updateTypeSet,
+				assignee: listAssignee,
+				assigneeSet: updateAssigneeSet,
+				description: updateDescription,
+				descriptionSet: updateDescriptionSet,
+				body: updateBody,
+				bodySet: updateBodySet,
+				message: updateMessage,
+				messageSet: updateMessageSet,
+				bodyFile: updateBodyFile,
+				bodyFileSet: updateBodyFileSet,
+				descriptionFile: updateDescriptionFile,
+				descriptionFileSet: updateDescriptionFileSet,
+				stdinFlag: updateStdin,
+				allowEmptyDescription: updateAllowEmptyDescription,
+				design: updateDesign,
+				designSet: updateDesignSet,
+				designFile: updateDesignFile,
+				designFileSet: updateDesignFileSet,
+				notes: updateNotes,
+				notesSet: updateNotesSet,
+				appendNotes: updateAppendNotes,
+				appendNotesSet: updateAppendNotesSet,
+				acceptance: updateAcceptance,
+				acceptanceSet: updateAcceptanceSet,
+				acceptanceCriteria: updateAcceptanceCriteria,
+				acceptanceCriteriaSet: updateAcceptanceCriteriaSet,
+				externalRef: listExternalRef,
+				externalRefSet: updateExternalRefSet,
+				specId: updateSpecId,
+				specIdSet: updateSpecIdSet,
+				estimate: updateEstimate,
+				addLabels: updateAddLabels,
+				addLabelsSet: updateAddLabelsSet,
+				removeLabels: updateRemoveLabels,
+				removeLabelsSet: updateRemoveLabelsSet,
+				setLabels: updateSetLabels,
+				setLabelsSet: updateSetLabelsSet,
+				parent: listParent,
+				parentSet: updateParentSet,
+				awaitId: updateAwaitId,
+				awaitIdSet: updateAwaitIdSet,
+				due: updateDue,
+				dueSet: updateDueSet,
+				defer: updateDefer,
+				deferSet: updateDeferSet,
+				ephemeralSet: updateEphemeral,
+				persistentSet: updatePersistent,
+				noHistorySet: updateNoHistory,
+				historySet: updateHistory,
+				metadataRaw: updateMetadataRaw,
+				metadataSet: updateMetadataSet,
+				setMetadata: updateSetMetadata,
+				unsetMetadata: updateUnsetMetadata,
+				claim: readyClaim,
+				force: updateForce,
+				ifAssignee: updateIfAssignee,
+				ifAssigneeSet: updateIfAssigneeSet,
+				ifStatus: updateIfStatus,
+				ifStatusSet: updateIfStatusSet,
+				session: updateSession,
+				sessionSet: updateSessionSet
+			};
+		}
+
 		function makeGraphInvocation():GraphInvocation {
 			var view = "";
 			// Upstream renders --all in another branch, where --html outranks --dot.
@@ -2760,16 +3141,7 @@ final class Parser {
 					ifAssigneeSet: false,
 					reason: ""
 				},
-				update: {
-					issueIds: [],
-					claim: false,
-					force: false,
-					ifAssignee: "",
-					ifAssigneeSet: false,
-					ifStatus: "",
-					ifStatusSet: false,
-					hasNonClaimFlag: false
-				}
+				update: makeUpdateInvocation()
 			});
 		}
 		var helpCommand = false;
@@ -3260,16 +3632,7 @@ final class Parser {
 					ifAssigneeSet: claimIfAssigneeSet,
 					reason: unclaimReason
 				},
-				update: {
-					issueIds: name == "update" ? positional.slice(1) : [],
-					claim: updateClaim,
-					force: claimForce,
-					ifAssignee: claimIfAssignee,
-					ifAssigneeSet: claimIfAssigneeSet,
-					ifStatus: claimIfStatus,
-					ifStatusSet: claimIfStatusSet,
-					hasNonClaimFlag: false
-				}
+				update: makeUpdateInvocation()
 			});
 		}
 		if (name == "version")
@@ -3446,6 +3809,22 @@ final class Parser {
 				return usageFailure(listArgumentsRefusal(positional.slice(1)));
 			return parsedCommand(Command.List);
 		}
+		if (name == "update") {
+			if (!showHelp && updateForce && updateIfAssigneeSet)
+				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
+			if (!showHelp && positional.length <= 1) {
+				final fallbackEnv = environment.value("BD_LAST_TOUCHED_FALLBACK");
+				final allowFallback = switch fallbackEnv {
+					case "1": true;
+					case "0": false;
+					case _: stdinIsTerminal();
+				};
+				if (!allowFallback)
+					return
+						usageFailure("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)");
+			}
+			return parsedCommand(Command.Update);
+		}
 		if (name == "show" || name == "view")
 			return parsedCommand(Command.Show);
 		if (name == "unclaim") {
@@ -3454,20 +3833,6 @@ final class Parser {
 			if (!showHelp && positional.length < 2)
 				return usageFailure("requires at least 1 arg(s), only received 0");
 			return parsedCommand(Command.Unclaim);
-		}
-		if (name == "update") {
-			if (!showHelp && claimForceSet && claimIfAssigneeSet)
-				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
-			if (!showHelp && positional.length < 2) {
-				final fallbackEnv = environment.value("BD_LAST_TOUCHED_FALLBACK");
-				final allowFallback = if (fallbackEnv == "1") true; else if (fallbackEnv == "0") false; else stdinIsTerminal();
-				if (!allowFallback)
-					return
-						usageFailure("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)");
-			}
-			if (!showHelp && !updateClaim)
-				return unavailableUsage(UPDATE_NON_CLAIM_UNAVAILABLE);
-			return parsedCommand(Command.Update);
 		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).
 		if (name == "snapshot") {
@@ -3614,7 +3979,7 @@ final class Parser {
 			case [PriorityMaxFlag, "count"]: "--priority-max";
 			case [DaysFlag, "stale"]: "-d, --days";
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
-			case [EstimateFlag, "create" | "new"]: "-e, --estimate";
+			case [EstimateFlag, "create" | "new" | "update"]: "-e, --estimate";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -3748,15 +4113,15 @@ final class Parser {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close --message. */
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate. */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
-			case "e": createCommand ? ValueShorthand : UnknownShorthand;
+			case "e": (createCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
-			case "m": (createCommand || closeCommand) ? ValueShorthand : UnknownShorthand;
+			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "h" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
 			case _: UnknownShorthand;
@@ -3775,7 +4140,7 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -3783,7 +4148,8 @@ final class Parser {
 			final flagArgument = "-" + rest;
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
-			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand) {
+			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
+				updateCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -3848,21 +4214,25 @@ final class Parser {
 			case "--query": name != "search";
 			case "--parse-only": name != "query";
 			case "--days": name != "stale";
-			// -d is --description in `create`, --days in `stale`, and --max-depth in `dep tree`.
-			case "-d": name != "stale" && !depTree && !isCreate;
+			// -d is --description in `create`/`update`, --days in `stale`, and --max-depth in `dep tree`.
+			case "-d": name != "stale" && !depTree && !isCreate && name != "update";
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
 			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update";
-			case "--message" | "-m": !isCreate && name != "close" && name != "done";
-			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next" | "--session":
+			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
+			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next":
 				name != "close" && name != "done";
+			case "--session": name != "close" && name != "done" && name != "update";
 			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
 			case "--author": !(name == "comments" && subcommand == "add");
-			case "--graph" | "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--design" | "--design-file" | "--acceptance" |
-				"--notes" | "--append-notes" | "--spec-id" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" |
-				"--estimate" | "-e" | "--storage-class" | "--event-category" | "--event-actor" | "--event-target" | "--event-payload" | "--due" | "--defer" |
-				"--metadata" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels" | "--ephemeral" | "--no-history" | "--allow-empty-description": !isCreate;
+			case "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--allow-empty-description" | "--design" | "--design-file" |
+				"--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" |
+				"--no-history": !isCreate && name != "update";
+			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" | "--set-metadata" |
+				"--unset-metadata": name != "update";
+			case "--graph" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
+				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -3907,6 +4277,7 @@ final class Parser {
 				&& !(name == "history" && typed == "--limit")
 				&& !(name == "comments" && subcommand == "add" && typed == "-a")
 				&& !((name == "close" || name == "done" || name == "reopen") && typed == "-r")
+				&& !(name == "update" && isUpdateFlag(typed))
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"));
 		};
 	}
@@ -3915,6 +4286,13 @@ final class Parser {
 		return switch flag {
 			case "--title" | "--status" | "-s" | "--priority" | "-p" | "--type" | "-t" | "--assignee" | "-a" | "--label" | "-l" | "--external-ref" |
 				"--parent" | "--deps" | "--mol-type" | "--wisp-type": true;
+			case _: false;
+		};
+	}
+
+	static function isUpdateFlag(flag:String):Bool {
+		return switch flag {
+			case "--status" | "-s" | "--priority" | "-p" | "--title" | "--type" | "-t" | "--assignee" | "-a" | "--external-ref" | "--parent" | "--claim": true;
 			case _: false;
 		};
 	}

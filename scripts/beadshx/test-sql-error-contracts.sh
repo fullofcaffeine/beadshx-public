@@ -202,7 +202,7 @@ compare_time_contract() {
 # run real git in repositories that they create below this disposable fixture,
 # the branch worktree deadline contract runs a fake git that it writes there,
 # and the profile contract writes its profiles there too.
-for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors unit_of_work claim_write write_resolution comment_write create_write render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts server_open_native git_history branch_worktree_deadline workspace_location profile_artifacts watch_lifecycle time_parsing complete_issue_row; do
+for contract in storage_errors storage_relation_errors storage_summary_errors storage_read_cleanup_errors unit_of_work claim_write write_resolution comment_write create_write update_write render_metadata raw_metadata_output nullable_issue_strings native_issue_math sql_comment_reader sql_comment_details server_driver_timeouts server_open_native git_history branch_worktree_deadline workspace_location profile_artifacts watch_lifecycle time_parsing complete_issue_row; do
     npx --no-install haxe "test/$contract/compile.hxml" -D go_no_build
     # This authored Go observer checks the generated Haxe boundary directly.
     # Keep this contract last so its test cannot leak into another generation.
@@ -221,6 +221,9 @@ for contract in storage_errors storage_relation_errors storage_summary_errors st
             ;;
         create_write)
             go test -tags=gms_pure_go ./test/create_write -run '^TestCreateHashAndContentParityMatchesUpstream$' -count=1
+            (cd "$fixture_root/generated/go" && TZ=America/Chicago go run -tags=gms_pure_go ./bdhx)
+            ;;
+        update_write)
             (cd "$fixture_root/generated/go" && TZ=America/Chicago go run -tags=gms_pure_go ./bdhx)
             ;;
         nullable_issue_strings)

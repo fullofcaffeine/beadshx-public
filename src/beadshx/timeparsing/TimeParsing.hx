@@ -114,7 +114,7 @@ final class TimeParsing {
 	}
 
 	/**
-		Parses `--due` or `--defer` for `bd create` against `TimePkg.now()`,
+		Parses `--due` or `--defer` for `bd create` / `bd update` against `TimePkg.now()`,
 		returning the UTC MySQL `DATETIME` string, RFC3339Nano JSON text,
 		future/past predicates, and local wall-clock display (`t.Local().Format(...)`)
 		so portable CLI code never touches native `time.Time` values directly.

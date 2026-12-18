@@ -7,6 +7,8 @@ import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
 import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
+import beadshx.store.UpdateRules.UpdateIssueRequest;
+import beadshx.store.UpdateRules.UpdateTxResult;
 
 /**
 	Platform-selected embedded Dolt write boundary (M09).
@@ -130,4 +132,16 @@ interface EmbeddedWritePort {
 		commands like `bd unclaim id1 id2`). Clean no-op when nothing is pending.
 	**/
 	function commitPendingTables(beadsDir:String, databaseName:String, tables:Array<String>, commitMessage:String, commitAuthor:String):StoreResult<Bool>;
+
+	/**
+		Applies one guarded `bd update` mutation atomically inside one embedded
+		Dolt unit-of-work transaction (`SqlUpdateWriter.updateIssueInTx`).
+	**/
+	function updateIssue(beadsDir:String, databaseName:String, request:UpdateIssueRequest, commitNow:Bool):StoreResult<UpdateTxResult>;
+
+	/**
+		Commits any remaining dirty working-set tables after a `bd update` loop
+		when `commitNow` is true (`cmd/bd/update.go:605`).
+	**/
+	function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool>;
 }

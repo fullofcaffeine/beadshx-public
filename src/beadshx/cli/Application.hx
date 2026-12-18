@@ -185,6 +185,25 @@ import beadshx.cli.CommentsView.renderCommentJson;
 import beadshx.cli.CommentsView.renderCommentsJson;
 import beadshx.cli.CommentsView.resolveCommentAddText;
 import beadshx.cli.CommentsView.rfc3339Millis;
+import beadshx.cli.UpdateView.EXIT_GUARD_MISMATCH;
+import beadshx.cli.UpdateView.UPDATE_ROUTE_UNAVAILABLE;
+import beadshx.cli.UpdateView.UpdateIdFailure;
+import beadshx.cli.UpdateView.renderNotesReplacementWarning;
+import beadshx.cli.UpdateView.renderUpdateFailuresHuman;
+import beadshx.cli.UpdateView.renderUpdateFailuresJson;
+import beadshx.cli.UpdateView.renderUpdateHuman;
+import beadshx.cli.UpdateView.resolveUpdateDescription;
+import beadshx.cli.UpdateView.resolveUpdateDesign;
+import beadshx.cli.UpdateView.resolveUpdateMetadata;
+import beadshx.cli.UpdateView.updateHelp;
+import beadshx.domain.IssuePriority;
+import beadshx.store.UpdateRules;
+import beadshx.store.UpdateRules.PersistenceMode;
+import beadshx.store.UpdateRules.UpdateFieldValue;
+import beadshx.store.UpdateRules.UpdateIssuePatch;
+import beadshx.store.UpdateRules.UpdateIssueRequest;
+import beadshx.store.UpdateRules.UpdateNullableText;
+import beadshx.timeparsing.TimeParsing;
 import beadshx.cli.EventsView.eventsExportHelp;
 import beadshx.cli.EventsView.eventsHelp;
 import beadshx.cli.EventsView.eventsTailHelp;
@@ -251,16 +270,10 @@ import beadshx.cli.HistoryView.renderHistoryText;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
 import beadshx.cli.ClaimView.READY_CLAIM_ROUTE_UNAVAILABLE;
 import beadshx.cli.ClaimView.UNCLAIM_ROUTE_UNAVAILABLE;
-import beadshx.cli.ClaimView.UPDATE_CLAIM_ROUTE_UNAVAILABLE;
-import beadshx.cli.ClaimView.UpdateClaimFailure;
 import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
 import beadshx.cli.ClaimView.renderReadyClaimHuman;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
-import beadshx.cli.ClaimView.renderUpdateClaimHuman;
-import beadshx.cli.ClaimView.renderUpdateFailuresHuman;
-import beadshx.cli.ClaimView.renderUpdateFailuresJson;
 import beadshx.cli.ClaimView.unclaimHelp;
-import beadshx.cli.ClaimView.updateHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
@@ -1130,6 +1143,8 @@ final class Application {
 				runBlocked(invocation);
 			case Comments | CommentsAdd:
 				runComments(invocation);
+			case Update:
+				runWithIssueQuery(invocation, (query, location) -> runUpdate(invocation, location, query));
 			case History:
 				runWithIssueQuery(invocation, (query, location) -> runHistoryQuery(invocation, location, query));
 			case Events:
@@ -1165,8 +1180,6 @@ final class Application {
 				runShow(invocation);
 			case Unclaim:
 				runWithIssueQuery(invocation, (query, location) -> runUnclaim(invocation, location, query));
-			case Update:
-				runWithIssueQuery(invocation, (query, location) -> runUpdateClaim(invocation, location, query));
 			case Snapshot:
 				runSnapshot(invocation);
 		};
@@ -4496,6 +4509,452 @@ final class Application {
 		return 0;
 	}
 
+	/**
+		Upstream `updateCmd` (`cmd/bd/update.go`) as an M09 embedded-only write
+		over `EmbeddedWriteAccess` -> `SqlUpdateWriter`.
+
+		Honors `--readonly` / `readonly`, refuses server-mode and proxied
+		workspaces in M09, validates all update flags, conditional CAS guards
+		(`--if-assignee` / `--if-status` -> exit 13 when every failure is a guard
+		mismatch), live-claim reassign fence + `--force`, close policy + `--force`,
+		`--defer=""` clearing `deferred` -> `open`, `--notes` replacement warning,
+		per-ID partial-failure semantics, post-loop `commitPendingUpdate`, and
+		`.beads/last-touched`.
+	**/
+	function runUpdate(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("update", true));
+		if (invocation.global || location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(UPDATE_ROUTE_UNAVAILABLE));
+
+		final req = invocation.update;
+		final strayErr = UpdateRules.errStrayFlagValuePositional(req.issueIds);
+		if (strayErr != null)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(strayErr)));
+
+		final rawIds = req.issueIds.copy();
+		if (rawIds.length == 0) {
+			final lastTouched = store.lastTouchedId(location.path);
+			if (lastTouched == "")
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageMissingArgument, CauseMessage("no issue ID provided and no last touched issue")));
+			rawIds.push(lastTouched);
+		}
+
+		var statusField:UpdateFieldValue<String> = FieldUnset;
+		var closedBySessionField:UpdateFieldValue<String> = FieldUnset;
+		if (req.statusSet) {
+			statusField = FieldSet(req.status);
+			if (req.status == "closed") {
+				final sessionId = req.sessionSet ? req.session : environmentValue("CLAUDE_SESSION_ID");
+				if (sessionId != "")
+					closedBySessionField = FieldSet(sessionId);
+			}
+		}
+
+		var priorityField:UpdateFieldValue<Int> = FieldUnset;
+		if (req.prioritySet) {
+			switch IssuePriority.parse(req.priority) {
+				case Valid(p):
+					priorityField = FieldSet(p.toInt());
+				case Invalid(_):
+					return runFailure(invocation.output,
+						handleErrorRespectJson(UsageInvalidFlagValue,
+							CauseMessage('invalid priority ${goQuote(req.priority)} (expected 0-4 or P0-P4, not words like high/medium/low)')));
+			}
+		}
+
+		var titleField:UpdateFieldValue<String> = FieldUnset;
+		if (req.titleSet) {
+			if (goTrimSpace(req.title) == "")
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("title cannot be empty")));
+			titleField = FieldSet(req.title);
+		}
+
+		var descriptionField:UpdateFieldValue<String> = FieldUnset;
+		switch resolveUpdateDescription(req, BodyFileReader.read, goQuote) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(resolved):
+				if (resolved.changed)
+					descriptionField = FieldSet(resolved.value);
+		}
+
+		var designField:UpdateFieldValue<String> = FieldUnset;
+		switch resolveUpdateDesign(req, BodyFileReader.read) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(resolved):
+				if (resolved.changed)
+					designField = FieldSet(resolved.value);
+		}
+
+		var notesField:UpdateFieldValue<String> = FieldUnset;
+		var appendNotesField:UpdateFieldValue<String> = FieldUnset;
+		if (req.notesSet && req.appendNotesSet)
+			return runFailure(invocation.output, handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify both --notes and --append-notes")));
+		else if (req.notesSet)
+			notesField = FieldSet(req.notes);
+		else if (req.appendNotesSet)
+			appendNotesField = FieldSet(req.appendNotes);
+
+		var acceptanceField:UpdateFieldValue<String> = FieldUnset;
+		if (req.acceptanceSet && req.acceptanceCriteriaSet && req.acceptance != req.acceptanceCriteria)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify both --acceptance and --acceptance-criteria with different values")));
+		else if (req.acceptanceSet)
+			acceptanceField = FieldSet(req.acceptance);
+		else if (req.acceptanceCriteriaSet)
+			acceptanceField = FieldSet(req.acceptanceCriteria);
+
+		final externalRefField:UpdateNullableText = req.externalRefSet ? (req.externalRef == "" ? NullableClear : NullableSet(req.externalRef)) : NullableUnset;
+		final specIdField:UpdateFieldValue<String> = req.specIdSet ? FieldSet(req.specId) : FieldUnset;
+
+		var estimateField:UpdateFieldValue<Int> = FieldUnset;
+		switch req.estimate {
+			case IntAbsent:
+			case IntPresent(val):
+				if (val < 0)
+					return runFailure(invocation.output,
+						handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("estimate must be a non-negative number of minutes")));
+				estimateField = FieldSet(val);
+		}
+
+		final assigneeField:UpdateFieldValue<String> = req.assigneeSet ? FieldSet(req.assignee) : FieldUnset;
+		final issueTypeField:UpdateFieldValue<String> = req.issueTypeSet ? FieldSet(beadshx.domain.IssueType.ofStored(req.issueType)
+			.normalize()
+			.toString()) : FieldUnset;
+
+		var parentField:UpdateFieldValue<String> = FieldUnset;
+		if (req.parentSet) {
+			if (req.parent == "") {
+				parentField = FieldSet("");
+			} else {
+				switch resolveDepEndpointWithRouting(location, invocation.global, query, req.parent) {
+					case DepEndpointRoutedElsewhere:
+						return runRoutedLookupRefusal(invocation);
+					case DepEndpointResolved(resolvedParent):
+						parentField = FieldSet(resolvedParent);
+					case DepEndpointFailed(resolution):
+						if (resolution.match(ResolutionMissing(_)))
+							return runFailure(invocation.output, handleErrorRespectJson(NotFoundIssue, CauseMessage('parent issue ${req.parent} not found')));
+						return runFailure(invocation.output,
+							IssueIdResolver.mutationDiagnostic('resolving parent issue ${req.parent}', resolution, goQuote, ""));
+				}
+			}
+		}
+
+		final awaitIdField:UpdateFieldValue<String> = req.awaitIdSet ? FieldSet(req.awaitId) : FieldUnset;
+
+		var dueAtField:UpdateNullableText = NullableUnset;
+		if (req.dueSet) {
+			if (req.due == "") {
+				dueAtField = NullableClear;
+			} else {
+				switch TimeParsing.parseCreateDateTime(req.due) {
+					case CreateDateTimeFailed(_):
+						return runFailure(invocation.output,
+							handleErrorRespectJson(UsageInvalidFlagValue,
+								CauseMessage('invalid --due format ${goQuote(req.due)}. Examples: +6h, tomorrow, next monday, 2025-01-15')));
+					case CreateDateTimeParsed(parsed):
+						dueAtField = NullableSet(parsed.utcSql);
+				}
+			}
+		}
+
+		var deferUntilField:UpdateNullableText = NullableUnset;
+		var clearDeferStatus = false;
+		if (req.deferSet) {
+			if (req.defer == "") {
+				deferUntilField = NullableClear;
+				clearDeferStatus = true;
+			} else {
+				switch TimeParsing.parseCreateDateTime(req.defer) {
+					case CreateDateTimeFailed(_):
+						return runFailure(invocation.output,
+							handleErrorRespectJson(UsageInvalidFlagValue,
+								CauseMessage('invalid --defer format ${goQuote(req.defer)}. Examples: +1h, tomorrow, next monday, 2025-01-15')));
+					case CreateDateTimeParsed(parsed):
+						deferUntilField = NullableSet(parsed.utcSql);
+						if (parsed.inPast && invocation.output != Json) {
+							output.writeStderr('${terminalStyles().renderWarn("!")} Defer date ${goQuote(parsed.localDisplay)} is in the past. Issue will appear in bd ready immediately.\n');
+							output.writeStderr("  Did you mean a future date? Use --defer=+1h or --defer=tomorrow\n");
+						} else if (parsed.inFuture && !req.statusSet) {
+							statusField = FieldSet("deferred");
+						}
+				}
+			}
+		}
+
+		if (req.ephemeralSet && req.persistentSet)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify both --ephemeral and --persistent flags")));
+		if (req.noHistorySet && req.ephemeralSet)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify both --no-history and --ephemeral flags")));
+		if (req.noHistorySet && req.historySet)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot specify both --no-history and --history flags")));
+
+		final persistenceField:UpdateFieldValue<PersistenceMode> = if (req.ephemeralSet) {
+			FieldSet(PersistenceEphemeral);
+		} else if (req.noHistorySet) {
+			FieldSet(PersistenceNoHistory);
+		} else if (req.persistentSet || req.historySet) {
+			FieldSet(PersistencePersistent);
+		} else {
+			FieldUnset;
+		};
+
+		if (req.metadataSet && (req.setMetadata.length > 0 || req.unsetMetadata.length > 0))
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict, CauseMessage("cannot combine --metadata with --set-metadata or --unset-metadata")));
+
+		final mergeJson = switch resolveUpdateMetadata(req, BodyFileReader.read) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(value): value;
+		};
+		final setMetadataEntries = switch UpdateRules.parseSetMetadataFlags(req.setMetadata) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(entries): entries;
+		};
+		for (entry in setMetadataEntries) {
+			final keyErr = UpdateRules.validateMetadataKey(entry.key);
+			if (keyErr != null)
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage('invalid --set-metadata key: $keyErr')));
+		}
+		for (key in req.unsetMetadata) {
+			final keyErr = UpdateRules.validateMetadataKey(key);
+			if (keyErr != null)
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage('invalid --unset-metadata key: $keyErr')));
+		}
+
+		final basePatch:UpdateIssuePatch = {
+			title: titleField,
+			description: descriptionField,
+			design: designField,
+			acceptanceCriteria: acceptanceField,
+			notes: notesField,
+			appendNotes: appendNotesField,
+			specId: specIdField,
+			awaitId: awaitIdField,
+			status: statusField,
+			priority: priorityField,
+			issueType: issueTypeField,
+			assignee: assigneeField,
+			owner: FieldUnset,
+			closedBySession: closedBySessionField,
+			estimatedMinutes: estimateField,
+			externalRef: externalRefField,
+			dueAt: dueAtField,
+			deferUntil: deferUntilField,
+			labels: {
+				add: req.addLabels,
+				remove: req.removeLabels,
+				replace: req.setLabelsSet ? FieldSet(req.setLabels) : FieldUnset
+			},
+			parentId: parentField,
+			metadata: {
+				mergeJson: mergeJson,
+				setEntries: setMetadataEntries,
+				unsetKeys: req.unsetMetadata
+			},
+			persistence: persistenceField
+		};
+
+		if (!UpdateRules.hasAnyUpdateInPatch(basePatch) && !req.claim) {
+			output.writeStdout("No updates specified\n");
+			return 0;
+		}
+
+		final yamlCustomStatuses = config.list("status.custom");
+		final yamlCustomTypes = config.list("types.custom");
+		if (req.ifStatusSet) {
+			final storedStatuses = switch query.customStatuses(location.path, location.databaseName, invocation.global) {
+				case Success(rows): rows;
+				case Failure(_): beadshx.store.CustomConfig.DatabaseCustomStatuses.NoStoredStatuses;
+			};
+			final customStatusNames = [for (cs in effectiveCustomStatuses(storedStatuses, yamlCustomStatuses)) cs.name];
+			if (!UpdateRules.isValidStatusWithCustom(req.ifStatus, customStatusNames))
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidFlagValue,
+						CauseMessage('invalid --if-status ${goQuote(req.ifStatus)} (built-in: open, in_progress, blocked, deferred, closed, pinned, hooked; or configure custom statuses via \'bd config set status.custom\')')));
+		}
+
+		if ((req.ifAssigneeSet || req.ifStatusSet) && req.claim)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict,
+					CauseMessage("cannot combine --if-assignee/--if-status with --claim (--claim is already an atomic compare-and-set)")));
+
+		if ((req.ifAssigneeSet || req.ifStatusSet) && !UpdateRules.hasFieldUpdateForGuard(basePatch))
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageFlagConflict,
+					CauseMessage("--if-assignee/--if-status require at least one field update (e.g. -a, -s); label and parent edits are not covered by the guard")));
+
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		final maxTitleLen = config.getInt("output.title-length");
+		final nodeId = localNodeId(location);
+		final rawPools = storedConfigValue(location, ReadNothing, "claim.pools");
+		final claimPools = UpdateRules.parseClaimPools(rawPools != "" ? rawPools : config.getString("claim.pools"));
+
+		final updatedIssues = new Array<IssueListItem>();
+		final mutatedIds = new Array<String>();
+		final notesOverwrittenIds = new Array<String>();
+		final failures = new Array<UpdateIdFailure>();
+		var firstUpdatedId = "";
+
+		for (rawId in rawIds) {
+			final id = switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
+				case ReadElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case ReadHere(Failure(message)):
+					output.writeStderr('Error resolving $rawId: $message\n');
+					failures.push({id: rawId, error: 'resolving issue: $message', guardMismatch: false});
+					continue;
+				case ReadHere(Success(IssueMissing)):
+					final msg = causeText(issueNotFoundCause(rawId));
+					output.writeStderr('Error resolving $rawId: $msg\n');
+					failures.push({id: rawId, error: 'resolving issue: $msg', guardMismatch: false});
+					continue;
+				case ReadHere(Success(IssueFound(summary))):
+					summary.id;
+			};
+
+			final current = switch query.issueDetails(location.path, id, {includeDependents: false, includeComments: false, briefDependencies: false},
+				invocation.global) {
+				case Failure(message):
+					output.writeStderr('Error updating $id: $message\n');
+					failures.push({id: id, error: 'updating issue: $message', guardMismatch: false});
+					continue;
+				case Success(DetailsMissing):
+					output.writeStderr('Issue $rawId not found\n');
+					failures.push({id: rawId, error: "issue not found", guardMismatch: false});
+					continue;
+				case Success(DetailsFound(details)):
+					details;
+			};
+
+			final templateErr = UpdateRules.validateIssueUpdatable(id, current.longFields.template);
+			if (templateErr != null) {
+				output.writeStderr('$templateErr\n');
+				failures.push({id: rawId, error: templateErr, guardMismatch: false});
+				continue;
+			}
+
+			if (req.assigneeSet && !req.ifAssigneeSet && !req.claim) {
+				final reassignErr = UpdateRules.validateIssueReassignable(rawId, current.status, current.assignee, currentActor, req.assignee, claimPools,
+					req.force);
+				if (reassignErr != null) {
+					output.writeStderr('$reassignErr\n');
+					failures.push({id: rawId, error: reassignErr, guardMismatch: false});
+					continue;
+				}
+			}
+
+			final effectivePatch:UpdateIssuePatch = if (clearDeferStatus && !req.statusSet && current.status == "deferred") {
+				{
+					title: basePatch.title,
+					description: basePatch.description,
+					design: basePatch.design,
+					acceptanceCriteria: basePatch.acceptanceCriteria,
+					notes: basePatch.notes,
+					appendNotes: basePatch.appendNotes,
+					specId: basePatch.specId,
+					awaitId: basePatch.awaitId,
+					status: FieldSet("open"),
+					priority: basePatch.priority,
+					issueType: basePatch.issueType,
+					assignee: basePatch.assignee,
+					owner: basePatch.owner,
+					closedBySession: basePatch.closedBySession,
+					estimatedMinutes: basePatch.estimatedMinutes,
+					externalRef: basePatch.externalRef,
+					dueAt: basePatch.dueAt,
+					deferUntil: basePatch.deferUntil,
+					labels: basePatch.labels,
+					parentId: basePatch.parentId,
+					metadata: basePatch.metadata,
+					persistence: basePatch.persistence
+				};
+			} else {
+				basePatch;
+			};
+
+			final notesReplaced = UpdateRules.replacesExistingNotes(current.notes, effectivePatch.notes);
+			final updateReq:UpdateIssueRequest = {
+				actor: currentActor,
+				issueId: id,
+				nodeId: nodeId,
+				patch: effectivePatch,
+				claim: req.claim,
+				forceAssigneeTransfer: req.force && req.assigneeSet && !req.claim && !req.ifAssigneeSet,
+				forceClosePolicy: req.force,
+				expectedAssigneeSet: req.ifAssigneeSet,
+				expectedAssignee: req.ifAssignee,
+				expectedStatus: req.ifStatusSet ? req.ifStatus : null,
+				expectedVersion: null,
+				provenance: "",
+				yamlCustomStatuses: yamlCustomStatuses,
+				yamlCustomTypes: yamlCustomTypes
+			};
+
+			switch EmbeddedWriteAccess.updateIssue(location.path, location.databaseName, updateReq, commitNow) {
+				case Failure(message):
+					output.writeStderr('Error updating $rawId: $message\n');
+					failures.push({id: rawId, error: 'updating issue: $message', guardMismatch: UpdateRules.isGuardMismatchMessage(message)});
+				case Success(txResult):
+					if (firstUpdatedId == "")
+						firstUpdatedId = id;
+					if (txResult.changed)
+						mutatedIds.push(id);
+					if (notesReplaced)
+						notesOverwrittenIds.push(rawId);
+					updatedIssues.push(txResult.issue);
+					if (invocation.output == Human)
+						output.writeStdout(renderUpdateHuman(id, txResult.issue.title, terminalStyles(), maxTitleLen));
+			}
+		}
+
+		if (mutatedIds.length > 0) {
+			switch EmbeddedWriteAccess.commitPendingUpdate(location.path, location.databaseName, currentActor, mutatedIds, commitNow) {
+				case Success(_):
+				case Failure(message):
+					return runFailure(invocation.output, untypedErrorRespectJson('failed to commit pending update: $message'));
+			}
+		}
+
+		for (overwrittenId in notesOverwrittenIds)
+			output.writeStderr(renderNotesReplacementWarning(overwrittenId));
+
+		if (firstUpdatedId != "")
+			BodyFileReader.writeLastTouched(location.path, firstUpdatedId);
+
+		if (invocation.output == Json && updatedIssues.length > 0) {
+			final jsonExit = writeRenderedJsonStdout(renderBareIssuesJsonArray(updatedIssues));
+			if (jsonExit != 0)
+				return jsonExit;
+		}
+
+		if (failures.length > 0) {
+			var allGuard = true;
+			for (entry in failures)
+				if (!entry.guardMismatch) {
+					allGuard = false;
+					break;
+				}
+			if (invocation.output == Json)
+				output.writeStderr(renderUpdateFailuresJson(failures, rawIds.length, output.usesJsonEnvelope()));
+			else
+				output.writeStderr(renderUpdateFailuresHuman(failures, rawIds.length));
+			return allGuard ? EXIT_GUARD_MISMATCH : 1;
+		}
+		return 0;
+	}
+
 	/** Resolves the issue, then reads and prints its comments, in the order upstream commentsCmd does. */
 	function runCommentsQuery(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final request = invocation.comments;
@@ -5976,150 +6435,6 @@ final class Application {
 				return writeExit;
 		}
 		return hasFailure ? 1 : 0;
-	}
-
-	/**
-		Upstream `bd update [id...] --claim` (`cmd/bd/update.go`): honors
-		`--readonly` / `readonly` config, refuses server-mode and proxied writes
-		in M09, checks stray `=` positionals, validates `--if-status` before
-		rejecting `--claim` combined with `--if-assignee`/`--if-status`, supports
-		`BD_LAST_TOUCHED_FALLBACK` when 0 IDs are given, resolves each ID with
-		routing checks, and claims each issue atomically through
-		`EmbeddedWriteAccess.claimIssue`.
-	**/
-	function runUpdateClaim(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
-		final config = LayeredConfig.forWorkspace(location.path);
-		if (strictReadonly(invocation, config))
-			return runFailure(Human, readOnlyRefusal("update", true));
-		if (location.proxiedServer || opensServerStore(location))
-			return runFailure(invocation.output, unavailableInBuild(UPDATE_CLAIM_ROUTE_UNAVAILABLE));
-
-		final args = invocation.update;
-		for (rawId in args.issueIds) {
-			if (rawId.indexOf("=") >= 0) {
-				return runFailure(invocation.output,
-					handleErrorRespectJson(UsageInvalidArguments,
-						CauseMessage('positional argument ${goQuote(rawId)} contains \'=\', which no issue id does — this is a mis-typed flag value; repeat the flag per pair, e.g. --set-metadata a=1 --set-metadata b=2')));
-			}
-		}
-
-		if (args.ifStatusSet && !isValidUpdateStatus(args.ifStatus, location, config, query, invocation.global)) {
-			return runFailure(invocation.output,
-				handleErrorRespectJson(UsageInvalidFlagValue,
-					CauseMessage('invalid --if-status ${goQuote(args.ifStatus)} (built-in: open, in_progress, blocked, deferred, closed, pinned, hooked; or configure custom statuses via \'bd config set status.custom\')')));
-		}
-		if (args.ifAssigneeSet || args.ifStatusSet) {
-			return runFailure(invocation.output,
-				handleErrorRespectJson(UsageFlagConflict,
-					CauseMessage("cannot combine --if-assignee/--if-status with --claim (--claim is already an atomic compare-and-set)")));
-		}
-
-		final rawIds = if (args.issueIds.length > 0) {
-			args.issueIds;
-		} else {
-			final lastTouchedPath = Path.join([location.path, "last-touched"]);
-			final lastTouched = sys.FileSystem.exists(lastTouchedPath) ? goTrimSpace(sys.io.File.getContent(lastTouchedPath)) : "";
-			if (lastTouched == "")
-				return runFailure(invocation.output,
-					handleErrorRespectJson(UsageInvalidArguments, CauseMessage("no issue ID provided and no last touched issue")));
-			[lastTouched];
-		};
-
-		final resolvedEntries = new Array<{rawId:String, resolvedId:Null<String>, lookupError:Null<String>}>();
-		for (rawId in rawIds) {
-			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
-				case ReadElsewhere:
-					return runRoutedLookupRefusal(invocation);
-				case ReadHere(Failure(message)):
-					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: message});
-				case ReadHere(Success(IssueMissing)):
-					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: 'no issue found matching ${goQuote(rawId)}'});
-				case ReadHere(Success(IssueFound(found))):
-					resolvedEntries.push({rawId: rawId, resolvedId: found.id, lookupError: null});
-			}
-		}
-
-		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
-		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
-		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
-		final currentActor = actor.resolve(invocation.actor);
-		final nodeId = goTrimSpace(config.getString("node_id"));
-		final updatedIssues = new Array<IssueListItem>();
-		final failures = new Array<UpdateClaimFailure>();
-
-		for (entry in resolvedEntries) {
-			if (entry.resolvedId == null) {
-				final message = entry.lookupError != null ? entry.lookupError : 'no issue found matching ${goQuote(entry.rawId)}';
-				output.writeStderr('Error resolving ${entry.rawId}: ${message}\n');
-				failures.push({id: entry.rawId, action: "resolving issue", message: message});
-				continue;
-			}
-			switch EmbeddedWriteAccess.claimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, nodeId, commitNow) {
-				case Failure(message):
-					output.writeStderr('Error updating ${entry.rawId}: ${message}\n');
-					failures.push({id: entry.rawId, action: "updating issue", message: message});
-				case Success(claimed):
-					updatedIssues.push(claimed);
-					if (invocation.output == Human)
-						output.writeStdout(renderUpdateClaimHuman(claimed.id, claimed.title, terminalStyles()));
-			}
-		}
-
-		if (invocation.output == Json && updatedIssues.length > 0) {
-			final writeExit = writeRenderedJsonStdout(renderBareIssuesJsonArray(updatedIssues));
-			if (writeExit != 0)
-				return writeExit;
-		}
-		if (failures.length > 0) {
-			if (invocation.output == Json)
-				output.writeStderr(renderUpdateFailuresJson(failures, rawIds.length, output.usesJsonEnvelope()));
-			else
-				output.writeStderr(renderUpdateFailuresHuman(failures, rawIds.length));
-			return 1;
-		}
-		return 0;
-	}
-
-	/** Whether `status` is a built-in Beads status or a configured custom status (`updateGuardsFromFlags`). */
-	static function isValidUpdateStatus(status:String, location:WorkspaceLocation, config:LayeredConfig, query:IssueQueryPort, global:Bool):Bool {
-		switch status {
-			case "open" | "in_progress" | "blocked" | "deferred" | "closed" | "pinned" | "hooked":
-				return true;
-			case _:
-		}
-		switch query.customStatuses(location.path, location.databaseName, global) {
-			case Failure(_):
-				for (custom in effectiveCustomStatuses(NoStoredStatuses, config.list("status.custom")))
-					if (custom.name == status)
-						return true;
-			case Success(stored):
-				for (custom in effectiveCustomStatuses(stored, config.list("status.custom")))
-					if (custom.name == status)
-						return true;
-		}
-		return false;
-	}
-
-	/** Renders bare `[]*types.Issue` JSON (without `*WithCounts` counts or dependencies), as `bd update --json` and `bd unclaim --json` print. */
-	static function renderBareIssuesJsonArray(issues:Array<IssueListItem>):StoreResult<String> {
-		if (issues.length == 0)
-			return Success("[]\n");
-		final lines = ["["];
-		for (index in 0...issues.length) {
-			final issue = issues[index];
-			final fields = switch renderIssueFields(issue, false, "    ", issue.labels) {
-				case Failure(message): return Failure(message);
-				case Success(value): value;
-			};
-			lines.push("  {");
-			for (fieldIndex in 0...fields.length) {
-				final suffix = fieldIndex == fields.length - 1 ? "" : ",";
-				lines.push('    ${fields[fieldIndex]}${suffix}');
-			}
-			lines.push(index == issues.length - 1 ? "  }" : "  },");
-		}
-		lines.push("]");
-		return Success(lines.join("\n") + "\n");
 	}
 
 	/** The proxied route's view, after it gathered its input. */
@@ -9108,6 +9423,28 @@ final class Application {
 				lines.push('    ${fields[fieldIndex]}${suffix}');
 			}
 			lines.push(index == entries.length - 1 ? "  }" : "  },");
+		}
+		lines.push("]");
+		return Success(lines.join("\n") + "\n");
+	}
+
+	/** Upstream `bd update --json` bare `[]*types.Issue` array without counts or wrapper fields. */
+	static function renderBareIssuesJsonArray(issues:Array<IssueListItem>):StoreResult<String> {
+		if (issues.length == 0)
+			return Success("[]\n");
+		final lines = ["["];
+		for (index in 0...issues.length) {
+			final issue = issues[index];
+			final fields = switch renderIssueFields(issue, false, "    ", issue.labels) {
+				case Failure(message): return Failure(message);
+				case Success(value): value;
+			};
+			lines.push("  {");
+			for (fieldIndex in 0...fields.length) {
+				final suffix = fieldIndex == fields.length - 1 ? "" : ",";
+				lines.push('    ${fields[fieldIndex]}${suffix}');
+			}
+			lines.push(index == issues.length - 1 ? "  }" : "  },");
 		}
 		lines.push("]");
 		return Success(lines.join("\n") + "\n");

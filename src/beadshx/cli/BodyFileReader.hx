@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.nativeextern.bytes.BytesPkg;
+import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.io.IoPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.term.TermPkg;
@@ -8,7 +9,7 @@ import beadshx.store.StoreResult;
 
 /**
 	Confined `@:goNative` file and stdin reader matching upstream `readBodyFile`
-	(`cmd/bd/flags.go:189-210`).
+	(`cmd/bd/flags.go:189-210`) plus best-effort `.beads/last-touched` writer.
 
 	Why: keeps `Application.hx` free of direct `os`/`io`/`bytes` native calls so
 	`NativeAuthorityGate` stays clean while preserving Go's verbatim byte reads
@@ -38,5 +39,14 @@ final class BodyFileReader {
 		if (drained.value2 != null)
 			return Failure('failed to read file: ${drained.value2.text()}');
 		return Success(BytesPkg.newBuffer(drained.value1).stringValue());
+	}
+
+	/** Best-effort upstream `SetLastTouchedID` (`cmd/bd/last_touched.go`). */
+	public static function writeLastTouched(beadsDir:String, issueId:String):Void {
+		if (beadsDir == "" || issueId == "")
+			return;
+		try {
+			sys.io.File.saveContent(FilepathPkg.join(beadsDir, "last-touched"), issueId + "\n");
+		} catch (_:Dynamic) {}
 	}
 }

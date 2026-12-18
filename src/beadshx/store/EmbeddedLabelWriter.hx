@@ -7,6 +7,8 @@ import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
 import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
+import beadshx.store.UpdateRules.UpdateIssueRequest;
+import beadshx.store.UpdateRules.UpdateTxResult;
 import beadshx.store.uow.EmbeddedWriteSession;
 import beadshx.store.uow.EmbeddedWriteSession.EmbeddedWriteConfig;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
@@ -280,5 +282,29 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 			case UoWFailed(failure):
 				Failure(failure.formattedMessage());
 		};
+	}
+
+	public function updateIssue(beadsDir:String, databaseName:String, request:UpdateIssueRequest, commitNow:Bool):StoreResult<UpdateTxResult> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlUpdateWriter.updateIssueInTx(tx, request, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
+		final message = SqlDependencyWriter.formatDoltAutoCommitMessage("update", actor, issueIds);
+		return finishAutoCommitPending(cfg, commitNow, message);
 	}
 }

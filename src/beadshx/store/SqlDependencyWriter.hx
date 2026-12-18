@@ -37,6 +37,12 @@ typedef DepRemoveTxResult = {
 	final isWisp:Bool;
 }
 
+/** Outcome of applying a `--parent` reparenting patch inside `SqlUpdateWriter`. */
+enum ParentPatchOutcome {
+	ParentPatchApplied(changed:Bool);
+	ParentPatchFailed(kind:UnitOfWorkFailureKind, message:String);
+}
+
 /**
 	Haxe-owned SQL implementation of `dep add` and `dep remove` inside a
 	unit-of-work transaction.
@@ -187,6 +193,115 @@ final class SqlDependencyWriter {
 	}
 
 	/**
+		Replaces `parent-child` dependency edges for `issueId` inside `tx`
+		(`issueops.ApplyParentPatch`): no-op if unchanged; removes obsolete
+		`parent-child` edges and adds the new `parent-child` edge with cycle
+		checking, coordination touch, audit events, and `is_blocked` recomputation.
+	**/
+	public static function applyParentPatchInTx(tx:UnitOfWorkTx, issueId:String, isWisp:Bool, newParentId:String, actor:String,
+			createdAt:String):ParentPatchOutcome {
+		final depTable = isWisp ? "wisp_dependencies" : "dependencies";
+		final eventTable = isWisp ? "wisp_events" : "events";
+		final queried = tx.queryNative('SELECT $DEP_TARGET_EXPR FROM $depTable WHERE issue_id = ? AND type = \'parent-child\'', issueId);
+		if (queried.error != null) {
+			if (!isWisp || !isTableNotExist(queried.error))
+				return ParentPatchFailed(StorageError, 'read existing parent for $issueId: ${queried.error.text()}');
+		}
+		final existing = new Map<String, Bool>();
+		if (queried.error == null) {
+			final rows = queried.rows;
+			while (rows.next()) {
+				final target = new NullString();
+				final scanErr = rows.scanNative(target);
+				if (scanErr != null) {
+					rows.closeNative();
+					return ParentPatchFailed(StorageError, 'scan existing parent for $issueId: ${scanErr.text()}');
+				}
+				if (target.valid && target.string != "")
+					existing.set(target.string, true);
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return ParentPatchFailed(StorageError, 'read existing parent rows: ${rowErr.text()}');
+			if (closeErr != null)
+				return ParentPatchFailed(StorageError, 'close existing parent rows: ${closeErr.text()}');
+		}
+
+		final targetSet = new Map<String, Bool>();
+		if (newParentId != "")
+			targetSet.set(newParentId, true);
+
+		final toRemove = new Array<String>();
+		for (oldParent in existing.keys())
+			if (!targetSet.exists(oldParent))
+				toRemove.push(oldParent);
+		final toAdd = new Array<String>();
+		for (wantedParent in targetSet.keys())
+			if (!existing.exists(wantedParent))
+				toAdd.push(wantedParent);
+
+		if (toRemove.length == 0 && toAdd.length == 0)
+			return ParentPatchApplied(false);
+
+		toRemove.sort((a, b) -> a < b ? -1 : a == b ? 0 : 1);
+		toAdd.sort((a, b) -> a < b ? -1 : a == b ? 0 : 1);
+
+		for (oldParent in toRemove) {
+			final deleted = tx.execNative('DELETE FROM $depTable WHERE issue_id = ? AND $DEP_TARGET_EXPR = ?', issueId, oldParent);
+			if (deleted.error != null)
+				return ParentPatchFailed(StorageError, 'remove parent dependency: ${deleted.error.text()}');
+			switch SqlBlockedState.affectedByDepChangeInTx(tx, issueId, isWisp, oldParent, "parent-child") {
+				case AffectedFound(affected):
+					switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
+						case BlockedUpdated(issuesChanged):
+							if (issuesChanged) tx.markDirty("issues");
+						case BlockedUpdateError(message):
+							return ParentPatchFailed(StorageError, 'recompute is_blocked after parent remove: $message');
+					}
+				case AffectedError(message):
+					return ParentPatchFailed(StorageError, 'affected by parent remove: $message');
+			}
+			if (!isWisp)
+				tx.markDirty(depTable);
+		}
+
+		for (wantedParent in toAdd) {
+			if (wantedParent == issueId)
+				return ParentPatchFailed(ValidationFailed, 'validation failed: issue $issueId cannot depend on itself');
+			switch addSingleEdgeInTx(tx, {
+				issueId: issueId,
+				dependsOnId: wantedParent,
+				depType: "parent-child"
+			}, actor, false, createdAt, false) {
+				case EdgeFailed(kind, message):
+					return ParentPatchFailed(kind, message);
+				case EdgeAdded(addedDepTable, addedEventTable, eventWritten, edgeIsWisp, issuesBlockedChanged):
+					if (!edgeIsWisp) {
+						tx.markDirty(addedDepTable);
+						if (eventWritten)
+							tx.markDirty(addedEventTable);
+					}
+					if (issuesBlockedChanged)
+						tx.markDirty("issues");
+			}
+		}
+
+		return ParentPatchApplied(true);
+	}
+
+	/**
+		Touches both durable and wisp dependency coordination cells for `issueId`
+		before close-policy open-child checks (`close.go:143`).
+	**/
+	public static function touchCloseCoordinationInTx(tx:UnitOfWorkTx, issueId:String):Null<String> {
+		final err1 = touchDependencyCoordinationInTx(tx, issueId, "dependencies");
+		if (err1 != null)
+			return err1;
+		return touchDependencyCoordinationInTx(tx, issueId, "wisp_dependencies");
+	}
+
+	/**
 		Removes one or more dependency edges atomically inside `tx` (used by
 		`dep remove` and bidirectional `dep unrelate`). Missing edges are no-ops;
 		when no durable table changes, skips Dolt commit.
@@ -264,15 +379,6 @@ final class SqlDependencyWriter {
 		return TxCommit({removed: anyRemoved, isWisp: lastIsWisp}, commitMessage);
 	}
 
-	/**
-		Applies create-time dependency edges inside an already-active `create`
-		unit-of-work transaction (`issueops.PersistDependenciesWithOptionsResult`).
-
-		Differs from `dep add` in two ways matching upstream:
-		1. Does not emit `dependency_added` rows into the human `events` audit table.
-		2. Marks `"issues"` dirty whenever `is_blocked` changes on durable rows, in
-		   addition to marking `dependencies`.
-	**/
 	public static function addCreateDependenciesInTx(tx:UnitOfWorkTx, edges:Array<DependencyEdgeInput>, actor:String,
 			createdAt:String):Null<{kind:UnitOfWorkFailureKind, message:String}> {
 		if (edges.length == 0)
