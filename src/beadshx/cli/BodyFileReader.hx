@@ -3,6 +3,7 @@ package beadshx.cli;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.io.IoPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.term.TermPkg;
 import beadshx.store.StoreResult;
 
 /**
@@ -15,6 +16,11 @@ import beadshx.store.StoreResult;
 **/
 @:goNative
 final class BodyFileReader {
+	/** Reports whether standard input is attached to a terminal (`term.IsTerminal(int(os.Stdin.Fd()))`). */
+	public static function isStdinTerminal():Bool {
+		return OsPkg.stdin != null && TermPkg.isTerminal(go.NativeUintptr.toInt(OsPkg.stdin.fd()));
+	}
+
 	/** Reads `filePath` verbatim, or drains `os.Stdin` when `filePath == "-"`. */
 	public static function read(filePath:String):StoreResult<String> {
 		if (filePath == "-") {

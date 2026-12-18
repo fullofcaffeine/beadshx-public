@@ -2,6 +2,9 @@ package beadshx.store;
 
 import beadshx.store.CreateRules.CreateBatchRequest;
 import beadshx.store.CreateRules.CreateIssueRequest;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchItem;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
+import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.uow.EmbeddedWriteSession;
@@ -157,6 +160,38 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 				Success(created);
 			case Failure(message):
 				Failure(message);
+		};
+	}
+
+	public function closeBatch(beadsDir:String, databaseName:String, items:Array<CloseBatchItem>, actor:String, session:String, force:Bool, commitNow:Bool,
+			suggestNext:Bool):StoreResult<CloseBatchTxResult> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		},
+			tx -> SqlCloseReopenWriter.closeBatchInTx(tx, items, actor, session, force, commitNow, suggestNext));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
+			yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		},
+			tx -> SqlCloseReopenWriter.reopenIssueInTx(tx, issueId, reason, actor, commitNow, yamlCustomStatuses));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
 		};
 	}
 }

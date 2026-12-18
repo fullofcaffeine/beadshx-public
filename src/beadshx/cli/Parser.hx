@@ -4,6 +4,7 @@ import beadshx.cli.AgentOutput.isAgentMode;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.CreateView.resolveCreateTitle;
+import beadshx.cli.Invocation.CloseWriteInvocation;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
@@ -139,6 +140,12 @@ private enum ExpectedValue {
 	CreateDue;
 	CreateDefer;
 	CreateMetadata;
+	CloseReason;
+	CloseResolution;
+	CloseMessage;
+	CloseComment;
+	CloseReasonFile;
+	CloseSession;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -434,6 +441,19 @@ final class Parser {
 			if (createSingleIssueFlag == "")
 				createSingleIssueFlag = name;
 		}
+		final closeReasons = new Array<String>();
+		var closeResolution = "";
+		var closeMessage = "";
+		var closeComment = "";
+		var closeReasonFileSet = false;
+		var closeReasonFilePath = "";
+		var closeForce = false;
+		var closeContinue = false;
+		var closeNoAuto = false;
+		var closeSuggestNext = false;
+		var closeClaimNext = false;
+		var closeSession = "";
+		var reopenReason = "";
 		var historyEvents = false;
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
@@ -537,6 +557,7 @@ final class Parser {
 					readyUnassigned = enabled;
 				case "f":
 					orphansFix = enabled;
+					closeForce = enabled;
 				case "V":
 					versionFlag = enabled;
 				case "q":
@@ -563,6 +584,8 @@ final class Parser {
 			&& args[commandIndex] == "comments"
 			&& searchCommentsSubcommand(args, commandIndex) == "add";
 		final createCommand = commandIndex >= 0 && (args[commandIndex] == "create" || args[commandIndex] == "new");
+		final closeCommand = commandIndex >= 0 && (args[commandIndex] == "close" || args[commandIndex] == "done");
+		final closeOrReopenCommand = closeCommand || (commandIndex >= 0 && args[commandIndex] == "reopen");
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -776,6 +799,22 @@ final class Parser {
 						createMetadata = argument;
 						createMetadataSet = true;
 						markCreateSingleIssueFlag("metadata");
+					case CloseReason:
+						if (closeCommand)
+							closeReasons.push(argument);
+						else
+							reopenReason = argument;
+					case CloseResolution:
+						closeResolution = argument;
+					case CloseMessage:
+						closeMessage = argument;
+					case CloseComment:
+						closeComment = argument;
+					case CloseReasonFile:
+						closeReasonFileSet = true;
+						closeReasonFilePath = argument;
+					case CloseSession:
+						closeSession = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -785,7 +824,7 @@ final class Parser {
 			final queryCommand = positional.length > 0 && positional[0] == "query";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -812,7 +851,7 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -963,9 +1002,14 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--message=")) {
 				useCommandFlag("--message");
-				createMessage = argument.substr(10);
-				createMessageSet = true;
-				markCreateSingleIssueFlag("message");
+				final val = argument.substr(10);
+				if (closeCommand) {
+					closeMessage = val;
+				} else {
+					createMessage = val;
+					createMessageSet = true;
+					markCreateSingleIssueFlag("message");
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--body-file=")) {
@@ -1134,6 +1178,7 @@ final class Parser {
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
+						closeForce = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -1158,6 +1203,64 @@ final class Parser {
 				final value = booleanValue("--no-cycle-check", argument.substr(17));
 				if (value != null)
 					depNoCycleCheck = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--reason=")) {
+				useCommandFlag("--reason");
+				final val = argument.substr(9);
+				if (closeCommand)
+					closeReasons.push(val);
+				else
+					reopenReason = val;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--resolution=")) {
+				useCommandFlag("--resolution");
+				closeResolution = argument.substr(13);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--comment=")) {
+				useCommandFlag("--comment");
+				closeComment = argument.substr(10);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--reason-file=")) {
+				useCommandFlag("--reason-file");
+				closeReasonFileSet = true;
+				closeReasonFilePath = argument.substr(14);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--session=")) {
+				useCommandFlag("--session");
+				closeSession = argument.substr(10);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--continue=")) {
+				useCommandFlag("--continue");
+				final value = booleanValue("--continue", argument.substr(11));
+				if (value != null)
+					closeContinue = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--no-auto=")) {
+				useCommandFlag("--no-auto");
+				final value = booleanValue("--no-auto", argument.substr(10));
+				if (value != null)
+					closeNoAuto = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--suggest-next=")) {
+				useCommandFlag("--suggest-next");
+				final value = booleanValue("--suggest-next", argument.substr(15));
+				if (value != null)
+					closeSuggestNext = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--claim-next=")) {
+				useCommandFlag("--claim-next");
+				final value = booleanValue("--claim-next", argument.substr(13));
+				if (value != null)
+					closeClaimNext = value;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--priority=")) {
@@ -1632,7 +1735,7 @@ final class Parser {
 					expectedValue = CreateBody;
 				case "--message" | "-m":
 					useCommandFlag(argument);
-					expectedValue = CreateMessage;
+					expectedValue = closeCommand ? CloseMessage : CreateMessage;
 				case "--body-file":
 					useCommandFlag(argument);
 					expectedValue = CreateBodyFile;
@@ -1713,6 +1816,7 @@ final class Parser {
 					useCommandFlag(argument);
 					createForce = true;
 					createForceSet = true;
+					closeForce = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -1872,7 +1976,37 @@ final class Parser {
 					expectedValue = IntegerValue(MaxRowsFlag, argument);
 				case "--reverse" | "-r":
 					useCommandFlag(argument);
-					listReverse = true;
+					if (argument == "-r" && closeOrReopenCommand)
+						expectedValue = CloseReason;
+					else
+						listReverse = true;
+				case "--reason":
+					useCommandFlag(argument);
+					expectedValue = CloseReason;
+				case "--resolution":
+					useCommandFlag(argument);
+					expectedValue = CloseResolution;
+				case "--comment":
+					useCommandFlag(argument);
+					expectedValue = CloseComment;
+				case "--reason-file":
+					useCommandFlag(argument);
+					expectedValue = CloseReasonFile;
+				case "--session":
+					useCommandFlag(argument);
+					expectedValue = CloseSession;
+				case "--continue":
+					useCommandFlag(argument);
+					closeContinue = true;
+				case "--no-auto":
+					useCommandFlag(argument);
+					closeNoAuto = true;
+				case "--suggest-next":
+					useCommandFlag(argument);
+					closeSuggestNext = true;
+				case "--claim-next":
+					useCommandFlag(argument);
+					closeClaimNext = true;
 				case "--ready":
 					useCommandFlag(argument);
 					listReady = true;
@@ -1962,8 +2096,10 @@ final class Parser {
 						expectedValue = CommentFile;
 					else if (argument == "-f" && createCommand)
 						expectedValue = CreateMarkdownFile;
-					else
+					else {
 						orphansFix = true;
+						closeForce = true;
+					}
 				case "--author":
 					useCommandFlag(argument);
 					expectedValue = CommentAuthor;
@@ -2537,6 +2673,22 @@ final class Parser {
 				showIds: showIds,
 				depType: typeFlag,
 				depWrite: makeDepWriteInvocation(),
+				closeWrite: {
+					calledAsDone: positional.length > 0 && positional[0] == "done",
+					reasons: closeReasons,
+					resolution: closeResolution,
+					message: closeMessage,
+					comment: closeComment,
+					reasonFileSet: closeReasonFileSet,
+					reasonFilePath: closeReasonFilePath,
+					force: closeForce,
+					continueFlag: closeContinue,
+					noAuto: closeNoAuto,
+					suggestNext: closeSuggestNext,
+					claimNext: closeClaimNext,
+					session: closeSession
+				},
+				reopenReason: reopenReason,
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -3004,6 +3156,22 @@ final class Parser {
 				showIds: showIds,
 				depType: typeFlag,
 				depWrite: makeDepWriteInvocation(),
+				closeWrite: {
+					calledAsDone: positional.length > 0 && positional[0] == "done",
+					reasons: closeReasons,
+					resolution: closeResolution,
+					message: closeMessage,
+					comment: closeComment,
+					reasonFileSet: closeReasonFileSet,
+					reasonFilePath: closeReasonFilePath,
+					force: closeForce,
+					continueFlag: closeContinue,
+					noAuto: closeNoAuto,
+					suggestNext: closeSuggestNext,
+					claimNext: closeClaimNext,
+					session: closeSession
+				},
+				reopenReason: reopenReason,
 				depListSelection: selectDepList(depDirection, showIds.length),
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
@@ -3070,6 +3238,16 @@ final class Parser {
 			return parsedCommand(Command.Orphans);
 		if (name == "children")
 			return parsedCommand(Command.Children);
+		if (name == "close" || name == "done") {
+			showIds = positional.slice(1);
+			return parsedCommand(Command.Close);
+		}
+		if (name == "reopen") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			showIds = positional.slice(1);
+			return parsedCommand(Command.Reopen);
+		}
 		if (name == "dep")
 			return
 				parsedCommand(depCycles ? Command.DepCycles : (depTree ? Command.DepTree : (depAdd ? Command.DepAdd : (depRemove ? Command.DepRemove : (depRelate ? Command.DepRelate : (depUnrelate ? Command.DepUnrelate : (depBlocksMode ? Command.DepBlocks : Command.DepList)))))));
@@ -3460,13 +3638,16 @@ final class Parser {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add's --file and orphans's bool --fix. */
-	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool = false):ShorthandKind {
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen --reason and bool elsewhere, -m is create/close --message. */
+	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
+			closeCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
-			case "e" | "m": createCommand ? ValueShorthand : UnknownShorthand;
-			case "h" | "r" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
+			case "e": createCommand ? ValueShorthand : UnknownShorthand;
+			case "r": closeOrReopenCommand ? ValueShorthand : BooleanShorthand;
+			case "m": (createCommand || closeCommand) ? ValueShorthand : UnknownShorthand;
+			case "h" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
 			case _: UnknownShorthand;
 		};
@@ -3483,7 +3664,8 @@ final class Parser {
 		its value when the group holds one. The tokens stop at a letter that no
 		ported command has, where pflag stops with an error.
 	**/
-	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool = false):Array<ArgumentToken> {
+	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
+			closeCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -3491,7 +3673,7 @@ final class Parser {
 			final flagArgument = "-" + rest;
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
-			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand) {
+			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -3559,14 +3741,18 @@ final class Parser {
 			// -d is --description in `create`, --days in `stale`, and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree && !isCreate;
 			case "--details" | "--fix": name != "orphans";
-			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate;
+			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
+			case "--force" | "--message" | "-m": !isCreate && name != "close" && name != "done";
+			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next" | "--session":
+				name != "close" && name != "done";
+			case "--reason": name != "close" && name != "done" && name != "reopen";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
 			case "--author": !(name == "comments" && subcommand == "add");
-			case "--graph" | "--description" | "--body" | "--message" | "-m" | "--body-file" | "--description-file" | "--stdin" | "--design" |
-				"--design-file" | "--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--labels" | "--skills" | "--context" | "--waits-for" |
-				"--waits-for-gate" | "--repo" | "--estimate" | "-e" | "--storage-class" | "--event-category" | "--event-actor" | "--event-target" |
-				"--event-payload" | "--due" | "--defer" | "--metadata" | "--silent" | "--dry-run" | "--force" | "--validate" | "--no-inherit-labels" |
-				"--ephemeral" | "--no-history" | "--allow-empty-description": !isCreate;
+			case "--graph" | "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--design" | "--design-file" | "--acceptance" |
+				"--notes" | "--append-notes" | "--spec-id" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" |
+				"--estimate" | "-e" | "--storage-class" | "--event-category" | "--event-actor" | "--event-target" | "--event-payload" | "--due" | "--defer" |
+				"--metadata" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels" | "--ephemeral" | "--no-history" |
+				"--allow-empty-description": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -3606,6 +3792,7 @@ final class Parser {
 				&& !(name == "blocked" && typed == "--parent")
 				&& !(name == "history" && typed == "--limit")
 				&& !(name == "comments" && subcommand == "add" && typed == "-a")
+				&& !((name == "close" || name == "done" || name == "reopen") && typed == "-r")
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"));
 		};
 	}

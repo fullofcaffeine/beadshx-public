@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 256 |
-| partial | 46 |
+| not_started | 254 |
+| partial | 48 |
 | implemented | 3 |
 
 ### Requirement state
@@ -140,7 +140,7 @@ D0 success never changes the full-compatibility denominator above.
 | --- | --- | --- | --- |
 | `cmd:bd/blocked` | partial | unknown | pass, sampled (27 scenarios) |
 | `cmd:bd/children` | partial | unknown | pass, sampled (34 scenarios) |
-| `cmd:bd/close` | not_started | unknown | unknown |
+| `cmd:bd/close` | partial | unknown | unknown |
 | `cmd:bd/comments/add` | partial | unknown | unknown |
 | `cmd:bd/comments/list` | partial | unknown | pass, sampled (4 scenarios) |
 | `cmd:bd/context` | not_started | unknown | unknown |
@@ -157,7 +157,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/list` | partial | unknown | pass, sampled (621 scenarios) |
 | `cmd:bd/prime` | not_started | unknown | unknown |
 | `cmd:bd/ready` | partial | unknown | pass, sampled (319 scenarios) |
-| `cmd:bd/reopen` | not_started | unknown | unknown |
+| `cmd:bd/reopen` | partial | unknown | unknown |
 | `cmd:bd/search` | partial | unknown | pass, sampled (83 scenarios) |
 | `cmd:bd/show` | partial | unknown | pass, sampled (294 scenarios) |
 | `cmd:bd/status` | partial | unknown | pass, sampled (57 scenarios) |
@@ -173,6 +173,7 @@ verification is unknown or blocked:
 - `cmd:bd`: `portable-nocgo`
 - `cmd:bd/blocked`: `portable-nocgo`
 - `cmd:bd/children`: `portable-nocgo`
+- `cmd:bd/close`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/comments`: `portable-nocgo`
 - `cmd:bd/comments/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/comments/list`: `portable-nocgo`
@@ -211,6 +212,7 @@ verification is unknown or blocked:
 - `cmd:bd/ping`: `portable-nocgo`
 - `cmd:bd/query`: `portable-nocgo`
 - `cmd:bd/ready`: `portable-nocgo`
+- `cmd:bd/reopen`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/search`: `portable-nocgo`
 - `cmd:bd/show`: `portable-nocgo`
 - `cmd:bd/stale`: `portable-nocgo`
@@ -365,7 +367,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/bootstrap` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/branch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (34 scenarios) | 23 |
-| `cmd:bd/close` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/close` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/codex-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comment` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/comments` | no | haxe | partial | D2 | unknown | pass, sampled (76 scenarios) | 19 |
@@ -588,7 +590,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/remember` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/rename` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/rename-prefix` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/reopen` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/reopen` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/repo` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/repo/add` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/repo/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |

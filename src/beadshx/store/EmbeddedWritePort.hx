@@ -2,6 +2,9 @@ package beadshx.store;
 
 import beadshx.store.CreateRules.CreateBatchRequest;
 import beadshx.store.CreateRules.CreateIssueRequest;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchItem;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
+import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 
@@ -70,4 +73,23 @@ interface EmbeddedWritePort {
 		one embedded Dolt unit-of-work transaction (`bd create -f <file>`).
 	**/
 	function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>>;
+
+	/**
+		Closes `items` inside one embedded Dolt unit-of-work transaction,
+		enforcing open-child and live-direct-blocker guards unless `force` is
+		set, recomputing `is_blocked`, and creating one Dolt version commit
+		(`bd: close <ids>`) when `commitNow` is true.
+	**/
+	function closeBatch(beadsDir:String, databaseName:String, items:Array<CloseBatchItem>, actor:String, session:String, force:Bool, commitNow:Bool,
+		suggestNext:Bool):StoreResult<CloseBatchTxResult>;
+
+	/**
+		Reopens `issueId` inside one embedded Dolt unit-of-work transaction
+		when its status is in the `done` category, clearing closed/defer fields,
+		recording `reopened` (and optional `commented`) audit events,
+		recomputing `is_blocked`, and creating `bd: reopen <issueId>` when
+		`commitNow` is true.
+	**/
+	function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
+		yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult>;
 }

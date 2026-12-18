@@ -155,6 +155,26 @@ import beadshx.config.AutoRouting.routedListUnavailable;
 import beadshx.config.AutoRouting.routedLookupUnavailable;
 import beadshx.config.ConfigKeys.CONFIG_ROUTE_UNAVAILABLE;
 import beadshx.cli.BodyFileReader;
+import beadshx.cli.CloseReopenView.CLOSE_CLAIM_NEXT_UNAVAILABLE;
+import beadshx.cli.CloseReopenView.CLOSE_CONTINUE_UNAVAILABLE;
+import beadshx.cli.CloseReopenView.CLOSE_NO_ID_NON_INTERACTIVE;
+import beadshx.cli.CloseReopenView.CLOSE_NO_ID_NO_LAST_TOUCHED;
+import beadshx.cli.CloseReopenView.CLOSE_ROUTE_UNAVAILABLE;
+import beadshx.cli.CloseReopenView.REOPEN_ROUTE_UNAVAILABLE;
+import beadshx.cli.CloseReopenView.allowLastTouchedFallback;
+import beadshx.cli.CloseReopenView.formatCloseDirectRefusal;
+import beadshx.cli.CloseReopenView.formatFeedbackId;
+import beadshx.cli.CloseReopenView.formatReopenNoOpMessage;
+import beadshx.cli.CloseReopenView.reasonForCloseIndex;
+import beadshx.cli.CloseReopenView.renderCloseHuman;
+import beadshx.cli.CloseReopenView.renderReopenHuman;
+import beadshx.cli.CloseReopenView.resolveCloseReasons;
+import beadshx.cli.CloseReopenView.validateIssueClosable;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchItem;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchItemOutcome;
+import beadshx.store.SqlCloseReopenWriter.CloseItemRefusalKind;
+import beadshx.store.WorkspaceState.readLastTouchedId;
+import beadshx.store.WorkspaceState.writeLastTouchedId;
 import beadshx.cli.CommentsView.COMMENTS_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.CommentsView.MISPLACED_COMMENTS_LIST;
 import beadshx.cli.CommentsView.commentTimestamp;
@@ -883,9 +903,9 @@ final class Application {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				EventsTail | EventsExport: true;
-			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
-				DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd |
-				LabelRemove | LabelListAll | CommentsAdd | Snapshot | Events: false;
+			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
+				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Snapshot | Events: false;
 		};
 	}
 
@@ -906,10 +926,10 @@ final class Application {
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case Info | Ping | Status | Count | Create | Ready | Search | Query | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate |
-				DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History | EventsTail | EventsExport |
-				LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
-				ConfigDrift | Snapshot: true;
+			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
+				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList |
+				ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
@@ -927,11 +947,13 @@ final class Application {
 			case Count: "count";
 			case Create: "create";
 			case Ready: "ready";
+			case Reopen: "reopen";
 			case Search: "search";
 			case Query: "query";
 			case Stale: "stale";
 			case Orphans: "orphans";
 			case Children: "children";
+			case Close: "close";
 			case DepAdd: "add";
 			case DepRemove: "remove";
 			case DepRelate: "relate";
@@ -995,8 +1017,8 @@ final class Application {
 			case LabelRemove: "label remove";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
-			case Info | Ping | Status | Count | Create | Ready | Search | Query | Stale | Orphans | Children | Graph | Blocked | Comments | History | Events |
-				Types | Statuses | Config | Label | List | Show | Snapshot | RootHelp | Version | Where:
+			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
+				History | Events | Types | Statuses | Config | Label | List | Show | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1015,6 +1037,11 @@ final class Application {
 			return metadataExit;
 		if (invocation.showHelp)
 			return runHelpPage(invocation);
+		// Upstream closeCmd.Args runs BEFORE PersistentPreRunE opens the store (cmd/bd/close.go:43-48).
+		if (invocation.command == Close
+			&& invocation.showIds.length == 0
+			&& !allowLastTouchedFallback(environmentValue, BodyFileReader.isStdinTerminal()))
+			return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(CLOSE_NO_ID_NON_INTERACTIVE)));
 		if (usesStore(invocation.command) && databaseSettingSelects(invocation)) {
 			// Upstream sets up the directory that the path selects once, as for `where`, before it opens the database there.
 			prepareNoStoreWorkspace(invocation, 1);
@@ -1047,6 +1074,8 @@ final class Application {
 				runWithIssueQuery(invocation, (query, location) -> runCreate(invocation, location, query));
 			case Ready:
 				runReady(invocation);
+			case Reopen:
+				runWithIssueQuery(invocation, (query, location) -> runReopen(invocation, location, query));
 			case Search:
 				runSearch(invocation);
 			case Query:
@@ -1057,6 +1086,8 @@ final class Application {
 				runOrphans(invocation);
 			case Children:
 				runList(invocation);
+			case Close:
+				runWithIssueQuery(invocation, (query, location) -> runClose(invocation, location, query));
 			case DepAdd:
 				runWithIssueQuery(invocation, (query, location) -> runDepAdd(invocation, location, query));
 			case DepRemove:
@@ -4128,6 +4159,246 @@ final class Application {
 		the target issue through the shared `IssueIdResolver`, honors
 		`--dolt-auto-commit`, and renders upstream JSON or human confirmation.
 	**/
+	function runClose(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("close", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(CLOSE_ROUTE_UNAVAILABLE));
+
+		final req = invocation.closeWrite;
+		var rawArgs = invocation.showIds.copy();
+		if (rawArgs.length == 0) {
+			final lastTouched = readLastTouchedId(location.path);
+			if (lastTouched == "")
+				return runFailure(invocation.output, handleErrorRespectJson(UsageMissingArgument, CauseMessage(CLOSE_NO_ID_NO_LAST_TOUCHED)));
+			rawArgs = [lastTouched];
+		}
+
+		final resolvedReasons = switch resolveCloseReasons(req.calledAsDone, req.reasons, req.resolution, req.message, req.comment, req.reasonFileSet,
+			req.reasonFilePath, rawArgs, BodyFileReader.read, goQuote) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+		final reasons = resolvedReasons.reasons;
+		final args = resolvedReasons.args;
+
+		if (req.continueFlag && args.length > 1)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidArguments, CauseMessage("--continue only works when closing a single issue")));
+		if (req.suggestNext && args.length > 1)
+			return runFailure(invocation.output,
+				handleErrorRespectJson(UsageInvalidArguments, CauseMessage("--suggest-next only works when closing a single issue")));
+		if (req.continueFlag)
+			return runFailure(invocation.output, unavailableInBuild(CLOSE_CONTINUE_UNAVAILABLE));
+		if (req.claimNext)
+			return runFailure(invocation.output, unavailableInBuild(CLOSE_CLAIM_NEXT_UNAVAILABLE));
+
+		final session = req.session != "" ? req.session : environmentValue("CLAUDE_SESSION_ID");
+		final currentActor = actor.resolve(invocation.actor);
+		final detailsReq:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
+
+		final resolvedIds = new Array<String>();
+		final preIssues = new Array<IssueDetails>();
+		for (arg in args) {
+			switch lookupIssueWithRouting(location, arg, invocation.global, query) {
+				case ReadElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case ReadHere(Failure(message)):
+					return runFailure(invocation.output, untypedErrorRespectJson('resolving ID $arg: $message'));
+				case ReadHere(Success(IssueMissing)):
+					return runFailure(invocation.output, untypedErrorRespectJson('resolving ID $arg: no issue found matching ${goQuote(arg)}'));
+				case ReadHere(Success(IssueFound(summary))):
+					switch query.issueDetails(location.path, summary.id, detailsReq, invocation.global) {
+						case Failure(message):
+							return runFailure(invocation.output, untypedErrorRespectJson('resolving ID $arg: $message'));
+						case Success(DetailsMissing):
+							return runFailure(invocation.output, untypedErrorRespectJson('resolving ID $arg: no issue found matching ${goQuote(arg)}'));
+						case Success(DetailsFound(details)):
+							resolvedIds.push(summary.id);
+							preIssues.push(details);
+					}
+			}
+		}
+
+		final preflightRefusals = [for (_ in 0...resolvedIds.length) ""];
+		final batchArgIndices = new Array<Int>();
+		final batchItems = new Array<CloseBatchItem>();
+		for (i in 0...resolvedIds.length) {
+			final issue = preIssues[i];
+			final refusal = validateIssueClosable(resolvedIds[i], issue.longFields.template, issue.longFields.pinned, issue.status, issue.assignee,
+				currentActor, req.force);
+			if (refusal != null) {
+				preflightRefusals[i] = refusal;
+				continue;
+			}
+			batchArgIndices.push(i);
+			batchItems.push({issueId: resolvedIds[i], reason: reasonForCloseIndex(reasons, i)});
+		}
+
+		final outcomesByArg:Array<Null<CloseBatchItemOutcome>> = [for (_ in 0...resolvedIds.length) null];
+		var newlyUnblockedIds = new Array<String>();
+		if (batchItems.length > 0) {
+			final commitNow = shouldAutoCommitEmbedded(invocation, config);
+			switch EmbeddedWriteAccess.closeBatch(location.path, location.databaseName, batchItems, currentActor, session, req.force, commitNow,
+				req.suggestNext) {
+				case Failure(message):
+					for (j in 0...batchItems.length) {
+						outcomesByArg[batchArgIndices[j]] = {
+							issueId: batchItems[j].issueId,
+							changed: false,
+							isWisp: false,
+							openChildren: 0,
+							refusalKind: CloseStorageError,
+							refusalMessage: message
+						};
+					}
+				case Success(batchResult):
+					newlyUnblockedIds = batchResult.newlyUnblockedIds;
+					for (j in 0...batchResult.outcomes.length)
+						outcomesByArg[batchArgIndices[j]] = batchResult.outcomes[j];
+			}
+		}
+
+		final closedIssues = new Array<IssueDetails>();
+		var closedCount = 0;
+		var alreadyClosed = 0;
+		var firstSettledId = "";
+
+		for (i in 0...resolvedIds.length) {
+			final id = resolvedIds[i];
+			final outcome = outcomesByArg[i];
+			if (outcome == null) {
+				output.writeStderr(preflightRefusals[i] + "\n");
+				continue;
+			}
+			if (outcome.refusalKind != null) {
+				output.writeStderr(formatCloseDirectRefusal(id, outcome.refusalKind, outcome.refusalMessage) + "\n");
+				continue;
+			}
+			if (outcome.openChildren > 0)
+				output.writeStderr('warning: closing $id with ${outcome.openChildren} open child issue(s) still active\n');
+
+			if (outcome.changed)
+				closedCount++;
+			else
+				alreadyClosed++;
+			if (firstSettledId == "")
+				firstSettledId = id;
+
+			final reason = reasonForCloseIndex(reasons, i);
+			if (invocation.output == Json) {
+				switch query.issueDetails(location.path, id, detailsReq, invocation.global) {
+					case Success(DetailsFound(postIssue)):
+						closedIssues.push(postIssue);
+					case _:
+						closedIssues.push(preIssues[i]);
+				}
+			} else {
+				output.writeStdout(renderCloseHuman(id, preIssues[i].title, reason, terminalStyles()));
+			}
+		}
+
+		final closedForCommand = closedCount > 0 || alreadyClosed > 0;
+		if (closedForCommand)
+			writeLastTouchedId(location.path, firstSettledId);
+
+		if (req.suggestNext && resolvedIds.length == 1 && closedForCommand && newlyUnblockedIds.length > 0) {
+			final unblockedDetails = new Array<IssueDetails>();
+			for (uid in newlyUnblockedIds) {
+				switch query.issueDetails(location.path, uid, detailsReq, invocation.global) {
+					case Success(DetailsFound(u)):
+						unblockedDetails.push(u);
+					case _:
+				}
+			}
+			if (unblockedDetails.length > 0) {
+				if (invocation.output == Json)
+					return writeRenderedJsonStdout(renderCloseSuggestNextJson(closedIssues, unblockedDetails));
+				output.writeStdout("\nNewly unblocked:\n");
+				for (u in unblockedDetails)
+					output.writeStdout('  • ${formatFeedbackId(u.id, u.title)} (P${u.priority})\n');
+			}
+		}
+
+		if (invocation.output == Json && closedIssues.length > 0) {
+			final exit = writeRenderedJsonStdout(renderPlainIssuesJson(closedIssues));
+			if (exit != 0)
+				return exit;
+		}
+
+		if (resolvedIds.length > 0 && closedCount == 0 && alreadyClosed == 0)
+			return 1;
+		return 0;
+	}
+
+	function runReopen(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("reopen", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(REOPEN_ROUTE_UNAVAILABLE));
+
+		final reason = invocation.reopenReason;
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final currentActor = actor.resolve(invocation.actor);
+		final yamlCustomStatuses = config.list("status.custom");
+		final detailsReq:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
+
+		final reopenedIssues = new Array<IssueDetails>();
+		var hasError = false;
+
+		for (rawId in invocation.showIds) {
+			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
+				case ReadElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case ReadHere(Failure(message)):
+					output.writeStderr('Error resolving $rawId: $message\n');
+					hasError = true;
+					continue;
+				case ReadHere(Success(IssueMissing)):
+					output.writeStderr('Error resolving $rawId: no issue found matching ${goQuote(rawId)}\n');
+					hasError = true;
+					continue;
+				case ReadHere(Success(IssueFound(summary))):
+					if (summary.status == IssueStatus.Open) {
+						output.writeStderr(formatReopenNoOpMessage(summary.id, "open") + "\n");
+						continue;
+					}
+					switch EmbeddedWriteAccess.reopenIssue(location.path, location.databaseName, summary.id, reason, currentActor, commitNow,
+						yamlCustomStatuses) {
+						case Failure(message):
+							output.writeStderr('Error reopening ${summary.id}: $message\n');
+							hasError = true;
+							continue;
+						case Success(result):
+							if (!result.changed) {
+								output.writeStderr(formatReopenNoOpMessage(summary.id, result.currentStatus) + "\n");
+								continue;
+							}
+							if (invocation.output == Json) {
+								switch query.issueDetails(location.path, summary.id, detailsReq, invocation.global) {
+									case Success(DetailsFound(updated)):
+										reopenedIssues.push(updated);
+									case _:
+								}
+							} else {
+								output.writeStdout(renderReopenHuman(summary.id, reason, terminalStyles()));
+							}
+					}
+			}
+		}
+
+		if (invocation.output == Json && reopenedIssues.length > 0) {
+			final exit = writeRenderedJsonStdout(renderPlainIssuesJson(reopenedIssues));
+			if (exit != 0)
+				return exit;
+		}
+		return hasError ? 1 : 0;
+	}
+
 	function runCommentsAdd(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
 		final config = LayeredConfig.forWorkspace(location.path);
 		if (strictReadonly(invocation, config))
@@ -8561,6 +8832,43 @@ final class Application {
 		return Success(lines.join("\n") + "\n");
 	}
 
+	/** Renders `types.Issue` JSON arrays for `bd close --json` and `bd reopen --json` (labels included, dependencies omitted). */
+	static function renderPlainIssuesJson(issues:Array<IssueDetails>, baseIndent:String = ""):StoreResult<String> {
+		if (issues.length == 0)
+			return Success("[]" + (baseIndent == "" ? "\n" : ""));
+		final itemIndent = baseIndent + "  ";
+		final fieldIndent = itemIndent + "  ";
+		final lines = ["["];
+		for (index in 0...issues.length) {
+			final issue = issues[index];
+			final fields = switch renderIssueFields(issue, false, fieldIndent, issue.labels) {
+				case Failure(message): return Failure(message);
+				case Success(value): value;
+			};
+			lines.push(itemIndent + "{");
+			for (fieldIndex in 0...fields.length) {
+				final suffix = fieldIndex == fields.length - 1 ? "" : ",";
+				lines.push('${fieldIndent}${fields[fieldIndex]}${suffix}');
+			}
+			lines.push(index == issues.length - 1 ? itemIndent + "}" : itemIndent + "},");
+		}
+		lines.push(baseIndent + "]");
+		return Success(lines.join("\n") + (baseIndent == "" ? "\n" : ""));
+	}
+
+	/** Renders `bd close --suggest-next --json` map (`closed` and `unblocked` keys in Go alphabetical order). */
+	static function renderCloseSuggestNextJson(closed:Array<IssueDetails>, unblocked:Array<IssueDetails>):StoreResult<String> {
+		final closedJson = switch renderPlainIssuesJson(closed, "  ") {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		final unblockedJson = switch renderPlainIssuesJson(unblocked, "  ") {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		return Success('{\n  "closed": $closedJson,\n  "unblocked": $unblockedJson\n}\n');
+	}
+
 	/**
 		The fields of one upstream `types.Issue` in struct order, with Go's
 		`omitempty` rules (internal/types/types.go:19-190). Every JSON view
@@ -10349,6 +10657,8 @@ final class Application {
 			case Blocked: basicCommandHelp("Show blocked issues", "blocked", "      --parent string   Filter to descendants of this bead/epic\n");
 			case Comments: commentsHelp();
 			case CommentsAdd: commentsAddHelp();
+			case Close: closeHelp();
+			case Reopen: reopenHelp();
 			case History: historyHelp();
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
@@ -10372,6 +10682,57 @@ final class Application {
 			case Show: showHelp();
 			case Snapshot: snapshotHelp();
 		};
+	}
+
+	function closeHelp():String {
+		return [
+			"Close one or more issues.",
+			"",
+			"If no issue ID is provided, closes the last touched issue (from most recent",
+			"create, update, show, or close operation). This fallback only applies in",
+			"interactive sessions (stdin is a terminal); in scripts and agent sessions a",
+			"missing ID is an error, so a command built from an empty variable cannot",
+			"silently close an unrelated issue. Set BD_LAST_TOUCHED_FALLBACK=1 to allow",
+			"the fallback anywhere, or =0 to disable it entirely.",
+			"",
+			"When closing multiple issues, provide one --reason for all IDs or repeat",
+			"--reason once per ID. Reasons map positionally: the first --reason applies",
+			"to the first ID, the second --reason to the second ID, regardless of where",
+			"the flags appear in the command line.",
+			"",
+			"Usage:",
+			"  bd close [id...] [flags]",
+			"",
+			"Aliases:",
+			"  close, done",
+			"",
+			"Flags:",
+			"      --claim-next           Automatically claim the next highest priority available issue",
+			"      --continue             Auto-advance to next step in molecule",
+			"  -f, --force                Force close pinned issues or unsatisfied gates",
+			"  -h, --help                 help for close",
+			"      --no-auto              With --continue, show next step but don't claim it",
+			"  -r, --reason string        Reason for closing",
+			"      --reason-file string   Read close reason from file (use - for stdin)",
+			"      --session string       Claude Code session ID (or set CLAUDE_SESSION_ID env var)",
+			"      --suggest-next         Show newly unblocked issues after closing",
+			""
+		].join("\n") + "\n" + upstreamGlobalFlags();
+	}
+
+	function reopenHelp():String {
+		return [
+			"Reopen closed issues by setting status to 'open' and clearing the closed_at timestamp.",
+			"This is more explicit than 'bd update --status open' and emits a Reopened event.",
+			"",
+			"Usage:",
+			"  bd reopen [id...] [flags]",
+			"",
+			"Flags:",
+			"  -h, --help            help for reopen",
+			"  -r, --reason string   Reason for reopening",
+			""
+		].join("\n") + "\n" + upstreamGlobalFlags();
 	}
 
 	function historyHelp():String {

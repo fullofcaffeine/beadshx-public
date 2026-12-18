@@ -11,11 +11,13 @@ enum Command {
 	Count;
 	Create;
 	Ready;
+	Reopen;
 	Search;
 	Query;
 	Stale;
 	Orphans;
 	Children;
+	Close;
 	DepAdd;
 	DepRemove;
 	DepRelate;

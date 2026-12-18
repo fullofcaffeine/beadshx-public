@@ -34,6 +34,7 @@ typedef CommandExtension = {
 final OWNED_COMMANDS:Array<String> = [
 	"blocked",
 	"children",
+	"close",
 	"comments",
 	"comments add",
 	"comments list",
@@ -72,6 +73,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"ping",
 	"query",
 	"ready",
+	"reopen",
 	"search",
 	"show",
 	"stale",
@@ -84,6 +86,7 @@ final OWNED_COMMANDS:Array<String> = [
 
 /** The upstream aliases of owned commands. */
 final COMMAND_ALIASES:Array<CommandAlias> = [
+	{name: "done", command: "close"},
 	{name: "new", command: "create"},
 	{name: "rm", command: "dep remove"},
 	{name: "stats", command: "status"},

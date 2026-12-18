@@ -13,3 +13,16 @@ function readLastTouchedId(beadsDir:String):String {
 		return "";
 	}
 }
+
+/**
+	Best-effort writer for `.beads/last-touched` matching upstream `SetLastTouchedID`
+	(`cmd/bd/last_touched.go:64-84`). Silently ignores write errors.
+**/
+function writeLastTouchedId(beadsDir:String, issueId:String):Void {
+	if (beadsDir == "" || issueId == "")
+		return;
+	final path = Path.join([beadsDir, "last-touched"]);
+	try {
+		sys.io.File.saveContent(path, issueId + "\n");
+	} catch (_:haxe.Exception) {}
+}

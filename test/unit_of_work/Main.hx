@@ -1,4 +1,11 @@
 import SqlTestValues.DriverValue;
+import beadshx.cli.CloseReopenView.actorMatches;
+import beadshx.cli.CloseReopenView.allowLastTouchedFallback;
+import beadshx.cli.CloseReopenView.canonicalActor;
+import beadshx.cli.CloseReopenView.formatCloseDirectRefusal;
+import beadshx.cli.CloseReopenView.formatReopenNoOpMessage;
+import beadshx.cli.CloseReopenView.resolveCloseReasons;
+import beadshx.cli.CloseReopenView.validateIssueClosable;
 import beadshx.cli.Command;
 import beadshx.cli.DepsView.BulkDepParseOutcome;
 import beadshx.cli.DepsView.formatBulkDepValidationError;
@@ -14,6 +21,8 @@ import beadshx.diagnostic.Diagnostic.diagnosticMessage;
 import beadshx.domain.NativeRevision;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
+import beadshx.store.SqlCloseReopenWriter;
+import beadshx.store.SqlCloseReopenWriter.CloseItemRefusalKind;
 import beadshx.store.SqlDependencyWriter;
 import beadshx.store.SqlLabelWriter;
 import beadshx.store.uow.DerivedRowId;
@@ -140,6 +149,7 @@ class Main {
 		record("sqlLabelRemoveContracts", checkSqlLabelRemoveContracts);
 		record("sqlDependencyWriterContracts", checkSqlDependencyWriterContracts);
 		record("depCliAndBulkJsonlContracts", checkDepCliAndBulkJsonlContracts);
+		record("closeReopenContracts", checkCloseReopenContracts);
 		record("writeBoundaryConfinement", checkWriteBoundaryConfinement);
 
 		if (failures.length > 0) {
@@ -1058,6 +1068,151 @@ class Main {
 					throw 'unexpected bulk JSONL validation errors: $formatted';
 			case other:
 				throw 'expected bulk JSONL parse errors, got $other';
+		}
+	}
+
+	static function checkCloseReopenContracts():Void {
+		// 1. Parser flag handling for close / done / reopen.
+		final parser = new Parser(new UowNoopEnv(), new UowNoopJsonSetting());
+		switch parser.parse(["close", "bd-1", "bd-2", "-r", "first", "--reason=second", "-f", "--json"]) {
+			case Parsed(inv)
+				if (inv.command == Command.Close
+					&& inv.showIds.length == 2
+					&& inv.closeWrite.force
+					&& !inv.closeWrite.calledAsDone
+					&& inv.closeWrite.reasons.length == 2
+					&& inv.closeWrite.reasons[0] == "first"
+					&& inv.closeWrite.reasons[1] == "second"):
+			case other:
+				throw 'close multi-reason parse failed: $other';
+		}
+		switch parser.parse(["done", "bd-1", "shipped", "--session", "sess-7"]) {
+			case Parsed(inv) if (inv.command == Command.Close && inv.closeWrite.calledAsDone && inv.closeWrite.session == "sess-7" && inv.showIds.length == 2):
+			case other:
+				throw 'done alias parse failed: $other';
+		}
+		switch parser.parse(["reopen", "bd-1", "-r", "needs follow-up", "--json"]) {
+			case Parsed(inv) if (inv.command == Command.Reopen && inv.showIds.length == 1 && inv.reopenReason == "needs follow-up"):
+			case other:
+				throw 'reopen parse failed: $other';
+		}
+		switch parser.parse(["reopen"]) {
+			case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), "requires at least 1 arg(s)")):
+			case other:
+				throw 'reopen 0-arg should fail usage, got $other';
+		}
+		switch parser.parse(["reopen", "bd-1", "--force"]) {
+			case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), "unknown flag: --force")):
+			case other:
+				throw 'reopen --force should fail as unknown flag, got $other';
+		}
+
+		// 2. Reason resolution (repeatable, done desire-path, reason-file conflict, count mismatch).
+		switch resolveCloseReasons(true, [], "", "", "", false, "", ["bd-1", "all done"], _ -> Failure("unused"), s -> '"$s"') {
+			case Success(res) if (res.args.length == 1 && res.args[0] == "bd-1" && res.reasons.length == 1 && res.reasons[0] == "all done"):
+			case other:
+				throw 'done desire-path failed: $other';
+		}
+		switch resolveCloseReasons(false, ["r1"], "", "", "", true, "reason.txt", ["bd-1"], _ -> Success("file"), s -> '"$s"') {
+			case Failure(msg) if (UowGoStrings.contains(msg, "cannot specify both --reason-file")):
+			case other:
+				throw 'reason-file conflict failed: $other';
+		}
+		switch resolveCloseReasons(false, ["r1", "r2"], "", "", "", false, "", ["bd-1", "bd-2", "bd-3"], _ -> Failure("unused"), s -> '"$s"') {
+			case Failure(msg) if (UowGoStrings.contains(msg, "got 2 close reasons for 3 issue IDs")):
+			case other:
+				throw 'reason count mismatch failed: $other';
+		}
+
+		// 3. Preflight close validators (template, pinned, assignee canonicalization, already-closed bypass).
+		if (canonicalActor("gastown.mayor") != "gastown_mayor" || !actorMatches("gastown.mayor", "gastown__mayor"))
+			throw "canonicalActor / actorMatches failed";
+		final tplErr = validateIssueClosable("bd-1", true, false, "open", "", "alice", true);
+		if (tplErr == null || !UowGoStrings.contains(tplErr, "cannot modify template bd-1"))
+			throw 'template guard failed: $tplErr';
+		final pinErr = validateIssueClosable("bd-1", false, true, "open", "", "alice", false);
+		if (pinErr == null || !UowGoStrings.contains(pinErr, "cannot modify pinned issue bd-1"))
+			throw 'pinned guard failed: $pinErr';
+		if (validateIssueClosable("bd-1", false, true, "closed", "bob", "alice", false) != null)
+			throw "already-closed idempotent re-close must bypass preflight validators";
+		final ownerErr = validateIssueClosable("bd-1", false, false, "in_progress", "bob", "alice", false);
+		if (ownerErr == null || !UowGoStrings.contains(ownerErr, 'assignee is "bob", actor is "alice"'))
+			throw 'assignee guard failed: $ownerErr';
+		if (validateIssueClosable("bd-1", false, false, "in_progress", "bob", "alice", true) != null)
+			throw "force must override assignee guard";
+
+		// 4. Last-touched fallback precedence & message formatting.
+		if (allowLastTouchedFallback(_ -> "", false))
+			throw "non-TTY fallback must be denied";
+		if (!allowLastTouchedFallback(k -> k == "BD_LAST_TOUCHED_FALLBACK" ? "1" : "", false))
+			throw "BD_LAST_TOUCHED_FALLBACK=1 must enable fallback";
+		if (allowLastTouchedFallback(k -> k == "CI" ? "true" : "", true))
+			throw "CI=true must deny fallback even on TTY";
+		if (formatReopenNoOpMessage("bd-1", "open") != "bd-1 is already open")
+			throw "reopen already-open message mismatch";
+		if (formatReopenNoOpMessage("bd-1", "in_progress") != "bd-1 is not closed (status: in_progress); nothing to do")
+			throw "reopen non-done message mismatch";
+		if (formatCloseDirectRefusal("bd-1", CloseBlocked(["bd-0"]),
+			"cannot close blocked issue: bd-1 is blocked by [bd-0]") != "cannot close blocked issue: bd-1 is blocked by [bd-0] (use --force to override)")
+			throw "blocked refusal formatting mismatch";
+		if (SqlCloseReopenWriter.formatCloseBatchCommitMessage(["bd-1", "bd-2"], 1) != "bd: close bd-1, bd-2")
+			throw "durable commit message must omit ephemeral items";
+		if (SqlCloseReopenWriter.formatCloseBatchCommitMessage([], 1) != "bd: close 1 ephemeral item")
+			throw "single ephemeral commit message mismatch";
+		if (SqlCloseReopenWriter.formatCloseBatchCommitMessage([], 2) != "bd: close 2 ephemeral items")
+			throw "multi ephemeral commit message mismatch";
+
+		// 5. SqlCloseReopenWriter.closeBatchInTx savepoint rollback on open-children refusal (0 commits).
+		final openChild = openMock();
+		openChild.mock.expectBegin();
+		openChild.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["open"])));
+		openChild.mock.expectExec("SAVEPOINT issueops_close_checked_").result(okResult(0));
+		openChild.mock.expectExec("REPLACE INTO local_metadata").result(okResult(1));
+		openChild.mock.expectExec("REPLACE INTO local_metadata").result(okResult(1));
+		openChild.mock.expectQuery("SELECT COUNT\\(DISTINCT dependency\\.issue_id\\) FROM dependencies").rows(countRows(2));
+		openChild.mock.expectQuery("SELECT COUNT\\(DISTINCT dependency\\.issue_id\\) FROM wisp_dependencies").rows(countRows(0));
+		openChild.mock.expectExec("ROLLBACK TO SAVEPOINT issueops_close_checked_").result(okResult(0));
+		openChild.mock.expectExec("RELEASE SAVEPOINT issueops_close_checked_").result(okResult(0));
+		openChild.mock.expectCommit();
+		openChild.mock.expectClose();
+		final rOpenChild = SqlUnitOfWorkRunner.runOnce(openChild.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlCloseReopenWriter.closeBatchInTx(tx, [{issueId: "bd-parent", reason: "done"}], "alice", "", false, true));
+		verifyMock(openChild);
+		switch rOpenChild {
+			case UoWCommitted(res, null, false)
+				if (res.landedCount == 0
+					&& res.outcomes.length == 1
+					&& res.outcomes[0].openChildren == 2
+					&& res.outcomes[0].refusalKind != null
+					&& UowGoStrings.contains(res.outcomes[0].refusalMessage, "2 open child issue(s)")):
+			case other:
+				throw 'open children refusal unexpected: $other';
+		}
+
+		// 6. SqlCloseReopenWriter.reopenIssueInTx on non-done status is a clean no-op with 0 writes and 0 Dolt commits.
+		final nonDone = openMock();
+		nonDone.mock.expectBegin();
+		nonDone.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		nonDone.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["in_progress"])));
+		nonDone.mock.expectCommit();
+		nonDone.mock.expectClose();
+		final rNonDone = SqlUnitOfWorkRunner.runOnce(nonDone.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlCloseReopenWriter.reopenIssueInTx(tx, "bd-1", "retry", "alice", true, []));
+		verifyMock(nonDone);
+		switch rNonDone {
+			case UoWCommitted(res, null, false) if (!res.changed && !res.alreadyOpen && res.currentStatus == "in_progress"):
+			case other:
+				throw 'non-done reopen no-op unexpected: $other';
 		}
 	}
 

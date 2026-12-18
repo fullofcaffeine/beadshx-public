@@ -29,6 +29,19 @@ enum BlockedUpdateOutcome {
 	BlockedUpdateError(message:String);
 }
 
+/** Outcome of checking live direct blockers inside a transaction (`issueops.IsBlockedInTx`). */
+enum IsBlockedLookup {
+	NotBlocked;
+	Blocked(blockers:Array<String>);
+	IsBlockedError(message:String);
+}
+
+/** Outcome of listing issues newly unblocked by closing one issue (`issueops.GetNewlyUnblockedByCloseInTx`). */
+enum UnblockedIdsLookup {
+	UnblockedIds(ids:Array<String>);
+	UnblockedIdsError(message:String);
+}
+
 /**
 	Haxe-owned SQL maintenance of the persisted `issues.is_blocked` / `wisps.is_blocked`
 	readiness projection inside a unit-of-work transaction.
@@ -126,6 +139,258 @@ final class SqlBlockedState {
 		if (srcIsWisp)
 			return {issueIds: affected.issueIds, wispIds: removeId(affected.wispIds, source)};
 		return {issueIds: removeId(affected.issueIds, source), wispIds: affected.wispIds};
+	}
+
+	/** Computes durable and ephemeral IDs whose `is_blocked` may change after closing or reopening `id`. */
+	public static function affectedByStatusChangeInTx(tx:UnitOfWorkTx, id:String, isWisp:Bool):AffectedBlockedLookup {
+		final issueSeed = isWisp ? new Array<String>() : [id];
+		final issueSeen = new Map<String, Bool>();
+		final wispSeed = isWisp ? [id] : new Array<String>();
+		final wispSeen = new Map<String, Bool>();
+		if (isWisp)
+			wispSeen.set(id, true);
+		else
+			issueSeen.set(id, true);
+
+		final targetCol = isWisp ? "depends_on_wisp_id" : "depends_on_issue_id";
+		final depErr = loadBlockingDependersForIdsInTx(tx, targetCol, [id], issueSeed, issueSeen, wispSeed, wispSeen);
+		if (depErr != null)
+			return AffectedError(depErr);
+
+		final parentWaitErr = loadWaitersWhoseSpawnerIsParentOfInTx(tx, id, isWisp, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (parentWaitErr != null)
+			return AffectedError(parentWaitErr);
+
+		final spawnerWaitErr = loadWaitersOnSpawnerIdsInTx(tx, [id], issueSeed, issueSeen, wispSeed, wispSeen);
+		if (spawnerWaitErr != null)
+			return AffectedError(spawnerWaitErr);
+
+		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
+	}
+
+	/**
+		Checks whether `issueId` is marked `is_blocked = 1` and returns live open
+		direct blockers (`issueops.IsBlockedInTx`, `dependency_queries.go:906-995`).
+
+		A bare `is_blocked = 1` with zero live direct blockers returns `Blocked([])`
+		so callers can distinguish a transitive/stale flag from a live direct block.
+	**/
+	public static function isBlockedInTx(tx:UnitOfWorkTx, issueId:String):IsBlockedLookup {
+		var blocked = false;
+		var found = false;
+		for (table in ["issues", "wisps"]) {
+			final queried = tx.queryNative('SELECT is_blocked FROM $table WHERE id = ?', issueId);
+			if (queried.error != null) {
+				if (table == "wisps" && isTableNotExist(queried.error))
+					continue;
+				return IsBlockedError('read is_blocked from $table: ${queried.error.text()}');
+			}
+			final rows = queried.rows;
+			if (rows.next()) {
+				final flag = new beadshx.nativeextern.database.sql.NullInt64();
+				final scanErr = rows.scanNative(flag);
+				final closeErr = rows.closeNative();
+				if (scanErr != null)
+					return IsBlockedError('read is_blocked from $table: ${scanErr.text()}');
+				if (closeErr != null)
+					return IsBlockedError('read is_blocked from $table: ${closeErr.text()}');
+				blocked = flag.valid && isPositiveInt64(flag.value);
+				found = true;
+				break;
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return IsBlockedError('read is_blocked from $table: ${rowErr.text()}');
+			if (closeErr != null)
+				return IsBlockedError('read is_blocked from $table: ${closeErr.text()}');
+		}
+		if (!found || !blocked)
+			return NotBlocked;
+
+		final edges = new Array<{dependsOnId:String, depType:String}>();
+		for (depTable in ["dependencies", "wisp_dependencies"]) {
+			final sql = 'SELECT COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external) AS depends_on_id, type '
+				+ 'FROM $depTable WHERE issue_id = ? AND type IN (\'blocks\', \'waits-for\', \'conditional-blocks\')';
+			final queried = tx.queryNative(sql, issueId);
+			if (queried.error != null) {
+				if (depTable == "wisp_dependencies" && isTableNotExist(queried.error))
+					continue;
+				return IsBlockedError('check blockers from $depTable: ${queried.error.text()}');
+			}
+			final rows = queried.rows;
+			while (rows.next()) {
+				final depId = new NullString();
+				final depType = new NullString();
+				final scanErr = rows.scanNative(depId, depType);
+				if (scanErr != null) {
+					rows.closeNative();
+					return IsBlockedError('scan blocker edge: ${scanErr.text()}');
+				}
+				if (depId.valid && depType.valid)
+					edges.push({dependsOnId: depId.string, depType: depType.string});
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return IsBlockedError('blocker edge rows from $depTable: ${rowErr.text()}');
+			if (closeErr != null)
+				return IsBlockedError('blocker edge rows from $depTable: ${closeErr.text()}');
+		}
+
+		if (edges.length == 0)
+			return Blocked([]);
+
+		final blockerIds = [for (e in edges) e.dependsOnId];
+		final statusMap = switch loadStatusByIdInTx(tx, blockerIds) {
+			case StatusMapLoaded(map): map;
+			case StatusMapError(message):
+				return IsBlockedError('check blocker status: $message');
+		};
+
+		final blockers = new Array<String>();
+		for (e in edges) {
+			final status = statusMap.get(e.dependsOnId);
+			if (status == null || status == "closed" || status == "pinned")
+				continue;
+			if (e.depType != "blocks")
+				blockers.push('${e.dependsOnId} (${e.depType})');
+			else
+				blockers.push(e.dependsOnId);
+		}
+		return Blocked(blockers);
+	}
+
+	/**
+		Returns sorted IDs of active (non-closed, non-pinned) issues/wisps that
+		became unblocked when `closedIssueId` closed (`issueops.GetNewlyUnblockedByCloseInTx`).
+	**/
+	public static function newlyUnblockedByCloseInTx(tx:UnitOfWorkTx, closedIssueId:String):UnblockedIdsLookup {
+		final candidateSet = new Map<String, Bool>();
+		for (depTable in ["dependencies", "wisp_dependencies"]) {
+			final sql = 'SELECT issue_id FROM $depTable '
+				+ 'WHERE (depends_on_issue_id = ? OR depends_on_wisp_id = ? OR depends_on_external = ?) '
+				+ 'AND type = \'blocks\'';
+			final queried = tx.queryNative(sql, closedIssueId, closedIssueId, closedIssueId);
+			if (queried.error != null) {
+				if (depTable == "wisp_dependencies" && isTableNotExist(queried.error))
+					continue;
+				return UnblockedIdsError('find blocked candidates from $depTable: ${queried.error.text()}');
+			}
+			final rows = queried.rows;
+			while (rows.next()) {
+				final id = new NullString();
+				final scanErr = rows.scanNative(id);
+				if (scanErr != null) {
+					rows.closeNative();
+					return UnblockedIdsError('scan candidate from $depTable: ${scanErr.text()}');
+				}
+				if (id.valid)
+					candidateSet.set(id.string, true);
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return UnblockedIdsError('candidate rows from $depTable: ${rowErr.text()}');
+			if (closeErr != null)
+				return UnblockedIdsError('candidate rows from $depTable: ${closeErr.text()}');
+		}
+
+		final candidateIds = [for (id in candidateSet.keys()) id];
+		if (candidateIds.length == 0)
+			return UnblockedIds([]);
+		candidateIds.sort((a, b) -> a < b ? -1 : a == b ? 0 : 1);
+
+		final candStatuses = switch loadStatusByIdInTx(tx, candidateIds) {
+			case StatusMapLoaded(map): map;
+			case StatusMapError(message):
+				return UnblockedIdsError('check candidate status: $message');
+		};
+		final activeIds = new Array<String>();
+		for (id in candidateIds) {
+			final st = candStatuses.get(id);
+			if (st != null && st != "closed" && st != "pinned")
+				activeIds.push(id);
+		}
+		if (activeIds.length == 0)
+			return UnblockedIds([]);
+
+		final stillBlocked = new Map<String, Bool>();
+		var start = 0;
+		while (start < activeIds.length) {
+			final end = start + QUERY_BATCH_SIZE < activeIds.length ? start + QUERY_BATCH_SIZE : activeIds.length;
+			final batch = activeIds.slice(start, end);
+			final ph = placeholders(batch.length);
+			final batchArgs = dynamicArgs(batch);
+			batchArgs.push(closedIssueId);
+
+			final remainingByCand = new Map<String, Array<String>>();
+			final remainingBlockerSet = new Map<String, Bool>();
+			for (depTable in ["dependencies", "wisp_dependencies"]) {
+				final sql = 'SELECT issue_id, COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external) AS depends_on_id '
+					+ 'FROM $depTable WHERE issue_id IN ($ph) AND type = \'blocks\' '
+					+ 'AND COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external) != ?';
+				final queried = tx.queryNative(sql, ...batchArgs);
+				if (queried.error != null) {
+					if (depTable == "wisp_dependencies" && isTableNotExist(queried.error))
+						continue;
+					return UnblockedIdsError('check remaining blockers from $depTable: ${queried.error.text()}');
+				}
+				final rows = queried.rows;
+				while (rows.next()) {
+					final candId = new NullString();
+					final blockerId = new NullString();
+					final scanErr = rows.scanNative(candId, blockerId);
+					if (scanErr != null) {
+						rows.closeNative();
+						return UnblockedIdsError('scan remaining blocker: ${scanErr.text()}');
+					}
+					if (candId.valid && blockerId.valid) {
+						var list = remainingByCand.get(candId.string);
+						if (list == null) {
+							list = new Array<String>();
+							remainingByCand.set(candId.string, list);
+						}
+						list.push(blockerId.string);
+						remainingBlockerSet.set(blockerId.string, true);
+					}
+				}
+				final rowErr = rows.errNative();
+				final closeErr = rows.closeNative();
+				if (rowErr != null)
+					return UnblockedIdsError('remaining blocker rows from $depTable: ${rowErr.text()}');
+				if (closeErr != null)
+					return UnblockedIdsError('remaining blocker rows from $depTable: ${closeErr.text()}');
+			}
+
+			final remainingBlockerIds = [for (id in remainingBlockerSet.keys()) id];
+			if (remainingBlockerIds.length > 0) {
+				final blockerStatuses = switch loadStatusByIdInTx(tx, remainingBlockerIds) {
+					case StatusMapLoaded(map): map;
+					case StatusMapError(message):
+						return UnblockedIdsError('check remaining blocker status: $message');
+				};
+				for (candId in remainingByCand.keys()) {
+					final blockers = remainingByCand.get(candId);
+					if (blockers == null)
+						continue;
+					for (blockerId in blockers) {
+						final st = blockerStatuses.get(blockerId);
+						if (st != null && st != "closed" && st != "pinned") {
+							stillBlocked.set(candId, true);
+							break;
+						}
+					}
+				}
+			}
+			start = end;
+		}
+
+		final unblocked = new Array<String>();
+		for (id in activeIds)
+			if (!stillBlocked.exists(id))
+				unblocked.push(id);
+		return UnblockedIds(unblocked);
 	}
 
 	/** Computes durable and ephemeral IDs whose `is_blocked` may change after adding or removing an edge. */
@@ -437,6 +702,140 @@ final class SqlBlockedState {
 		return null;
 	}
 
+	static function loadBlockingDependersForIdsInTx(tx:UnitOfWorkTx, targetCol:String, ids:Array<String>, issueSeed:Array<String>,
+			issueSeen:Map<String, Bool>, wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
+		if (ids.length == 0)
+			return null;
+		for (id in ids) {
+			for (isWisp in [false, true]) {
+				final depTable = isWisp ? "wisp_dependencies" : "dependencies";
+				final query = 'SELECT issue_id FROM $depTable WHERE $targetCol = ? AND (type = \'blocks\' OR type = \'conditional-blocks\')';
+				final queried = tx.queryNative(query, id);
+				if (queried.error != null) {
+					if (isWisp && isTableNotExist(queried.error))
+						continue;
+					return 'load dependers from $depTable: ${queried.error.text()}';
+				}
+				final rows = queried.rows;
+				final targetSeed = isWisp ? wispSeed : issueSeed;
+				final targetSeen = isWisp ? wispSeen : issueSeen;
+				while (rows.next()) {
+					final depender = new NullString();
+					final scanErr = rows.scanNative(depender);
+					if (scanErr != null) {
+						rows.closeNative();
+						return 'load dependers: scan: ${scanErr.text()}';
+					}
+					if (depender.valid && !targetSeen.exists(depender.string)) {
+						targetSeen.set(depender.string, true);
+						targetSeed.push(depender.string);
+					}
+				}
+				final rowErr = rows.errNative();
+				final closeErr = rows.closeNative();
+				if (rowErr != null)
+					return 'load dependers: rows: ${rowErr.text()}';
+				if (closeErr != null)
+					return 'load dependers: close: ${closeErr.text()}';
+			}
+		}
+		return null;
+	}
+
+	static function loadWaitersWhoseSpawnerIsParentOfInTx(tx:UnitOfWorkTx, childId:String, childIsWisp:Bool, issueSeed:Array<String>,
+			issueSeen:Map<String, Bool>, wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
+		final depTable = childIsWisp ? "wisp_dependencies" : "dependencies";
+		final queried = tx.queryNative('SELECT depends_on_issue_id, depends_on_wisp_id FROM $depTable WHERE issue_id = ? AND type = \'parent-child\'', childId);
+		if (queried.error != null) {
+			if (childIsWisp && isTableNotExist(queried.error))
+				return null;
+			return 'waiters on parent of $childId: load parents: ${queried.error.text()}';
+		}
+		final rows = queried.rows;
+		final issueParentIds = new Array<String>();
+		final wispParentIds = new Array<String>();
+		while (rows.next()) {
+			final ip = new NullString();
+			final wp = new NullString();
+			final scanErr = rows.scanNative(ip, wp);
+			if (scanErr != null) {
+				rows.closeNative();
+				return 'waiters on parent of $childId: scan: ${scanErr.text()}';
+			}
+			if (ip.valid)
+				issueParentIds.push(ip.string);
+			if (wp.valid)
+				wispParentIds.push(wp.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return 'waiters on parent of $childId: rows: ${rowErr.text()}';
+		if (closeErr != null)
+			return 'waiters on parent of $childId: close: ${closeErr.text()}';
+
+		if (issueParentIds.length > 0) {
+			final err = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_issue_id", issueParentIds, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return err;
+		}
+		if (wispParentIds.length > 0) {
+			final err = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_wisp_id", wispParentIds, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return err;
+		}
+		return null;
+	}
+
+	static function loadStatusByIdInTx(tx:UnitOfWorkTx, ids:Array<String>):StatusMapLookup {
+		final statusById = new Map<String, String>();
+		if (ids.length == 0)
+			return StatusMapLoaded(statusById);
+		final unique = new Array<String>();
+		final seen = new Map<String, Bool>();
+		for (id in ids) {
+			if (!seen.exists(id)) {
+				seen.set(id, true);
+				unique.push(id);
+			}
+		}
+		var start = 0;
+		while (start < unique.length) {
+			final end = start + QUERY_BATCH_SIZE < unique.length ? start + QUERY_BATCH_SIZE : unique.length;
+			final batch = unique.slice(start, end);
+			final ph = placeholders(batch.length);
+			final args = dynamicArgs(batch);
+			for (table in ["issues", "wisps"]) {
+				final queried = tx.queryNative('SELECT id, status FROM $table WHERE id IN ($ph)', ...args);
+				if (queried.error != null) {
+					if (table == "wisps" && isTableNotExist(queried.error))
+						continue;
+					return StatusMapError('load status from $table: ${queried.error.text()}');
+				}
+				final rows = queried.rows;
+				while (rows.next()) {
+					final idVal = new NullString();
+					final statusVal = new NullString();
+					final scanErr = rows.scanNative(idVal, statusVal);
+					if (scanErr != null) {
+						rows.closeNative();
+						return StatusMapError('scan status from $table: ${scanErr.text()}');
+					}
+					if (idVal.valid && statusVal.valid && !statusById.exists(idVal.string))
+						statusById.set(idVal.string, statusVal.string);
+				}
+				final rowErr = rows.errNative();
+				final closeErr = rows.closeNative();
+				if (rowErr != null)
+					return StatusMapError('rows status from $table: ${rowErr.text()}');
+				if (closeErr != null)
+					return StatusMapError('close status from $table: ${closeErr.text()}');
+			}
+			start = end;
+		}
+		return StatusMapLoaded(statusById);
+	}
+
 	static function removeId(ids:Array<String>, target:String):Array<String> {
 		final out = new Array<String>();
 		for (id in ids)
@@ -457,4 +856,9 @@ final class SqlBlockedState {
 private enum BatchedUpdateOutcome {
 	BatchedChanged(changed:Bool);
 	BatchedError(message:String);
+}
+
+private enum StatusMapLookup {
+	StatusMapLoaded(map:Map<String, String>);
+	StatusMapError(message:String);
 }

@@ -164,6 +164,8 @@ typedef Invocation = {
 	final showIds:Array<String>;
 	final depType:String;
 	final depWrite:DepWriteInvocation;
+	final closeWrite:CloseWriteInvocation;
+	final reopenReason:String;
 	final depListSelection:DepListSelection;
 	final depTree:DepTreeInvocation;
 	final graph:GraphInvocation;
@@ -317,6 +319,23 @@ typedef DepWriteInvocation = {
 	final blocks:String;
 	final file:String;
 	final noCycleCheck:Bool;
+}
+
+/** The `bd close` / `bd done` flags as typed. */
+typedef CloseWriteInvocation = {
+	final calledAsDone:Bool;
+	final reasons:Array<String>;
+	final resolution:String;
+	final message:String;
+	final comment:String;
+	final reasonFileSet:Bool;
+	final reasonFilePath:String;
+	final force:Bool;
+	final continueFlag:Bool;
+	final noAuto:Bool;
+	final suggestNext:Bool;
+	final claimNext:Bool;
+	final session:String;
 }
 
 /**

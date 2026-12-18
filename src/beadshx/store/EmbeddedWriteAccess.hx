@@ -3,6 +3,9 @@ package beadshx.store;
 import beadshx.store.CreateRules.CreateBatchRequest;
 import beadshx.store.CreateRules.CreateIssueRequest;
 import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchItem;
+import beadshx.store.SqlCloseReopenWriter.CloseBatchTxResult;
+import beadshx.store.SqlCloseReopenWriter.ReopenTxResult;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 
@@ -58,6 +61,16 @@ final class EmbeddedWriteAccess {
 	public static function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
 		return implementation.createBatch(beadsDir, databaseName, request, commitNow);
 	}
+
+	public static function closeBatch(beadsDir:String, databaseName:String, items:Array<CloseBatchItem>, actor:String, session:String, force:Bool,
+			commitNow:Bool, suggestNext:Bool):StoreResult<CloseBatchTxResult> {
+		return implementation.closeBatch(beadsDir, databaseName, items, actor, session, force, commitNow, suggestNext);
+	}
+
+	public static function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
+			yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult> {
+		return implementation.reopenIssue(beadsDir, databaseName, issueId, reason, actor, commitNow, yamlCustomStatuses);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -95,6 +108,16 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 	}
 
 	public function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function closeBatch(beadsDir:String, databaseName:String, items:Array<CloseBatchItem>, actor:String, session:String, force:Bool, commitNow:Bool,
+			suggestNext:Bool):StoreResult<CloseBatchTxResult> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
+			yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }
