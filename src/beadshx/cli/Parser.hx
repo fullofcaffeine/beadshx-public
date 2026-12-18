@@ -79,6 +79,7 @@ private enum ExpectedValue {
 	ListTitle;
 	ListSpec;
 	ListLabel;
+	ListLabelAlias;
 	ListLabelAny;
 	ListExcludeLabel;
 	ListLabelPattern;
@@ -623,6 +624,9 @@ final class Parser {
 					case ListLabel:
 						addCommaSeparated(listLabels, argument);
 						markCreateSingleIssueFlag("labels");
+					case ListLabelAlias:
+						addCommaSeparated(listLabels, argument);
+						markCreateSingleIssueFlag("label");
 					case ListLabelAny:
 						addCommaSeparated(listLabelsAny, argument);
 					case ListExcludeLabel:
@@ -1748,7 +1752,10 @@ final class Parser {
 				case "--spec":
 					useCommandFlag(argument);
 					expectedValue = ListSpec;
-				case "--label" | "-l":
+				case "--label":
+					useCommandFlag(argument);
+					expectedValue = ListLabelAlias;
+				case "-l":
 					useCommandFlag(argument);
 					expectedValue = ListLabel;
 				case "--label-any":

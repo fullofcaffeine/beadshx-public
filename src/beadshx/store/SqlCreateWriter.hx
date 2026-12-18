@@ -212,14 +212,10 @@ final class SqlCreateWriter {
 		}
 
 		final edges = buildCreateEdges(assignedId, request.parentId, request.dependencies, request.waitsFor);
-		var anyDurableEdgeDirty = false;
 		if (edges.length > 0) {
 			final edgeErr = SqlDependencyWriter.addCreateDependenciesInTx(tx, edges, request.actor, createdAtText);
 			if (edgeErr != null)
 				return TxAbort(edgeErr.kind, edgeErr.message);
-			for (edge in edges)
-				if (!isWisp || edge.issueId != assignedId)
-					anyDurableEdgeDirty = true;
 			switch SqlBlockedState.recomputeIsBlockedInTx(tx, {
 				issueIds: isWisp ? [] : [assignedId],
 				wispIds: isWisp ? [assignedId] : []
@@ -227,7 +223,6 @@ final class SqlCreateWriter {
 				case BlockedUpdated(changed):
 					if (changed) {
 						tx.markDirty("issues");
-						anyDurableEdgeDirty = true;
 					}
 				case BlockedUpdateError(message):
 					return TxAbort(StorageError, 'recompute is_blocked for created issue $assignedId: $message');
@@ -240,8 +235,7 @@ final class SqlCreateWriter {
 				return TxAbort(StorageError, message);
 		};
 
-		final anyDurableDirty = !isWisp || childCounterChanged || anyDurableEdgeDirty;
-		final commitMessage = (commitNow && anyDurableDirty) ? "bd: create issue" : "";
+		final commitMessage = (commitNow && tx.hasVersionedDirtyTables()) ? "bd: create issue" : "";
 		return TxCommit({issue: hydrated, isWisp: isWisp}, commitMessage);
 	}
 
@@ -336,7 +330,6 @@ final class SqlCreateWriter {
 			});
 		}
 
-		var anyDurableDirty = false;
 		final allEdges = new Array<DependencyEdgeInput>();
 		final durableIssueIds = new Array<String>();
 		final wispIssueIds = new Array<String>();
@@ -354,7 +347,6 @@ final class SqlCreateWriter {
 				return TxAbort(insertErr.kind, insertErr.message);
 			if (!item.isWisp) {
 				tx.markDirty(item.issueTable);
-				anyDurableDirty = true;
 				durableIssueIds.push(item.id);
 			} else {
 				wispIssueIds.push(item.id);
@@ -383,10 +375,8 @@ final class SqlCreateWriter {
 
 		switch reconcileChildCountersInTx(tx, counterCandidates) {
 			case CountersReconciled(changedDurable):
-				if (changedDurable) {
+				if (changedDurable)
 					tx.markDirty("child_counters");
-					anyDurableDirty = true;
-				}
 			case CountersFailed(message):
 				return TxAbort(StorageError, message);
 		}
@@ -400,10 +390,8 @@ final class SqlCreateWriter {
 				wispIds: wispIssueIds
 			}) {
 				case BlockedUpdated(changed):
-					if (changed) {
+					if (changed)
 						tx.markDirty("issues");
-						anyDurableDirty = true;
-					}
 				case BlockedUpdateError(message):
 					return TxAbort(StorageError, 'recompute is_blocked for created batch: $message');
 			}
@@ -421,7 +409,7 @@ final class SqlCreateWriter {
 
 		final durableCount = durableIssueIds.length;
 		final fallbackMsg = 'bd: create $durableCount issue(s)';
-		final commitMessage = if (!commitNow || !anyDurableDirty) {
+		final commitMessage = if (!commitNow || !tx.hasVersionedDirtyTables()) {
 			"";
 		} else if (request.provenance != "") {
 			request.provenance;

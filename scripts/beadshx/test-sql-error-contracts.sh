@@ -221,7 +221,7 @@ for contract in storage_errors storage_relation_errors storage_summary_errors st
             ;;
         create_write)
             go test -tags=gms_pure_go ./test/create_write -run '^TestCreateHashAndContentParityMatchesUpstream$' -count=1
-            (cd "$fixture_root/generated/go" && go run -tags=gms_pure_go ./bdhx)
+            (cd "$fixture_root/generated/go" && TZ=America/Chicago go run -tags=gms_pure_go ./bdhx)
             ;;
         nullable_issue_strings)
             go test -tags=gms_pure_go ./test/nullable_issue_strings -run '^TestUpstreamIssueZeroNullableStrings$' -count=1

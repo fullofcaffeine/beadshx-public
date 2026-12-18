@@ -35,8 +35,11 @@ import beadshx.store.CreateRules.CreateBatchRequest;
 import beadshx.store.CreateRules.CreateDependencyInput;
 import beadshx.store.CreateRules.CreateIssueInput;
 import beadshx.store.CreateRules.CreateIssueRequest;
+import beadshx.store.JsonInteger;
 import beadshx.store.OptionalInt;
+import beadshx.store.OptionalIssueInteger;
 import beadshx.store.SqlCreateWriter;
+import beadshx.store.StoredMetadata;
 import beadshx.timeparsing.TimeParsing;
 import beadshx.store.IssueListFormat.selectIssueListFormat;
 import beadshx.relation.AllGraphs.AllGraphIssue;
@@ -3565,6 +3568,17 @@ final class Application {
 				value;
 		};
 
+		if (CreateRules.isTestIssue(title) && !req.silent && !invocation.quiet) {
+			switch query.issueTotal(location.path, location.databaseName, invocation.global) {
+				case Success(total) if (total >= 5):
+					output.writeStderr('${terminalStyles().renderWarn("⚠")} Creating test issue in production database\n');
+					output.writeStderr('  Title: ${goQuote(title)} appears to be test data\n');
+					output.writeStderr("  Recommendation: Use isolated test database with --db\n");
+					output.writeStderr('    bd --db /tmp/test-beads create ${goQuote(title)}\n');
+				case _:
+			}
+		}
+
 		var description = switch resolveCreateDescription(req, BodyFileReader.read, goQuote) {
 			case Failure(message):
 				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(message)));
@@ -3620,7 +3634,25 @@ final class Application {
 
 		final issueType = beadshx.domain.IssueType.ofStored(req.issueType).normalize().toString();
 
+		if (req.status != "") {
+			final customStatuses = switch query.customStatuses(location.path, location.databaseName, invocation.global) {
+				case Success(stored):
+					[
+						for (entry in effectiveCustomStatuses(stored, config.list("status.custom")))
+							entry.name
+					];
+				case Failure(_):
+					yamlCustomStatuses;
+			};
+			if (!CreateRules.isValidStatusWithCustom(req.status, customStatuses)) {
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidFlagValue,
+						CauseMessage('invalid status ${goQuote(req.status)} (built-in: open, in_progress, blocked, deferred, closed, pinned, hooked; or configure custom statuses via \'bd config set status.custom\')')));
+			}
+		}
+
 		var dueAt:Null<String> = null;
+		var dueRfc3339 = "";
 		if (req.dueRaw != "") {
 			switch TimeParsing.parseCreateDateTime(req.dueRaw) {
 				case CreateDateTimeFailed(_):
@@ -3629,10 +3661,12 @@ final class Application {
 							CauseMessage('invalid --due format ${goQuote(req.dueRaw)}. Examples: +6h, tomorrow, next monday, 2025-01-15')));
 				case CreateDateTimeParsed(parsed):
 					dueAt = parsed.utcSql;
+					dueRfc3339 = parsed.rfc3339;
 			}
 		}
 
 		var deferUntil:Null<String> = null;
+		var deferRfc3339 = "";
 		var deferInFuture = false;
 		if (req.deferRaw != "") {
 			switch TimeParsing.parseCreateDateTime(req.deferRaw) {
@@ -3647,6 +3681,7 @@ final class Application {
 						output.writeStderr("  Did you mean a future date? Use --defer=+1h or --defer=tomorrow\n");
 					}
 					deferUntil = parsed.utcSql;
+					deferRfc3339 = parsed.rfc3339;
 					deferInFuture = parsed.inFuture;
 			}
 		}
@@ -3684,31 +3719,30 @@ final class Application {
 		var resolvedParentId = "";
 		var mergedLabels = req.labels.copy();
 		if (req.parentId != "") {
-			resolvedParentId = switch resolveDepEndpointWithRouting(location, invocation.global, query, req.parentId) {
-				case DepEndpointResolved(id):
-					id;
-				case DepEndpointRoutedElsewhere:
-					return runRoutedLookupRefusal(invocation);
-				case DepEndpointFailed(resolution):
-					return runFailure(invocation.output,
-						IssueIdResolver.mutationDiagnostic('resolving --parent ${goQuote(req.parentId)}', resolution, goQuote));
+			final parentDetailsReq:IssueDetailsRequest = {
+				includeDependents: false,
+				includeComments: false,
+				briefDependencies: false
 			};
-			if (!req.noInheritLabels) {
-				final parentDetailsReq:IssueDetailsRequest = {
-					includeDependents: false,
-					includeComments: false,
-					briefDependencies: false
-				};
-				switch query.issueDetails(location.path, resolvedParentId, parentDetailsReq, invocation.global) {
-					case Success(DetailsFound(parentDetails)):
+			switch query.issueDetails(location.path, req.parentId, parentDetailsReq, invocation.global) {
+				case Success(DetailsFound(parentDetails)):
+					resolvedParentId = req.parentId;
+					if (!req.noInheritLabels)
 						mergedLabels = CreateRules.mergeCreateLabels(mergedLabels, parentDetails.labels);
-					case _:
-				}
+				case Success(DetailsMissing):
+					return runFailure(Human, handleError(NotFoundIssue, CauseMessage('parent issue ${req.parentId} not found')));
+				case Failure(message):
+					return runFailure(Human, untypedError('failed to check parent issue: $message'));
 			}
 		}
 
 		final initialStatus = req.status != "" ? req.status : (deferInFuture ? "deferred" : "open");
 		if (req.dryRun) {
+			if (invocation.output == Json) {
+				final previewIssue = buildCreatePreviewIssue(req, title, description, design, notes, initialStatus, priority, issueType, currentActor,
+					currentOwner, dueRfc3339, deferRfc3339, metadata, mergedLabels, ephemeral, storageClass);
+				return writeRenderedJsonStdout(renderCreateIssueJson(previewIssue, output.usesJsonEnvelope()));
+			}
 			output.writeStdout(renderCreateDryRun(req.explicitId, title, issueType, priority, initialStatus, req.assignee, description, mergedLabels,
 				req.deps, req.eventCategory, terminalStyles()));
 			return 0;
@@ -3974,6 +4008,79 @@ final class Application {
 		}
 		output.writeStdout(renderMarkdownBatchHuman(created, req.markdownFile, terminalStyles()));
 		return 0;
+	}
+
+	/** Upstream `buildCreateIssue` (`cmd/bd/create.go:718-761`) snapshot for `--dry-run --json`. */
+	static function buildCreatePreviewIssue(req:Invocation.CreateInvocation, title:String, description:String, design:String, notes:String,
+			initialStatus:String, priority:Int, issueType:String, currentActor:String, currentOwner:String, dueRfc3339:String, deferRfc3339:String,
+			metadata:Null<String>, labels:Array<String>, ephemeral:Bool, storageClass:String):StaleIssue {
+		final estimated:OptionalIssueInteger = switch req.estimatedMinutes {
+			case IntPresent(value): IntegerPresent(JsonInteger.fromInt(value));
+			case IntAbsent: IntegerAbsent;
+		};
+		return {
+			id: req.explicitId,
+			title: title,
+			description: description,
+			design: design,
+			acceptanceCriteria: req.acceptanceCriteria,
+			notes: notes,
+			specId: req.specId,
+			status: initialStatus,
+			priority: JsonInteger.fromInt(priority),
+			issueType: issueType,
+			assignee: req.assignee,
+			owner: currentOwner,
+			estimatedMinutes: estimated,
+			createdAt: "0001-01-01T00:00:00Z",
+			createdBy: currentActor,
+			updatedAt: "0001-01-01T00:00:00Z",
+			startedAt: "",
+			closedAt: "",
+			closeReason: "",
+			closedBySession: "",
+			dueAt: dueRfc3339,
+			deferUntil: deferRfc3339,
+			externalRef: req.externalRef != "" ? req.externalRef : null,
+			sourceSystem: "",
+			metadata: StoredMetadata.fromSql(metadata),
+			wispType: req.wispType,
+			moleculeType: req.molType,
+			labels: labels,
+			longFields: {
+				contentHash: "",
+				isBlocked: false,
+				leaseExpiresAt: "",
+				heartbeatAt: "",
+				leaseGrantedNode: "",
+				rowVersion: JsonInteger.fromInt(0),
+				compactionLevel: JsonInteger.fromInt(0),
+				compactedAt: "",
+				compactedAtCommit: null,
+				originalSize: JsonInteger.fromInt(0),
+				sourceRepo: "",
+				sender: "",
+				ephemeral: ephemeral,
+				noHistory: req.noHistory,
+				storageClass: storageClass,
+				pinned: false,
+				template: false,
+				bondedFrom: [],
+				awaitType: "",
+				awaitId: "",
+				timeout: "",
+				timeoutNanos: JsonInteger.fromInt(0),
+				waiters: [],
+				sourceFormula: "",
+				sourceLocation: "",
+				workType: "",
+				eventKind: req.eventCategory,
+				actor: req.eventActor,
+				target: req.eventTarget,
+				payload: req.eventPayload,
+				isLitePartial: false
+			}
+		};
 	}
 
 	/**

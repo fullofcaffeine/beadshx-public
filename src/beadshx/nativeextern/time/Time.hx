@@ -30,6 +30,8 @@ extern class Time {
 	/** Whether this is Go's zero time, January 1, year 1, 00:00:00 UTC. */
 	@:go.name("IsZero") public function isZero():Bool;
 
+	@:go.valueReturn
+	@:go.name("Local") public function local():Time;
 	@:go.name("Location") public function location():Location;
 	@:go.valueReturn
 	@:go.name("Month") public function month():Month;

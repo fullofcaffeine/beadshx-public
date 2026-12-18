@@ -380,6 +380,23 @@ final class CreateRules {
 	}
 
 	/**
+		Whether `status` is a built-in status or appears in `customStatuses`
+		(`types.Status.IsValidWithCustom`).
+	**/
+	public static function isValidStatusWithCustom(status:String, customStatuses:Array<String>):Bool {
+		final domainStatuses = [
+			for (name in customStatuses)
+				({
+					name:IssueStatus.ofStored(name), category:StatusCategory.UNSPECIFIED
+				} : DomainCustomStatus)
+		];
+		return switch IssueStatus.parse(status, domainStatuses) {
+			case Valid(_): true;
+			case Invalid(_): false;
+		};
+	}
+
+	/**
 		Upstream `types.Issue.ValidateWithCustom` (`internal/types/types.go:377-435`)
 		and `ValidatePublicCreateRequest` field bounds.
 	**/
@@ -392,17 +409,8 @@ final class CreateRules {
 		if (issue.priority < 0 || issue.priority > 4)
 			return 'priority must be between 0 and 4 (got ${issue.priority})';
 
-		final domainStatuses = [
-			for (name in customStatuses)
-				({
-					name:IssueStatus.ofStored(name), category:StatusCategory.UNSPECIFIED
-				} : DomainCustomStatus)
-		];
-		switch IssueStatus.parse(status, domainStatuses) {
-			case Valid(_):
-			case Invalid(_):
-				return 'invalid status: $status';
-		}
+		if (!isValidStatusWithCustom(status, customStatuses))
+			return 'invalid status: $status';
 
 		switch IssueType.parse(issue.issueType, customTypes) {
 			case Valid(_):

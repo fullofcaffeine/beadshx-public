@@ -224,8 +224,25 @@ compare_failure duplicate-id create "Dup" --id test-blk1
 compare_failure cross-table-collision create "Dup wisp" --id test-wisp1
 compare_failure prefix-mismatch create "Wrong prefix" --id foreign-123
 
-# 3. Dry-run preview parity (zero rows written).
+# 3. Dry-run preview parity (human + JSON with/without --id, invalid --status preflight, test-issue warning, missing --parent, --label with -f, non-UTC defer display).
 compare_exact dry-run-human create "Preview only" --id test-dry1 --priority 1 --type bug --labels preview --deps blocked-by:test-blk1 --dry-run
+compare_exact dry-run-json-no-id create "Preview json" --priority 1 --type bug --labels preview --due "2030-01-15" --dry-run --json
+compare_exact dry-run-json-with-id create "Preview json id" --id test-dry2 --priority 2 --type task --dry-run --json
+compare_exact invalid-status-dry-run create "Bad status" --status bogus --dry-run
+compare_exact invalid-status-json create "Bad status" --status bogus --json
+compare_exact test-issue-warning create "test: sample check" --id test-warn1 --dry-run
+compare_exact missing-parent create "Orphan child" --parent test-no-such-parent
+compare_exact file-with-label-alias create -f "$work_root/inputs/batch-good.md" --label foo
+
+# Non-UTC TZ check for past --defer local wall-clock display (`t.Local().Format("2006-01-02 15:04")`).
+o_rc=0; c_rc=0
+(cd "$work_root/oracle-clone" && env -i PATH="$PATH" HOME="$work_root/home" XDG_CONFIG_HOME="$work_root/config" TMPDIR="$work_root/tmp" TZ=America/Chicago BEADS_TELEMETRY_DISABLED=1 BEADS_NO_AUTO_FLUSH=1 BD_DISABLE_METRICS=1 BD_DISABLE_EVENT_FLUSH=1 NO_COLOR=1 BEADS_ACTOR=create-tester GIT_AUTHOR_EMAIL=owner@example.invalid "$oracle" create "Past defer local" --id test-tz1 --defer "2020-01-15T12:00:00Z" --dry-run </dev/null >"$work_root/tz-defer.oracle.out" 2>"$work_root/tz-defer.oracle.err") || o_rc=$?
+(cd "$work_root/candidate-clone" && env -i PATH="$PATH" HOME="$work_root/home" XDG_CONFIG_HOME="$work_root/config" TMPDIR="$work_root/tmp" TZ=America/Chicago BEADS_TELEMETRY_DISABLED=1 BEADS_NO_AUTO_FLUSH=1 BD_DISABLE_METRICS=1 BD_DISABLE_EVENT_FLUSH=1 NO_COLOR=1 BEADS_ACTOR=create-tester GIT_AUTHOR_EMAIL=owner@example.invalid "$candidate" create "Past defer local" --id test-tz1 --defer "2020-01-15T12:00:00Z" --dry-run </dev/null >"$work_root/tz-defer.candidate.out" 2>"$work_root/tz-defer.candidate.err") || c_rc=$?
+if [[ "$o_rc" -ne "$c_rc" ]] || ! diff -u "$work_root/tz-defer.oracle.out" "$work_root/tz-defer.candidate.out" >&2 || ! diff -u "$work_root/tz-defer.oracle.err" "$work_root/tz-defer.candidate.err" >&2; then
+	printf 'FAIL tz-defer-local-display: non-UTC defer warning differed\n' >&2
+	exit 1
+fi
+grep -Fq '2020-01-15 06:00' "$work_root/tz-defer.candidate.err" || { printf 'FAIL tz-defer-local-display: expected America/Chicago 06:00 in stderr\n' >&2; exit 1; }
 
 # 4. Rich explicit --id create (all scalar fields, labels, due, defer, metadata @file, JSON parity).
 compare_create_json rich-explicit create "Rich explicit issue" \
@@ -286,10 +303,12 @@ compare_create_json atomic-deps create "Atomic wired" --id test-atom1 \
 	--json
 compare_failure atomic-deps-rollback create "Must roll back" --id test-roll1 --deps "blocked-by:test-missing-999"
 
-# 9. Ephemeral, no-history, and unversioned storage class.
+# 9. Ephemeral, no-history, unversioned storage class, and post-write working-set sweep (batch create followed by wisp create commits stranded working set).
 compare_create_json ephemeral-wisp create "Ephemeral item" --id test-wisp-e1 --ephemeral --labels tmp --json
 compare_create_json no-history-wisp create "Permanent wisp" --id test-wisp-nh1 --no-history --json
 compare_create_json unversioned-issue create "Unversioned durable" --id test-unv1 --storage-class unversioned --json
+compare_create_json sweep-staged-batch create "Batch uncommitted row" --id test-sweep1 --dolt-auto-commit batch --json
+compare_create_json sweep-by-wisp create "Wisp triggers sweep" --id test-wisp-sweep --ephemeral --json
 
 # 10. Table-by-table logical-state comparison across EVERY mutated table!
 until_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

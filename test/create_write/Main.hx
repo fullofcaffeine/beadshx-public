@@ -13,6 +13,7 @@ import beadshx.store.uow.SqlUnitOfWorkRunner;
 import beadshx.store.uow.SqlWriteBoundary.WriteDB;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkFailureKind;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
+import beadshx.timeparsing.TimeParsing;
 import haxe.Int64;
 
 @:go.import("github.com/DATA-DOG/go-sqlmock") @:go.package("sqlmock")
@@ -113,13 +114,14 @@ class Main {
 		record("batchDeferredSkipsDoltCommit", checkBatchDeferredSkipsDoltCommit);
 		record("midTxErrorRollsBackAtomically", checkMidTxErrorRollsBackAtomically);
 		record("batchCreateRollsBackOnSecondItemFailure", checkBatchCreateRollsBackOnSecondItemFailure);
+		record("parseCreateDateTimeUsesLocalDisplay", checkParseCreateDateTimeUsesLocalDisplay);
 
 		if (failures.length > 0) {
 			for (failure in failures)
 				Sys.stderr().writeString('FAIL: $failure\n');
 			Sys.exit(1);
 		}
-		Sys.println("create_write contracts: all 11 checks passed");
+		Sys.println("create_write contracts: all 12 checks passed");
 	}
 
 	static function record(name:String, test:() -> Void):Void {
@@ -712,5 +714,22 @@ class Main {
 		}
 		final verifyErr = conn.mock.verify();
 		assertTrue(verifyErr == null, verifyErr != null ? verifyErr.text() : "");
+	}
+
+	static function checkParseCreateDateTimeUsesLocalDisplay():Void {
+		final anchor = parseUtc("2026-04-01T12:00:00Z");
+		final expectedInstant = parseUtc("2020-01-15T12:00:00Z");
+		switch TimeParsing.parseCreateDateTimeAt("2020-01-15T12:00:00Z", anchor) {
+			case CreateDateTimeFailed(message):
+				throw 'unexpected parseCreateDateTimeAt failure: $message';
+			case CreateDateTimeParsed(value):
+				assertEquals(value.utcSql, "2020-01-15 12:00:00", "utcSql");
+				assertEquals(value.rfc3339, "2020-01-15T12:00:00Z", "rfc3339");
+				assertEquals(value.inPast, true, "inPast");
+				assertEquals(value.inFuture, false, "inFuture");
+				assertEquals(value.localDisplay, expectedInstant.local().format("2006-01-02 15:04"), "localDisplay matches time.Local()");
+				if (Sys.getEnv("TZ") == "America/Chicago")
+					assertEquals(value.localDisplay, "2020-01-15 06:00", "non-UTC America/Chicago localDisplay");
+		}
 	}
 }

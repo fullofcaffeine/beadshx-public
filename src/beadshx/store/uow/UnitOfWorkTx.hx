@@ -43,6 +43,11 @@ final class UnitOfWorkTx {
 		dirty.markDirty(table);
 	}
 
+	/** Whether any Dolt-versioned table has been marked dirty inside this transaction. */
+	public function hasVersionedDirtyTables():Bool {
+		return dirty.hasVersionedTables();
+	}
+
 	/** Whether the transaction context has already been cancelled or timed out. */
 	public function isCancelled():Bool {
 		return context.errNative() != null;

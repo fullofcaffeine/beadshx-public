@@ -15,6 +15,7 @@ import haxe.Int64;
 /** Parsed `--due` / `--defer` timestamp ready for SQL persistence and CLI checks. */
 typedef CreateDateTime = {
 	final utcSql:String;
+	final rfc3339:String;
 	final inFuture:Bool;
 	final inPast:Bool;
 	final localDisplay:String;
@@ -114,11 +115,16 @@ final class TimeParsing {
 
 	/**
 		Parses `--due` or `--defer` for `bd create` against `TimePkg.now()`,
-		returning the UTC MySQL `DATETIME` string plus future/past predicates so
-		portable CLI code never touches native `time.Time` values directly.
+		returning the UTC MySQL `DATETIME` string, RFC3339Nano JSON text,
+		future/past predicates, and local wall-clock display (`t.Local().Format(...)`)
+		so portable CLI code never touches native `time.Time` values directly.
 	**/
 	public static function parseCreateDateTime(text:String):CreateDateTimeOutcome {
-		final now = TimePkg.now();
+		return parseCreateDateTimeAt(text, TimePkg.now());
+	}
+
+	/** Deterministic variant of `parseCreateDateTime` anchored at `now` for unit tests. */
+	public static function parseCreateDateTimeAt(text:String, now:Time):CreateDateTimeOutcome {
 		return switch parseRelativeTime(text, now) {
 			case TimeParseFailed(message):
 				CreateDateTimeFailed(message);
@@ -127,9 +133,10 @@ final class TimeParsing {
 				final parsedUtc = parsed.utc();
 				CreateDateTimeParsed({
 					utcSql: parsedUtc.format("2006-01-02 15:04:05"),
+					rfc3339: parsedUtc.format("2006-01-02T15:04:05.999999999Z07:00"),
 					inFuture: nowUtc.before(parsedUtc),
 					inPast: parsedUtc.before(nowUtc),
-					localDisplay: parsed.format("2006-01-02 15:04")
+					localDisplay: parsed.local().format("2006-01-02 15:04")
 				});
 		};
 	}

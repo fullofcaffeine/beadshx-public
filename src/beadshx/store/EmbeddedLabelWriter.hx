@@ -116,30 +116,47 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 	}
 
 	public function createIssue(beadsDir:String, databaseName:String, request:CreateIssueRequest, commitNow:Bool):StoreResult<StaleIssue> {
-		final result = EmbeddedWriteSession.run({
+		final cfg:EmbeddedWriteConfig = {
 			beadsDir: beadsDir,
 			selectedDatabase: databaseName,
 			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
-		}, tx -> SqlCreateWriter.createIssueInTx(tx, request, commitNow));
-		return switch result {
+		};
+		final result = EmbeddedWriteSession.run(cfg, tx -> SqlCreateWriter.createIssueInTx(tx, request, commitNow));
+		final created = switch result {
 			case UoWCommitted(outcome, _, _):
-				Success(outcome.issue);
+				outcome.issue;
 			case UoWFailed(failure):
-				Failure(failure.formattedMessage());
+				return Failure(failure.formattedMessage());
+		};
+		final hasEdges = request.parentId != "" || request.dependencies.length > 0 || request.waitsFor != null;
+		final autoCommitMessage = hasEdges ? SqlDependencyWriter.formatDoltAutoCommitMessage("create", request.actor, []) : 'bd: create ${created.id}';
+		return switch finishAutoCommitPending(cfg, commitNow, autoCommitMessage) {
+			case Success(_):
+				Success(created);
+			case Failure(message):
+				Failure(message);
 		};
 	}
 
 	public function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
-		final result = EmbeddedWriteSession.run({
+		final cfg:EmbeddedWriteConfig = {
 			beadsDir: beadsDir,
 			selectedDatabase: databaseName,
 			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
-		}, tx -> SqlCreateWriter.createBatchInTx(tx, request, commitNow));
-		return switch result {
+		};
+		final result = EmbeddedWriteSession.run(cfg, tx -> SqlCreateWriter.createBatchInTx(tx, request, commitNow));
+		final created = switch result {
 			case UoWCommitted(outcome, _, _):
-				Success(outcome.issues);
+				outcome.issues;
 			case UoWFailed(failure):
-				Failure(failure.formattedMessage());
+				return Failure(failure.formattedMessage());
+		};
+		final autoCommitMessage = SqlDependencyWriter.formatDoltAutoCommitMessage("create", request.actor, []);
+		return switch finishAutoCommitPending(cfg, commitNow, autoCommitMessage) {
+			case Success(_):
+				Success(created);
+			case Failure(message):
+				Failure(message);
 		};
 	}
 }
