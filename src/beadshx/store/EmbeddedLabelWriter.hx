@@ -194,4 +194,18 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 				Failure(failure.formattedMessage());
 		};
 	}
+
+	public function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
+		return switch EmbeddedWriteSession.commitPending(cfg, message) {
+			case UoWCommitted(_, _, _):
+				Success(true);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
 }

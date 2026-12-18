@@ -3,6 +3,7 @@ package beadshx.cli;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.SqlCloseReopenWriter.CloseItemRefusalKind;
 import beadshx.store.StoreResult;
+import haxe.io.Bytes;
 
 /** Server and proxied writes stay refused in M09 (ADR 0009). */
 final CLOSE_ROUTE_UNAVAILABLE = "close is not available yet for server-mode or proxied workspaces in this build";
@@ -139,6 +140,45 @@ function resolveCloseReasons(calledAsDone:Bool, reasonValues:Array<String>, reso
 /** Upstream `reasonForCloseIndex` (`cmd/bd/close.go:488-493`). */
 function reasonForCloseIndex(reasons:Array<String>, index:Int):String {
 	return reasons.length == 1 ? reasons[0] : reasons[index];
+}
+
+/**
+	Upstream `validation.ValidateCloseReason` (`internal/validation/template.go:127-136`).
+
+	Returns `null` when valid, or the exact upstream message when the trimmed
+	reason is empty/default (`"Closed"`, ASCII case-insensitive) or shorter than
+	20 UTF-8 bytes.
+**/
+function validateCloseReason(reason:String):Null<String> {
+	final trimmed = goTrimSpace(reason);
+	final byteLen = Bytes.ofString(trimmed).length;
+	if (trimmed == "" || (byteLen == 6 && trimmed.toLowerCase() == "closed"))
+		return "close reason is empty or default; provide a summary of what was done";
+	if (byteLen < 20)
+		return 'close reason is terse ($byteLen chars); aim for 20+ characters describing what was done';
+	return null;
+}
+
+/**
+	Upstream `validateCloseReasons` (`cmd/bd/close.go:514-530`).
+
+	Validates each resolved close reason when `mode` (`validation.on-close`) is
+	`"error"` (stopping at the first failure) or `"warn"` (collecting all
+	warnings). Any other mode returns an empty list.
+**/
+function collectCloseReasonValidationErrors(mode:String, reasons:Array<String>):Array<String> {
+	if (mode != "error" && mode != "warn")
+		return [];
+	final errors = new Array<String>();
+	for (reason in reasons) {
+		final err = validateCloseReason(reason);
+		if (err != null) {
+			errors.push(err);
+			if (mode == "error")
+				return errors;
+		}
+	}
+	return errors;
 }
 
 /** Upstream `formatFeedbackID(id, title)` (`cmd/bd/feedback.go:9-15`). */

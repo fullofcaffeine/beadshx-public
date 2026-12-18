@@ -189,36 +189,41 @@ final class SqlCloseReopenWriter {
 
 		final nowTime = (nowOverride != null ? nowOverride : TimePkg.now()).utc();
 		final nowText = nowTime.format(AUX_TIME_LAYOUT);
-		final lockVal = freshRowLockInt64();
 
 		final updateSql = 'UPDATE $issueTable '
 			+ 'SET status = \'open\', closed_at = NULL, close_reason = \'\', closed_by_session = \'\', defer_until = NULL, '
 			+ 'updated_at = ?, row_lock = ? '
 			+ 'WHERE id = ? AND status = ?';
-		final updated = tx.execNative(updateSql, nowText, lockVal, issueId, currentStatus);
-		if (updated.error != null)
-			return TxAbort(StorageError, 'reopen issue: ${updated.error.text()}');
+		var statusForUpdate = currentStatus;
+		var retryOnConditionalMiss = true;
+		while (true) {
+			final lockVal = freshRowLockInt64();
+			final updated = tx.execNative(updateSql, nowText, lockVal, issueId, statusForUpdate);
+			if (updated.error != null)
+				return TxAbort(StorageError, 'reopen issue: ${updated.error.text()}');
 
-		var affectedRows = 0;
-		if (updated.result != null) {
-			final rowsRes = updated.result.rowsAffected();
-			if (rowsRes.error != null)
-				return TxAbort(StorageError, 'get reopen rows affected: ${rowsRes.error.text()}');
-			final parsed = Std.parseInt(NativeIntegers.fromInt64(rowsRes.value).wireValue());
-			affectedRows = parsed != null ? parsed : 0;
-		}
-		if (affectedRows == 0) {
-			return switch readStatusFromTable(tx, issueTable, issueId) {
+			var affectedRows = 0;
+			if (updated.result != null) {
+				final rowsRes = updated.result.rowsAffected();
+				if (rowsRes.error != null)
+					return TxAbort(StorageError, 'get reopen rows affected: ${rowsRes.error.text()}');
+				final parsed = Std.parseInt(NativeIntegers.fromInt64(rowsRes.value).wireValue());
+				affectedRows = parsed != null ? parsed : 0;
+			}
+			if (affectedRows > 0)
+				break;
+
+			switch readStatusFromTable(tx, issueTable, issueId) {
 				case TableStatusMissing:
-					TxAbort(NotFound, 'not found: issue $issueId');
+					return TxAbort(NotFound, 'not found: issue $issueId');
 				case TableStatusError(message):
-					TxAbort(StorageError, 'check reopen status for $issueId: $message');
+					return TxAbort(StorageError, 'check reopen status for $issueId: $message');
 				case TableStatusFound(latestStatus):
 					switch resolveReopenCategoryInTx(tx, latestStatus, yamlCustomStatuses != null ? yamlCustomStatuses : []) {
 						case CategoryError(message):
-							TxAbort(StorageError, 'resolve latest reopen category for $issueId: $message');
+							return TxAbort(StorageError, 'resolve latest reopen category for $issueId: $message');
 						case CategoryResolved(latestCat) if (latestCat != "done"):
-							TxCommit({
+							return TxCommit({
 								issueId: issueId,
 								changed: false,
 								alreadyOpen: latestStatus == "open",
@@ -226,9 +231,12 @@ final class SqlCloseReopenWriter {
 								isWisp: isWisp
 							}, "");
 						case CategoryResolved(_):
-							TxAbort(StorageError, 'reopen issue $issueId: status changed concurrently');
+							if (!retryOnConditionalMiss)
+								return TxAbort(StorageError, 'reopen issue $issueId: status changed concurrently');
+							retryOnConditionalMiss = false;
+							statusForUpdate = latestStatus;
 					}
-			};
+			}
 		}
 
 		final leaseErr = deleteLeaseInTx(tx, issueId);

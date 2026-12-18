@@ -92,4 +92,12 @@ interface EmbeddedWritePort {
 	**/
 	function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
 		yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult>;
+
+	/**
+		Flushes any remaining uncommitted embedded Dolt working-set changes
+		(such as tables left dirty by an earlier `--dolt-auto-commit batch`
+		command) with `CALL DOLT_COMMIT('-Am', message)`, matching upstream's
+		`commitPendingIfEmbedded`.
+	**/
+	function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool>;
 }

@@ -3532,6 +3532,7 @@ final class Parser {
 			case "--reverse" | "-r": "-r, --reverse";
 			case "--watch" | "-w": "-w, --watch";
 			case "--unassigned" | "-u": "-u, --unassigned";
+			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done")): "-f, --force";
 			case "--fix" | "-f": "-f, --fix";
 			case "--verbose" | "-v": "-v, --verbose";
 			case "--quiet" | "-q": "-q, --quiet";

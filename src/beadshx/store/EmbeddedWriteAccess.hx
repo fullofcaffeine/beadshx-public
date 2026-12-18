@@ -71,6 +71,10 @@ final class EmbeddedWriteAccess {
 			yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult> {
 		return implementation.reopenIssue(beadsDir, databaseName, issueId, reason, actor, commitNow, yamlCustomStatuses);
 	}
+
+	public static function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
+		return implementation.commitPending(beadsDir, databaseName, message);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -118,6 +122,10 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 
 	public function reopenIssue(beadsDir:String, databaseName:String, issueId:String, reason:String, actor:String, commitNow:Bool,
 			yamlCustomStatuses:Array<String>):StoreResult<ReopenTxResult> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

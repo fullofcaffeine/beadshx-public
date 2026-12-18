@@ -162,6 +162,7 @@ import beadshx.cli.CloseReopenView.CLOSE_NO_ID_NO_LAST_TOUCHED;
 import beadshx.cli.CloseReopenView.CLOSE_ROUTE_UNAVAILABLE;
 import beadshx.cli.CloseReopenView.REOPEN_ROUTE_UNAVAILABLE;
 import beadshx.cli.CloseReopenView.allowLastTouchedFallback;
+import beadshx.cli.CloseReopenView.collectCloseReasonValidationErrors;
 import beadshx.cli.CloseReopenView.formatCloseDirectRefusal;
 import beadshx.cli.CloseReopenView.formatFeedbackId;
 import beadshx.cli.CloseReopenView.formatReopenNoOpMessage;
@@ -4185,6 +4186,15 @@ final class Application {
 		final reasons = resolvedReasons.reasons;
 		final args = resolvedReasons.args;
 
+		final onCloseMode = config.getString("validation.on-close");
+		final closeValidationErrors = collectCloseReasonValidationErrors(onCloseMode, reasons);
+		if (closeValidationErrors.length > 0) {
+			if (onCloseMode == "error")
+				return runFailure(invocation.output, untypedErrorRespectJson(closeValidationErrors[0]));
+			for (err in closeValidationErrors)
+				output.writeStderr('${terminalStyles().renderWarn("⚠")} $err\n');
+		}
+
 		if (req.continueFlag && args.length > 1)
 			return runFailure(invocation.output,
 				handleErrorRespectJson(UsageInvalidArguments, CauseMessage("--continue only works when closing a single issue")));
@@ -4238,10 +4248,10 @@ final class Application {
 			batchItems.push({issueId: resolvedIds[i], reason: reasonForCloseIndex(reasons, i)});
 		}
 
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
 		final outcomesByArg:Array<Null<CloseBatchItemOutcome>> = [for (_ in 0...resolvedIds.length) null];
 		var newlyUnblockedIds = new Array<String>();
 		if (batchItems.length > 0) {
-			final commitNow = shouldAutoCommitEmbedded(invocation, config);
 			switch EmbeddedWriteAccess.closeBatch(location.path, location.databaseName, batchItems, currentActor, session, req.force, commitNow,
 				req.suggestNext) {
 				case Failure(message):
@@ -4263,6 +4273,7 @@ final class Application {
 		}
 
 		final closedIssues = new Array<IssueDetails>();
+		final mutatedIds = new Array<String>();
 		var closedCount = 0;
 		var alreadyClosed = 0;
 		var firstSettledId = "";
@@ -4281,10 +4292,12 @@ final class Application {
 			if (outcome.openChildren > 0)
 				output.writeStderr('warning: closing $id with ${outcome.openChildren} open child issue(s) still active\n');
 
-			if (outcome.changed)
+			if (outcome.changed) {
 				closedCount++;
-			else
+				mutatedIds.push(id);
+			} else {
 				alreadyClosed++;
+			}
 			if (firstSettledId == "")
 				firstSettledId = id;
 
@@ -4329,6 +4342,15 @@ final class Application {
 				return exit;
 		}
 
+		if (commitNow && closedCount > 0) {
+			final autoMsg = SqlDependencyWriter.formatDoltAutoCommitMessage("close", currentActor, mutatedIds);
+			switch EmbeddedWriteAccess.commitPending(location.path, location.databaseName, autoMsg) {
+				case Success(_):
+				case Failure(err):
+					return runFailure(invocation.output, untypedErrorRespectJson('failed to commit: $err'));
+			}
+		}
+
 		if (resolvedIds.length > 0 && closedCount == 0 && alreadyClosed == 0)
 			return 1;
 		return 0;
@@ -4348,6 +4370,7 @@ final class Application {
 		final detailsReq:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
 
 		final reopenedIssues = new Array<IssueDetails>();
+		final mutatedIds = new Array<String>();
 		var hasError = false;
 
 		for (rawId in invocation.showIds) {
@@ -4378,6 +4401,7 @@ final class Application {
 								output.writeStderr(formatReopenNoOpMessage(summary.id, result.currentStatus) + "\n");
 								continue;
 							}
+							mutatedIds.push(summary.id);
 							if (invocation.output == Json) {
 								switch query.issueDetails(location.path, summary.id, detailsReq, invocation.global) {
 									case Success(DetailsFound(updated)):
@@ -4388,6 +4412,15 @@ final class Application {
 								output.writeStdout(renderReopenHuman(summary.id, reason, terminalStyles()));
 							}
 					}
+			}
+		}
+
+		if (commitNow && mutatedIds.length > 0) {
+			final autoMsg = SqlDependencyWriter.formatDoltAutoCommitMessage("reopen", currentActor, mutatedIds);
+			switch EmbeddedWriteAccess.commitPending(location.path, location.databaseName, autoMsg) {
+				case Success(_):
+				case Failure(err):
+					return runFailure(invocation.output, untypedErrorRespectJson('failed to commit: $err'));
 			}
 		}
 

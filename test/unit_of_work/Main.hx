@@ -2,9 +2,11 @@ import SqlTestValues.DriverValue;
 import beadshx.cli.CloseReopenView.actorMatches;
 import beadshx.cli.CloseReopenView.allowLastTouchedFallback;
 import beadshx.cli.CloseReopenView.canonicalActor;
+import beadshx.cli.CloseReopenView.collectCloseReasonValidationErrors;
 import beadshx.cli.CloseReopenView.formatCloseDirectRefusal;
 import beadshx.cli.CloseReopenView.formatReopenNoOpMessage;
 import beadshx.cli.CloseReopenView.resolveCloseReasons;
+import beadshx.cli.CloseReopenView.validateCloseReason;
 import beadshx.cli.CloseReopenView.validateIssueClosable;
 import beadshx.cli.Command;
 import beadshx.cli.DepsView.BulkDepParseOutcome;
@@ -21,6 +23,8 @@ import beadshx.diagnostic.Diagnostic.diagnosticMessage;
 import beadshx.domain.NativeRevision;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
+import beadshx.store.SqlBlockedState;
+import beadshx.store.SqlBlockedState.IsBlockedLookup;
 import beadshx.store.SqlCloseReopenWriter;
 import beadshx.store.SqlCloseReopenWriter.CloseItemRefusalKind;
 import beadshx.store.SqlDependencyWriter;
@@ -1106,6 +1110,36 @@ class Main {
 			case other:
 				throw 'reopen --force should fail as unknown flag, got $other';
 		}
+		for (badForce in [
+			["close", "bd-1", "-f=bad"],
+			["close", "bd-1", "--force=bad"],
+			["done", "bd-1", "-f=bad"],
+			["done", "bd-1", "--force=bad"]
+		]) {
+			switch parser.parse(badForce) {
+				case UsageFailure(diag) if (UowGoStrings.contains(diagnosticMessage(diag), 'for "-f, --force" flag')):
+				case other:
+					throw 'bad force bool on ${badForce.join(" ")} should cite "-f, --force", got $other';
+			}
+		}
+
+		// 1b. Close reason validation (validation.on-close = error / warn / off).
+		final emptyReasonErr = validateCloseReason("  Closed ");
+		if (emptyReasonErr == null || !UowGoStrings.contains(emptyReasonErr, "empty or default"))
+			throw 'default Closed reason should fail validation: $emptyReasonErr';
+		final terseReasonErr = validateCloseReason("héllo");
+		if (terseReasonErr != "close reason is terse (6 chars); aim for 20+ characters describing what was done")
+			throw 'terse UTF-8 byte count mismatch: $terseReasonErr';
+		if (validateCloseReason("Fixed the close-reason validation gate cleanly") != null)
+			throw "valid 20+ byte close reason should pass validation";
+		final warnErrs = collectCloseReasonValidationErrors("warn", ["Closed", "short", "A sufficiently descriptive close reason"]);
+		if (warnErrs.length != 2)
+			throw 'warn mode should collect all 2 reason errors, got ${warnErrs.length}';
+		final errModeErrs = collectCloseReasonValidationErrors("error", ["Closed", "short"]);
+		if (errModeErrs.length != 1)
+			throw 'error mode should stop at first error, got ${errModeErrs.length}';
+		if (collectCloseReasonValidationErrors("", ["Closed"]).length != 0)
+			throw "empty validation.on-close mode must skip validation";
 
 		// 2. Reason resolution (repeatable, done desire-path, reason-file conflict, count mismatch).
 		switch resolveCloseReasons(true, [], "", "", "", false, "", ["bd-1", "all done"], _ -> Failure("unused"), s -> '"$s"') {
@@ -1213,6 +1247,123 @@ class Main {
 			case UoWCommitted(res, null, false) if (!res.changed && !res.alreadyOpen && res.currentStatus == "in_progress"):
 			case other:
 				throw 'non-done reopen no-op unexpected: $other';
+		}
+
+		// 7. SqlBlockedState.isBlockedInTx gives wisps-table status precedence on cross-table duplicate IDs.
+		final wispWins = openMock();
+		wispWins.mock.expectBegin();
+		wispWins.mock.expectQuery("SELECT is_blocked FROM issues WHERE id = \\?").rows(countRows(1));
+		wispWins.mock.expectQuery("SELECT COALESCE\\(depends_on_issue_id, depends_on_wisp_id, depends_on_external\\) AS depends_on_id, type FROM dependencies")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["depends_on_id", "type"])).addRow(...SqlTestValues.fromStrings(["bd-dup", "blocks"])));
+		wispWins.mock.expectQuery("SELECT COALESCE\\(depends_on_issue_id, depends_on_wisp_id, depends_on_external\\) AS depends_on_id, type FROM wisp_dependencies")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["depends_on_id", "type"])));
+		wispWins.mock.expectQuery("SELECT id, status FROM issues WHERE id IN")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["id", "status"])).addRow(...SqlTestValues.fromStrings(["bd-dup", "open"])));
+		wispWins.mock.expectQuery("SELECT id, status FROM wisps WHERE id IN")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["id", "status"])).addRow(...SqlTestValues.fromStrings(["bd-dup", "closed"])));
+		wispWins.mock.expectCommit();
+		wispWins.mock.expectClose();
+		final rWispWins = SqlUnitOfWorkRunner.runOnce(wispWins.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		}, tx -> switch SqlBlockedState.isBlockedInTx(tx, "bd-target") {
+			case Blocked(blockers):
+				TxCommit(blockers, "");
+			case NotBlocked:
+				TxAbort(StorageError, "expected Blocked([])");
+			case IsBlockedError(message):
+				TxAbort(StorageError, message);
+		});
+		verifyMock(wispWins);
+		switch rWispWins {
+			case UoWCommitted(blockers, null, false) if (blockers.length == 0):
+			case other:
+				throw 'wisps-wins blocked check should see 0 live blockers, got $other';
+		}
+
+		final expectEmptyAffected = (mock:UowMock) -> {
+			mock.expectQuery("SELECT issue_id FROM dependencies WHERE depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM wisp_dependencies WHERE depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT depends_on_issue_id, depends_on_wisp_id FROM dependencies WHERE issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["depends_on_issue_id", "depends_on_wisp_id"])));
+			mock.expectQuery("SELECT issue_id FROM dependencies WHERE type = 'waits-for' AND depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM wisp_dependencies WHERE type = 'waits-for' AND depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM dependencies WHERE type = 'waits-for' AND depends_on_wisp_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM wisp_dependencies WHERE type = 'waits-for' AND depends_on_wisp_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM dependencies WHERE type = 'parent-child' AND depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+			mock.expectQuery("SELECT issue_id FROM wisp_dependencies WHERE type = 'parent-child' AND depends_on_issue_id = \\?")
+				.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["issue_id"])));
+		};
+
+		// 8. SqlCloseReopenWriter.reopenIssueInTx retries once on conditional miss when latest status is still done-category.
+		final reopenRetry = openMock();
+		reopenRetry.mock.expectBegin();
+		reopenRetry.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		reopenRetry.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["closed"])));
+		expectEmptyAffected(reopenRetry.mock);
+		// First UPDATE misses (0 rows affected); status concurrently changed to custom done-category "archived".
+		reopenRetry.mock.expectExec("UPDATE issues SET status = 'open'").result(okResult(0));
+		reopenRetry.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["archived"])));
+		reopenRetry.mock.expectQuery("SELECT name, category FROM custom_statuses")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["name", "category"])));
+		reopenRetry.mock.expectQuery("SELECT value FROM config WHERE `key` = \\?").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["value"])));
+		// Single retry succeeds (1 row affected) and completes reopen without Dolt commit (commitNow=false).
+		reopenRetry.mock.expectExec("UPDATE issues SET status = 'open'").result(okResult(1));
+		reopenRetry.mock.expectExec("DELETE FROM leases WHERE issue_id = \\?").result(okResult(0));
+		reopenRetry.mock.expectQuery("SELECT id FROM events WHERE issue_id = \\?").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["id"])));
+		reopenRetry.mock.expectExec("INSERT INTO events").result(okResult(1));
+		reopenRetry.mock.expectExec("UPDATE issues i SET i\\.is_blocked = 1").result(okResult(0));
+		reopenRetry.mock.expectExec("UPDATE issues i SET i\\.is_blocked = 0").result(okResult(0));
+		reopenRetry.mock.expectCommit();
+		reopenRetry.mock.expectClose();
+		final rReopenRetry = SqlUnitOfWorkRunner.runOnce(reopenRetry.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		},
+			tx -> SqlCloseReopenWriter.reopenIssueInTx(tx, "bd-1", "", "alice", false, ["archived:done"]));
+		verifyMock(reopenRetry);
+		switch rReopenRetry {
+			case UoWCommitted(res, null, false) if (res.changed && res.currentStatus == "open"):
+			case other:
+				throw 'reopen conditional-miss retry should succeed on second UPDATE, got $other';
+		}
+
+		// 9. SqlCloseReopenWriter.reopenIssueInTx aborts after second conditional miss when still done-category.
+		final reopenExhausted = openMock();
+		reopenExhausted.mock.expectBegin();
+		reopenExhausted.mock.expectQuery("SELECT 1 FROM wisps WHERE id = \\? LIMIT 1").rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["one"])));
+		reopenExhausted.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["closed"])));
+		expectEmptyAffected(reopenExhausted.mock);
+		reopenExhausted.mock.expectExec("UPDATE issues SET status = 'open'").result(okResult(0));
+		reopenExhausted.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["closed"])));
+		reopenExhausted.mock.expectExec("UPDATE issues SET status = 'open'").result(okResult(0));
+		reopenExhausted.mock.expectQuery("SELECT status FROM issues WHERE id = \\?")
+			.rows(UowSqlMocks.rows(go.NativeStringSlice.fromArray(["status"])).addRow(...SqlTestValues.fromStrings(["closed"])));
+		reopenExhausted.mock.expectRollback();
+		reopenExhausted.mock.expectClose();
+		final rReopenExhausted = SqlUnitOfWorkRunner.runOnce(reopenExhausted.database, {
+			context: ContextPkg.background(),
+			readOnly: false,
+			closed: false
+		}, tx -> SqlCloseReopenWriter.reopenIssueInTx(tx, "bd-1", "", "alice", false, []));
+		verifyMock(reopenExhausted);
+		switch rReopenExhausted {
+			case UoWFailed(failure) if (UowGoStrings.contains(failure.message, "status changed concurrently")):
+			case other:
+				throw 'reopen second conditional miss should abort concurrently, got $other';
 		}
 	}
 

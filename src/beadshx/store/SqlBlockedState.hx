@@ -821,7 +821,7 @@ final class SqlBlockedState {
 						rows.closeNative();
 						return StatusMapError('scan status from $table: ${scanErr.text()}');
 					}
-					if (idVal.valid && statusVal.valid && !statusById.exists(idVal.string))
+					if (idVal.valid && statusVal.valid)
 						statusById.set(idVal.string, statusVal.string);
 				}
 				final rowErr = rows.errNative();
