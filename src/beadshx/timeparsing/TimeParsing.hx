@@ -12,6 +12,20 @@ import beadshx.nativeextern.when.rules.en.EnPkg;
 import beadshx.store.GoInt;
 import haxe.Int64;
 
+/** Parsed `--due` / `--defer` timestamp ready for SQL persistence and CLI checks. */
+typedef CreateDateTime = {
+	final utcSql:String;
+	final inFuture:Bool;
+	final inPast:Bool;
+	final localDisplay:String;
+}
+
+/** Result of parsing a `--due` or `--defer` flag value. */
+enum CreateDateTimeOutcome {
+	CreateDateTimeParsed(value:CreateDateTime);
+	CreateDateTimeFailed(message:String);
+}
+
 /** A parsed time, or the error text that upstream's parser returns. */
 enum TimeParseOutcome {
 	TimeParsed(time:Time);
@@ -96,6 +110,28 @@ final class TimeParsing {
 	/** Upstream parseTimeFlag (cmd/bd/list_format.go:19): a relative time against the current time. */
 	public static function parseTimeFlag(text:String):TimeParseOutcome {
 		return parseRelativeTime(text, TimePkg.now());
+	}
+
+	/**
+		Parses `--due` or `--defer` for `bd create` against `TimePkg.now()`,
+		returning the UTC MySQL `DATETIME` string plus future/past predicates so
+		portable CLI code never touches native `time.Time` values directly.
+	**/
+	public static function parseCreateDateTime(text:String):CreateDateTimeOutcome {
+		final now = TimePkg.now();
+		return switch parseRelativeTime(text, now) {
+			case TimeParseFailed(message):
+				CreateDateTimeFailed(message);
+			case TimeParsed(parsed):
+				final nowUtc = now.utc();
+				final parsedUtc = parsed.utc();
+				CreateDateTimeParsed({
+					utcSql: parsedUtc.format("2006-01-02 15:04:05"),
+					inFuture: nowUtc.before(parsedUtc),
+					inPast: parsedUtc.before(nowUtc),
+					localDisplay: parsed.format("2006-01-02 15:04")
+				});
+		};
 	}
 
 	/** Upstream applyDuration; the regexp admits no other unit. */

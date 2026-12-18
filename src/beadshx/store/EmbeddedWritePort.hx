@@ -1,5 +1,7 @@
 package beadshx.store;
 
+import beadshx.store.CreateRules.CreateBatchRequest;
+import beadshx.store.CreateRules.CreateIssueRequest;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 
@@ -54,4 +56,18 @@ interface EmbeddedWritePort {
 		`commitNow` is true (skipped for wisps).
 	**/
 	function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String, commitNow:Bool):StoreResult<IssueComment>;
+
+	/**
+		Creates one issue and all create-time edges (`--parent`, `--deps`,
+		`--waits-for`) atomically inside one embedded Dolt unit-of-work
+		transaction, creating a Dolt version commit (`bd: create <id>`) when
+		`commitNow` is true (skipped for wisp-only creates).
+	**/
+	function createIssue(beadsDir:String, databaseName:String, request:CreateIssueRequest, commitNow:Bool):StoreResult<StaleIssue>;
+
+	/**
+		Creates multiple issues and all their dependencies atomically inside
+		one embedded Dolt unit-of-work transaction (`bd create -f <file>`).
+	**/
+	function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>>;
 }

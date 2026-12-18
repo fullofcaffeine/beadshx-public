@@ -44,6 +44,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"config show",
 	"config validate",
 	"count",
+	"create",
 	"dep",
 	"dep add",
 	"dep cycles",
@@ -83,6 +84,7 @@ final OWNED_COMMANDS:Array<String> = [
 
 /** The upstream aliases of owned commands. */
 final COMMAND_ALIASES:Array<CommandAlias> = [
+	{name: "new", command: "create"},
 	{name: "rm", command: "dep remove"},
 	{name: "stats", command: "status"},
 	{name: "view", command: "show"}

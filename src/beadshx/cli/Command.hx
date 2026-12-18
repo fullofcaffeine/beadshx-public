@@ -9,6 +9,7 @@ enum Command {
 	Ping;
 	Status;
 	Count;
+	Create;
 	Ready;
 	Search;
 	Query;

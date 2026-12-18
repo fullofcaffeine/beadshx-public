@@ -1,5 +1,7 @@
 package beadshx.store;
 
+import beadshx.store.CreateRules.CreateBatchRequest;
+import beadshx.store.CreateRules.CreateIssueRequest;
 import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
@@ -48,6 +50,14 @@ final class EmbeddedWriteAccess {
 			commitNow:Bool):StoreResult<IssueComment> {
 		return implementation.addComment(beadsDir, databaseName, issueId, author, text, commitNow);
 	}
+
+	public static function createIssue(beadsDir:String, databaseName:String, request:CreateIssueRequest, commitNow:Bool):StoreResult<StaleIssue> {
+		return implementation.createIssue(beadsDir, databaseName, request, commitNow);
+	}
+
+	public static function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
+		return implementation.createBatch(beadsDir, databaseName, request, commitNow);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -77,6 +87,14 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 	}
 
 	public function addComment(beadsDir:String, databaseName:String, issueId:String, author:String, text:String, commitNow:Bool):StoreResult<IssueComment> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function createIssue(beadsDir:String, databaseName:String, request:CreateIssueRequest, commitNow:Bool):StoreResult<StaleIssue> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

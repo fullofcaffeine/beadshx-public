@@ -3,7 +3,9 @@ package beadshx.cli;
 import beadshx.cli.AgentOutput.isAgentMode;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
+import beadshx.cli.CreateView.resolveCreateTitle;
 import beadshx.cli.Invocation.CommentsInvocation;
+import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
@@ -56,6 +58,7 @@ private enum IntegerFlag {
 	PriorityMaxFlag;
 	DaysFlag;
 	MaxDepthFlag;
+	EstimateFlag;
 }
 
 private enum ExpectedValue {
@@ -108,6 +111,33 @@ private enum ExpectedValue {
 	ConfigShowSource;
 	CommentFile;
 	CommentAuthor;
+	CreateMarkdownFile;
+	CreateGraphFile;
+	CreateDescription;
+	CreateBody;
+	CreateMessage;
+	CreateBodyFile;
+	CreateDescriptionFile;
+	CreateDesign;
+	CreateDesignFile;
+	CreateAcceptance;
+	CreateNotes;
+	CreateAppendNotes;
+	CreateSpecId;
+	CreateSkills;
+	CreateContext;
+	CreateDeps;
+	CreateWaitsFor;
+	CreateWaitsForGate;
+	CreateRepo;
+	CreateStorageClass;
+	CreateEventCategory;
+	CreateEventActor;
+	CreateEventTarget;
+	CreateEventPayload;
+	CreateDue;
+	CreateDefer;
+	CreateMetadata;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -349,6 +379,60 @@ final class Parser {
 		var commentsLocalTime = false;
 		var commentFile = "";
 		var commentAuthor = "";
+		var createMarkdownFile = "";
+		var createGraphFile = "";
+		var createDescription = "";
+		var createDescriptionSet = false;
+		var createBody = "";
+		var createBodySet = false;
+		var createMessage = "";
+		var createMessageSet = false;
+		var createBodyFile = "";
+		var createBodyFileSet = false;
+		var createDescriptionFile = "";
+		var createDescriptionFileSet = false;
+		var createStdin = false;
+		var createAllowEmptyDescription = false;
+		var createSkills = "";
+		var createContext = "";
+		var createDesign = "";
+		var createDesignSet = false;
+		var createDesignFile = "";
+		var createDesignFileSet = false;
+		var createAcceptance = "";
+		var createNotes = "";
+		var createAppendNotes = "";
+		var createSpecId = "";
+		final createDeps = new Array<String>();
+		var createWaitsFor = "";
+		var createWaitsForGate = "all-children";
+		var createWaitsForGateSet = false;
+		var createSilent = false;
+		var createDryRun = false;
+		var createForce = false;
+		var createForceSet = false;
+		var createValidate = false;
+		var createNoInheritLabels = false;
+		var createEphemeral = false;
+		var createNoHistory = false;
+		var createStorageClass = "";
+		var createEventCategory = "";
+		var createEventActor = "";
+		var createEventTarget = "";
+		var createEventPayload = "";
+		var createDue = "";
+		var createDefer = "";
+		var createMetadata = "";
+		var createMetadataSet = false;
+		var createEstimate = OptionalInt.IntAbsent;
+		var createRepo = "";
+		var createRepoSet = false;
+		var createMolTypeSet = false;
+		var createSingleIssueFlag = "";
+		function markCreateSingleIssueFlag(name:String):Void {
+			if (createSingleIssueFlag == "")
+				createSingleIssueFlag = name;
+		}
 		var historyEvents = false;
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
@@ -430,6 +514,9 @@ final class Parser {
 							staleDays = value;
 						case MaxDepthFlag:
 							depTreeMaxDepth = value;
+						case EstimateFlag:
+							createEstimate = IntPresent(value);
+							markCreateSingleIssueFlag("estimate");
 					}
 			}
 			return null;
@@ -474,6 +561,7 @@ final class Parser {
 		final commentsAddCommand = commandIndex >= 0
 			&& args[commandIndex] == "comments"
 			&& searchCommentsSubcommand(args, commandIndex) == "add";
+		final createCommand = commandIndex >= 0 && (args[commandIndex] == "create" || args[commandIndex] == "new");
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -508,24 +596,33 @@ final class Parser {
 						memProfilePath = argument;
 					case IssueID:
 						issueFlagIds.push(argument);
+						markCreateSingleIssueFlag("id");
 					case ShortS:
 						shorthandS = argument;
+						markCreateSingleIssueFlag("status");
 					case ListStatus:
 						listStatus = argument;
+						markCreateSingleIssueFlag("status");
 					case ListAssignee:
 						listAssignee = argument;
+						markCreateSingleIssueFlag("assignee");
 					case ListIssueType:
 						typeFlag = argument;
+						markCreateSingleIssueFlag("type");
 					case IntegerValue(flag, typed):
 						readIntegerValue(flag, typed, argument);
+						if (flag == PriorityFlag)
+							markCreateSingleIssueFlag("priority");
 					case ListSort:
 						listSort = argument;
 					case ListTitle:
 						listTitle = argument;
+						markCreateSingleIssueFlag("title");
 					case ListSpec:
 						listSpec = argument;
 					case ListLabel:
 						addCommaSeparated(listLabels, argument);
+						markCreateSingleIssueFlag("labels");
 					case ListLabelAny:
 						addCommaSeparated(listLabelsAny, argument);
 					case ListExcludeLabel:
@@ -544,14 +641,18 @@ final class Parser {
 						listExternalContains = argument;
 					case ListExternalRef:
 						listExternalRef = argument;
+						markCreateSingleIssueFlag("external-ref");
 					case ListExcludeType:
 						addCommaSeparated(listExcludeTypes, argument);
 					case ListParent:
 						listParent = argument;
+						markCreateSingleIssueFlag("parent");
 					case ListMoleculeType:
 						listMoleculeTypeRaw = argument;
+						createMolTypeSet = true;
 					case ListWispType:
 						listWispTypeRaw = argument;
+						markCreateSingleIssueFlag("wisp-type");
 					case ListMetadataField:
 						listMetadataFieldsRaw.push(argument);
 					case ListHasMetadataKey:
@@ -584,6 +685,93 @@ final class Parser {
 						commentFile = argument;
 					case CommentAuthor:
 						commentAuthor = argument;
+					case CreateMarkdownFile:
+						createMarkdownFile = argument;
+					case CreateGraphFile:
+						createGraphFile = argument;
+					case CreateDescription:
+						createDescription = argument;
+						createDescriptionSet = true;
+						markCreateSingleIssueFlag("description");
+					case CreateBody:
+						createBody = argument;
+						createBodySet = true;
+						markCreateSingleIssueFlag("body");
+					case CreateMessage:
+						createMessage = argument;
+						createMessageSet = true;
+						markCreateSingleIssueFlag("message");
+					case CreateBodyFile:
+						createBodyFile = argument;
+						createBodyFileSet = true;
+						markCreateSingleIssueFlag("body-file");
+					case CreateDescriptionFile:
+						createDescriptionFile = argument;
+						createDescriptionFileSet = true;
+						markCreateSingleIssueFlag("description-file");
+					case CreateDesign:
+						createDesign = argument;
+						createDesignSet = true;
+						markCreateSingleIssueFlag("design");
+					case CreateDesignFile:
+						createDesignFile = argument;
+						createDesignFileSet = true;
+						markCreateSingleIssueFlag("design-file");
+					case CreateAcceptance:
+						createAcceptance = argument;
+						markCreateSingleIssueFlag("acceptance");
+					case CreateNotes:
+						createNotes = argument;
+						markCreateSingleIssueFlag("notes");
+					case CreateAppendNotes:
+						createAppendNotes = argument;
+						markCreateSingleIssueFlag("append-notes");
+					case CreateSpecId:
+						createSpecId = argument;
+						markCreateSingleIssueFlag("spec-id");
+					case CreateSkills:
+						createSkills = argument;
+						markCreateSingleIssueFlag("skills");
+					case CreateContext:
+						createContext = argument;
+						markCreateSingleIssueFlag("context");
+					case CreateDeps:
+						addCommaSeparated(createDeps, argument);
+						markCreateSingleIssueFlag("deps");
+					case CreateWaitsFor:
+						createWaitsFor = argument;
+						markCreateSingleIssueFlag("waits-for");
+					case CreateWaitsForGate:
+						createWaitsForGate = argument;
+						createWaitsForGateSet = true;
+						markCreateSingleIssueFlag("waits-for-gate");
+					case CreateRepo:
+						createRepo = argument;
+						createRepoSet = true;
+					case CreateStorageClass:
+						createStorageClass = argument;
+					case CreateEventCategory:
+						createEventCategory = argument;
+						markCreateSingleIssueFlag("event-category");
+					case CreateEventActor:
+						createEventActor = argument;
+						markCreateSingleIssueFlag("event-actor");
+					case CreateEventTarget:
+						createEventTarget = argument;
+						markCreateSingleIssueFlag("event-target");
+					case CreateEventPayload:
+						createEventPayload = argument;
+						markCreateSingleIssueFlag("event-payload");
+					case CreateDue:
+						createDue = argument;
+						markCreateSingleIssueFlag("due");
+					case CreateDefer:
+						createDefer = argument;
+						markCreateSingleIssueFlag("defer");
+					case CreateMetadata:
+						createMetadata = argument;
+						createMetadataSet = true;
+						markCreateSingleIssueFlag("metadata");
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -593,7 +781,7 @@ final class Parser {
 			final queryCommand = positional.length > 0 && positional[0] == "query";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand, commentsAddCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -620,7 +808,7 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -704,21 +892,25 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--id=")) {
 				useCommandFlag("--id");
 				issueFlagIds.push(argument.substr(5));
+				markCreateSingleIssueFlag("id");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--status=")) {
 				useCommandFlag("--status");
 				listStatus = argument.substr(9);
+				markCreateSingleIssueFlag("status");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--assignee=")) {
 				useCommandFlag("--assignee");
 				listAssignee = argument.substr(11);
+				markCreateSingleIssueFlag("assignee");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--type=")) {
 				useCommandFlag("--type");
 				typeFlag = argument.substr(7);
+				markCreateSingleIssueFlag("type");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--blocked-by=")) {
@@ -740,8 +932,221 @@ final class Parser {
 				useCommandFlag("--file");
 				if (commentsAddCommand)
 					commentFile = argument.substr(7);
+				else if (createCommand)
+					createMarkdownFile = argument.substr(7);
 				else
 					depFile = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--graph=")) {
+				useCommandFlag("--graph");
+				createGraphFile = argument.substr(8);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--description=")) {
+				useCommandFlag("--description");
+				createDescription = argument.substr(14);
+				createDescriptionSet = true;
+				markCreateSingleIssueFlag("description");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--body=")) {
+				useCommandFlag("--body");
+				createBody = argument.substr(7);
+				createBodySet = true;
+				markCreateSingleIssueFlag("body");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--message=")) {
+				useCommandFlag("--message");
+				createMessage = argument.substr(10);
+				createMessageSet = true;
+				markCreateSingleIssueFlag("message");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--body-file=")) {
+				useCommandFlag("--body-file");
+				createBodyFile = argument.substr(12);
+				createBodyFileSet = true;
+				markCreateSingleIssueFlag("body-file");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--description-file=")) {
+				useCommandFlag("--description-file");
+				createDescriptionFile = argument.substr(19);
+				createDescriptionFileSet = true;
+				markCreateSingleIssueFlag("description-file");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--design=")) {
+				useCommandFlag("--design");
+				createDesign = argument.substr(9);
+				createDesignSet = true;
+				markCreateSingleIssueFlag("design");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--design-file=")) {
+				useCommandFlag("--design-file");
+				createDesignFile = argument.substr(14);
+				createDesignFileSet = true;
+				markCreateSingleIssueFlag("design-file");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--acceptance=")) {
+				useCommandFlag("--acceptance");
+				createAcceptance = argument.substr(13);
+				markCreateSingleIssueFlag("acceptance");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--notes=")) {
+				useCommandFlag("--notes");
+				createNotes = argument.substr(8);
+				markCreateSingleIssueFlag("notes");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--append-notes=")) {
+				useCommandFlag("--append-notes");
+				createAppendNotes = argument.substr(15);
+				markCreateSingleIssueFlag("append-notes");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--spec-id=")) {
+				useCommandFlag("--spec-id");
+				createSpecId = argument.substr(10);
+				markCreateSingleIssueFlag("spec-id");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--labels=")) {
+				useCommandFlag("--labels");
+				addCommaSeparated(listLabels, argument.substr(9));
+				markCreateSingleIssueFlag("labels");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--skills=")) {
+				useCommandFlag("--skills");
+				createSkills = argument.substr(9);
+				markCreateSingleIssueFlag("skills");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--context=")) {
+				useCommandFlag("--context");
+				createContext = argument.substr(10);
+				markCreateSingleIssueFlag("context");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--waits-for=")) {
+				useCommandFlag("--waits-for");
+				createWaitsFor = argument.substr(12);
+				markCreateSingleIssueFlag("waits-for");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--waits-for-gate=")) {
+				useCommandFlag("--waits-for-gate");
+				createWaitsForGate = argument.substr(17);
+				createWaitsForGateSet = true;
+				markCreateSingleIssueFlag("waits-for-gate");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--repo=")) {
+				useCommandFlag("--repo");
+				createRepo = argument.substr(7);
+				createRepoSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--estimate=")) {
+				useCommandFlag("--estimate");
+				readIntegerValue(EstimateFlag, "--estimate", argument.substr(11));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--storage-class=")) {
+				useCommandFlag("--storage-class");
+				createStorageClass = argument.substr(16);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--event-category=")) {
+				useCommandFlag("--event-category");
+				createEventCategory = argument.substr(17);
+				markCreateSingleIssueFlag("event-category");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--event-actor=")) {
+				useCommandFlag("--event-actor");
+				createEventActor = argument.substr(14);
+				markCreateSingleIssueFlag("event-actor");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--event-target=")) {
+				useCommandFlag("--event-target");
+				createEventTarget = argument.substr(15);
+				markCreateSingleIssueFlag("event-target");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--event-payload=")) {
+				useCommandFlag("--event-payload");
+				createEventPayload = argument.substr(16);
+				markCreateSingleIssueFlag("event-payload");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--due=")) {
+				useCommandFlag("--due");
+				createDue = argument.substr(6);
+				markCreateSingleIssueFlag("due");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--defer=")) {
+				useCommandFlag("--defer");
+				createDefer = argument.substr(8);
+				markCreateSingleIssueFlag("defer");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--metadata=")) {
+				useCommandFlag("--metadata");
+				createMetadata = argument.substr(11);
+				createMetadataSet = true;
+				markCreateSingleIssueFlag("metadata");
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--silent=")
+				|| StringTools.startsWith(argument, "--dry-run=")
+				|| StringTools.startsWith(argument, "--force=")
+				|| StringTools.startsWith(argument, "--validate=")
+				|| StringTools.startsWith(argument, "--no-inherit-labels=")
+				|| StringTools.startsWith(argument, "--ephemeral=")
+				|| StringTools.startsWith(argument, "--no-history=")
+				|| StringTools.startsWith(argument, "--stdin=")
+				|| StringTools.startsWith(argument, "--allow-empty-description=")) {
+				final sep = argument.indexOf("=");
+				final flag = argument.substr(0, sep);
+				useCommandFlag(flag);
+				final value = booleanValue(flag, argument.substr(sep + 1));
+				if (value == null)
+					continue;
+				final enabled:Bool = value;
+				switch flag {
+					case "--silent":
+						createSilent = enabled;
+					case "--dry-run":
+						createDryRun = enabled;
+					case "--force":
+						createForce = enabled;
+						createForceSet = true;
+					case "--validate":
+						createValidate = enabled;
+					case "--no-inherit-labels":
+						createNoInheritLabels = enabled;
+						markCreateSingleIssueFlag("no-inherit-labels");
+					case "--ephemeral":
+						createEphemeral = enabled;
+					case "--no-history":
+						createNoHistory = enabled;
+					case "--stdin":
+						createStdin = enabled;
+						markCreateSingleIssueFlag("stdin");
+					case "--allow-empty-description":
+						createAllowEmptyDescription = enabled;
+						markCreateSingleIssueFlag("allow-empty-description");
+					case _:
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--no-cycle-check=")) {
@@ -754,6 +1159,7 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--priority=")) {
 				useCommandFlag("--priority");
 				readIntegerValue(PriorityFlag, "--priority", argument.substr(11));
+				markCreateSingleIssueFlag("priority");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--limit=")) {
@@ -769,6 +1175,7 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--title=")) {
 				useCommandFlag("--title");
 				listTitle = argument.substr(8);
+				markCreateSingleIssueFlag("title");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--spec=")) {
@@ -779,6 +1186,7 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--label=")) {
 				useCommandFlag("--label");
 				addCommaSeparated(listLabels, argument.substr(8));
+				markCreateSingleIssueFlag("label");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--label-any=")) {
@@ -824,6 +1232,7 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--external-ref=")) {
 				useCommandFlag("--external-ref");
 				listExternalRef = argument.substr(15);
+				markCreateSingleIssueFlag("external-ref");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--priority-min=")) {
@@ -844,11 +1253,13 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--parent=")) {
 				useCommandFlag("--parent");
 				listParent = argument.substr(9);
+				markCreateSingleIssueFlag("parent");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--mol-type=")) {
 				useCommandFlag("--mol-type");
 				listMoleculeTypeRaw = argument.substr(11);
+				createMolTypeSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--mol=")) {
@@ -859,6 +1270,7 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--wisp-type=")) {
 				useCommandFlag("--wisp-type");
 				listWispTypeRaw = argument.substr(12);
+				markCreateSingleIssueFlag("wisp-type");
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--metadata-field=")) {
@@ -901,7 +1313,12 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--deps=")) {
 				useCommandFlag("--deps");
-				listDepsMode = argument.substr(7);
+				if (createCommand) {
+					addCommaSeparated(createDeps, argument.substr(7));
+					markCreateSingleIssueFlag("deps");
+				} else {
+					listDepsMode = argument.substr(7);
+				}
 				continue;
 			}
 			final equalsIndex = argument.indexOf("=");
@@ -1199,7 +1616,120 @@ final class Parser {
 					expectedValue = DepBlocks;
 				case "--file":
 					useCommandFlag(argument);
-					expectedValue = commentsAddCommand ? CommentFile : DepFile;
+					expectedValue = commentsAddCommand ? CommentFile : (createCommand ? CreateMarkdownFile : DepFile);
+				case "--graph":
+					useCommandFlag(argument);
+					expectedValue = CreateGraphFile;
+				case "--description":
+					useCommandFlag(argument);
+					expectedValue = CreateDescription;
+				case "--body":
+					useCommandFlag(argument);
+					expectedValue = CreateBody;
+				case "--message" | "-m":
+					useCommandFlag(argument);
+					expectedValue = CreateMessage;
+				case "--body-file":
+					useCommandFlag(argument);
+					expectedValue = CreateBodyFile;
+				case "--description-file":
+					useCommandFlag(argument);
+					expectedValue = CreateDescriptionFile;
+				case "--design":
+					useCommandFlag(argument);
+					expectedValue = CreateDesign;
+				case "--design-file":
+					useCommandFlag(argument);
+					expectedValue = CreateDesignFile;
+				case "--acceptance":
+					useCommandFlag(argument);
+					expectedValue = CreateAcceptance;
+				case "--notes":
+					useCommandFlag(argument);
+					expectedValue = CreateNotes;
+				case "--append-notes":
+					useCommandFlag(argument);
+					expectedValue = CreateAppendNotes;
+				case "--spec-id":
+					useCommandFlag(argument);
+					expectedValue = CreateSpecId;
+				case "--labels":
+					useCommandFlag(argument);
+					markCreateSingleIssueFlag("labels");
+					expectedValue = ListLabel;
+				case "--skills":
+					useCommandFlag(argument);
+					expectedValue = CreateSkills;
+				case "--context":
+					useCommandFlag(argument);
+					expectedValue = CreateContext;
+				case "--waits-for":
+					useCommandFlag(argument);
+					expectedValue = CreateWaitsFor;
+				case "--waits-for-gate":
+					useCommandFlag(argument);
+					expectedValue = CreateWaitsForGate;
+				case "--repo":
+					useCommandFlag(argument);
+					expectedValue = CreateRepo;
+				case "--estimate" | "-e":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(EstimateFlag, argument);
+				case "--storage-class":
+					useCommandFlag(argument);
+					expectedValue = CreateStorageClass;
+				case "--event-category":
+					useCommandFlag(argument);
+					expectedValue = CreateEventCategory;
+				case "--event-actor":
+					useCommandFlag(argument);
+					expectedValue = CreateEventActor;
+				case "--event-target":
+					useCommandFlag(argument);
+					expectedValue = CreateEventTarget;
+				case "--event-payload":
+					useCommandFlag(argument);
+					expectedValue = CreateEventPayload;
+				case "--due":
+					useCommandFlag(argument);
+					expectedValue = CreateDue;
+				case "--defer":
+					useCommandFlag(argument);
+					expectedValue = CreateDefer;
+				case "--metadata":
+					useCommandFlag(argument);
+					expectedValue = CreateMetadata;
+				case "--silent":
+					useCommandFlag(argument);
+					createSilent = true;
+				case "--dry-run":
+					useCommandFlag(argument);
+					createDryRun = true;
+				case "--force":
+					useCommandFlag(argument);
+					createForce = true;
+					createForceSet = true;
+				case "--validate":
+					useCommandFlag(argument);
+					createValidate = true;
+				case "--no-inherit-labels":
+					useCommandFlag(argument);
+					createNoInheritLabels = true;
+					markCreateSingleIssueFlag("no-inherit-labels");
+				case "--ephemeral":
+					useCommandFlag(argument);
+					createEphemeral = true;
+				case "--no-history":
+					useCommandFlag(argument);
+					createNoHistory = true;
+				case "--stdin":
+					useCommandFlag(argument);
+					createStdin = true;
+					markCreateSingleIssueFlag("stdin");
+				case "--allow-empty-description":
+					useCommandFlag(argument);
+					createAllowEmptyDescription = true;
+					markCreateSingleIssueFlag("allow-empty-description");
 				case "--no-cycle-check":
 					useCommandFlag(argument);
 					depNoCycleCheck = true;
@@ -1279,9 +1809,12 @@ final class Parser {
 					useCommandFlag(argument);
 					queryParseOnly = true;
 				case "--days" | "-d":
-					// The pflag pass reads -d as --max-depth in `dep tree`.
+					// -d is --description on `create`, --max-depth on `dep tree`, and --days on `stale`.
 					useCommandFlag(argument);
-					expectedValue = IntegerValue(DaysFlag, argument);
+					if (argument == "-d" && createCommand)
+						expectedValue = CreateDescription;
+					else
+						expectedValue = IntegerValue(DaysFlag, argument);
 				case "--max-depth":
 					useCommandFlag(argument);
 					expectedValue = IntegerValue(MaxDepthFlag, argument);
@@ -1420,6 +1953,8 @@ final class Parser {
 					useCommandFlag(argument);
 					if (argument == "-f" && commentsAddCommand)
 						expectedValue = CommentFile;
+					else if (argument == "-f" && createCommand)
+						expectedValue = CreateMarkdownFile;
 					else
 						orphansFix = true;
 				case "--author":
@@ -1430,7 +1965,10 @@ final class Parser {
 					listNoPager = true;
 				case "--deps":
 					useCommandFlag(argument);
-					listDepsMode = "scheduling";
+					if (createCommand)
+						expectedValue = CreateDeps;
+					else
+						listDepsMode = "scheduling";
 				case "--direction":
 					useCommandFlag(argument);
 					depDirectionUsed = true;
@@ -1815,6 +2353,75 @@ final class Parser {
 			};
 		}
 
+		function makeCreateInvocation():CreateInvocation {
+			final isCreate = positional.length > 0 && (positional[0] == "create" || positional[0] == "new");
+			final explicitId = issueFlagIds.length > 0 ? issueFlagIds[issueFlagIds.length - 1] : "";
+			return {
+				positionalArgs: isCreate && positional.length > 1 ? positional.slice(1) : [],
+				titleFlag: listTitle,
+				markdownFile: createMarkdownFile,
+				graphFile: createGraphFile,
+				explicitId: explicitId,
+				parentId: listParent,
+				noInheritLabels: createNoInheritLabels,
+				issueType: typeFlag != "" ? typeFlag : "task",
+				status: listStatus,
+				priorityRaw: listPriorityRaw != null ? listPriorityRaw : "2",
+				assignee: listAssignee,
+				externalRef: listExternalRef,
+				specId: createSpecId,
+				description: createDescription,
+				descriptionSet: createDescriptionSet,
+				body: createBody,
+				bodySet: createBodySet,
+				message: createMessage,
+				messageSet: createMessageSet,
+				bodyFile: createBodyFile,
+				bodyFileSet: createBodyFileSet,
+				descriptionFile: createDescriptionFile,
+				descriptionFileSet: createDescriptionFileSet,
+				stdinFlag: createStdin,
+				allowEmptyDescription: createAllowEmptyDescription,
+				skills: createSkills,
+				contextText: createContext,
+				design: createDesign,
+				designSet: createDesignSet,
+				designFile: createDesignFile,
+				designFileSet: createDesignFileSet,
+				acceptanceCriteria: createAcceptance,
+				notes: createNotes,
+				appendNotes: createAppendNotes,
+				labels: listLabels.copy(),
+				deps: createDeps.copy(),
+				waitsFor: createWaitsFor,
+				waitsForGate: createWaitsForGate,
+				waitsForGateSet: createWaitsForGateSet,
+				silent: createSilent,
+				dryRun: createDryRun,
+				force: createForce,
+				validate: createValidate,
+				ephemeral: createEphemeral,
+				noHistory: createNoHistory,
+				storageClass: createStorageClass,
+				molType: listMoleculeTypeRaw,
+				wispType: listWispTypeRaw,
+				eventCategory: createEventCategory,
+				eventActor: createEventActor,
+				eventTarget: createEventTarget,
+				eventPayload: createEventPayload,
+				dueRaw: createDue,
+				deferRaw: createDefer,
+				metadataRaw: createMetadata,
+				metadataSet: createMetadataSet,
+				estimatedMinutes: createEstimate,
+				repoOverride: createRepo,
+				repoOverrideSet: createRepoSet,
+				singleIssueFlagUsed: createSingleIssueFlag,
+				forceSet: createForceSet,
+				molTypeSet: createMolTypeSet
+			};
+		}
+
 		function makeGraphInvocation():GraphInvocation {
 			var view = "";
 			// Upstream renders --all in another branch, where --html outranks --dot.
@@ -1927,6 +2534,7 @@ final class Parser {
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
 				comments: makeCommentsInvocation(),
+				create: makeCreateInvocation(),
 				history: makeHistoryInvocation(),
 				events: makeEventsInvocation(),
 				typesSections: typesSections,
@@ -2393,6 +3001,7 @@ final class Parser {
 				depTree: makeDepTreeInvocation(),
 				graph: makeGraphInvocation(),
 				comments: makeCommentsInvocation(),
+				create: makeCreateInvocation(),
 				history: makeHistoryInvocation(),
 				events: makeEventsInvocation(),
 				typesSections: typesSections,
@@ -2412,6 +3021,36 @@ final class Parser {
 			return parsedCommand(Command.Status);
 		if (name == "count")
 			return parsedCommand(Command.Count);
+		if (name == "create" || name == "new") {
+			if (!showHelp) {
+				final createArgs = positional.slice(1);
+				if (createArgs.length > 1)
+					return usageFailure('accepts at most 1 arg(s), received ${createArgs.length}');
+				// Cobra MarkFlagsMutuallyExclusive on create (cmd/bd/flags.go:24-31).
+				if (createStdin) {
+					if (createBodyFileSet)
+						return usageFailure("if any flags in the group [stdin body-file] are set none of the others can be; [body-file stdin] were all set");
+					if (createDescriptionFileSet)
+						return
+							usageFailure("if any flags in the group [stdin description-file] are set none of the others can be; [description-file stdin] were all set");
+					if (createDescriptionSet)
+						return
+							usageFailure("if any flags in the group [stdin description] are set none of the others can be; [description stdin] were all set");
+					if (createBodySet)
+						return usageFailure("if any flags in the group [stdin body] are set none of the others can be; [body stdin] were all set");
+					if (createMessageSet)
+						return usageFailure("if any flags in the group [stdin message] are set none of the others can be; [message stdin] were all set");
+				}
+				if (createDesignSet && createDesignFileSet)
+					return usageFailure("if any flags in the group [design design-file] are set none of the others can be; [design design-file] were all set");
+				switch resolveCreateTitle(createArgs, listTitle, createMarkdownFile, createGraphFile, goQuote) {
+					case Failure(message):
+						return usageFailure(message);
+					case Success(_):
+				}
+			}
+			return parsedCommand(Command.Create);
+		}
 		if (name == "ready")
 			return parsedCommand(Command.Ready);
 		if (name == "search")
@@ -2681,6 +3320,7 @@ final class Parser {
 			case [PriorityMaxFlag, "count"]: "--priority-max";
 			case [DaysFlag, "stale"]: "-d, --days";
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
+			case [EstimateFlag, "create" | "new"]: "-e, --estimate";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -2814,10 +3454,11 @@ final class Parser {
 	}
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add's --file and orphans's bool --fix. */
-	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool):ShorthandKind {
+	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool = false):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
-			case "f": commentsAddCommand ? ValueShorthand : BooleanShorthand;
+			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
+			case "e" | "m": createCommand ? ValueShorthand : UnknownShorthand;
 			case "h" | "r" | "u" | "w" | "q" | "v" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
 			case _: UnknownShorthand;
@@ -2835,7 +3476,7 @@ final class Parser {
 		its value when the group holds one. The tokens stop at a letter that no
 		ported command has, where pflag stops with an error.
 	**/
-	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool):Array<ArgumentToken> {
+	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool = false):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -2843,7 +3484,7 @@ final class Parser {
 			final flagArgument = "-" + rest;
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
-			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand) {
+			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -2901,18 +3542,24 @@ final class Parser {
 		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "relate"
 			&& subcommand != "unrelate" && subcommand != "list" && subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
+		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
 		return switch typed {
 			case "--query": name != "search";
 			case "--parse-only": name != "query";
 			case "--days": name != "stale";
-			// -d is --days in `stale` and --max-depth in `dep tree`.
-			case "-d": name != "stale" && !depTree;
+			// -d is --description in `create`, --days in `stale`, and --max-depth in `dep tree`.
+			case "-d": name != "stale" && !depTree && !isCreate;
 			case "--details" | "--fix": name != "orphans";
-			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add");
-			case "--file": !depAdd && !(name == "comments" && subcommand == "add");
+			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate;
+			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
 			case "--author": !(name == "comments" && subcommand == "add");
+			case "--graph" | "--description" | "--body" | "--message" | "-m" | "--body-file" | "--description-file" | "--stdin" | "--design" |
+				"--design-file" | "--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--labels" | "--skills" | "--context" | "--waits-for" |
+				"--waits-for-gate" | "--repo" | "--estimate" | "-e" | "--storage-class" | "--event-category" | "--event-actor" | "--event-target" |
+				"--event-payload" | "--due" | "--defer" | "--metadata" | "--silent" | "--dry-run" | "--force" | "--validate" | "--no-inherit-labels" |
+				"--ephemeral" | "--no-history" | "--allow-empty-description": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -2926,7 +3573,7 @@ final class Parser {
 			case "--open" | "--dot" | "--html" | "--compact" | "--box": !graphView;
 			// --local-time belongs to the listing alone, not to its `list` or `add` subcommands.
 			case "--local-time": name != "comments" || subcommand == "list" || subcommand == "add";
-			case "--id": name != "show" && name != "view" && name != "list" && name != "count";
+			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && !isCreate;
 			case "--no-blocked" | "--assigned" | "--no-activity": name != "status" && name != "stats";
 			// The root's own --version, which its commands do not inherit.
 			case "--version" | "-V": name != "";
@@ -2945,6 +3592,7 @@ final class Parser {
 				&& !(name == "query" && isQueryFilterFlag(typed))
 				&& !(name == "stale" && isStaleFilterFlag(typed))
 				&& !(name == "orphans" && isOrphansFilterFlag(typed))
+				&& !(isCreate && isCreateSharedFlag(typed))
 				&& !((depList || depAdd) && (typed == "--type" || typed == "-t"))
 				&& !(depTree && isDepTreeFilterFlag(typed))
 				&& !(graphView && (typed == "--all" || typed == "--max-rows"))
@@ -2952,6 +3600,14 @@ final class Parser {
 				&& !(name == "history" && typed == "--limit")
 				&& !(name == "comments" && subcommand == "add" && typed == "-a")
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"));
+		};
+	}
+
+	static function isCreateSharedFlag(flag:String):Bool {
+		return switch flag {
+			case "--title" | "--status" | "-s" | "--priority" | "-p" | "--type" | "-t" | "--assignee" | "-a" | "--label" | "-l" | "--external-ref" |
+				"--parent" | "--deps" | "--mol-type" | "--wisp-type": true;
+			case _: false;
 		};
 	}
 

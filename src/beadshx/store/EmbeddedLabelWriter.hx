@@ -1,5 +1,7 @@
 package beadshx.store;
 
+import beadshx.store.CreateRules.CreateBatchRequest;
+import beadshx.store.CreateRules.CreateIssueRequest;
 import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.uow.EmbeddedWriteSession;
@@ -108,6 +110,34 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 		return switch result {
 			case UoWCommitted(outcome, _, _):
 				Success(outcome.comment);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function createIssue(beadsDir:String, databaseName:String, request:CreateIssueRequest, commitNow:Bool):StoreResult<StaleIssue> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlCreateWriter.createIssueInTx(tx, request, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.issue);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function createBatch(beadsDir:String, databaseName:String, request:CreateBatchRequest, commitNow:Bool):StoreResult<Array<StaleIssue>> {
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		}, tx -> SqlCreateWriter.createBatchInTx(tx, request, commitNow));
+		return switch result {
+			case UoWCommitted(outcome, _, _):
+				Success(outcome.issues);
 			case UoWFailed(failure):
 				Failure(failure.formattedMessage());
 		};

@@ -168,6 +168,7 @@ typedef Invocation = {
 	final depTree:DepTreeInvocation;
 	final graph:GraphInvocation;
 	final comments:CommentsInvocation;
+	final create:CreateInvocation;
 	final history:HistoryInvocation;
 	final events:EventsInvocation;
 
@@ -218,6 +219,72 @@ typedef CommentsInvocation = {
 
 	/** `-a` / `--author` override for `bd comments add`. */
 	final author:String;
+}
+
+/** The `bd create` (alias `new`) arguments and flags as typed. */
+typedef CreateInvocation = {
+	final positionalArgs:Array<String>;
+	final titleFlag:String;
+	final markdownFile:String;
+	final graphFile:String;
+	final explicitId:String;
+	final parentId:String;
+	final noInheritLabels:Bool;
+	final issueType:String;
+	final status:String;
+	final priorityRaw:String;
+	final assignee:String;
+	final externalRef:String;
+	final specId:String;
+	final description:String;
+	final descriptionSet:Bool;
+	final body:String;
+	final bodySet:Bool;
+	final message:String;
+	final messageSet:Bool;
+	final bodyFile:String;
+	final bodyFileSet:Bool;
+	final descriptionFile:String;
+	final descriptionFileSet:Bool;
+	final stdinFlag:Bool;
+	final allowEmptyDescription:Bool;
+	final skills:String;
+	final contextText:String;
+	final design:String;
+	final designSet:Bool;
+	final designFile:String;
+	final designFileSet:Bool;
+	final acceptanceCriteria:String;
+	final notes:String;
+	final appendNotes:String;
+	final labels:Array<String>;
+	final deps:Array<String>;
+	final waitsFor:String;
+	final waitsForGate:String;
+	final waitsForGateSet:Bool;
+	final silent:Bool;
+	final dryRun:Bool;
+	final force:Bool;
+	final validate:Bool;
+	final ephemeral:Bool;
+	final noHistory:Bool;
+	final storageClass:String;
+	final molType:String;
+	final wispType:String;
+	final eventCategory:String;
+	final eventActor:String;
+	final eventTarget:String;
+	final eventPayload:String;
+	final dueRaw:String;
+	final deferRaw:String;
+	final metadataRaw:String;
+	final metadataSet:Bool;
+	final estimatedMinutes:OptionalInt;
+	final repoOverride:String;
+	final repoOverrideSet:Bool;
+	final singleIssueFlagUsed:String;
+	final forceSet:Bool;
+	final molTypeSet:Bool;
 }
 
 /**

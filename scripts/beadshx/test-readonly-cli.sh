@@ -125,7 +125,7 @@ done
 
 # `bd help` with an upstream command, or an alias, that this build does not port answers as
 # `bd <command> --help` does (the parity suite compares the unknown topics with upstream).
-for unported_command in create new completion; do
+for unported_command in compact find-dups completion; do
 	run_case "help_$unported_command" help "$unported_command"
 	run_case "${unported_command}_help" "$unported_command" --help
 	for stream in exit stdout stderr; do

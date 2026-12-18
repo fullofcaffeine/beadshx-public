@@ -264,7 +264,43 @@ final class SqlDependencyWriter {
 		return TxCommit({removed: anyRemoved, isWisp: lastIsWisp}, commitMessage);
 	}
 
-	static function addSingleEdgeInTx(tx:UnitOfWorkTx, edge:DependencyEdgeInput, actor:String, skipPerEdgeCycleCheck:Bool, createdAt:String):SingleEdgeOutcome {
+	/**
+		Applies create-time dependency edges inside an already-active `create`
+		unit-of-work transaction (`issueops.PersistDependenciesWithOptionsResult`).
+
+		Differs from `dep add` in two ways matching upstream:
+		1. Does not emit `dependency_added` rows into the human `events` audit table.
+		2. Marks `"issues"` dirty whenever `is_blocked` changes on durable rows, in
+		   addition to marking `dependencies`.
+	**/
+	public static function addCreateDependenciesInTx(tx:UnitOfWorkTx, edges:Array<DependencyEdgeInput>, actor:String,
+			createdAt:String):Null<{kind:UnitOfWorkFailureKind, message:String}> {
+		if (edges.length == 0)
+			return null;
+		for (phase in 0...2) {
+			final parentPhase = phase == 0;
+			for (edge in edges) {
+				if ((edge.depType == "parent-child") != parentPhase)
+					continue;
+				switch addSingleEdgeInTx(tx, edge, actor, false, createdAt, false) {
+					case EdgeAdded(depTable, _, _, isWisp, issuesChanged):
+						if (!isWisp)
+							tx.markDirty(depTable);
+						if (issuesChanged)
+							tx.markDirty("issues");
+					case EdgeFailed(kind, message):
+						return {kind: kind, message: message};
+				}
+			}
+		}
+		final finalCycleErr = checkAddedEdgesForCyclesInTx(tx, edges);
+		if (finalCycleErr != null)
+			return {kind: ValidationFailed, message: finalCycleErr};
+		return null;
+	}
+
+	static function addSingleEdgeInTx(tx:UnitOfWorkTx, edge:DependencyEdgeInput, actor:String, skipPerEdgeCycleCheck:Bool, createdAt:String,
+			emitAuditEvent:Bool = true):SingleEdgeOutcome {
 		final sourceIsWisp = switch lookupIsWisp(tx, edge.issueId) {
 			case WispCheck(flag): flag;
 			case WispCheckError(message):
@@ -359,10 +395,12 @@ final class SqlDependencyWriter {
 				return EdgeFailed(StorageError, coordErr);
 		}
 
-		final eventErr = insertDependencyEvent(tx, eventTable, sourceIsWisp, edge.issueId, EVENT_DEP_ADDED, actor,
-			'Added dependency: ${edge.issueId} ${edge.depType} ${edge.dependsOnId}', createdAt);
-		if (eventErr != null)
-			return EdgeFailed(StorageError, 'record dependency_added event: $eventErr');
+		if (emitAuditEvent) {
+			final eventErr = insertDependencyEvent(tx, eventTable, sourceIsWisp, edge.issueId, EVENT_DEP_ADDED, actor,
+				'Added dependency: ${edge.issueId} ${edge.depType} ${edge.dependsOnId}', createdAt);
+			if (eventErr != null)
+				return EdgeFailed(StorageError, 'record dependency_added event: $eventErr');
+		}
 
 		var issuesChanged = false;
 		switch SqlBlockedState.affectedByDepChangeInTx(tx, edge.issueId, sourceIsWisp, edge.dependsOnId, edge.depType) {
@@ -396,7 +434,7 @@ final class SqlDependencyWriter {
 				return EdgeFailed(StorageError, 'affected by add dependency ${edge.issueId} -> ${edge.dependsOnId}: $message');
 		}
 
-		return EdgeAdded(depTable, eventTable, true, sourceIsWisp, issuesChanged);
+		return EdgeAdded(depTable, eventTable, emitAuditEvent, sourceIsWisp, issuesChanged);
 	}
 
 	static function checkBlockingHierarchyInTx(tx:UnitOfWorkTx, edge:DependencyEdgeInput):Null<String> {

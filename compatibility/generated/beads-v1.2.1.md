@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 257 |
-| partial | 45 |
+| not_started | 256 |
+| partial | 46 |
 | implemented | 3 |
 
 ### Requirement state
@@ -145,7 +145,7 @@ D0 success never changes the full-compatibility denominator above.
 | `cmd:bd/comments/list` | partial | unknown | pass, sampled (4 scenarios) |
 | `cmd:bd/context` | not_started | unknown | unknown |
 | `cmd:bd/count` | partial | unknown | pass, sampled (482 scenarios) |
-| `cmd:bd/create` | not_started | unknown | unknown |
+| `cmd:bd/create` | partial | unknown | unknown |
 | `cmd:bd/dep/add` | partial | unknown | unknown |
 | `cmd:bd/dep/list` | partial | unknown | pass, sampled (51 scenarios) |
 | `cmd:bd/dep/remove` | partial | unknown | unknown |
@@ -183,6 +183,7 @@ verification is unknown or blocked:
 - `cmd:bd/config/show`: `portable-nocgo`
 - `cmd:bd/config/validate`: `portable-nocgo`
 - `cmd:bd/count`: `portable-nocgo`
+- `cmd:bd/create`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep/cycles`: `portable-nocgo`
@@ -393,7 +394,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/context` | no | haxe | not_started | D0 | unknown | unknown | 0 |
 | `cmd:bd/cook` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (482 scenarios) | 19 |
-| `cmd:bd/create` | no | haxe | not_started | D0 | unknown | unknown | 0 |
+| `cmd:bd/create` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/create-form` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/cursor-hook` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/db-proxy-child` | yes | haxe | not_started | D2 | unknown | unknown | 0 |

@@ -8,6 +8,17 @@ import beadshx.relation.DependencyTree.TreeDirection;
 import beadshx.relation.DependencyTree.TreeNode;
 import beadshx.relation.DependencyTree.parseTreeDirection;
 import beadshx.relation.DependencyRead.compareUtf8;
+import beadshx.cli.CreateView.CREATE_GRAPH_UNAVAILABLE;
+import beadshx.cli.CreateView.CREATE_REPO_UNAVAILABLE;
+import beadshx.cli.CreateView.CREATE_ROUTE_UNAVAILABLE;
+import beadshx.cli.CreateView.createHelp;
+import beadshx.cli.CreateView.renderCreateDryRun;
+import beadshx.cli.CreateView.renderCreateHuman;
+import beadshx.cli.CreateView.renderMarkdownBatchHuman;
+import beadshx.cli.CreateView.resolveCreateDescription;
+import beadshx.cli.CreateView.resolveCreateDesign;
+import beadshx.cli.CreateView.resolveCreateMetadata;
+import beadshx.cli.CreateView.resolveCreateTitle;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.JsonSettingPort.WorkspaceSelection;
 import beadshx.cli.ListFormatView.renderListDigraph;
@@ -16,6 +27,17 @@ import beadshx.cli.ListTree.listTree;
 import beadshx.cli.ListTree.listTreeCycleWarning;
 import beadshx.cli.ListTree.walkListTree;
 import beadshx.cli.ListTemplateView.renderListTemplate;
+import beadshx.domain.IssuePriority;
+import beadshx.domain.IssueType;
+import beadshx.store.CreateRules;
+import beadshx.store.CreateRules.CreateBatchItemInput;
+import beadshx.store.CreateRules.CreateBatchRequest;
+import beadshx.store.CreateRules.CreateDependencyInput;
+import beadshx.store.CreateRules.CreateIssueInput;
+import beadshx.store.CreateRules.CreateIssueRequest;
+import beadshx.store.OptionalInt;
+import beadshx.store.SqlCreateWriter;
+import beadshx.timeparsing.TimeParsing;
 import beadshx.store.IssueListFormat.selectIssueListFormat;
 import beadshx.relation.AllGraphs.AllGraphIssue;
 import beadshx.relation.AllGraphs.groupAllGraphs;
@@ -858,7 +880,7 @@ final class Application {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				EventsTail | EventsExport: true;
-			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
+			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
 				DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd |
 				LabelRemove | LabelListAll | CommentsAdd | Snapshot | Events: false;
 		};
@@ -881,7 +903,7 @@ final class Application {
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate |
+			case Info | Ping | Status | Count | Create | Ready | Search | Query | Stale | Orphans | Children | DepAdd | DepRemove | DepRelate | DepUnrelate |
 				DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History | EventsTail | EventsExport |
 				LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
 				ConfigDrift | Snapshot: true;
@@ -900,6 +922,7 @@ final class Application {
 			case Ping: "ping";
 			case Status: "status";
 			case Count: "count";
+			case Create: "create";
 			case Ready: "ready";
 			case Search: "search";
 			case Query: "query";
@@ -969,8 +992,8 @@ final class Application {
 			case LabelRemove: "label remove";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
-			case Info | Ping | Status | Count | Ready | Search | Query | Stale | Orphans | Children | Graph | Blocked | Comments | History | Events | Types |
-				Statuses | Config | Label | List | Show | Snapshot | RootHelp | Version | Where:
+			case Info | Ping | Status | Count | Create | Ready | Search | Query | Stale | Orphans | Children | Graph | Blocked | Comments | History | Events |
+				Types | Statuses | Config | Label | List | Show | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1017,6 +1040,8 @@ final class Application {
 				runStatus(invocation);
 			case Count:
 				runCount(invocation);
+			case Create:
+				runWithIssueQuery(invocation, (query, location) -> runCreate(invocation, location, query));
 			case Ready:
 				runReady(invocation);
 			case Search:
@@ -3463,6 +3488,527 @@ final class Application {
 						}
 				}
 		};
+	}
+
+	/**
+		Upstream `createCmd` (`cmd/bd/create.go`, `create_input.go`, `create_deps.go`,
+		`markdown.go`) as an M09 embedded-only write over `EmbeddedWriteAccess` ->
+		`SqlCreateWriter`.
+
+		Supports single issue create (explicit `--id`, generated adaptive hash ID,
+		counter mode, `--parent` child ID + label inheritance, `--deps`, `--waits-for`,
+		`--stdin`/`--body-file`, `--design-file`, `--metadata @file`, `--due`/`--defer`,
+		`--ephemeral`/`--no-history`/`--storage-class`, `--dry-run`, `--silent`, `--json`)
+		and atomic multi-create from markdown (`-f`/`--file`). Server-mode, proxied,
+		`--graph`, and cross-repo `--repo` writes remain explicitly refused in M09.
+	**/
+	function runCreate(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+		if (strictReadonly(invocation, config))
+			return runFailure(Human, readOnlyRefusal("create", true));
+		if (location.proxiedServer || opensServerStore(location))
+			return runFailure(invocation.output, unavailableInBuild(CREATE_ROUTE_UNAVAILABLE));
+
+		final req = invocation.create;
+		if (req.markdownFile != "" && req.graphFile != "")
+			return runFailure(Human, handleError(UsageFlagConflict, CauseMessage("cannot specify both --file and --graph")));
+		if (req.graphFile != "")
+			return runFailure(invocation.output, unavailableInBuild(CREATE_GRAPH_UNAVAILABLE));
+		if (req.repoOverrideSet && req.repoOverride != "" && req.repoOverride != ".")
+			return runFailure(invocation.output, unavailableInBuild(CREATE_REPO_UNAVAILABLE));
+
+		if (req.markdownFile != "") {
+			if (req.positionalArgs.length > 0)
+				return runFailure(Human, handleError(UsageFlagConflict, CauseMessage("cannot specify both title and --file flag")));
+			if (req.dryRun)
+				return runFailure(Human, handleError(UsageFlagConflict, CauseMessage("--dry-run is not supported with --file flag")));
+			if (req.singleIssueFlagUsed != "")
+				return runFailure(Human,
+					handleError(UsageFlagConflict,
+						CauseMessage('--${req.singleIssueFlagUsed} is not valid with --file (markdown templates supply per-issue fields)')));
+			if (req.forceSet)
+				return runFailure(Human,
+					handleError(UsageFlagConflict, CauseMessage("--force is not valid with --file (markdown templates supply per-issue fields)")));
+		}
+
+		if (req.ephemeral && req.noHistory)
+			return runFailure(Human, handleError(UsageFlagConflict, CauseMessage("--ephemeral and --no-history are mutually exclusive")));
+
+		if (req.molType != "") {
+			final molErr = CreateRules.validateMolType(req.molType);
+			if (molErr != null)
+				return runFailure(Human, handleError(UsageInvalidFlagValue, CauseMessage(molErr)));
+		}
+		if (req.wispType != "") {
+			final wispErr = CreateRules.validateWispType(req.wispType);
+			if (wispErr != null)
+				return runFailure(Human, handleError(UsageInvalidFlagValue, CauseMessage(wispErr)));
+		}
+
+		final currentActor = actor.resolve(invocation.actor);
+		final currentOwner = actor.resolveOwner();
+		final validationMode = req.validate ? "error" : goTrimSpace(config.getString("validation.on-create"));
+		final commitNow = shouldAutoCommitEmbedded(invocation, config);
+		final yamlCustomStatuses = parseYamlCustomStatusNames(config.list("status.custom"));
+		final yamlCustomTypes = config.list("types.custom");
+		final yamlInfraTypes = config.list("types.infra");
+
+		if (req.markdownFile != "") {
+			return runCreateFromMarkdown(invocation, location, query, config, currentActor, currentOwner, validationMode, commitNow, yamlCustomStatuses,
+				yamlCustomTypes, yamlInfraTypes);
+		}
+
+		final title = switch resolveCreateTitle(req.positionalArgs, req.titleFlag, "", "", goQuote) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+
+		var description = switch resolveCreateDescription(req, BodyFileReader.read, goQuote) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(message)));
+			case Success(resolved):
+				resolved.value;
+		};
+		if (req.skills != "") {
+			if (description != "")
+				description += "\n\n";
+			description += "## Required Skills\n" + req.skills;
+		}
+		if (req.contextText != "") {
+			if (description != "")
+				description += "\n\n";
+			description += "## Context\n" + req.contextText;
+		}
+
+		final design = switch resolveCreateDesign(req, BodyFileReader.read) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+
+		var notes = req.notes;
+		if (req.appendNotes != "") {
+			if (notes != "")
+				notes += "\n";
+			notes += req.appendNotes;
+		}
+
+		if (description == "" && !CreateRules.isTestIssue(title) && config.getBool("create.require-description"))
+			return runFailure(Human,
+				handleError(UsageInvalidArguments, CauseMessage("description is required (set create.require-description: false in config.yaml to disable)")));
+
+		final priority = switch IssuePriority.parse(req.priorityRaw) {
+			case Valid(value):
+				value.toInt();
+			case Invalid(_):
+				return runFailure(Human,
+					handleError(UsageInvalidFlagValue,
+						CauseMessage('invalid priority ${goQuote(req.priorityRaw)} (expected 0-4 or P0-P4, not words like high/medium/low)')));
+		};
+
+		if (req.explicitId != "" && req.parentId != "")
+			return runFailure(Human, handleError(UsageFlagConflict, CauseMessage("cannot specify both --id and --parent flags")));
+
+		if ((req.eventCategory != "" || req.eventActor != "" || req.eventTarget != "" || req.eventPayload != "")
+			&& req.issueType != "event")
+			return runFailure(Human,
+				handleError(UsageFlagConflict,
+					CauseMessage("--event-category, --event-actor, --event-target, and --event-payload flags require --type=event")));
+
+		final issueType = beadshx.domain.IssueType.ofStored(req.issueType).normalize().toString();
+
+		var dueAt:Null<String> = null;
+		if (req.dueRaw != "") {
+			switch TimeParsing.parseCreateDateTime(req.dueRaw) {
+				case CreateDateTimeFailed(_):
+					return runFailure(Human,
+						handleError(UsageInvalidFlagValue,
+							CauseMessage('invalid --due format ${goQuote(req.dueRaw)}. Examples: +6h, tomorrow, next monday, 2025-01-15')));
+				case CreateDateTimeParsed(parsed):
+					dueAt = parsed.utcSql;
+			}
+		}
+
+		var deferUntil:Null<String> = null;
+		var deferInFuture = false;
+		if (req.deferRaw != "") {
+			switch TimeParsing.parseCreateDateTime(req.deferRaw) {
+				case CreateDateTimeFailed(_):
+					return runFailure(Human,
+						handleError(UsageInvalidFlagValue,
+							CauseMessage('invalid --defer format ${goQuote(req.deferRaw)}. Examples: +1h, tomorrow, next monday, 2025-01-15')));
+				case CreateDateTimeParsed(parsed):
+					if (parsed.inPast && !req.silent && !invocation.quiet) {
+						final styles = terminalStyles();
+						output.writeStderr('${styles.renderWarn("!")} Defer date ${goQuote(parsed.localDisplay)} is in the past. Issue will appear in bd ready immediately.\n');
+						output.writeStderr("  Did you mean a future date? Use --defer=+1h or --defer=tomorrow\n");
+					}
+					deferUntil = parsed.utcSql;
+					deferInFuture = parsed.inFuture;
+			}
+		}
+
+		final metadata = switch resolveCreateMetadata(req, BodyFileReader.read) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+
+		switch req.estimatedMinutes {
+			case IntPresent(est) if (est < 0):
+				return runFailure(Human, handleError(UsageInvalidFlagValue, CauseMessage("estimate must be a non-negative number of minutes")));
+			case _:
+		}
+
+		final storageClass = switch CreateRules.resolveStorageClass(req.storageClass, config.getString('storage-class.$issueType'), issueType) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(value):
+				value;
+		};
+		final ephemeral = req.ephemeral || (storageClass == "ephemeral" && !req.noHistory);
+
+		if (validationMode == "error" || validationMode == "warn") {
+			final lintErr = CreateRules.lintIssueForCreate(issueType, description, req.acceptanceCriteria);
+			if (lintErr != null) {
+				if (validationMode == "error")
+					return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(lintErr)));
+				output.writeStderr('${terminalStyles().renderWarn("⚠")} $lintErr\n');
+			}
+		}
+
+		var resolvedParentId = "";
+		var mergedLabels = req.labels.copy();
+		if (req.parentId != "") {
+			resolvedParentId = switch resolveDepEndpointWithRouting(location, invocation.global, query, req.parentId) {
+				case DepEndpointResolved(id):
+					id;
+				case DepEndpointRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepEndpointFailed(resolution):
+					return runFailure(invocation.output,
+						IssueIdResolver.mutationDiagnostic('resolving --parent ${goQuote(req.parentId)}', resolution, goQuote));
+			};
+			if (!req.noInheritLabels) {
+				final parentDetailsReq:IssueDetailsRequest = {
+					includeDependents: false,
+					includeComments: false,
+					briefDependencies: false
+				};
+				switch query.issueDetails(location.path, resolvedParentId, parentDetailsReq, invocation.global) {
+					case Success(DetailsFound(parentDetails)):
+						mergedLabels = CreateRules.mergeCreateLabels(mergedLabels, parentDetails.labels);
+					case _:
+				}
+			}
+		}
+
+		final initialStatus = req.status != "" ? req.status : (deferInFuture ? "deferred" : "open");
+		if (req.dryRun) {
+			output.writeStdout(renderCreateDryRun(req.explicitId, title, issueType, priority, initialStatus, req.assignee, description, mergedLabels,
+				req.deps, req.eventCategory, terminalStyles()));
+			return 0;
+		}
+
+		final parsedDeps = switch CreateRules.parseDepSpecs(req.deps) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(specs):
+				specs;
+		};
+		final waitsForSpec = switch CreateRules.buildWaitsFor(req.waitsFor, req.waitsForGate, req.waitsForGateSet) {
+			case Failure(message):
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(message)));
+			case Success(spec):
+				spec;
+		};
+
+		final resolvedDeps = new Array<CreateDependencyInput>();
+		for (spec in parsedDeps) {
+			final target = goTrimSpace(spec.targetId);
+			if (target == "")
+				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("--deps target is empty")));
+			if (StringTools.startsWith(target, "external:")) {
+				resolvedDeps.push(spec);
+				continue;
+			}
+			final resolvedTarget = switch resolveDepEndpointWithRouting(location, invocation.global, query, target) {
+				case DepEndpointResolved(id):
+					id;
+				case DepEndpointRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepEndpointFailed(resolution):
+					return runFailure(invocation.output, IssueIdResolver.mutationDiagnostic('resolving --deps target ${goQuote(target)}', resolution, goQuote));
+			};
+			resolvedDeps.push({
+				targetId: resolvedTarget,
+				depType: spec.depType,
+				reverse: spec.reverse,
+				metadata: spec.metadata,
+				threadId: spec.threadId
+			});
+		}
+
+		final resolvedWaitsFor:Null<beadshx.store.CreateRules.CreateWaitsForInput> = if (waitsForSpec != null) {
+			final spawner = switch resolveDepEndpointWithRouting(location, invocation.global, query, waitsForSpec.spawnerId) {
+				case DepEndpointResolved(id):
+					id;
+				case DepEndpointRoutedElsewhere:
+					return runRoutedLookupRefusal(invocation);
+				case DepEndpointFailed(resolution):
+					return runFailure(invocation.output,
+						IssueIdResolver.mutationDiagnostic('resolving --waits-for ${goQuote(waitsForSpec.spawnerId)}', resolution, goQuote));
+			};
+			{spawnerId: spawner, gate: waitsForSpec.gate};
+		} else {
+			null;
+		};
+
+		var sourceRepo = "";
+		final dfParent = CreateRules.discoveredFromParent(resolvedDeps);
+		if (dfParent != "") {
+			final detailsReq:IssueDetailsRequest = {
+				includeDependents: false,
+				includeComments: false,
+				briefDependencies: false
+			};
+			switch query.issueDetails(location.path, dfParent, detailsReq, invocation.global) {
+				case Success(DetailsFound(parentDetails)):
+					sourceRepo = parentDetails.longFields.sourceRepo;
+				case _:
+			}
+		}
+
+		final issueInput:CreateIssueInput = {
+			id: req.explicitId,
+			title: title,
+			description: description,
+			design: design,
+			acceptanceCriteria: req.acceptanceCriteria,
+			notes: notes,
+			specId: req.specId,
+			status: initialStatus,
+			priority: priority,
+			issueType: issueType,
+			assignee: req.assignee,
+			owner: currentOwner,
+			estimatedMinutes: req.estimatedMinutes,
+			createdBy: currentActor,
+			externalRef: req.externalRef != "" ? req.externalRef : null,
+			sourceRepo: sourceRepo,
+			sourceSystem: "",
+			metadata: metadata,
+			labels: mergedLabels,
+			ephemeral: ephemeral,
+			noHistory: req.noHistory,
+			storageClass: storageClass,
+			wispType: req.wispType,
+			molType: req.molType,
+			eventKind: req.eventCategory,
+			actor: req.eventActor,
+			target: req.eventTarget,
+			payload: req.eventPayload,
+			dueAt: dueAt,
+			deferUntil: deferUntil,
+			idPrefix: "",
+			prefixOverride: ""
+		};
+
+		final idPrefixOverride = invocation.global ? "" : goTrimSpace(config.getString("issue-prefix"));
+		final createRequest:CreateIssueRequest = {
+			actor: currentActor,
+			issue: issueInput,
+			parentId: resolvedParentId,
+			inheritLabelsFromParent: false,
+			dependencies: resolvedDeps,
+			waitsFor: resolvedWaitsFor,
+			forceIdPrefix: req.force,
+			idPrefixOverride: idPrefixOverride,
+			yamlCustomStatuses: yamlCustomStatuses,
+			yamlCustomTypes: yamlCustomTypes,
+			yamlInfraTypes: yamlInfraTypes
+		};
+
+		final created = switch EmbeddedWriteAccess.createIssue(location.path, location.databaseName, createRequest, commitNow) {
+			case Failure(message):
+				if (req.explicitId != "" && message.indexOf(SqlCreateWriter.ALREADY_EXISTS_PREFIX) >= 0) {
+					return runFailure(invocation.output,
+						untypedErrorRespectJson('${req.explicitId} already exists; use bd update, or bd import for upsert semantics'));
+				}
+				return runFailure(invocation.output, untypedErrorRespectJson(message));
+			case Success(value):
+				value;
+		};
+
+		if (invocation.output == Json) {
+			return writeRenderedJsonStdout(renderCreateIssueJson(created, output.usesJsonEnvelope()));
+		} else if (req.silent) {
+			output.writeStdout('${created.id}\n');
+		} else if (!invocation.quiet) {
+			output.writeStdout(renderCreateHuman(created, terminalStyles(), config.getInt("output.title-length")));
+		}
+		return 0;
+	}
+
+	/** Upstream `createIssuesFromMarkdown` (`cmd/bd/markdown.go:309-399`) atomic batch create. */
+	function runCreateFromMarkdown(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort, config:LayeredConfig, currentActor:String,
+			currentOwner:String, validationMode:String, commitNow:Bool, yamlCustomStatuses:Array<String>, yamlCustomTypes:Array<String>,
+			yamlInfraTypes:Array<String>):Int {
+		final req = invocation.create;
+		final pathErr = CreateRules.validateMarkdownPathSyntax(req.markdownFile);
+		if (pathErr != null)
+			return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage('parsing markdown file: $pathErr')));
+		final content = switch BodyFileReader.read(req.markdownFile) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage('parsing markdown file: $message')));
+			case Success(value):
+				value;
+		};
+		final parsed = switch CreateRules.parseMarkdownBatch(content) {
+			case Failure(message):
+				return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage('parsing markdown file: $message')));
+			case Success(value):
+				value;
+		};
+		for (warning in parsed.warnings)
+			output.writeStderr('$warning\n');
+
+		if (validationMode == "error" || validationMode == "warn") {
+			for (template in parsed.templates) {
+				final lintErr = CreateRules.lintIssueForCreate(template.issueType, template.description, template.acceptanceCriteria);
+				if (lintErr != null) {
+					if (validationMode == "error")
+						return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage('template ${goQuote(template.title)}: $lintErr')));
+					output.writeStderr('${terminalStyles().renderWarn("⚠")} template ${goQuote(template.title)}: $lintErr\n');
+				}
+			}
+		}
+
+		final batchActor = currentActor != "" ? currentActor : "bd";
+		final items = new Array<CreateBatchItemInput>();
+		for (template in parsed.templates) {
+			final rawDeps = switch CreateRules.parseMarkdownDependencies(template.dependencies, template.title) {
+				case Failure(message):
+					return runFailure(Human, handleError(UsageInvalidArguments, CauseMessage(message)));
+				case Success(value):
+					value;
+			};
+			final resolvedDeps = new Array<CreateDependencyInput>();
+			for (dep in rawDeps) {
+				if (StringTools.startsWith(dep.targetId, "external:")) {
+					resolvedDeps.push(dep);
+					continue;
+				}
+				switch resolveDepEndpointWithRouting(location, invocation.global, query, dep.targetId) {
+					case DepEndpointResolved(id):
+						resolvedDeps.push({targetId: id, depType: dep.depType, reverse: dep.reverse});
+					case DepEndpointRoutedElsewhere:
+						return runRoutedLookupRefusal(invocation);
+					case DepEndpointFailed(_):
+						// Pass raw target into tx so missing target aborts the whole batch cleanly.
+						resolvedDeps.push(dep);
+				}
+			}
+			items.push({
+				issue: {
+					id: "",
+					title: template.title,
+					description: template.description,
+					design: template.design,
+					acceptanceCriteria: template.acceptanceCriteria,
+					notes: "",
+					specId: "",
+					status: "open",
+					priority: template.priority,
+					issueType: template.issueType,
+					assignee: template.assignee,
+					owner: currentOwner,
+					estimatedMinutes: IntAbsent,
+					createdBy: currentActor,
+					externalRef: null,
+					sourceRepo: "",
+					sourceSystem: "",
+					metadata: null,
+					labels: template.labels,
+					ephemeral: req.ephemeral,
+					noHistory: req.noHistory,
+					storageClass: "",
+					wispType: "",
+					molType: req.molType,
+					eventKind: "",
+					actor: "",
+					target: "",
+					payload: "",
+					dueAt: null,
+					deferUntil: null,
+					idPrefix: "",
+					prefixOverride: ""
+				},
+				dependencies: resolvedDeps
+			});
+		}
+
+		final batchRequest:CreateBatchRequest = {
+			actor: batchActor,
+			items: items,
+			forceIdPrefix: false,
+			provenance: 'bd: create ${parsed.templates.length} issue(s) from ${req.markdownFile}',
+			yamlCustomStatuses: yamlCustomStatuses,
+			yamlCustomTypes: yamlCustomTypes,
+			yamlInfraTypes: yamlInfraTypes
+		};
+
+		final created = switch EmbeddedWriteAccess.createBatch(location.path, location.databaseName, batchRequest, commitNow) {
+			case Failure(message):
+				return runFailure(Human, untypedError('creating issues from markdown: $message'));
+			case Success(value):
+				value;
+		};
+
+		if (invocation.output == Json) {
+			return writeRenderedJsonStdout(renderRawIssuesJson(created));
+		}
+		output.writeStdout(renderMarkdownBatchHuman(created, req.markdownFile, terminalStyles()));
+		return 0;
+	}
+
+	/**
+		Upstream `outputJSON(created)` for single `bd create --json`.
+		Without `BD_JSON_ENVELOPE=1`, keys are sorted alphabetically with `"schema_version": 1`;
+		with the envelope, struct order is preserved and `writeJsonStdout` wraps in `data`.
+	**/
+	static function renderCreateIssueJson(issue:StaleIssue, envelope:Bool):StoreResult<String> {
+		final fields = switch renderIssueFields(issue, !envelope, "  ", issue.labels, null, envelope ? 1 : 0) {
+			case Failure(message):
+				return Failure(message);
+			case Success(value):
+				value;
+		};
+		fields.push('"schema_version": 1');
+		if (!envelope)
+			fields.sort(compareJsonFields);
+		final lines = ["{"];
+		for (index in 0...fields.length) {
+			final suffix = index == fields.length - 1 ? "" : ",";
+			lines.push('  ${fields[index]}${suffix}');
+		}
+		lines.push("}");
+		return Success(lines.join("\n") + "\n");
+	}
+
+	static function parseYamlCustomStatusNames(entries:Array<String>):Array<String> {
+		final names = new Array<String>();
+		for (entry in entries) {
+			final colon = entry.indexOf(":");
+			final name = goTrimSpace(colon >= 0 ? entry.substr(0, colon) : entry);
+			if (name != "")
+				names.push(name);
+		}
+		return names;
 	}
 
 	/**
@@ -9669,6 +10215,7 @@ final class Application {
 				+ "      --no-blocked    Skip blocked and ready counts\n\n"
 				+ supportedGlobalFlags();
 			case Count: countHelp();
+			case Create: createHelp(upstreamGlobalFlags());
 			case Ready: readyHelp();
 			case Search: searchHelp();
 			case Query: queryHelp();
