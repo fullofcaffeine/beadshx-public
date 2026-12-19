@@ -4529,12 +4529,23 @@ final class Application {
 			return runFailure(invocation.output, unavailableInBuild(UPDATE_ROUTE_UNAVAILABLE));
 
 		final req = invocation.update;
+		if (req.force && req.ifAssigneeSet)
+			return runFailure(Human,
+				handleError(UsageFlagConflict,
+					CauseMessage("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set")));
+
 		final strayErr = UpdateRules.errStrayFlagValuePositional(req.issueIds);
 		if (strayErr != null)
 			return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(strayErr)));
 
 		final rawIds = req.issueIds.copy();
 		if (rawIds.length == 0) {
+			if (!UpdateRules.allowLastTouchedFallback(environmentValue("BD_LAST_TOUCHED_FALLBACK"), environmentValue("BD_NON_INTERACTIVE"),
+				environmentValue("CI"), SystemEnvironment.stdinIsTerminal())) {
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageMissingArgument,
+						CauseMessage("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)")));
+			}
 			final lastTouched = store.lastTouchedId(location.path);
 			if (lastTouched == "")
 				return runFailure(invocation.output,
@@ -4542,9 +4553,31 @@ final class Application {
 			rawIds.push(lastTouched);
 		}
 
+		final yamlCustomStatuses = config.list("status.custom");
+		final yamlCustomTypes = config.list("types.custom");
+		var cachedCustomStatusNames:Null<Array<String>> = null;
+		function resolveCustomStatusNames(warnOnFailure:Bool):Array<String> {
+			if (cachedCustomStatusNames != null)
+				return cachedCustomStatusNames;
+			final storedStatuses = switch query.customStatuses(location.path, location.databaseName, invocation.global) {
+				case Success(rows): rows;
+				case Failure(err):
+					if (warnOnFailure && invocation.output != Json)
+						output.writeStderr('${terminalStyles().renderWarn("!")} Failed to get custom statuses: $err\n');
+					beadshx.store.CustomConfig.DatabaseCustomStatuses.NoStoredStatuses;
+			};
+			cachedCustomStatusNames = [for (cs in effectiveCustomStatuses(storedStatuses, yamlCustomStatuses)) cs.name];
+			return cachedCustomStatusNames;
+		}
+
 		var statusField:UpdateFieldValue<String> = FieldUnset;
 		var closedBySessionField:UpdateFieldValue<String> = FieldUnset;
 		if (req.statusSet) {
+			final customStatusNames = resolveCustomStatusNames(true);
+			if (!UpdateRules.isValidStatusWithCustom(req.status, customStatusNames))
+				return runFailure(invocation.output,
+					handleErrorRespectJson(UsageInvalidFlagValue,
+						CauseMessage('invalid status ${goQuote(req.status)} (built-in: open, in_progress, blocked, deferred, closed, pinned, hooked; or configure custom statuses via \'bd config set status.custom\')')));
 			statusField = FieldSet(req.status);
 			if (req.status == "closed") {
 				final sessionId = req.sessionSet ? req.session : environmentValue("CLAUDE_SESSION_ID");
@@ -4567,9 +4600,10 @@ final class Application {
 
 		var titleField:UpdateFieldValue<String> = FieldUnset;
 		if (req.titleSet) {
-			if (goTrimSpace(req.title) == "")
+			final trimmedTitle = goTrimSpace(req.title);
+			if (trimmedTitle == "")
 				return runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage("title cannot be empty")));
-			titleField = FieldSet(req.title);
+			titleField = FieldSet(trimmedTitle);
 		}
 
 		var descriptionField:UpdateFieldValue<String> = FieldUnset;
@@ -4770,14 +4804,8 @@ final class Application {
 			return 0;
 		}
 
-		final yamlCustomStatuses = config.list("status.custom");
-		final yamlCustomTypes = config.list("types.custom");
 		if (req.ifStatusSet) {
-			final storedStatuses = switch query.customStatuses(location.path, location.databaseName, invocation.global) {
-				case Success(rows): rows;
-				case Failure(_): beadshx.store.CustomConfig.DatabaseCustomStatuses.NoStoredStatuses;
-			};
-			final customStatusNames = [for (cs in effectiveCustomStatuses(storedStatuses, yamlCustomStatuses)) cs.name];
+			final customStatusNames = resolveCustomStatusNames(false);
 			if (!UpdateRules.isValidStatusWithCustom(req.ifStatus, customStatusNames))
 				return runFailure(invocation.output,
 					handleErrorRespectJson(UsageInvalidFlagValue,
@@ -4909,8 +4937,7 @@ final class Application {
 				case Success(txResult):
 					if (firstUpdatedId == "")
 						firstUpdatedId = id;
-					if (txResult.changed)
-						mutatedIds.push(id);
+					mutatedIds.push(id);
 					if (notesReplaced)
 						notesOverwrittenIds.push(rawId);
 					updatedIssues.push(txResult.issue);

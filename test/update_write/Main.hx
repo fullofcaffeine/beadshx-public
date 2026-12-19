@@ -441,6 +441,19 @@ class Main {
 		assertTrue(UpdateRules.isGuardMismatchMessage("assignee mismatch: test-1"), "guard mismatch assignee");
 		assertTrue(UpdateRules.isGuardMismatchMessage("status mismatch: test-1"), "guard mismatch status");
 		assertTrue(!UpdateRules.isGuardMismatchMessage("not found: test-1"), "non-guard error");
+
+		// AllowLastTouchedFallback precedence (cmd/bd/last_touched.go:32-43).
+		assertTrue(UpdateRules.allowLastTouchedFallback("1", "1", "true", false), "explicit =1 overrides non-interactive/CI/non-tty");
+		assertTrue(UpdateRules.allowLastTouchedFallback("true", "1", "1", false), "explicit =true overrides non-interactive/CI/non-tty");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("0", "", "", true), "explicit =0 overrides tty");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("false", "", "", true), "explicit =false overrides tty");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("yes", "", "", true), "any other explicit value denies");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("", "1", "", true), "BD_NON_INTERACTIVE=1 denies");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("", "true", "", true), "BD_NON_INTERACTIVE=true denies");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("", "", "1", true), "CI=1 denies");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("", "", "true", true), "CI=true denies");
+		assertTrue(UpdateRules.allowLastTouchedFallback("", "", "", true), "tty allows when env unset");
+		assertTrue(!UpdateRules.allowLastTouchedFallback("", "", "", false), "non-tty denies when env unset");
 	}
 
 	static function checkUpdateViewHelpers():Void {
@@ -525,6 +538,84 @@ class Main {
 			sessionSet: base.sessionSet
 		};
 		assertTrue(resolveUpdateDescription(emptyFileReq, fakeRead, goQuote).match(Failure(_)), "empty body-file refused without --allow-empty-description");
+		final stdinConflictReq:UpdateInvocation = {
+			issueIds: base.issueIds,
+			status: base.status,
+			statusSet: base.statusSet,
+			priority: base.priority,
+			prioritySet: base.prioritySet,
+			title: base.title,
+			titleSet: base.titleSet,
+			issueType: base.issueType,
+			issueTypeSet: base.issueTypeSet,
+			assignee: base.assignee,
+			assigneeSet: base.assigneeSet,
+			description: "inline",
+			descriptionSet: true,
+			body: base.body,
+			bodySet: base.bodySet,
+			message: base.message,
+			messageSet: base.messageSet,
+			bodyFile: base.bodyFile,
+			bodyFileSet: base.bodyFileSet,
+			descriptionFile: base.descriptionFile,
+			descriptionFileSet: base.descriptionFileSet,
+			stdinFlag: true,
+			allowEmptyDescription: false,
+			design: base.design,
+			designSet: base.designSet,
+			designFile: base.designFile,
+			designFileSet: base.designFileSet,
+			notes: base.notes,
+			notesSet: base.notesSet,
+			appendNotes: base.appendNotes,
+			appendNotesSet: base.appendNotesSet,
+			acceptance: base.acceptance,
+			acceptanceSet: base.acceptanceSet,
+			acceptanceCriteria: base.acceptanceCriteria,
+			acceptanceCriteriaSet: base.acceptanceCriteriaSet,
+			externalRef: base.externalRef,
+			externalRefSet: base.externalRefSet,
+			specId: base.specId,
+			specIdSet: base.specIdSet,
+			estimate: base.estimate,
+			addLabels: base.addLabels,
+			addLabelsSet: base.addLabelsSet,
+			removeLabels: base.removeLabels,
+			removeLabelsSet: base.removeLabelsSet,
+			setLabels: base.setLabels,
+			setLabelsSet: base.setLabelsSet,
+			parent: base.parent,
+			parentSet: base.parentSet,
+			awaitId: base.awaitId,
+			awaitIdSet: base.awaitIdSet,
+			due: base.due,
+			dueSet: base.dueSet,
+			defer: base.defer,
+			deferSet: base.deferSet,
+			ephemeralSet: base.ephemeralSet,
+			persistentSet: base.persistentSet,
+			noHistorySet: base.noHistorySet,
+			historySet: base.historySet,
+			metadataRaw: base.metadataRaw,
+			metadataSet: base.metadataSet,
+			setMetadata: base.setMetadata,
+			unsetMetadata: base.unsetMetadata,
+			claim: base.claim,
+			force: base.force,
+			ifAssignee: base.ifAssignee,
+			ifAssigneeSet: base.ifAssigneeSet,
+			ifStatus: base.ifStatus,
+			ifStatusSet: base.ifStatusSet,
+			session: base.session,
+			sessionSet: base.sessionSet
+		};
+		switch resolveUpdateDescription(stdinConflictReq, fakeRead, goQuote) {
+			case Failure(msg):
+				assertTrue(msg.indexOf("[stdin description]") >= 0, 'expected stdin/description conflict, got $msg');
+			case Success(_):
+				throw "expected --stdin + --description refusal";
+		}
 		switch resolveUpdateDesign(emptyFileReq, fakeRead) {
 			case Success(r):
 				assertEquals(r.value, "From file\n", "design-file verbatim");

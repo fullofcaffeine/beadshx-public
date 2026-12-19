@@ -180,7 +180,18 @@ since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 compare_exact help-flag update --help
 compare_exact help-cmd help update
 compare_exact no-id-non-tty update --title "Nope"
+compare_exact no-id-non-tty-json update --title "Nope" --json
 compare_exact mutex-force-if-assignee update test-u1 --force --if-assignee alice --title "Nope"
+compare_exact mutex-force-false-if-assignee update test-u1 --force=false --if-assignee alice --title "Nope"
+compare_exact mutex-stdin-desc update test-u1 --stdin -d "hi"
+compare_exact mutex-stdin-bodyfile update test-u1 --stdin --body-file "$work_root/inputs/body.md"
+compare_exact mutex-stdin-descfile update test-u1 --stdin --description-file "$work_root/inputs/body.md"
+compare_exact mutex-stdin-body update test-u1 --stdin --body "hi"
+compare_exact mutex-stdin-msg update test-u1 --stdin -m "hi"
+compare_exact mutex-stdin-false-desc update test-u1 --stdin=false -d "hi"
+compare_exact mutex-design-designfile update test-u1 --design "a" --design-file "$work_root/inputs/design.md"
+compare_exact bad-status-preloop update test-u1 test-cas1 --status bogus
+compare_exact bad-status-preloop-json update test-u1 --status bogus --json
 compare_exact stray-positional update test-u1 a=1 --title "Nope"
 compare_exact readonly-human --readonly update test-u1 --title "Blocked"
 compare_exact readonly-json --readonly update test-u1 --title "Blocked" --json
@@ -196,7 +207,7 @@ compare_exact guard-label-only update test-cas1 --add-label x --if-status open -
 compare_exact empty-body-file-refused update test-u1 --body-file "$work_root/inputs/empty.md" --json
 
 # 2. Scalar updates, clears, files, stdin, notes warning, --append-notes.
-compare_exact scalar-human update test-u1 --title "Updated title" -p P1 -t feat -e 45 --external-ref "gh-42" --spec-id "spec-9" --acceptance "Done when green"
+compare_exact scalar-human update test-u1 --title "  Updated title  " -p P1 -t feat -e 45 --external-ref "gh-42" --spec-id "spec-9" --acceptance "Done when green"
 compare_update_json scalar-clear update test-u1 --external-ref "" --body-file "$work_root/inputs/body.md" --design-file "$work_root/inputs/design.md" --json
 compare_update_json allow-empty-desc update test-u1 --body-file "$work_root/inputs/empty.md" --allow-empty-description --json
 
@@ -271,8 +282,38 @@ compare_update_json wisp-scalar update test-wisp-u1 --title "Updated wisp" --jso
 compare_update_json move-to-no-history update test-prom1 --no-history --json
 compare_update_json move-back-persistent update test-prom1 --history --json
 
-# 12. Batch auto-commit deferral.
+# 12. Batch auto-commit deferral + no-op flush + BD_LAST_TOUCHED_FALLBACK & 0600 mode.
 compare_update_json batch-update --dolt-auto-commit batch update test-u1 --notes "batch note" --json
+compare_update_json batch-flush-noop update test-u1 --notes "batch note" --json
+
+# Verify BD_LAST_TOUCHED_FALLBACK=0 / false refuses and =1 allows last-touched fallback.
+for fb_val in 0 false; do
+	o_rc=0; c_rc=0
+	run_isolated "$work_root/oracle-clone" env "BD_LAST_TOUCHED_FALLBACK=$fb_val" "$oracle" update --title "Denied" </dev/null >"$work_root/fb-$fb_val.oracle.out" 2>"$work_root/fb-$fb_val.oracle.err" || o_rc=$?
+	run_isolated "$work_root/candidate-clone" env "BD_LAST_TOUCHED_FALLBACK=$fb_val" "$candidate" update --title "Denied" </dev/null >"$work_root/fb-$fb_val.candidate.out" 2>"$work_root/fb-$fb_val.candidate.err" || c_rc=$?
+	if [[ "$o_rc" -ne "$c_rc" ]]; then
+		printf 'FAIL fb-%s: exit code oracle=%d candidate=%d\n' "$fb_val" "$o_rc" "$c_rc" >&2
+		exit 1
+	fi
+	diff -u "$work_root/fb-$fb_val.oracle.out" "$work_root/fb-$fb_val.candidate.out" >&2
+	diff -u "$work_root/fb-$fb_val.oracle.err" "$work_root/fb-$fb_val.candidate.err" >&2
+done
+
+o_rc=0; c_rc=0
+run_isolated "$work_root/oracle-clone" env BD_LAST_TOUCHED_FALLBACK=1 "$oracle" update --notes "batch note" --json </dev/null >"$work_root/fb-1.oracle.out" 2>"$work_root/fb-1.oracle.err" || o_rc=$?
+run_isolated "$work_root/candidate-clone" env BD_LAST_TOUCHED_FALLBACK=1 "$candidate" update --notes "batch note" --json </dev/null >"$work_root/fb-1.candidate.out" 2>"$work_root/fb-1.candidate.err" || c_rc=$?
+if [[ "$o_rc" -ne 0 || "$c_rc" -ne 0 ]]; then
+	printf 'FAIL fb-1: exit code oracle=%d candidate=%d\n' "$o_rc" "$c_rc" >&2
+	exit 1
+fi
+diff -u "$work_root/fb-1.oracle.err" "$work_root/fb-1.candidate.err" >&2
+
+# Verify .beads/last-touched has restrictive 0600 permissions.
+lt_mode="$(stat -f '%Lp' "$work_root/candidate-clone/.beads/last-touched" 2>/dev/null || stat -c '%a' "$work_root/candidate-clone/.beads/last-touched")"
+if [[ "$lt_mode" != "600" ]]; then
+	printf 'FAIL last-touched-mode: expected 600, got %s\n' "$lt_mode" >&2
+	exit 1
+fi
 
 # 13. Cross-binary readback check!
 for target in test-u1 test-ep1 test-blk2 test-clm1 test-held1 test-cas1 test-wisp-u1 test-prom1; do

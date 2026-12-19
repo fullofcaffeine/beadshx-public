@@ -28,6 +28,7 @@ import beadshx.store.CountGroup;
 import beadshx.store.IssueListMetadataFilter;
 import beadshx.store.IssueListTimeFilter;
 import beadshx.store.ReadySort;
+import beadshx.store.UpdateRules;
 import beadshx.store.StaleRequest;
 import beadshx.query.QueryCommandRequest;
 import beadshx.timeparsing.TimeParsing;
@@ -502,6 +503,7 @@ final class Parser {
 		var updateDescriptionFile = "";
 		var updateDescriptionFileSet = false;
 		var updateStdin = false;
+		var updateStdinSet = false;
 		var updateAllowEmptyDescription = false;
 		var updateDesign = "";
 		var updateDesignSet = false;
@@ -541,6 +543,7 @@ final class Parser {
 		final updateSetMetadata = new Array<String>();
 		final updateUnsetMetadata = new Array<String>();
 		var updateForce = false;
+		var updateForceSet = false;
 		var updateIfAssignee = "";
 		var updateIfAssigneeSet = false;
 		var updateIfStatus = "";
@@ -1402,8 +1405,12 @@ final class Parser {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
-				if (flag == "--force")
+				if (flag == "--force") {
 					claimForceSet = true;
+					updateForceSet = true;
+				}
+				if (flag == "--stdin")
+					updateStdinSet = true;
 				final value = booleanValue(flag, argument.substr(sep + 1));
 				if (value == null)
 					continue;
@@ -1419,6 +1426,7 @@ final class Parser {
 						closeForce = enabled;
 						claimForce = enabled;
 						updateForce = enabled;
+						updateForceSet = true;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -1438,6 +1446,7 @@ final class Parser {
 						createStdin = enabled;
 						markCreateSingleIssueFlag("stdin");
 						updateStdin = enabled;
+						updateStdinSet = true;
 					case "--allow-empty-description":
 						createAllowEmptyDescription = enabled;
 						markCreateSingleIssueFlag("allow-empty-description");
@@ -2135,6 +2144,7 @@ final class Parser {
 					claimForce = true;
 					claimForceSet = true;
 					updateForce = true;
+					updateForceSet = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -2160,6 +2170,7 @@ final class Parser {
 					useCommandFlag(argument);
 					createStdin = true;
 					updateStdin = true;
+					updateStdinSet = true;
 					markCreateSingleIssueFlag("stdin");
 				case "--allow-empty-description":
 					useCommandFlag(argument);
@@ -3810,18 +3821,30 @@ final class Parser {
 			return parsedCommand(Command.List);
 		}
 		if (name == "update") {
-			if (!showHelp && updateForce && updateIfAssigneeSet)
-				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
-			if (!showHelp && positional.length <= 1) {
-				final fallbackEnv = environment.value("BD_LAST_TOUCHED_FALLBACK");
-				final allowFallback = switch fallbackEnv {
-					case "1": true;
-					case "0": false;
-					case _: stdinIsTerminal();
-				};
-				if (!allowFallback)
+			if (!showHelp) {
+				if (updateStdinSet && updateBodyFileSet)
+					return usageFailure("if any flags in the group [stdin body-file] are set none of the others can be; [body-file stdin] were all set");
+				if (updateStdinSet && updateDescriptionFileSet)
 					return
-						usageFailure("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)");
+						usageFailure("if any flags in the group [stdin description-file] are set none of the others can be; [description-file stdin] were all set");
+				if (updateStdinSet && updateDescriptionSet)
+					return usageFailure("if any flags in the group [stdin description] are set none of the others can be; [description stdin] were all set");
+				if (updateStdinSet && updateBodySet)
+					return usageFailure("if any flags in the group [stdin body] are set none of the others can be; [body stdin] were all set");
+				if (updateStdinSet && updateMessageSet)
+					return usageFailure("if any flags in the group [stdin message] are set none of the others can be; [message stdin] were all set");
+				if (updateDesignSet && updateDesignFileSet)
+					return usageFailure("if any flags in the group [design design-file] are set none of the others can be; [design design-file] were all set");
+				if (updateForceSet && updateIfAssigneeSet)
+					return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
+				if (positional.length <= 1) {
+					final allowFallback = UpdateRules.allowLastTouchedFallback(environment.value("BD_LAST_TOUCHED_FALLBACK"),
+						environment.value("BD_NON_INTERACTIVE"), environment.value("CI"), stdinIsTerminal());
+					if (!allowFallback)
+						return OutputFailure(argumentCheckOutput,
+							handleErrorRespectJson(UsageMissingArgument,
+								CauseMessage("no issue ID provided (the last-touched fallback only applies in interactive sessions; pass an explicit issue ID or set BD_LAST_TOUCHED_FALLBACK=1)")));
+				}
 			}
 			return parsedCommand(Command.Update);
 		}

@@ -2,9 +2,11 @@ package beadshx.cli;
 
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
+import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.io.IoPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.term.TermPkg;
+import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.StoreResult;
 
 /**
@@ -41,12 +43,15 @@ final class BodyFileReader {
 		return Success(BytesPkg.newBuffer(drained.value1).stringValue());
 	}
 
-	/** Best-effort upstream `SetLastTouchedID` (`cmd/bd/last_touched.go`). */
+	/** Best-effort upstream `SetLastTouchedID` (`cmd/bd/last_touched.go:64-84`, `0600` + `Chtimes`). */
 	public static function writeLastTouched(beadsDir:String, issueId:String):Void {
 		if (beadsDir == "" || issueId == "")
 			return;
-		try {
-			sys.io.File.saveContent(FilepathPkg.join(beadsDir, "last-touched"), issueId + "\n");
-		} catch (_:Dynamic) {}
+		final path = FilepathPkg.join(beadsDir, "last-touched");
+		final payload = BytesPkg.newBufferString(issueId + "\n").bytes();
+		if (OsPkg.writeFile(path, payload, FsPkg.fileMode(384)) != null)
+			return;
+		final now = TimePkg.now();
+		OsPkg.chtimes(path, now, now);
 	}
 }

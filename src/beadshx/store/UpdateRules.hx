@@ -473,4 +473,20 @@ final class UpdateRules {
 		return StringTools.startsWith(message, GUARD_ASSIGNEE_MISMATCH_PREFIX)
 			|| StringTools.startsWith(message, GUARD_STATUS_MISMATCH_PREFIX);
 	}
+
+	/**
+		Upstream `AllowLastTouchedFallback` (`cmd/bd/last_touched.go:32-43`, `bd-m00pb`):
+		precedence is `BD_LAST_TOUCHED_FALLBACK` (any non-empty value wins; only `"1"` or
+		`"true"` enables) > `BD_NON_INTERACTIVE` (`"1"`/`"true"` denies) > `CI` (`"1"`/`"true"`
+		denies) > `stdinIsTerminal`.
+	**/
+	public static function allowLastTouchedFallback(fallbackEnv:String, nonInteractiveEnv:String, ciEnv:String, stdinIsTerminal:Bool):Bool {
+		if (fallbackEnv != "")
+			return fallbackEnv == "1" || fallbackEnv == "true";
+		if (nonInteractiveEnv == "1" || nonInteractiveEnv == "true")
+			return false;
+		if (ciEnv == "1" || ciEnv == "true")
+			return false;
+		return stdinIsTerminal;
+	}
 }

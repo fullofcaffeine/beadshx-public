@@ -177,6 +177,16 @@ function resolveUpdateDescription(req:Invocation.UpdateInvocation, readFile:Stri
 	var changed = false;
 
 	if (req.stdinFlag) {
+		if (req.bodyFileSet)
+			return Failure("if any flags in the group [stdin body-file] are set none of the others can be; [body-file stdin] were all set");
+		if (req.descriptionFileSet)
+			return Failure("if any flags in the group [stdin description-file] are set none of the others can be; [description-file stdin] were all set");
+		if (req.descriptionSet)
+			return Failure("if any flags in the group [stdin description] are set none of the others can be; [description stdin] were all set");
+		if (req.bodySet)
+			return Failure("if any flags in the group [stdin body] are set none of the others can be; [body stdin] were all set");
+		if (req.messageSet)
+			return Failure("if any flags in the group [stdin message] are set none of the others can be; [message stdin] were all set");
 		usedExternal = true;
 		changed = true;
 		switch readFile("-") {

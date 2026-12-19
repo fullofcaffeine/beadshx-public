@@ -1,6 +1,7 @@
 package beadshx.nativeextern.os;
 
 import beadshx.nativeextern.fs.FileMode;
+import beadshx.nativeextern.time.Time;
 
 /** Exact standard-library streams, environment reads, file creation, the temporary directory, user directories, file information and contents, host name and process lookup, with their platform rules and errors. */
 @:go.import("os")
@@ -58,6 +59,10 @@ extern class OsPkg {
 	/** `os.WriteFile`: writes `data` to `name` with `perm`, creating or truncating it. */
 	@:go.valueArgs("2")
 	@:go.name("WriteFile") public static function writeFile(name:String, data:go.NativeSlice<go.NativeByte>, perm:FileMode):Null<go.NativeError>;
+
+	/** `os.Chtimes`: changes access and modification times of the named file. */
+	@:go.valueArgs("1,2")
+	@:go.name("Chtimes") public static function chtimes(name:String, atime:Time, mtime:Time):Null<go.NativeError>;
 
 	/** `os.Rename`: atomically renames `oldPath` to `newPath`. */
 	@:go.name("Rename") public static function rename(oldPath:String, newPath:String):Null<go.NativeError>;
