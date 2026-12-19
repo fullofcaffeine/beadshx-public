@@ -876,8 +876,7 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-						unclaimCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -3750,8 +3749,8 @@ final class Parser {
 	}
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close --message. */
-	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool):ShorthandKind {
+	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
+			unclaimCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;

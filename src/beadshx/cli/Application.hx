@@ -943,8 +943,8 @@ final class Application {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Unclaim | Update | Types | Statuses | ConfigGet |
-				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Unclaim | Update | Types | Statuses |
+				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
