@@ -283,7 +283,7 @@ visibly non-green.
 | `diff:show-last-touched-not-written` | fix_planned | beadshx-m08.27 | persistent-state | 1 | 0 | show reads .beads/last-touched but never writes it. |
 | `diff:snapshot-extension` | waived | waiver:snapshot-extension | behavior | 1 | 3 | bdhx adds the hidden snapshot command, which upstream reports as an unknown command. |
 | `diff:version-bump-tracking` | fix_planned | beadshx-m12-03 | persistent-state | 33 | 0 | bdhx does not record the bd version in .local_version, print the upgrade notice or log the automatic migration step. |
-| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 6 | 5 | The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09. |
+| `diff:write-subcommands-refused` | fix_planned | beadshx-m09 | behavior | 6 | 5 | Label propagation and configuration writes remain unavailable. |
 
 ## Waivers
 

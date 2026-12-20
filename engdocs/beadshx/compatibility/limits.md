@@ -8,14 +8,12 @@ exists. Each item has a difference record in the
 
 ## Writes and migration
 
-- `bdhx` does not write. Upstream commands that create, update, close or sync
-  issues, such as `create`, `update`, `close`, `init` and `doctor`, are not
-  ported, so `bdhx` prints `Error: unknown command "<name>" for "bd"`. The
-  write subcommands of ported groups fail too: `comments add`, `label add`,
-  `label remove`, `label propagate`, `config set`, `config set-many`,
-  `config unset` and `config apply` report that they are not available yet,
-  and `dep add` asks for one of the read subcommands. Writes come with the
-  write milestones (M09 and later).
+- In an embedded workspace, `update ID --claim` and `ready --claim` can
+  assign an issue. `unclaim ID` releases it. To avoid releasing an issue
+  after its owner changes, use `unclaim ID --if-assignee NAME`.
+  This build refuses `update` without `--claim`.
+- Some write commands remain unavailable. These include `label propagate`,
+  `config set`, `config set-many`, `config unset` and `config apply`.
 - Without `--readonly`, upstream migrates a database whose schema is behind
   the binary and that has no Dolt remote, and then runs the command. It also
   migrates when the `schema_migrations` table is missing or empty. `bdhx`

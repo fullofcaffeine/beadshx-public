@@ -24240,7 +24240,7 @@
     },
     {
       "id": "diff:write-subcommands-refused",
-      "summary": "The write subcommands of ported groups report that they are not available yet, and dep asks for a read subcommand; writes come with M09.",
+      "summary": "Label propagation and configuration writes remain unavailable.",
       "category": "behavior",
       "disposition": "fix_planned",
       "trackingTask": "beadshx-m09",
@@ -24266,7 +24266,7 @@
       "source": {
         "evidence": "ev:limits",
         "section": "Writes and migration",
-        "quote": "The write subcommands of ported groups fail too"
+        "quote": "Some write commands remain unavailable."
       }
     }
   ],

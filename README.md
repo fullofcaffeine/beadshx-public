@@ -22,9 +22,9 @@ BeadsHX release is available. Use upstream Beads for real work.
   list, show, search and graph issues, and the ones that read the
   configuration. For each tested case, it prints the same output as upstream
   `bd` v1.2.1.
-- **Not yet:** anything that writes. `bdhx` cannot create, update, close or
-  sync issues, and it never migrates a database. Writes come with later
-  milestones, starting with M09. Migration comes with M12.
+- **Experimental writes** change the embedded database. For example,
+  `bdhx ready` lists available issues. `bdhx ready --claim` takes the first
+  available issue and records the assignment in its history.
 - The upstream `bd` binary is only a test oracle: a reference that the tests
   compare `bdhx` with. A BeadsHX release build never hands a command to it.
 
@@ -62,10 +62,11 @@ npm run generate
 npm run build
 ```
 
-The binary is `build/bin/bdhx`. Run it inside a Beads workspace, for example
-`build/bin/bdhx ready` or `build/bin/bdhx list --json`. `bdhx` does not write
-to the workspace, but it is a development build: try it on a copy of a
-workspace, or on a new one that upstream `bd init` created. See
+The binary is `build/bin/bdhx`. Try it in a disposable workspace.
+Use `bdhx --readonly ready` to list issues without claiming one.
+For a test that races two workers and checks the winner with upstream
+`bd`, see the [claim and release test](scripts/beadshx/test-claim-unclaim.sh).
+See also
 [data safety](engdocs/beadshx/operations/data-safety.md) and
 [all build commands](engdocs/beadshx/operations/build-commands.md).
 
@@ -75,6 +76,8 @@ workspace, or on a new one that upstream `bd init` created. See
 - **Issues:** `list`, `show`, `children`, `search`, `query`, `count`,
   `ready`, `stale`, `orphans`, `comments`, `label list`, `label list-all`,
   `history`
+- **Embedded claims** use `update ID --claim` for a specific issue,
+  `ready --claim` for the next one, and `unclaim ID` to release it.
 - **Dependencies and graphs:** `dep list`, `dep tree`, `dep cycles`,
   `blocked`, `graph`, `graph check`
 - **Reference lists:** `types`, `statuses`
@@ -88,8 +91,8 @@ each command in detail.
 
 ## Main limits
 
-- Write commands, such as `create`, `update` and `close`, are not ported:
-  `bdhx` prints `unknown command`.
+- `update` only supports claims. Claim and release operations require
+  an embedded workspace.
 - On a database with an older schema and no Dolt remote, `bdhx` stops with
   upstream's read-only error. Upstream would migrate the database.
 - In a server-mode or proxied workspace (the database runs in a Dolt
