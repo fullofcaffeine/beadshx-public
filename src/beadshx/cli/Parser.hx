@@ -1016,7 +1016,8 @@ final class Parser {
 			final unclaimCommand = positional.length > 0 && positional[0] == "unclaim";
 			if (token.grouped) {
 				final letter = argument.charAt(1);
-				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand, updateCommand) {
+				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
+					updateCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1043,8 +1044,8 @@ final class Parser {
 				continue;
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
-				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-						updateCommand))
+				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
+					unclaimCommand, updateCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -4243,8 +4244,7 @@ final class Parser {
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
 			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update";
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
-			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next":
-				name != "close" && name != "done";
+			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
 			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
@@ -4252,8 +4252,8 @@ final class Parser {
 			case "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--allow-empty-description" | "--design" | "--design-file" |
 				"--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" |
 				"--no-history": !isCreate && name != "update";
-			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" | "--set-metadata" |
-				"--unset-metadata": name != "update";
+			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
+				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--graph" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";

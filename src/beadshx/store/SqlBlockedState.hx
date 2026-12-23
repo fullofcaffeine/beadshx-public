@@ -733,37 +733,6 @@ final class SqlBlockedState {
 		return null;
 	}
 
-	static function loadWaitersWhoseSpawnerIsParentOfInTx(tx:UnitOfWorkTx, childId:String, childIsWisp:Bool, issueSeed:Array<String>,
-			issueSeen:Map<String, Bool>, wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
-		final depTable = childIsWisp ? "wisp_dependencies" : "dependencies";
-		final query = 'SELECT COALESCE(depends_on_issue_id, depends_on_wisp_id) FROM $depTable WHERE issue_id = ? AND type = \'parent-child\'';
-		final queried = tx.queryNative(query, childId);
-		if (queried.error != null) {
-			if (childIsWisp && isTableNotExist(queried.error))
-				return null;
-			return 'load parents of $childId: ${queried.error.text()}';
-		}
-		final rows = queried.rows;
-		final spawners = new Array<String>();
-		while (rows.next()) {
-			final parent = new NullString();
-			final scanErr = rows.scanNative(parent);
-			if (scanErr != null) {
-				rows.closeNative();
-				return 'load parents: scan: ${scanErr.text()}';
-			}
-			if (parent.valid && parent.string != "")
-				spawners.push(parent.string);
-		}
-		final rowErr = rows.errNative();
-		final closeErr = rows.closeNative();
-		if (rowErr != null)
-			return 'load parents: rows: ${rowErr.text()}';
-		if (closeErr != null)
-			return 'load parents: close: ${closeErr.text()}';
-		return loadWaitersOnSpawnerIdsInTx(tx, spawners, issueSeed, issueSeen, wispSeed, wispSeen);
-	}
-
 	static function loadWaitersOnSpawnerIdsInTx(tx:UnitOfWorkTx, spawnerIds:Array<String>, issueSeed:Array<String>, issueSeen:Map<String, Bool>,
 			wispSeed:Array<String>, wispSeen:Map<String, Bool>):Null<String> {
 		final err1 = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_issue_id", spawnerIds, issueSeed, issueSeen, wispSeed, wispSeen);
