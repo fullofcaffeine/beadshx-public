@@ -1,0 +1,164 @@
+{
+  "schema": "caf.cml@1",
+  "id": "caf:continuation:document:beadshx-workspace",
+  "imports": [],
+  "defaults": {
+    "scope": {
+      "kind": "caf.scope.workspace",
+      "id": "caf:workspace:beadshx:root"
+    },
+    "authority": "authored",
+    "ownership": "user",
+    "source": {
+      "label": "BeadsHX workspace and fleet continuation profiles",
+      "uri": "caf://project/caf:beadshx:project:root/source/caf/continuation.cml.json"
+    },
+    "provenance": [
+      {
+        "role": "caf.provenance.authored-by",
+        "source": {
+          "label": "BeadsHX workspace and fleet continuation profiles",
+          "uri": "caf://project/caf:beadshx:project:root/source/caf/continuation.cml.json"
+        },
+        "digest": null
+      }
+    ]
+  },
+  "declarations": [
+    {
+      "id": "caf:continuation:profile:beadshx-workspace",
+      "schema": "coordination.continuation.profile@1",
+      "value": {
+        "name": "beadshx-workspace",
+        "parentRef": "caf:continuation:profile:mixed",
+        "primary": "yes",
+        "registerChats": "metadata",
+        "sidebarSync": "guided",
+        "unmatchedChats": "keep"
+      }
+    },
+    {
+      "id": "caf:continuation:profile:beadshx-fleet",
+      "schema": "coordination.continuation.profile@1",
+      "value": {
+        "name": "beadshx-fleet",
+        "parentRef": "caf:continuation:profile:beadshx-workspace"
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-coordinator",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 10,
+        "member": "coordinator",
+        "loopRef": "caf:agentspec:loop:beadshx-main",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "runControlRef": "caf:agent-control:run-profile:beadshx:starter",
+        "hostMemoryGuardRef": "caf:host-capacity-policy:beadshx:adaptive",
+        "readOnlyOnSource": true,
+        "waitMode": "wait-condition",
+        "autoRouteMechanical": [
+          "land-approved",
+          "park-owner-blocker",
+          "reconcile-fleet",
+          "refresh-export",
+          "route-idle",
+          "route-review"
+        ],
+        "ownerBlockerPolicy": "park-and-continue-eligible",
+        "ownerAwayBehavior": "inherit-loop-owner-away",
+        "caption": "BeadsHX Train Integrator",
+        "client": "recipient",
+        "surface": "current",
+        "recentTurns": 6,
+        "goalSummary": "Coordinate BeadsHX domain lanes, serialize HeavyJobSlot verification and bootstrap-fixture refreshes, route cross-model reviews, and land batched Train PRs",
+        "scopeFilter": "beadshx",
+        "maxTurns": 32
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-m10-workflow",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 20,
+        "member": "lane",
+        "lane": "m10-workflow",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "caption": "BeadsHX M10 workflow lane",
+        "client": "antigravity",
+        "surface": "subchat",
+        "goalSummary": "Implement BeadsHX M10 workflow and import commands in an isolated worktree without touching shared bootstrap fixtures, wait for review verdict, and hand off to Train Integrator",
+        "scopeFilter": "beadshx-m10",
+        "maxTurns": 32
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-m11-setup",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 30,
+        "member": "lane",
+        "lane": "m11-setup",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "caption": "BeadsHX M11 setup and hooks lane",
+        "client": "antigravity",
+        "surface": "subchat",
+        "goalSummary": "Implement BeadsHX M11 init, hooks run, and setup commands in an isolated worktree without touching shared bootstrap fixtures, wait for review verdict, and hand off to Train Integrator",
+        "scopeFilter": "beadshx-m11",
+        "maxTurns": 32
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-m12-schema",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 40,
+        "member": "lane",
+        "lane": "m12-schema",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "caption": "BeadsHX M12 schema and doctor lane",
+        "client": "antigravity",
+        "surface": "subchat",
+        "goalSummary": "Implement BeadsHX M12 schema-version fail-closed guards, backup, and doctor commands in an isolated worktree without touching shared bootstrap fixtures, wait for review verdict, and hand off to Train Integrator",
+        "scopeFilter": "beadshx-m12",
+        "maxTurns": 32
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-haxe-go",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 50,
+        "member": "lane",
+        "lane": "haxe-go",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "caption": "BeadsHX haxe.go compiler liaison",
+        "client": "antigravity",
+        "surface": "cli",
+        "goalSummary": "Coordinate reflaxe.go hotpath pins and paired ABBA speed gates with BeadsHX under exclusive HeavyJobSlot admission",
+        "scopeFilter": "haxe-go",
+        "maxTurns": 32
+      }
+    },
+    {
+      "id": "caf:continuation:rule:beadshx-fleet-task-default",
+      "schema": "coordination.continuation.placement@1",
+      "value": {
+        "profileRef": "caf:continuation:profile:beadshx-fleet",
+        "order": 60,
+        "member": "task",
+        "agentRef": "caf:coordination:agent:beadshx:workspace-agent",
+        "client": "antigravity",
+        "surface": "subchat",
+        "goalSummary": "Deliver the assigned BeadsHX task in its isolated worktree, wait for cross-model review verdict, and hand off to Train Integrator",
+        "scopeFilter": "beadshx",
+        "maxTurns": 32
+      }
+    }
+  ]
+}

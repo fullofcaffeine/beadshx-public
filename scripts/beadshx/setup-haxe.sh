@@ -17,7 +17,7 @@ compiler_remote="$(jq -er '.remote' upstream/locks/haxe-go.json)"
 compiler_root="$repository_root/.toolchains/haxe.go"
 compiler_created=false
 
-if [[ ! -d "$compiler_root/.git" ]]; then
+if [[ ! -e "$compiler_root/.git" ]]; then
 	compiler_created=true
 	mkdir -p "$(dirname "$compiler_root")"
 	if git -C "$repository_root/../haxe.go" cat-file -e "$compiler_commit^{commit}" 2>/dev/null; then

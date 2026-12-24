@@ -70,6 +70,13 @@ fi
 
 while IFS= read -r path; do
   case "$path" in
+    scripts/beadshx/*|generated/go/*|native/go/*)
+      # BeadsHX-only scripts, generated Go output (separate Go module), and
+      # native BeadsHX Go shims are gated by beadshx-bootstrap.yml and never
+      # alter upstream Go cmd/bd or internal/storage/embeddeddolt; push and
+      # merge_group still run the full upstream embedded Dolt matrix above.
+      continue
+      ;;
     cmd/*|internal/*|tests/*|scripts/*|.github/scripts/*|.github/workflows/*)
       full_embedded=true
       reason="changed $path"
@@ -91,7 +98,7 @@ done <<< "$changed_files"
 if [ "$full_embedded" = true ]; then
   reason="risk path detected: $reason; running full embedded Dolt coverage"
 else
-  reason="docs/metadata-only PR; skipping embedded Dolt storage/cmd matrix"
+  reason="docs/metadata/BeadsHX-only PR; skipping upstream embedded Dolt storage/cmd matrix"
 fi
 
 write_outputs

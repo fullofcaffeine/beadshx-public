@@ -22,9 +22,9 @@ jq -e '
   .exactSourceIntent.beadshxRevision == "exact-release-commit-required" and
   .exactSourceIntent.sourceLock == "engdocs/beadshx/program/source-locks.json" and
   .proposedTaskPortCapabilities == [
-    {id:"caf.capability.task-port-read-model", version:1},
-    {id:"caf.capability.task-port-mutation-contracts", version:1},
-    {id:"caf.capability.task-port-beads-writer", version:2}
+    {id:"caf.capability.task-port-read-model", version:3},
+    {id:"caf.capability.task-port-mutation-contracts", version:2},
+    {id:"caf.capability.task-port-beads-writer", version:6}
   ] and
   .effectUpperBounds == [
     "caf.effect.task-port.claim",

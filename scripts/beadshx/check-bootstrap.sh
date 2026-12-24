@@ -23,6 +23,8 @@ baseline="$(jq -er '.compatibilityTarget.commit' \
 ./scripts/beadshx/check-haxe-format.sh
 ./scripts/beadshx/test-repository-safety.sh
 ./scripts/beadshx/test-ci-lanes.sh
+./scripts/beadshx/test-ci-embedded-tier.sh
+./scripts/beadshx/test-setup-haxe-worktree.sh
 ./scripts/beadshx/check-program-ledger.sh
 ./scripts/beadshx/test-data-safety.sh
 ./scripts/beadshx/test-command-surface.sh

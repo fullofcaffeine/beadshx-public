@@ -28,9 +28,9 @@
     }
   },
   "proposedTaskPortCapabilities": [
-    {"id": "caf.capability.task-port-read-model", "version": 1},
-    {"id": "caf.capability.task-port-mutation-contracts", "version": 1},
-    {"id": "caf.capability.task-port-beads-writer", "version": 2}
+    {"id": "caf.capability.task-port-read-model", "version": 3},
+    {"id": "caf.capability.task-port-mutation-contracts", "version": 2},
+    {"id": "caf.capability.task-port-beads-writer", "version": 6}
   ],
   "effectUpperBounds": [
     "caf.effect.task-port.claim",
