@@ -67,14 +67,89 @@ expect_pin_refusal unclaim "$candidate" unclaim test-aaa
 # BD_IGNORE_SCHEMA_SKEW=1 must NOT bypass .beads-toolchain!
 expect_pin_refusal ignore-skew-still-blocked env BD_IGNORE_SCHEMA_SKEW=1 "$candidate" list
 
-# Malformed .beads-toolchain must fail closed even with BD_ALLOW_SCHEMA_PIN_OVERRIDE=1.
+# Malformed, corrupt non-k=v, missing-schema, unsupported format=2, and directory
+# .beads-toolchain files MUST ALL fail closed even with BD_ALLOW_SCHEMA_PIN_OVERRIDE=1.
+expect_invalid_pin() {
+	local label="$1"
+	local err_file="$test_root/${label}.stderr"
+	local status=0
+	(cd "$ws" && env BD_ALLOW_SCHEMA_PIN_OVERRIDE=1 "$candidate" list >/dev/null 2>"$err_file") || status=$?
+	if [[ "$status" -eq 0 ]] || ! grep -Fq 'invalid .beads-toolchain' "$err_file"; then
+		printf 'case %s did not fail closed with invalid .beads-toolchain:\n' "$label" >&2
+		cat "$err_file" >&2
+		exit 1
+	fi
+}
+
 printf 'format=1\nschema=not-a-number\n' >"$ws/.beads-toolchain"
-malformed_err="$test_root/malformed.stderr"
-malformed_status=0
-(cd "$ws" && env BD_ALLOW_SCHEMA_PIN_OVERRIDE=1 "$candidate" list >/dev/null 2>"$malformed_err") || malformed_status=$?
-if [[ "$malformed_status" -eq 0 ]] || ! grep -Fq 'invalid .beads-toolchain' "$malformed_err"; then
-	printf 'malformed .beads-toolchain did not fail closed under override:\n' >&2
-	cat "$malformed_err" >&2
+expect_invalid_pin malformed-schema
+printf 'schema: 53\n' >"$ws/.beads-toolchain"
+expect_invalid_pin corrupt-yaml
+printf 'format=1\nclient=stock-1.1.2\n' >"$ws/.beads-toolchain"
+expect_invalid_pin missing-schema
+printf 'format=2\nschema=65\n' >"$ws/.beads-toolchain"
+expect_invalid_pin unsupported-format
+rm -f "$ws/.beads-toolchain"
+mkdir -p "$ws/.beads-toolchain"
+expect_invalid_pin directory-shaped-pin
+rmdir "$ws/.beads-toolchain"
+
+# Relative BEADS_DIR=".beads" must still enforce ./.beads-toolchain.
+printf 'format=1\nschema=53\n' >"$ws/.beads-toolchain"
+expect_pin_refusal relative-beads-dir env BEADS_DIR=".beads" "$candidate" list
+
+# Redirected sidecar workspace: .beads/redirect in checkout points to out-of-tree
+# storage without its own .beads-toolchain; checkout's .beads-toolchain MUST still block open.
+sidecar="$test_root/sidecar-storage"
+mkdir -p "$sidecar/.beads/embeddeddolt/beads/.dolt"
+chmod 700 "$sidecar/.beads"
+printf '{"database":"beads","backend":"dolt","dolt_mode":"embedded"}\n' >"$sidecar/.beads/metadata.json"
+printf 'sentinel-sidecar-dolt\n' >"$sidecar/.beads/embeddeddolt/beads/.dolt/repo_state.json"
+checkout="$test_root/redirect-checkout"
+mkdir -p "$checkout/.beads"
+chmod 700 "$checkout/.beads"
+printf '%s\n' "$sidecar/.beads" >"$checkout/.beads/redirect"
+printf 'format=1\nschema=53\n' >"$checkout/.beads-toolchain"
+redirect_err="$test_root/redirect-pin.stderr"
+redirect_status=0
+(cd "$checkout" && "$candidate" list >/dev/null 2>"$redirect_err") || redirect_status=$?
+if [[ "$redirect_status" -eq 0 ]] || ! grep -Fq 'toolchain schema pin mismatch' "$redirect_err"; then
+	printf 'redirected sidecar checkout did not enforce checkout-root .beads-toolchain:\n' >&2
+	cat "$redirect_err" >&2
+	exit 1
+fi
+redirect_c_err="$test_root/redirect-pin-dash-c.stderr"
+redirect_c_status=0
+(cd "$test_root" && "$candidate" -C "$checkout" list >/dev/null 2>"$redirect_c_err") || redirect_c_status=$?
+if [[ "$redirect_c_status" -eq 0 ]] || ! grep -Fq 'toolchain schema pin mismatch' "$redirect_c_err"; then
+	printf 'redirected sidecar via -C did not enforce checkout-root .beads-toolchain:\n' >&2
+	cat "$redirect_c_err" >&2
+	exit 1
+fi
+redirect_env_err="$test_root/redirect-pin-env.stderr"
+redirect_env_status=0
+(cd "$test_root" && env BEADS_DIR="$checkout/.beads" "$candidate" list >/dev/null 2>"$redirect_env_err") || redirect_env_status=$?
+if [[ "$redirect_env_status" -eq 0 ]] || ! grep -Fq 'toolchain schema pin mismatch' "$redirect_env_err"; then
+	printf 'redirected sidecar via BEADS_DIR did not enforce checkout-root .beads-toolchain:\n' >&2
+	cat "$redirect_env_err" >&2
+	exit 1
+fi
+# Cross-workspace -C isolation: a schema=53 pin in CWD must NOT block -C into a schema=65 workspace.
+ws65="$test_root/ws65"
+mkdir -p "$ws65/.beads/embeddeddolt/beads/.dolt"
+chmod 700 "$ws65/.beads"
+printf '{"database":"beads","backend":"dolt","dolt_mode":"embedded"}\n' >"$ws65/.beads/metadata.json"
+printf 'format=1\nschema=65\n' >"$ws65/.beads-toolchain"
+cross_c_err="$test_root/cross-dash-c.stderr"
+(cd "$ws" && "$candidate" -C "$ws65" list >/dev/null 2>"$cross_c_err") || true
+if grep -Fq 'toolchain schema pin mismatch' "$cross_c_err"; then
+	printf 'CWD schema=53 pin leaked into unrelated -C schema=65 workspace:\n' >&2
+	cat "$cross_c_err" >&2
+	exit 1
+fi
+sidecar_count="$(find "$sidecar/.beads/embeddeddolt" -type f | wc -l | tr -d ' ')"
+if [[ "$sidecar_count" -ne 1 ]]; then
+	printf 'sidecar embeddeddolt was modified despite checkout-root schema pin refusal (count=%s)\n' "$sidecar_count" >&2
 	exit 1
 fi
 

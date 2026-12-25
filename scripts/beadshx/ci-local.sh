@@ -72,10 +72,12 @@ if [[ "$bootstrap_status" == success && "$oracle_status" == success ]]; then
         BEADSHX_WRITE_ROUNDTRIP_REPORT="$evidence_root/write-roundtrip/report.json" \
         "$repository_root/scripts/beadshx/ci-lane.sh" write-roundtrip
     run_lane proxied-readonly "$repository_root/scripts/beadshx/ci-lane.sh" proxied-readonly
+    run_lane direct-server-readonly "$repository_root/scripts/beadshx/ci-lane.sh" direct-server-readonly
 else
     skip_lane parity-smoke 'Skipped because bootstrap or upstream-oracle failed.'
     skip_lane write-roundtrip 'Skipped because bootstrap or upstream-oracle failed.'
     skip_lane proxied-readonly 'Skipped because bootstrap or upstream-oracle failed.'
+    skip_lane direct-server-readonly 'Skipped because bootstrap or upstream-oracle failed.'
 fi
 
 if [[ "$bootstrap_status" == success ]]; then
@@ -98,6 +100,7 @@ run_lane evidence-gate env \
     PARITY="$(jq -r '.lanes["parity-smoke"].status' <<<"$results")" \
     WRITE_ROUNDTRIP="$(jq -r '.lanes["write-roundtrip"].status' <<<"$results")" \
     PROXIED_READONLY="$(jq -r '.lanes["proxied-readonly"].status' <<<"$results")" \
+    DIRECT_SERVER_READONLY="$(jq -r '.lanes["direct-server-readonly"].status' <<<"$results")" \
     NOCGO_SMOKE="$(jq -r '.lanes["nocgo-smoke"].status' <<<"$results")" \
     LICENSE_RESULT="$(jq -r '.lanes.license.status' <<<"$results")" \
     OUTPUT_CONTRACTS="$(jq -r '.lanes["output-contracts"].status' <<<"$results")" \

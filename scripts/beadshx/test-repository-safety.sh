@@ -118,7 +118,7 @@ for command_name in ci:local hooks:install test:repository-safety test:upstream-
         "$repository_root/package.json" >/dev/null
 done
 
-for lane in bootstrap upstream-oracle parity-smoke write-roundtrip proxied-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
+for lane in bootstrap upstream-oracle parity-smoke write-roundtrip proxied-readonly direct-server-readonly license output-contracts performance-baseline secret-scan evidence-gate; do
     if ! grep -Fq -- "$lane" "$repository_root/scripts/beadshx/ci-local.sh"; then
         printf 'local CI is missing lane: %s\n' "$lane" >&2
         exit 1

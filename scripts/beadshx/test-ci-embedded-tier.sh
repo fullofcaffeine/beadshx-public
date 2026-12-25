@@ -85,6 +85,16 @@ run_case workflow-change pull_request true \
 	.github/workflows/beadshx-bootstrap.yml
 run_case ci-tier-script-change pull_request true \
 	.github/scripts/ci-embedded-tier.sh
+run_case github-action-change pull_request true \
+	.github/actions/custom/action.yml
+run_case buildflags-change pull_request true \
+	.buildflags
+run_case overlay-nix-change pull_request true \
+	overlay.nix
+run_case unknown-top-level-file pull_request true \
+	new-risk-config.toml
+run_case non-ascii-cmd-path pull_request true \
+	"cmd/bd/café.go"
 run_case push-always-full push true \
 	scripts/beadshx/bench-vs-upstream.py
 run_case merge-group-always-full merge_group true \
@@ -105,4 +115,4 @@ if [[ "$(sed -n 's/^full_embedded=//p' "$missing_bounds_out" | tail -n 1)" != "t
 	exit 1
 fi
 
-printf 'ci-embedded-tier scoping tests: PASS (11 cases)\n'
+printf 'ci-embedded-tier scoping tests: PASS (16 cases)\n'

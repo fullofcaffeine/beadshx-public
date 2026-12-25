@@ -150,7 +150,7 @@ bd_test
 !/generated/go/go.sum
 /LICENSES/
 /.toolchains/
-node_modules/
+node_modules
 tmp/build/cli-docs/admin.md
 tmp/build/cli-docs/ado.md
 tmp/build/cli-docs/assign.md

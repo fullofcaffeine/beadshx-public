@@ -107,6 +107,28 @@ final class RedirectSource {
 		return "";
 	}
 
+	/**
+		Returns the nearest `.beads` directory at or above `startDir` without
+		following `.beads/redirect`, or `""` when none exists.
+	**/
+	public static function nearestBeadsDirFrom(startDir:String):String {
+		final cleaned = goTrimSpace(startDir);
+		if (cleaned == "")
+			return "";
+		final abs = FilepathPkg.abs(cleaned);
+		var current = FilepathPkg.clean(abs.value2 == null ? abs.value1 : cleaned);
+		while (current != "" && current != "/" && current != ".") {
+			final candidate = FilepathPkg.join(current, ".beads");
+			if (isDirectory(candidate))
+				return candidate;
+			final parent = FilepathPkg.dir(current);
+			if (parent == current)
+				break;
+			current = parent;
+		}
+		return "";
+	}
+
 	/** Upstream findLocalBeadsDir, then checkRedirectInDir on the directory it finds. */
 	static function localRedirect(beadsDirVariable:String):RedirectSourceLookup {
 		if (beadsDirVariable != "")

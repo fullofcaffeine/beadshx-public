@@ -1066,6 +1066,34 @@ final class Application {
 			SchemaSkewBoundary.ignoreForProcess();
 		logConfigOverrides(invocation);
 		SchemaSkewBoundary.useOpenIntent(() -> embeddedOpenIntent(invocation));
+		SchemaSkewBoundary.usePinSearchDirs(() -> {
+			final loc = boundWorkspace;
+			if (loc == null)
+				return [];
+			final dirs = [loc.path];
+			if (loc.foundPath != null && loc.foundPath != "" && !dirs.contains(loc.foundPath))
+				dirs.push(loc.foundPath);
+			final explicitDir = goTrimSpace(invocation.directory);
+			final envBeadsDir = goTrimSpace(environmentValue("BEADS_DIR"));
+			if (explicitDir != "") {
+				final localFromFlag = RedirectSource.nearestBeadsDirFrom(explicitDir);
+				if (localFromFlag != "" && !dirs.contains(localFromFlag))
+					dirs.push(localFromFlag);
+			} else if (envBeadsDir != "") {
+				if (!dirs.contains(envBeadsDir))
+					dirs.push(envBeadsDir);
+			} else if (!databasePathSelected(invocation, loc)) {
+				switch RedirectSource.lookup("") {
+					case RedirectedFrom(localDir) if (localDir != "" && !dirs.contains(localDir)):
+						dirs.push(localDir);
+					case RedirectedFrom(_) | NotRedirected:
+				}
+				final origin = RedirectSource.whereOrigin(loc.path, loc.path);
+				if (origin != "" && !dirs.contains(origin))
+					dirs.push(origin);
+			}
+			return dirs;
+		});
 		final metadataExit = checkWorkspaceMetadata(invocation);
 		if (metadataExit != null)
 			return metadataExit;
@@ -1089,9 +1117,6 @@ final class Application {
 				return runFailure(invocation.output, unavailableInBuild(databaseVariableRefusal(invocation.command, name)));
 			case NoVariable | VariablePath(_, _, _) | UnsupportedPath(_):
 		}
-		final routedExit = DomainCommandRouter.dispatch(commandContext(), invocation);
-		if (routedExit != null)
-			return routedExit;
 		return switch invocation.command {
 			case RootHelp:
 				runRootHelp(invocation);
@@ -1185,8 +1210,7 @@ final class Application {
 			case Show:
 				runShow(invocation);
 			case Unclaim:
-				final fallbackExit = DomainCommandRouter.dispatch(commandContext(), invocation);
-				fallbackExit != null ? fallbackExit : 1;
+				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
 		};
@@ -6389,6 +6413,12 @@ final class Application {
 				output.writeStdout(renderReadyClaimHuman(claimed.id, claimed.title, terminalStyles()));
 				0;
 		};
+	}
+
+	/** Dispatches a registered per-domain command via `DomainCommandRouter`. */
+	function dispatchDomainCommand(invocation:Invocation):Int {
+		final routedExit = DomainCommandRouter.dispatch(commandContext(), invocation);
+		return routedExit != null ? routedExit : 1;
 	}
 
 	/**

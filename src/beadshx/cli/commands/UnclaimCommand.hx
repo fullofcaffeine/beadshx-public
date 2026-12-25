@@ -1,5 +1,6 @@
 package beadshx.cli.commands;
 
+import beadshx.cli.ClaimView.UNCLAIM_EMPTY_IF_ASSIGNEE;
 import beadshx.cli.ClaimView.UNCLAIM_ROUTE_UNAVAILABLE;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.Command;
@@ -40,9 +41,7 @@ final class UnclaimCommand implements CommandGroupSpec {
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
 		final args = invocation.unclaim;
 		if (args.ifAssigneeSet && args.ifAssignee == "")
-			return ctx.runFailure(invocation.output,
-				handleErrorRespectJson(UsageInvalidFlagValue,
-					CauseMessage("--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it")));
+			return ctx.runFailure(invocation.output, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(UNCLAIM_EMPTY_IF_ASSIGNEE)));
 		return ctx.withIssueQuery(invocation, (query, location) -> runWithQuery(ctx, invocation, location, query));
 	}
 

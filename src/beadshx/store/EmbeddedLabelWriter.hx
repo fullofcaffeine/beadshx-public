@@ -248,23 +248,6 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 		};
 	}
 
-	public function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
-			commitNow:Bool):StoreResult<IssueListItem> {
-		final result = EmbeddedWriteSession.run({
-			beadsDir: beadsDir,
-			selectedDatabase: databaseName,
-			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY,
-			commitAuthor: ""
-		},
-			tx -> SqlClaimWriter.unclaimIssueInTx(tx, issueId, actor, force, expectedAssignee, reason, commitNow));
-		return switch result {
-			case UoWCommitted(outcome, _, _):
-				Success(outcome.issue);
-			case UoWFailed(failure):
-				Failure(failure.formattedMessage());
-		};
-	}
-
 	public function commitPendingTables(beadsDir:String, databaseName:String, tables:Array<String>, commitMessage:String,
 			commitAuthor:String):StoreResult<Bool> {
 		final result = EmbeddedWriteSession.run({

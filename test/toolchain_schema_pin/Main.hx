@@ -1,9 +1,6 @@
 import beadshx.store.ToolchainSchemaPin;
 import beadshx.store.ToolchainSchemaPin.ToolchainPinCheckOutcome;
 import beadshx.store.ToolchainSchemaPin.ToolchainSchemaPinParse;
-import haxe.io.Path;
-import sys.FileSystem;
-import sys.io.File;
 
 class Main {
 	static function fail(message:String):Void {
@@ -16,7 +13,7 @@ class Main {
 	}
 
 	static function main():Void {
-		// 1. Pure parser tests.
+		// 1. Pure parser tests (zero sys.* or go.* imports).
 		switch ToolchainSchemaPin.parseToolchainSchemaPin("format=1\nclient=stock-1.1.2\nschema=53\nsha256=abc\n") {
 			case PinVersion(53):
 			case other:
@@ -32,25 +29,26 @@ class Main {
 			case other:
 				fail('expected PinMissing, got $other');
 		}
-		switch ToolchainSchemaPin.parseToolchainSchemaPin("schema=\n") {
-			case PinMalformed(_):
-			case other:
-				fail('expected PinMalformed for empty schema=, got $other');
-		}
-		switch ToolchainSchemaPin.parseToolchainSchemaPin("schema=0\n") {
-			case PinMalformed(_):
-			case other:
-				fail('expected PinMalformed for schema=0, got $other');
-		}
-		switch ToolchainSchemaPin.parseToolchainSchemaPin("schema=v53\n") {
-			case PinMalformed(_):
-			case other:
-				fail('expected PinMalformed for schema=v53, got $other');
-		}
-		switch ToolchainSchemaPin.parseToolchainSchemaPin("schema=53\nschema=65\n") {
-			case PinMalformed(_):
-			case other:
-				fail('expected PinMalformed for conflicting duplicate schema=, got $other');
+		// Corrupt non-key=value lines, YAML, JSON, conflict markers, empty key, unsupported format=2 must fail closed.
+		for (corrupt in [
+			"schema: 53\n",
+			"{\"schema\": 53}\n",
+			"<<<<<<< HEAD\nschema=53\n",
+			"schema\n",
+			"=53\n",
+			"bad key=53\n",
+			"format=2\nschema=65\n",
+			"format=\nschema=65\n",
+			"schema=\n",
+			"schema=0\n",
+			"schema=v53\n",
+			"schema=53\nschema=65\n"
+		]) {
+			switch ToolchainSchemaPin.parseToolchainSchemaPin(corrupt) {
+				case PinMalformed(_):
+				case other:
+					fail('expected PinMalformed for "$corrupt", got $other');
+			}
 		}
 		switch ToolchainSchemaPin.parseToolchainSchemaPin("schema=53\nschema=53\n") {
 			case PinVersion(53):
@@ -58,11 +56,26 @@ class Main {
 				fail('expected PinVersion(53) for matching duplicate schema=, got $other');
 		}
 
-		// 2. Pure evaluator tests (target-neutral, zero Go imports).
-		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(PinMissing, 65, false, ".beads-toolchain") {
-			case PinAllowed:
+		// 2. Pure candidate-path derivation (including single-segment relative ".beads").
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir(".beads") == ".beads-toolchain",
+			'relative .beads candidate: ${ToolchainSchemaPin.pinFileCandidateForBeadsDir(".beads")}');
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir(".beads/") == ".beads-toolchain",
+			'relative .beads/ candidate: ${ToolchainSchemaPin.pinFileCandidateForBeadsDir(".beads/")}');
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir("./.beads") == ".beads-toolchain",
+			'dot-relative ./.beads candidate: ${ToolchainSchemaPin.pinFileCandidateForBeadsDir("./.beads")}');
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir("sub/.beads") == "sub/.beads-toolchain",
+			'nested relative sub/.beads candidate: ${ToolchainSchemaPin.pinFileCandidateForBeadsDir("sub/.beads")}');
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir("/repo/.beads") == "/repo/.beads-toolchain",
+			'absolute .beads candidate: ${ToolchainSchemaPin.pinFileCandidateForBeadsDir("/repo/.beads")}');
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir("") == null, "empty path -> null");
+		assertTrue(ToolchainSchemaPin.pinFileCandidateForBeadsDir("/") == null, "root path -> null");
+
+		// 3. Pure evaluator tests (existing file missing schema= fails closed even under override).
+		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(PinMissing, 65, true, ".beads-toolchain") {
+			case PinInvalid(reason, ".beads-toolchain"):
+				assertTrue(reason.indexOf("missing required schema=") >= 0, 'missing schema reason: $reason');
 			case other:
-				fail('PinMissing expected PinAllowed, got $other');
+				fail('PinMissing on existing file expected PinInvalid, got $other');
 		}
 		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(PinVersion(65), 65, false, ".beads-toolchain") {
 			case PinAllowed:
@@ -78,16 +91,12 @@ class Main {
 			case other:
 				fail('expected PinMismatch(53, 65), got $other');
 		}
-
-		// Explicit owner override allows open and returns warning text.
 		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(PinVersion(53), 65, true, ".beads-toolchain") {
 			case PinAllowedWithWarning(warning):
 				assertTrue(warning.indexOf("schema=53") >= 0, 'expected override warning, got $warning');
 			case other:
 				fail('expected PinAllowedWithWarning, got $other');
 		}
-
-		// Malformed pin fails closed EVEN when allowOverride is true.
 		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(PinMalformed("bad"), 65, true, ".beads-toolchain") {
 			case PinInvalid("bad", ".beads-toolchain"):
 				final msg = ToolchainSchemaPin.formatPinInvalidMessage("bad");
@@ -96,55 +105,6 @@ class Main {
 				fail('expected PinInvalid even under override, got $other');
 		}
 
-		// 3. Filesystem integration test in disposable temp directory.
-		final tmpBase = Sys.getEnv("TMPDIR") != null && Sys.getEnv("TMPDIR") != "" ? Sys.getEnv("TMPDIR") : "/tmp";
-		final root = Path.join([tmpBase, 'beadshx-pin-unit-${Std.int(haxe.Timer.stamp() * 1000000)}']);
-		final beadsDir = Path.join([root, ".beads"]);
-		FileSystem.createDirectory(root);
-		FileSystem.createDirectory(beadsDir);
-		try {
-			// Absent .beads-toolchain -> allowed.
-			switch ToolchainSchemaPin.checkToolchainSchemaPin(beadsDir, 65) {
-				case PinAllowed:
-				case other:
-					fail('missing pin file expected PinAllowed, got $other');
-			}
-
-			// Present schema=53 -> fails closed EVEN if BD_IGNORE_SCHEMA_SKEW=1.
-			File.saveContent(Path.join([root, ".beads-toolchain"]), "format=1\nschema=53\n");
-			Sys.putEnv("BD_IGNORE_SCHEMA_SKEW", "1");
-			Sys.putEnv("BD_ALLOW_SCHEMA_PIN_OVERRIDE", "");
-			switch ToolchainSchemaPin.checkToolchainSchemaPin(beadsDir, 65) {
-				case PinMismatch(53, 65, ".beads-toolchain"):
-				case other:
-					fail('expected fail-closed mismatch under BD_IGNORE_SCHEMA_SKEW=1, got $other');
-			}
-
-			// Present schema=65 -> allowed.
-			File.saveContent(Path.join([root, ".beads-toolchain"]), "format=1\nschema=65\n");
-			switch ToolchainSchemaPin.checkToolchainSchemaPin(beadsDir, 65) {
-				case PinAllowed:
-				case other:
-					fail('matching pin file expected PinAllowed, got $other');
-			}
-		} catch (e:haxe.Exception) {
-			cleanup(root);
-			throw e;
-		}
-		cleanup(root);
-		Sys.println("toolchain schema pin Haxe contracts: PASS");
-	}
-
-	static function cleanup(dir:String):Void {
-		if (!FileSystem.exists(dir))
-			return;
-		for (entry in FileSystem.readDirectory(dir)) {
-			final full = Path.join([dir, entry]);
-			if (FileSystem.isDirectory(full))
-				cleanup(full);
-			else
-				FileSystem.deleteFile(full);
-		}
-		FileSystem.deleteDirectory(dir);
+		trace("toolchain schema pin Haxe contracts: PASS");
 	}
 }

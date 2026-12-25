@@ -90,11 +90,6 @@ final class EmbeddedWriteAccess {
 		return implementation.claimReady(beadsDir, databaseName, request, actor, nodeId, commitNow);
 	}
 
-	public static function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>,
-			reason:String, commitNow:Bool):StoreResult<IssueListItem> {
-		return implementation.unclaimIssue(beadsDir, databaseName, issueId, actor, force, expectedAssignee, reason, commitNow);
-	}
-
 	public static function commitPendingTables(beadsDir:String, databaseName:String, tables:Array<String>, commitMessage:String,
 			commitAuthor:String):StoreResult<Bool> {
 		return implementation.commitPendingTables(beadsDir, databaseName, tables, commitMessage, commitAuthor);
@@ -196,11 +191,6 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 
 	public function claimReady(beadsDir:String, databaseName:String, request:ReadyRequest, actor:String, nodeId:String,
 			commitNow:Bool):StoreResult<Null<IssueListItem>> {
-		return Failure(NO_CGO_EMBEDDED_ERROR);
-	}
-
-	public function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
-			commitNow:Bool):StoreResult<IssueListItem> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 

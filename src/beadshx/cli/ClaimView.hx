@@ -5,6 +5,9 @@ import haxe.Json;
 /** Server and proxied writes stay refused in M09 (ADR 0009). */
 final UNCLAIM_ROUTE_UNAVAILABLE = "unclaim is not available yet for server-mode or proxied workspaces in this build";
 
+/** Upstream `cmd/bd/unclaim.go:59` refusal for an explicitly empty `--if-assignee ""`. */
+final UNCLAIM_EMPTY_IF_ASSIGNEE = "--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it";
+
 /** Server and proxied writes stay refused in M09 (ADR 0009). */
 final UPDATE_CLAIM_ROUTE_UNAVAILABLE = "update is not available yet for server-mode or proxied workspaces in this build";
 

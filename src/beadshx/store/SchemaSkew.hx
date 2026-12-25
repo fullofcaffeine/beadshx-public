@@ -5,6 +5,8 @@ import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
 import beadshx.store.RemoteMigrateGate.remoteGateError;
 import beadshx.store.ToolchainSchemaPin;
+import sys.FileSystem;
+import sys.io.File;
 
 /**
 	Upstream `schema.LatestVersion()` in the pinned v1.2.1 binary: the highest
@@ -112,6 +114,8 @@ final class SchemaSkewBoundary {
 	/** Until a command sets its own, every open checks as the strict read-only open does. */
 	static var intent:() -> EmbeddedOpenIntent = () -> StrictReadOnlyOpen;
 
+	static var pinSearchDirs:() -> Array<String> = () -> [];
+
 	/**
 		Sets how the command's store opens. Upstream decides it in the pre-run,
 		from strict read-only mode and the command name; the workspace that
@@ -125,21 +129,65 @@ final class SchemaSkewBoundary {
 	public static function openIntent():EmbeddedOpenIntent {
 		return intent();
 	}
+
+	/**
+		Registers additional `.beads` directories (such as a `.beads/redirect`
+		checkout root `WorkspaceLocation.foundPath`) whose parent `.beads-toolchain`
+		must also be enforced before any embedded Dolt handle opens.
+	**/
+	public static function usePinSearchDirs(resolve:() -> Array<String>):Void {
+		pinSearchDirs = resolve;
+	}
+
+	public static function extraPinSearchDirs():Array<String> {
+		return pinSearchDirs();
+	}
 }
 
-/** Checks the workspace `.beads-toolchain` pin before opening Dolt, converting refusals into `SchemaSkewRefusal`. */
+/**
+	Checks `.beads-toolchain` adjacent to `beadsDir` and any registered checkout
+	redirect roots (`SchemaSkewBoundary.extraPinSearchDirs()`) before opening Dolt.
+	Fails closed on stat/read errors, directory-shaped `.beads-toolchain`,
+	corrupt syntax, missing `schema=`, unsupported `format=`, or schema mismatch.
+**/
 function checkToolchainPinBeforeOpen(beadsDir:String):Null<SchemaSkewRefusal> {
-	return switch ToolchainSchemaPin.checkToolchainSchemaPin(beadsDir, BINARY_SCHEMA_VERSION) {
-		case PinAllowed:
-			null;
-		case PinAllowedWithWarning(warning):
-			SchemaSkewWarning.hold(warning);
-			null;
-		case PinMismatch(pinned, binary, label):
-			ToolchainPinMismatch(pinned, binary, label);
-		case PinInvalid(reason, label):
-			ToolchainPinInvalid(reason, label);
-	};
+	final dirs = [beadsDir];
+	for (extra in SchemaSkewBoundary.extraPinSearchDirs()) {
+		if (extra != null && extra != "" && !dirs.contains(extra))
+			dirs.push(extra);
+	}
+	final seenCandidates = new Map<String, Bool>();
+	final allowOverride = Sys.getEnv(ToolchainSchemaPin.OVERRIDE_ENV) == "1";
+	for (dir in dirs) {
+		final candidate = ToolchainSchemaPin.pinFileCandidateForBeadsDir(dir);
+		if (candidate == null || seenCandidates.exists(candidate))
+			continue;
+		seenCandidates.set(candidate, true);
+		final exists = try FileSystem.exists(candidate) catch (e:haxe.Exception) {
+			return ToolchainPinInvalid('could not inspect ${ToolchainSchemaPin.PIN_FILENAME}: ${e.message}', ToolchainSchemaPin.PIN_FILENAME);
+		};
+		if (!exists)
+			continue;
+		final isDir = try FileSystem.isDirectory(candidate) catch (e:haxe.Exception) {
+			return ToolchainPinInvalid('could not inspect ${ToolchainSchemaPin.PIN_FILENAME}: ${e.message}', ToolchainSchemaPin.PIN_FILENAME);
+		};
+		if (isDir)
+			return ToolchainPinInvalid('${ToolchainSchemaPin.PIN_FILENAME} is a directory, not a regular file', ToolchainSchemaPin.PIN_FILENAME);
+		final text = try File.getContent(candidate) catch (e:haxe.Exception) {
+			return ToolchainPinInvalid('could not read ${ToolchainSchemaPin.PIN_FILENAME}: ${e.message}', ToolchainSchemaPin.PIN_FILENAME);
+		};
+		switch ToolchainSchemaPin.evaluateToolchainSchemaPin(ToolchainSchemaPin.parseToolchainSchemaPin(text), BINARY_SCHEMA_VERSION, allowOverride,
+			ToolchainSchemaPin.PIN_FILENAME) {
+			case PinAllowed:
+			case PinAllowedWithWarning(warning):
+				SchemaSkewWarning.hold(warning);
+			case PinMismatch(pinned, binary, label):
+				return ToolchainPinMismatch(pinned, binary, label);
+			case PinInvalid(reason, label):
+				return ToolchainPinInvalid(reason, label);
+		}
+	}
+	return null;
 }
 
 /** Upstream's `Error()` text of each refusal. */

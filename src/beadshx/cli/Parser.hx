@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.cli.AgentOutput.isAgentMode;
+import beadshx.cli.ClaimView.UNCLAIM_EMPTY_IF_ASSIGNEE;
 import beadshx.cli.ClaimView.UPDATE_NON_CLAIM_UNAVAILABLE;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
@@ -3857,9 +3858,7 @@ final class Parser {
 			if (!showHelp && positional.length < 2)
 				return usageFailure("requires at least 1 arg(s), only received 0");
 			if (!showHelp && claimIfAssigneeSet && claimIfAssignee == "")
-				return OutputFailure(argumentCheckOutput,
-					handleErrorRespectJson(UsageInvalidFlagValue,
-						CauseMessage("--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it")));
+				return OutputFailure(argumentCheckOutput, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(UNCLAIM_EMPTY_IF_ASSIGNEE)));
 			return parsedCommand(Command.Unclaim);
 		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).

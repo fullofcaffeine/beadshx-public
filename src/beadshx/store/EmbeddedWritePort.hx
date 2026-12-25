@@ -121,14 +121,6 @@ interface EmbeddedWritePort {
 		commitNow:Bool):StoreResult<Null<IssueListItem>>;
 
 	/**
-		Atomically releases `issueId` inside one embedded Dolt unit-of-work
-		transaction (`bd unclaim`), supporting owner check / `--force` /
-		`--if-assignee` CAS and optional `--reason` comment append.
-	**/
-	function unclaimIssue(beadsDir:String, databaseName:String, issueId:String, actor:String, force:Bool, expectedAssignee:Null<String>, reason:String,
-		commitNow:Bool):StoreResult<IssueListItem>;
-
-	/**
 		Stages `tables` and creates a single Dolt version commit for pending
 		working-set mutations (matching upstream `CommitPending` for multi-ID
 		commands like `bd unclaim id1 id2`). Clean no-op when nothing is pending.

@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Decide whether CI should run the full embedded Dolt build/storage/cmd matrix.
+#
+# Fail-closed allowlist policy (beadshx-cs4l):
+# - push, merge_group, non-PR events, missing PR bounds, diff errors, and any
+#   unrecognized/unmapped path ALWAYS fail closed to full_embedded=true.
+# - Only explicitly allowlisted BeadsHX-only paths (gated on every PR by
+#   beadshx-bootstrap.yml) and pure docs/metadata paths skip the 44 upstream Go
+#   embedded Dolt PR Risk shards.
 
 set -euo pipefail
 
@@ -9,7 +16,14 @@ head_sha="${PR_HEAD_SHA:-}"
 
 full_embedded=false
 reason=""
-changed_files=""
+diff_file=""
+
+cleanup() {
+  if [ -n "$diff_file" ]; then
+    rm -f "$diff_file"
+  fi
+}
+trap cleanup EXIT
 
 write_outputs() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
@@ -53,7 +67,8 @@ if [ -z "$base_sha" ] || [ -z "$head_sha" ]; then
   exit 0
 fi
 
-if ! changed_files="$(git diff --name-only "$base_sha" "$head_sha")"; then
+diff_file="$(mktemp)"
+if ! git -c core.quotePath=false diff --name-only -z "$base_sha" "$head_sha" -- > "$diff_file"; then
   full_embedded=true
   reason="PR diff failed; defaulting to full embedded Dolt coverage"
   write_outputs
@@ -61,39 +76,40 @@ if ! changed_files="$(git diff --name-only "$base_sha" "$head_sha")"; then
   exit 0
 fi
 
-if [ -z "$changed_files" ]; then
+changed_paths=()
+while IFS= read -r -d '' path; do
+  changed_paths+=("$path")
+done < "$diff_file"
+
+if [ "${#changed_paths[@]}" -eq 0 ]; then
   reason="no changed files detected; skipping embedded Dolt matrix"
   write_outputs
   echo "$reason"
   exit 0
 fi
 
-while IFS= read -r path; do
+for path in "${changed_paths[@]}"; do
   case "$path" in
-    scripts/beadshx/*|generated/go/*|native/go/*)
-      # BeadsHX-only scripts, generated Go output (separate Go module), and
-      # native BeadsHX Go shims are gated by beadshx-bootstrap.yml and never
-      # alter upstream Go cmd/bd or internal/storage/embeddeddolt; push and
-      # merge_group still run the full upstream embedded Dolt matrix above.
+    # BeadsHX-owned Haxe/Go-module/script/governance/Caf paths are gated on
+    # every PR by beadshx-bootstrap.yml and never imported by upstream Go
+    # cmd/bd or internal/storage/embeddeddolt.
+    src/beadshx/*|test/*|scripts/beadshx/*|generated/go/*|native/go/*|compatibility/*|upstream/*|caf/*|engdocs/beadshx/*|haxe_libraries/*|compile.bootstrap.hxml|compile.bdhx.json|beadshx-prd-sha256.txt|beadshx-complete-backlog.json|package.json|package-lock.json)
       continue
       ;;
-    cmd/*|internal/*|tests/*|scripts/*|.github/scripts/*|.github/workflows/*)
-      full_embedded=true
-      reason="changed $path"
-      break
+    # Pure documentation and non-build metadata (deliberately excluding
+    # AGENTS.md, AGENT_INSTRUCTIONS.md, CONTRIBUTING.md, RELEASING.md,
+    # .buildflags, overlay.nix, .github/workflows/*, .github/scripts/*,
+    # and .github/actions/* which fall through to fail-closed full_embedded=true).
+    docs/*|engdocs/*.md|engdocs/*.mdx|README.md|CHANGELOG.md|ARTICLES.md|BENCHMARKS.md|NEWSLETTER.md|LICENSE|THIRD_PARTY_LICENSES|SECURITY.md|.gitignore|.gitleaksignore|.pre-commit-config.yaml|.golangci.yml|.claude/*|.github/CODEOWNERS|integrations/beads-mcp/*)
+      continue
       ;;
-    *.go|go.mod|go.sum|Makefile|default.nix|flake.nix|flake.lock|packages.nix)
-      full_embedded=true
-      reason="changed $path"
-      break
-      ;;
-    AGENTS.md|AGENT_INSTRUCTIONS.md|CONTRIBUTING.md|RELEASING.md)
+    *)
       full_embedded=true
       reason="changed $path"
       break
       ;;
   esac
-done <<< "$changed_files"
+done
 
 if [ "$full_embedded" = true ]; then
   reason="risk path detected: $reason; running full embedded Dolt coverage"
@@ -105,6 +121,6 @@ write_outputs
 
 echo "$reason"
 echo "Changed files:"
-while IFS= read -r path; do
+for path in "${changed_paths[@]}"; do
   printf '  %s\n' "$path"
-done <<< "$changed_files"
+done
