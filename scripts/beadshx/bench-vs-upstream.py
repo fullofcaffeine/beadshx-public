@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Paired ABBA OS-timed benchmark comparing bdhx against bd-upstream.
 
-Creates a disposable temporary Beads workspace (never touches any primary
+Creates disposable temporary Beads workspaces (never touches any primary
 .beads database), seeds a realistic multi-issue fixture with labels, comments,
 and dependencies, and interleaves ABBA executions (upstream, bdhx, bdhx,
-upstream) across core embedded read commands while recording host posture
-(load average, swap usage).
+upstream) across core embedded read and M09 write commands while recording host
+posture (load average, swap usage).
 """
 
 from __future__ import annotations
@@ -85,8 +85,41 @@ def seed_workspace(upstream: str, workdir: Path, issue_count: int, env: dict[str
 
     return {
         "first_id": ids[0],
+        "open_write_id": ids[min(issue_count - 1, 20)] if issue_count > 25 else ids[0],
         "chain_leaf_id": ids[min(issue_count - 1, 14)],
         "commented_id": ids[0],
+    }
+
+
+def read_haxe_go_pin() -> str | None:
+    lock_path = Path(__file__).resolve().parents[2] / "upstream" / "locks" / "haxe-go.json"
+    if not lock_path.is_file():
+        return None
+    try:
+        return json.loads(lock_path.read_text(encoding="utf-8")).get("requiredCommit")
+    except Exception:
+        return None
+
+
+def summarize_arm(samples: list[float]) -> dict[str, float]:
+    return {
+        "p50": round(statistics.median(samples), 2),
+        "p90": round(percentile(samples, 0.9), 2),
+        "min": round(min(samples), 2),
+    }
+
+
+def make_result_row(name: str, category: str, up_samples: list[float], hx_samples: list[float]) -> dict[str, Any]:
+    up_p50 = statistics.median(up_samples)
+    hx_p50 = statistics.median(hx_samples)
+    ratio = hx_p50 / up_p50 if up_p50 > 0 else 0.0
+    return {
+        "command": name,
+        "category": category,
+        "samples_per_arm": len(up_samples),
+        "upstream_ms": summarize_arm(up_samples),
+        "bdhx_ms": summarize_arm(hx_samples),
+        "ratio_bdhx_over_upstream": round(ratio, 3),
     }
 
 
@@ -108,6 +141,12 @@ def main() -> int:
     parser.add_argument("--upstream", required=True, help="Path to bd-upstream binary")
     parser.add_argument("--issues", type=int, default=60, help="Number of seeded issues (default: 60)")
     parser.add_argument("--rounds", type=int, default=5, help="Number of ABBA rounds per command (default: 5 => 10 samples each)")
+    parser.add_argument(
+        "--mode",
+        choices=["reads", "writes", "all"],
+        default="reads",
+        help="Workload suite to run: reads (default), writes (core M09 writes), or all",
+    )
     parser.add_argument("--json-out", default="", help="Optional path to write JSON benchmark artifact")
     args = parser.parse_args()
 
@@ -124,13 +163,15 @@ def main() -> int:
     base_env["BD_NON_INTERACTIVE"] = "1"
 
     tmp_root = Path(tempfile.mkdtemp(prefix="beadshx-bench-"))
+    fixture_dir = tmp_root / "fixture"
+    fixture_dir.mkdir()
     try:
         swap_before = parse_swap_used_gib()
         load_before = [round(x, 2) for x in os.getloadavg()]
-        print(f"Seeding disposable fixture ({args.issues} issues) in {tmp_root} ...", file=sys.stderr)
-        seeded = seed_workspace(upstream, tmp_root, args.issues, base_env)
+        print(f"Seeding disposable fixture ({args.issues} issues) in {fixture_dir} ...", file=sys.stderr)
+        seeded = seed_workspace(upstream, fixture_dir, args.issues, base_env)
 
-        workloads: list[tuple[str, list[str]]] = [
+        read_workloads: list[tuple[str, list[str]]] = [
             ("show --json", ["show", seeded["first_id"], "--json"]),
             ("list --json", ["list", "--json"]),
             ("ready --json", ["ready", "--json"]),
@@ -142,59 +183,107 @@ def main() -> int:
             ("comments --json", ["comments", seeded["commented_id"], "--json"]),
         ]
 
+        write_target = seeded["open_write_id"]
+        write_workloads: list[tuple[str, list[str]]] = [
+            (
+                "create --json",
+                ["create", "Bench created issue", "-t", "task", "-p", "2", "-d", "Benchmark write fixture", "--json"],
+            ),
+            ("update --claim --json", ["update", write_target, "--claim", "--json"]),
+            (
+                "update --priority --notes --json",
+                ["update", write_target, "--priority", "1", "--notes", "Bench updated note", "--json"],
+            ),
+            ("label add --json", ["label", "add", write_target, "speed-gate", "--json"]),
+            ("comments add --json", ["comments", "add", write_target, "Benchmark comment write", "--json"]),
+            ("close --reason --json", ["close", write_target, "--reason", "Benchmark close write", "--json"]),
+        ]
+
+        schedule = [("upstream", upstream), ("bdhx", bdhx), ("bdhx", bdhx), ("upstream", upstream)]
         results: list[dict[str, Any]] = []
-        for name, cmd_args in workloads:
-            # Untimed warmup on both binaries.
-            for bin_label, bin_path in [("upstream", upstream), ("bdhx", bdhx)]:
-                rc, _, _, err = run_cmd(bin_path, cmd_args, tmp_root, base_env)
-                if rc != 0:
-                    raise RuntimeError(f"warmup {bin_label} `{name}` failed ({rc}): {err}")
 
-            up_samples: list[float] = []
-            hx_samples: list[float] = []
-            # Interleaved ABBA schedule to cancel drift.
-            schedule = [("upstream", upstream), ("bdhx", bdhx), ("bdhx", bdhx), ("upstream", upstream)]
-            for _ in range(args.rounds):
-                for bin_label, bin_path in schedule:
-                    rc, ms, _, err = run_cmd(bin_path, cmd_args, tmp_root, base_env)
+        if args.mode in ("reads", "all"):
+            for name, cmd_args in read_workloads:
+                # Untimed warmup on both binaries.
+                for bin_label, bin_path in [("upstream", upstream), ("bdhx", bdhx)]:
+                    rc, _, _, err = run_cmd(bin_path, cmd_args, fixture_dir, base_env)
                     if rc != 0:
-                        raise RuntimeError(f"{bin_label} `{name}` failed ({rc}): {err}")
-                    if bin_label == "upstream":
-                        up_samples.append(ms)
-                    else:
-                        hx_samples.append(ms)
+                        raise RuntimeError(f"warmup {bin_label} `{name}` failed ({rc}): {err}")
 
-            up_p50 = statistics.median(up_samples)
-            hx_p50 = statistics.median(hx_samples)
-            ratio = hx_p50 / up_p50 if up_p50 > 0 else 0.0
-            results.append(
-                {
-                    "command": name,
-                    "samples_per_arm": len(up_samples),
-                    "upstream_ms": {
-                        "p50": round(up_p50, 2),
-                        "p90": round(percentile(up_samples, 0.9), 2),
-                        "min": round(min(up_samples), 2),
-                    },
-                    "bdhx_ms": {
-                        "p50": round(hx_p50, 2),
-                        "p90": round(percentile(hx_samples, 0.9), 2),
-                        "min": round(min(hx_samples), 2),
-                    },
-                    "ratio_bdhx_over_upstream": round(ratio, 3),
-                }
-            )
+                up_samples: list[float] = []
+                hx_samples: list[float] = []
+                # Interleaved ABBA schedule to cancel drift.
+                for _ in range(args.rounds):
+                    for bin_label, bin_path in schedule:
+                        rc, ms, _, err = run_cmd(bin_path, cmd_args, fixture_dir, base_env)
+                        if rc != 0:
+                            raise RuntimeError(f"{bin_label} `{name}` failed ({rc}): {err}")
+                        if bin_label == "upstream":
+                            up_samples.append(ms)
+                        else:
+                            hx_samples.append(ms)
+
+                results.append(make_result_row(name, "read", up_samples, hx_samples))
+
+        if args.mode in ("writes", "all"):
+            sample_seq = 0
+            for name, cmd_args in write_workloads:
+                # Untimed warmup on fresh disposable copies of the seeded fixture.
+                for bin_label, bin_path in [("upstream", upstream), ("bdhx", bdhx)]:
+                    sample_seq += 1
+                    run_dir = tmp_root / f"write-warmup-{sample_seq}"
+                    shutil.copytree(fixture_dir, run_dir)
+                    try:
+                        rc, _, _, err = run_cmd(bin_path, cmd_args, run_dir, base_env)
+                        if rc != 0:
+                            raise RuntimeError(f"warmup {bin_label} `{name}` failed ({rc}): {err}")
+                    finally:
+                        shutil.rmtree(run_dir, ignore_errors=True)
+
+                up_samples = []
+                hx_samples = []
+                # Each write sample runs against an identical fresh copy of the seeded fixture
+                # so neither binary faces DB growth bias or prior mutation conflicts.
+                for _ in range(args.rounds):
+                    for bin_label, bin_path in schedule:
+                        sample_seq += 1
+                        run_dir = tmp_root / f"write-run-{sample_seq}"
+                        shutil.copytree(fixture_dir, run_dir)
+                        try:
+                            rc, ms, _, err = run_cmd(bin_path, cmd_args, run_dir, base_env)
+                            if rc != 0:
+                                raise RuntimeError(f"{bin_label} `{name}` failed ({rc}): {err}")
+                        finally:
+                            shutil.rmtree(run_dir, ignore_errors=True)
+                        if bin_label == "upstream":
+                            up_samples.append(ms)
+                        else:
+                            hx_samples.append(ms)
+
+                results.append(make_result_row(name, "write", up_samples, hx_samples))
 
         swap_after = parse_swap_used_gib()
         load_after = [round(x, 2) for x in os.getloadavg()]
+        read_ratios = [r["ratio_bdhx_over_upstream"] for r in results if r["category"] == "read"]
+        write_ratios = [r["ratio_bdhx_over_upstream"] for r in results if r["category"] == "write"]
+        all_ratios = [r["ratio_bdhx_over_upstream"] for r in results]
         report = {
+            "mode": args.mode,
             "issues": args.issues,
             "rounds": args.rounds,
+            "haxe_go_commit": read_haxe_go_pin(),
             "host_posture": {
                 "swap_used_gib_before": swap_before,
                 "swap_used_gib_after": swap_after,
                 "loadavg_before": load_before,
                 "loadavg_after": load_after,
+            },
+            "gate_summary": {
+                "workloads_total": len(results),
+                "max_ratio_reads": max(read_ratios) if read_ratios else None,
+                "max_ratio_writes": max(write_ratios) if write_ratios else None,
+                "max_ratio_overall": max(all_ratios) if all_ratios else None,
+                "all_bdhx_faster_or_equal": all(r <= 1.0 for r in all_ratios),
             },
             "workloads": results,
         }
@@ -202,11 +291,11 @@ def main() -> int:
         if args.json_out:
             Path(args.json_out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-        print("| Command | `bd-upstream` p50 (ms) | `bdhx` p50 (ms) | Ratio (`bdhx`/`up`) | `bdhx` p90 (ms) |")
-        print("|---|---:|---:|---:|---:|")
+        print("| Category | Command | `bd-upstream` p50 (ms) | `bdhx` p50 (ms) | Ratio (`bdhx`/`up`) | `bdhx` p90 (ms) |")
+        print("|---|---|---:|---:|---:|---:|")
         for row in results:
             print(
-                f"| `{row['command']}` | {row['upstream_ms']['p50']:.2f} | {row['bdhx_ms']['p50']:.2f} "
+                f"| {row['category']} | `{row['command']}` | {row['upstream_ms']['p50']:.2f} | {row['bdhx_ms']['p50']:.2f} "
                 f"| {row['ratio_bdhx_over_upstream']:.2f}x | {row['bdhx_ms']['p90']:.2f} |"
             )
         print(

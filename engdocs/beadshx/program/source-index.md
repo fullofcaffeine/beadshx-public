@@ -42,8 +42,14 @@ Live implementation baseline: `990d78bcf7a8641ef589cd230b7d69d59beadb84`.
 The checkout was dirty before this program and must not be used directly for
 BeadsHX compiler edits.
 
-Required BeadsHX compiler revision: `95fac793c850d1070c079cdfa13ec0e7b8875fad`.
-This revision includes the digest-owned existing-module transaction and
+Required BeadsHX compiler revision: `150507a8156a851814c939f9e047827fa2dca821`.
+This revision advances on top of `95fac793c850d1070c079cdfa13ec0e7b8875fad`
+with Go 1.26.12/1.27.5 patch governance (`PR #174`), zero-reflection
+`hxrt.StringMap` lookups and ASCII fast-path `StringIndexOf`/`StringLastIndexOf`
+(`haxe_go-4etb.3`, `PR #175`), and Pattern 9 unchanged-output write skipping
+plus the `-D reflaxe_go_profile_phases` phase profiler (`haxe_go-4etb.4`,
+`PR #175`).
+It retains the digest-owned existing-module transaction and
 gofmt-stable compiler output required for the Haxe-authored `bdhx` entry point,
 portable `Array.slice` lowering needed by CLI argument parsing, terminal
 `try`-return lowering needed by Haxe-owned filesystem reads, and inherited
