@@ -5,7 +5,10 @@ import beadshx.nativeextern.database.sql.NullString;
 import beadshx.nativeextern.database.sql.NullTime;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.time.Time;
+import beadshx.relation.DependencyRead.compareUtf8;
 import beadshx.store.DatabaseErrors.isTableNotExist;
+import beadshx.store.SqlIssueFilter.IssueFilterFlag;
+import beadshx.store.SqlIssueFilter.IssueSearchFilter;
 import beadshx.store.SqlIssueRow.SQL_ISSUE_COLUMNS;
 import beadshx.store.SqlIssueRow.SqlIssueFields;
 import beadshx.store.SqlIssueRow.scanSqlIssueFieldsNative;
@@ -56,6 +59,29 @@ typedef ExportIssue = {
 
 	/** Upstream's `wisp_plane` marker: a no-history row that lives in the wisps table. */
 	final wispPlane:Bool;
+}
+
+/** Options controlling what `SqlExportReader.readExportSnapshot` reads in one transaction. */
+typedef ExportReadOptions = {
+	final all:Bool;
+	final includeInfra:Bool;
+	final includeMemories:Bool;
+	final noMemories:Bool;
+	final yamlInfraTypes:Array<String>;
+}
+
+/** One persistent memory entry from the `config` table (`kv.memory.*`), with the prefix stripped. */
+typedef ExportMemory = {
+	final key:String;
+	final value:String;
+}
+
+/** One consistent export read snapshot: filtered issues, optional memories, and DB owner-exclusion config. */
+typedef ExportReadResult = {
+	final issues:Array<ExportIssue>;
+	final memories:Array<ExportMemory>;
+	final dbExcludeOwners:String;
+	final dbExcludeOwner:String;
 }
 
 /** One plane of issue tables: durable or wisp. */
@@ -110,6 +136,9 @@ final class SqlExportReader {
 	/** `json.Marshal` of Go's zero `time.Time`. */
 	static inline final GO_ZERO_TIME = "0001-01-01T00:00:00Z";
 
+	/** Config-table key prefix for persistent memories (`kvkeys.MemoryConfigKeyPrefix`). */
+	static inline final MEMORY_CONFIG_PREFIX = "kv.memory.";
+
 	static final DURABLE:ExportPlane = {labels: "labels", dependencies: "dependencies", comments: "comments"};
 	static final WISP:ExportPlane = {labels: "wisp_labels", dependencies: "wisp_dependencies", comments: "wisp_comments"};
 
@@ -119,6 +148,94 @@ final class SqlExportReader {
 			case Failure(message): return Failure('failed to search issues: $message');
 			case Success(value): value;
 		};
+		return hydrateExportIssues(context, transaction, rows);
+	}
+
+	/**
+		Reads one consistent `bd export` snapshot inside the caller's read
+		transaction, matching upstream `runExportFromSource` (`cmd/bd/export.go`):
+		- Builds the filtered `IssueSearchFilter` with `limit=0, maxRows=0`
+		  (opting out of `BEADS_MAX_ROWS`), excluding infra types, templates, and
+		  ephemeral wisps unless `--all` / `--include-infra` override them.
+		- Preserves `ORDER BY priority ASC, created_at DESC, id ASC` across the
+		  durable + wisp merge (including `no_history=1, ephemeral=0` wisps).
+		- Bulk-loads labels, dependencies, comments, dependency counts, comment
+		  counts, and `wisp_plane` markers.
+		- When `(includeMemories || all) && !noMemories`, reads `kv.memory.*`
+		  rows sorted bytewise by full config key and strips `kv.memory.`.
+		- Reads database `export.exclude_owners` and `export.exclude_owner`
+		  config entries (degrading errors to `""` like upstream).
+	**/
+	public static function readExportSnapshot(context:Context, transaction:Tx, options:ExportReadOptions):StoreResult<ExportReadResult> {
+		final filter = new IssueSearchFilter();
+		filter.limit = 0;
+		filter.maxRows = 0;
+		filter.maxRowsSource = "";
+		filter.skipLabels = true;
+
+		if (!options.all && !options.includeInfra) {
+			filter.excludeTypes = SqlIssueFilter.loadInfraTypes(context, transaction, {
+				customTypes: [],
+				customStatuses: [],
+				infraTypes: options.yamlInfraTypes
+			});
+		}
+		if (!options.all) {
+			filter.isTemplate = IssueFilterFlag.FlagFalse;
+			filter.ephemeral = IssueFilterFlag.FlagFalse;
+		}
+
+		final rows = switch SqlIssueSearch.searchIssues(context, transaction, filter) {
+			case IssuesNotSearched(SearchFailed(message, _)):
+				return Failure('failed to search issues: $message');
+			case IssuesNotSearched(SearchRowCap(found, _, cap)):
+				return Failure('failed to search issues: row cap exceeded ($found > $cap)');
+			case IssuesFound(found):
+				[for (item in found) item.fields];
+		};
+
+		final issues = switch hydrateExportIssues(context, transaction, rows) {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+
+		final memories = new Array<ExportMemory>();
+		if ((options.includeMemories || options.all) && !options.noMemories) {
+			final settings = switch SqlCustomConfigReader.readSettings(context, transaction) {
+				case Failure(message): return Failure('failed to read config for memories: $message');
+				case Success(value): value;
+			};
+			final memoryRows = new Array<{fullKey:String, value:String}>();
+			for (setting in settings) {
+				if (StringTools.startsWith(setting.key, MEMORY_CONFIG_PREFIX))
+					memoryRows.push({fullKey: setting.key, value: setting.value});
+			}
+			memoryRows.sort((left, right) -> compareUtf8(left.fullKey, right.fullKey));
+			for (entry in memoryRows)
+				memories.push({key: entry.fullKey.substr(MEMORY_CONFIG_PREFIX.length), value: entry.value});
+		}
+
+		final dbExcludeOwners = switch SqlCustomConfigReader.readSetting(context, transaction, "export.exclude_owners") {
+			case Success(value): value;
+			case Failure(_): "";
+		};
+		final dbExcludeOwner = switch SqlCustomConfigReader.readSetting(context, transaction, "export.exclude_owner") {
+			case Success(value): value;
+			case Failure(_): "";
+		};
+
+		return Success({
+			issues: issues,
+			memories: memories,
+			dbExcludeOwners: dbExcludeOwners,
+			dbExcludeOwner: dbExcludeOwner
+		});
+	}
+
+	/** Bulk-loads relations, counts, and wisp-plane markers for `rows`, preserving row order. */
+	static function hydrateExportIssues(context:Context, transaction:Tx, rows:Array<SqlIssueFields>):StoreResult<Array<ExportIssue>> {
+		if (rows.length == 0)
+			return Success([]);
 		final ids = [for (row in rows) row.id];
 		final wisps = switch partitionWispIds(context, transaction, ids) {
 			case Failure(message): return Failure('failed to load relational data: $message');

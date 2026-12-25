@@ -277,6 +277,7 @@ import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
 import beadshx.cli.ClaimView.renderReadyClaimHuman;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
+import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
@@ -935,7 +936,7 @@ final class Application {
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				EventsTail | EventsExport: true;
+				EventsTail | EventsExport | Export: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
 				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
@@ -962,7 +963,7 @@ final class Application {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
 				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Show | Unclaim | Update | Types | Statuses |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
+				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
 	}
@@ -1004,6 +1005,7 @@ final class Application {
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
+			case Export: "export";
 			case Types: "types";
 			case Statuses: "statuses";
 			case Config: "config";
@@ -1054,7 +1056,7 @@ final class Application {
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Events | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+				History | Events | Export | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1211,7 +1213,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Note | Unclaim:
+			case Export | Note | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11328,6 +11330,7 @@ final class Application {
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());
+			case Export: exportHelp(upstreamGlobalFlags());
 			case Types: basicCommandHelp("List valid issue types", "types", "      --sections   Show required sections for each issue type\n");
 			case Statuses: basicCommandHelp("List valid issue statuses", "statuses", "");
 			case Label: labelHelp();

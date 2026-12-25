@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 251 |
-| partial | 51 |
+| not_started | 250 |
+| partial | 52 |
 | implemented | 3 |
 
 ### Requirement state
@@ -197,6 +197,7 @@ verification is unknown or blocked:
 - `cmd:bd/events/export`: `portable-nocgo`
 - `cmd:bd/events/prune`: `portable-nocgo`
 - `cmd:bd/events/tail`: `portable-nocgo`
+- `cmd:bd/export`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/graph`: `portable-nocgo`
 - `cmd:bd/graph/check`: `portable-nocgo`
 - `cmd:bd/help`: `portable-nocgo`
@@ -442,7 +443,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/events/export` | no | haxe | partial | D2 | unknown | pass, sampled (31 scenarios) | 17 |
 | `cmd:bd/events/prune` | no | haxe | partial | D2 | unknown | pass, sampled (1 scenarios) | 1 |
 | `cmd:bd/events/tail` | no | haxe | partial | D2 | unknown | pass, sampled (45 scenarios) | 18 |
-| `cmd:bd/export` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/export` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/federation` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/federation/add-peer` | no | haxe | not_started | D2 | n/a | unknown | 0 |
 | `cmd:bd/federation/list-peers` | no | haxe | not_started | D2 | n/a | unknown | 0 |

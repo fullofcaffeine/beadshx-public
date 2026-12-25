@@ -201,6 +201,12 @@ final class EmbeddedStoreAccess {
 		return implementation.taskSnapshot(beadsDir, databaseName);
 	}
 
+	/** Reads the filtered `bd export` snapshot of an embedded workspace in one read transaction. */
+	public static function exportSnapshot(beadsDir:String, databaseName:String,
+			options:SqlExportReader.ExportReadOptions):Null<StoreResult<SqlExportReader.ExportReadResult>> {
+		return implementation.exportSnapshot(beadsDir, databaseName, options);
+	}
+
 	public static function assignedIssueId(beadsDir:String, databaseName:String, actor:String, status:String):Null<StoreResult<String>> {
 		return implementation.assignedIssueId(beadsDir, databaseName, actor, status);
 	}
@@ -394,6 +400,11 @@ private final class UnavailableEmbeddedStore implements EmbeddedStorePort {
 	}
 
 	public function taskSnapshot(beadsDir:String, databaseName:String):Null<StoreResult<String>> {
+		return null;
+	}
+
+	public function exportSnapshot(beadsDir:String, databaseName:String,
+			options:SqlExportReader.ExportReadOptions):Null<StoreResult<SqlExportReader.ExportReadResult>> {
 		return null;
 	}
 

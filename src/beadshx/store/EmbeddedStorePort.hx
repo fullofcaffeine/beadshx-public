@@ -115,6 +115,10 @@ interface EmbeddedStorePort {
 	/** The whole `TaskSnapshot` artifact, read in one read transaction. */
 	function taskSnapshot(beadsDir:String, databaseName:String):Null<StoreResult<String>>;
 
+	/** The filtered `bd export` snapshot (issues, optional memories, and DB owner-exclusion keys), read in one read transaction. */
+	function exportSnapshot(beadsDir:String, databaseName:String,
+		options:SqlExportReader.ExportReadOptions):Null<StoreResult<SqlExportReader.ExportReadResult>>;
+
 	/** Opens and closes one session for its schema check (`ReadonlyStorePort.checkSchema`); without embedded access it does nothing. */
 	function checkSchema(beadsDir:String, databaseName:String):Void;
 

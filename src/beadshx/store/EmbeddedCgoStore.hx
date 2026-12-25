@@ -178,6 +178,11 @@ final class EmbeddedCgoStore implements EmbeddedStorePort {
 		return EmbeddedTaskSnapshotReader.read(beadsDir, databaseName);
 	}
 
+	public function exportSnapshot(beadsDir:String, databaseName:String,
+			options:SqlExportReader.ExportReadOptions):Null<StoreResult<SqlExportReader.ExportReadResult>> {
+		return EmbeddedExportReader.read(beadsDir, databaseName, options);
+	}
+
 	public function dependencyEdges(beadsDir:String, databaseName:String, plan:DependencyReadPlan):Null<DependencyEdgeResult> {
 		return switch new EmbeddedDependencyReader(beadsDir, databaseName).read(plan.anchors) {
 			case EmbeddedDependencyFailure(message): DependencyEdgeFailure(message);

@@ -58,6 +58,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"events export",
 	"events prune",
 	"events tail",
+	"export",
 	"graph",
 	"graph check",
 	"help",

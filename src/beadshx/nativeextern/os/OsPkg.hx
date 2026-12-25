@@ -28,6 +28,10 @@ extern class OsPkg {
 	@:go.tupleReturn
 	@:go.name("Create") public static function create(name:String):CreateResult;
 
+	/** `os.CreateTemp`: creates a new temporary file in `dir` matching `pattern`, opened for reading and writing. */
+	@:go.tupleReturn
+	@:go.name("CreateTemp") public static function createTemp(dir:String, pattern:String):CreateResult;
+
 	/** `os.Open`: opens `name` for reading. */
 	@:go.tupleReturn
 	@:go.name("Open") public static function open(name:String):CreateResult;

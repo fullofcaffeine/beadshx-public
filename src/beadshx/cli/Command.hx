@@ -35,6 +35,7 @@ enum Command {
 	Events;
 	EventsTail;
 	EventsExport;
+	Export;
 	Types;
 	Statuses;
 	Config;

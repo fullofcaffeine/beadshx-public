@@ -191,6 +191,21 @@ typedef Invocation = {
 
 	/** The `bd update` arguments and flags as typed. */
 	final update:UpdateInvocation;
+
+	/** The `bd export` flags as typed. */
+	final exportReq:ExportInvocation;
+}
+
+/** The `bd export` flags as typed (`cmd/bd/export.go`). */
+typedef ExportInvocation = {
+	final outputPath:String;
+	final all:Bool;
+	final includeInfra:Bool;
+	final scrub:Bool;
+	final includeMemories:Bool;
+	final noMemories:Bool;
+	final excludeOwners:Array<String>;
+	final verbose:Bool;
 }
 
 /** The `bd note` arguments and flags as typed (BHX-M10-03). */
