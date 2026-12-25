@@ -15,8 +15,10 @@ import beadshx.cli.Invocation.EventsInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
+import beadshx.cli.Invocation.NoteInvocation;
 import beadshx.cli.Invocation.UnclaimInvocation;
 import beadshx.cli.Invocation.UpdateInvocation;
+import beadshx.cli.NoteView.validateNoteTargetId;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
@@ -151,6 +153,7 @@ private enum ExpectedValue {
 	CloseComment;
 	CloseReasonFile;
 	CloseSession;
+	NoteFile;
 	UnclaimReason;
 	IfAssignee;
 	IfStatus;
@@ -598,6 +601,10 @@ final class Parser {
 		var claimIfStatus = "";
 		var claimIfStatusSet = false;
 		var unclaimReason = "";
+		var noteStdin = false;
+		var noteStdinSet = false;
+		var noteFile = "";
+		var noteFileSet = false;
 		var updateClaim = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
@@ -694,6 +701,7 @@ final class Parser {
 		final closeCommand = commandIndex >= 0 && (args[commandIndex] == "close" || args[commandIndex] == "done");
 		final closeOrReopenCommand = closeCommand || (commandIndex >= 0 && args[commandIndex] == "reopen");
 		final updateCommand = commandIndex >= 0 && args[commandIndex] == "update";
+		final noteCommand = commandIndex >= 0 && args[commandIndex] == "note";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -929,6 +937,9 @@ final class Parser {
 						closeReasonFilePath = argument;
 					case CloseSession:
 						closeSession = argument;
+					case NoteFile:
+						noteFile = argument;
+						noteFileSet = true;
 					case UnclaimReason:
 						unclaimReason = argument;
 					case IfAssignee:
@@ -1175,7 +1186,10 @@ final class Parser {
 					commentFile = argument.substr(7);
 				else if (createCommand)
 					createMarkdownFile = argument.substr(7);
-				else
+				else if (noteCommand) {
+					noteFile = argument.substr(7);
+					noteFileSet = true;
+				} else
 					depFile = argument.substr(7);
 				continue;
 			}
@@ -1411,8 +1425,10 @@ final class Parser {
 					claimForceSet = true;
 					updateForceSet = true;
 				}
-				if (flag == "--stdin")
+				if (flag == "--stdin") {
 					updateStdinSet = true;
+					noteStdinSet = true;
+				}
 				final value = booleanValue(flag, argument.substr(sep + 1));
 				if (value == null)
 					continue;
@@ -1449,6 +1465,8 @@ final class Parser {
 						markCreateSingleIssueFlag("stdin");
 						updateStdin = enabled;
 						updateStdinSet = true;
+						noteStdin = enabled;
+						noteStdinSet = true;
 					case "--allow-empty-description":
 						createAllowEmptyDescription = enabled;
 						markCreateSingleIssueFlag("allow-empty-description");
@@ -2049,7 +2067,7 @@ final class Parser {
 					expectedValue = DepBlocks;
 				case "--file":
 					useCommandFlag(argument);
-					expectedValue = commentsAddCommand ? CommentFile : (createCommand ? CreateMarkdownFile : DepFile);
+					expectedValue = commentsAddCommand ? CommentFile : (createCommand ? CreateMarkdownFile : (noteCommand ? NoteFile : DepFile));
 				case "--graph":
 					useCommandFlag(argument);
 					expectedValue = CreateGraphFile;
@@ -2173,6 +2191,8 @@ final class Parser {
 					createStdin = true;
 					updateStdin = true;
 					updateStdinSet = true;
+					noteStdin = true;
+					noteStdinSet = true;
 					markCreateSingleIssueFlag("stdin");
 				case "--allow-empty-description":
 					useCommandFlag(argument);
@@ -3147,6 +3167,12 @@ final class Parser {
 				typesSections: typesSections,
 				configKey: "",
 				configSource: configSource,
+				note: {
+					issueId: "",
+					textArgs: [],
+					stdinFlag: false,
+					filePath: ""
+				},
 				unclaim: {
 					issueIds: [],
 					force: false,
@@ -3638,6 +3664,12 @@ final class Parser {
 				typesSections: typesSections,
 				configKey: name == "config" && positional.length > 2 ? positional[2] : "",
 				configSource: configSource,
+				note: {
+					issueId: name == "note" && positional.length > 1 ? positional[1] : "",
+					textArgs: name == "note" && positional.length > 2 ? positional.slice(2) : [],
+					stdinFlag: noteStdin,
+					filePath: noteFile
+				},
 				unclaim: {
 					issueIds: name == "unclaim" ? positional.slice(1) : [],
 					force: claimForce,
@@ -3852,6 +3884,18 @@ final class Parser {
 		}
 		if (name == "show" || name == "view")
 			return parsedCommand(Command.Show);
+		if (name == "note") {
+			if (!showHelp && noteStdinSet && noteFileSet)
+				return usageFailure("if any flags in the group [stdin file] are set none of the others can be; [file stdin] were all set");
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			if (!showHelp) {
+				final typoRefusal = validateNoteTargetId(positional[1]);
+				if (typoRefusal != null)
+					return OutputFailure(argumentCheckOutput, handleErrorRespectJson(UsageInvalidArguments, CauseMessage(typoRefusal)));
+			}
+			return parsedCommand(Command.Note);
+		}
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -4250,9 +4294,10 @@ final class Parser {
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
 			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim";
-			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate;
+			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
-			case "--description" | "--body" | "--body-file" | "--description-file" | "--stdin" | "--allow-empty-description" | "--design" | "--design-file" |
+			case "--stdin": !isCreate && name != "update" && name != "note";
+			case "--description" | "--body" | "--body-file" | "--description-file" | "--allow-empty-description" | "--design" | "--design-file" |
 				"--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" |
 				"--no-history": !isCreate && name != "update";
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |

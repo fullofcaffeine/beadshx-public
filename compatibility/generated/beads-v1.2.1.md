@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 252 |
-| partial | 50 |
+| not_started | 251 |
+| partial | 51 |
 | implemented | 3 |
 
 ### Requirement state
@@ -208,6 +208,7 @@ verification is unknown or blocked:
 - `cmd:bd/label/list-all`: `portable-nocgo`
 - `cmd:bd/label/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/list`: `portable-nocgo`
+- `cmd:bd/note`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/orphans`: `portable-nocgo`
 - `cmd:bd/ping`: `portable-nocgo`
 - `cmd:bd/query`: `portable-nocgo`
@@ -561,7 +562,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/mol/wisp/create` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/mol/wisp/gc` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/mol/wisp/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/note` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/note` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/notion` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/notion/connect` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/notion/init` | no | haxe | not_started | D2 | unknown | unknown | 0 |

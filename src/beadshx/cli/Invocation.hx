@@ -183,11 +183,22 @@ typedef Invocation = {
 	/** The `bd config show --source` prefix; empty keeps every row. */
 	final configSource:String;
 
+	/** The `bd note` arguments and flags as typed (BHX-M10-03). */
+	final note:NoteInvocation;
+
 	/** The `bd unclaim` arguments and flags as typed. */
 	final unclaim:UnclaimInvocation;
 
 	/** The `bd update` arguments and flags as typed. */
 	final update:UpdateInvocation;
+}
+
+/** The `bd note` arguments and flags as typed (BHX-M10-03). */
+typedef NoteInvocation = {
+	final issueId:String;
+	final textArgs:Array<String>;
+	final stdinFlag:Bool;
+	final filePath:String;
 }
 
 /** The `bd unclaim` arguments and flags as typed. */

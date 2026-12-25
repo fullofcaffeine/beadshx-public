@@ -69,6 +69,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"label list-all",
 	"label remove",
 	"list",
+	"note",
 	"orphans",
 	"ping",
 	"query",

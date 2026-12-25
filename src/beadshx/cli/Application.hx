@@ -277,6 +277,7 @@ import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
 import beadshx.cli.ClaimView.renderReadyClaimHuman;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
+import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
@@ -937,7 +938,7 @@ final class Application {
 				EventsTail | EventsExport: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
-				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Unclaim | Update | Snapshot | Events: false;
+				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -960,7 +961,7 @@ final class Application {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Show | Unclaim | Update | Types | Statuses |
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Show | Unclaim | Update | Types | Statuses |
 				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config: false;
 		};
@@ -1017,6 +1018,7 @@ final class Application {
 			case LabelList: "list";
 			case LabelListAll: "list-all";
 			case List: "list";
+			case Note: "note";
 			case Show: "show";
 			case Unclaim: "unclaim";
 			case Update: "update";
@@ -1052,7 +1054,7 @@ final class Application {
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Events | Types | Statuses | Config | Label | List | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+				History | Events | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1209,7 +1211,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Unclaim:
+			case Note | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -6431,9 +6433,17 @@ final class Application {
 			actor: actor,
 			terminalStyles: terminalStyles,
 			writeRenderedJsonStdout: writeRenderedJsonStdout,
+			renderSingleIssueJson: issue -> renderCreateIssueJson(issue, output.usesJsonEnvelope()),
 			renderBareIssuesJsonArray: renderBareIssuesJsonArray,
 			runFailure: runFailure,
+			untypedErrorRespectJson: untypedErrorRespectJson,
+			resolutionFailure: resolutionFailure,
+			issueNotFound: issueNotFound,
 			strictReadonly: strictReadonly,
+			shouldAutoCommitEmbedded: shouldAutoCommitEmbedded,
+			localNodeId: localNodeId,
+			yamlCustomStatuses: config -> config.list("status.custom"),
+			yamlCustomTypes: config -> config.list("types.custom"),
 			opensServerStore: opensServerStore,
 			readOnlyRefusal: readOnlyRefusal,
 			unavailableInBuild: unavailableInBuild,
@@ -11334,6 +11344,7 @@ final class Application {
 			case LabelList: labelSubcommandHelp("List labels for an issue", "list [issue-id]", "list");
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();
+			case Note: noteHelp(upstreamGlobalFlags());
 			case Show: showHelp();
 			case Unclaim: unclaimHelp(upstreamGlobalFlags());
 			case Update: updateHelp(upstreamGlobalFlags());

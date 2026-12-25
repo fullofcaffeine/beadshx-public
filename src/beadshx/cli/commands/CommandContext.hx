@@ -38,9 +38,17 @@ typedef CommandContext = {
 	final actor:ActorPort;
 	final terminalStyles:() -> TerminalStyles;
 	final writeRenderedJsonStdout:StoreResult<String>->Int;
+	final renderSingleIssueJson:IssueListItem->StoreResult<String>;
 	final renderBareIssuesJsonArray:Array<IssueListItem>->StoreResult<String>;
 	final runFailure:(OutputMode, Diagnostic) -> Int;
+	final untypedErrorRespectJson:String->Diagnostic;
+	final resolutionFailure:(String, String) -> Diagnostic;
+	final issueNotFound:(String, String) -> Diagnostic;
 	final strictReadonly:(Invocation, LayeredConfig) -> Bool;
+	final shouldAutoCommitEmbedded:(Invocation, LayeredConfig) -> Bool;
+	final localNodeId:WorkspaceLocation->String;
+	final yamlCustomStatuses:LayeredConfig->Array<String>;
+	final yamlCustomTypes:LayeredConfig->Array<String>;
 	final opensServerStore:WorkspaceLocation->Bool;
 	final readOnlyRefusal:(String, Bool) -> Diagnostic;
 	final unavailableInBuild:String->Diagnostic;

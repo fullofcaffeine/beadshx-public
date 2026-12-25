@@ -49,6 +49,7 @@ enum Command {
 	LabelList;
 	LabelListAll;
 	List;
+	Note;
 	Show;
 	Unclaim;
 	Update;
