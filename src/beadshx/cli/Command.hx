@@ -32,6 +32,8 @@ enum Command {
 	Comments;
 	CommentsAdd;
 	History;
+	Hooks;
+	HooksRun;
 	Events;
 	EventsTail;
 	EventsExport;

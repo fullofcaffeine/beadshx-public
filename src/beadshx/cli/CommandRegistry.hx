@@ -63,6 +63,8 @@ final OWNED_COMMANDS:Array<String> = [
 	"graph check",
 	"help",
 	"history",
+	"hooks",
+	"hooks run",
 	"info",
 	"label",
 	"label add",

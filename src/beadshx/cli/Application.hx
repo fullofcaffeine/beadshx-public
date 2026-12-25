@@ -278,6 +278,8 @@ import beadshx.cli.ClaimView.renderReadyClaimHuman;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
 import beadshx.cli.ExportView.exportHelp;
+import beadshx.cli.HooksView.hooksGroupHelp;
+import beadshx.cli.HooksView.hooksRunHelp;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
@@ -835,7 +837,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Label | Events | Config: false;
+			case Label | Events | Config | Hooks: false;
 			case _: true;
 		};
 	}
@@ -938,8 +940,8 @@ final class Application {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				EventsTail | EventsExport | Export: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
-				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksRun | Types | Statuses | Config | ConfigGet |
+				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -964,7 +966,7 @@ final class Application {
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
 				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Show | Unclaim | Update | Types | Statuses |
 				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config: false;
+			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksRun: false;
 		};
 	}
 
@@ -1002,6 +1004,8 @@ final class Application {
 			case Comments: "comments";
 			case CommentsAdd: "add";
 			case History: "history";
+			case Hooks: "hooks";
+			case HooksRun: "run";
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
@@ -1044,6 +1048,7 @@ final class Application {
 			case DepTree: "dep tree";
 			case GraphCheck: "graph check";
 			case CommentsAdd: "comments add";
+			case HooksRun: "hooks run";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
 			case ConfigGet: "config get";
@@ -1056,7 +1061,8 @@ final class Application {
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Events | Export | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+				History | Hooks | Events | Export | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp |
+				Version | Where:
 				commandName(command);
 		};
 	}
@@ -1213,7 +1219,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Note | Unclaim:
+			case Export | Hooks | HooksRun | Note | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -1945,8 +1951,8 @@ final class Application {
 			return MetadataUnread;
 		return switch invocation.command {
 			case RootHelp | Version: MetadataWarnsOnly;
-			case Where: MetadataStopsCommand(false);
-			// The label, events and config groups print their help, which cobra shows without the pre-run.
+			case Where | HooksRun: MetadataStopsCommand(false);
+			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
 		};
 	}
@@ -11327,6 +11333,8 @@ final class Application {
 			case Close: closeHelp();
 			case Reopen: reopenHelp();
 			case History: historyHelp();
+			case Hooks: hooksGroupHelp(upstreamGlobalFlags());
+			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());

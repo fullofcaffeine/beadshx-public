@@ -194,6 +194,9 @@ typedef Invocation = {
 
 	/** The `bd export` flags as typed. */
 	final exportReq:ExportInvocation;
+
+	/** The `bd hooks run <hook-name> [args...]` arguments as typed. */
+	final hooksRun:HooksRunInvocation;
 }
 
 /** The `bd export` flags as typed (`cmd/bd/export.go`). */
@@ -206,6 +209,12 @@ typedef ExportInvocation = {
 	final noMemories:Bool;
 	final excludeOwners:Array<String>;
 	final verbose:Bool;
+}
+
+/** The `bd hooks run <hook-name> [args...]` arguments as typed. */
+typedef HooksRunInvocation = {
+	final hookName:String;
+	final hookArgs:Array<String>;
 }
 
 /** The `bd note` arguments and flags as typed (BHX-M10-03). */

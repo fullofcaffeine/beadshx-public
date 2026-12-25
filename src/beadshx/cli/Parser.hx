@@ -12,6 +12,7 @@ import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
+import beadshx.cli.Invocation.HooksRunInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
@@ -270,6 +271,13 @@ final class Parser {
 					&& positional[0] == "events"
 					&& !(positional.length > 1 && (positional[1] == "tail" || positional[1] == "export" || positional[1] == "prune"))):
 				GroupUsageFailure(diagnostic, Command.Events);
+			// `bd hooks` has no SilenceUsage, unlike its subcommands; every usage failure there is a flag error.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "hooks"
+					&& !(positional.length > 1
+						&& (positional[1] == "run" || positional[1] == "install" || positional[1] == "uninstall" || positional[1] == "list"))):
+				GroupUsageFailure(diagnostic, Command.Hooks);
 			case result: result;
 		};
 	}
@@ -2716,8 +2724,9 @@ final class Parser {
 
 		// Cobra reports the flag errors above before upstream's pre-run loads the selected
 		// workspace's .beads/.env, which comes before any setting or variable is read below.
-		// `where`, `version`, `help` and the root skip upstream's store setup.
-		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help";
+		// `where`, `version`, `help`, `hooks` and the root skip upstream's store setup.
+		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help"
+			|| positional[0] == "hooks";
 		final variableUse = skipsStore ? BeforeWorkspace : WithoutWorkspace;
 		final databaseVariable = environment.selectWorkspace({directory: directory, databasePath: databasePath}, variableUse);
 		// A path from BEADS_DB or BD_DB selects the workspace from here on, as if --db had named it.
@@ -3261,7 +3270,8 @@ final class Parser {
 					noMemories: false,
 					excludeOwners: [],
 					verbose: false
-				}
+				},
+				hooksRun: {hookName: "", hookArgs: []}
 			});
 		}
 		var helpCommand = false;
@@ -3768,7 +3778,10 @@ final class Parser {
 					noMemories: exportNoMemories,
 					excludeOwners: exportExcludeOwners,
 					verbose: exportVerbose
-				}
+				},
+				hooksRun: {
+					hookName: name == "hooks" && positional.length > 2 && positional[1] == "run" ? positional[2] : "",
+					hookArgs: name == "hooks" && positional.length > 3 && positional[1] == "run" ? positional.slice(3) : []}
 			});
 		}
 		if (name == "version")
@@ -3938,6 +3951,20 @@ final class Parser {
 			if (!showHelp && positional.length != 2)
 				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
 			return parsedCommand(Command.History);
+		}
+		if (name == "hooks") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "run":
+					if (!showHelp && positional.length < 3)
+						return usageFailure("requires at least 1 arg(s), only received 0");
+					return parsedCommand(Command.HooksRun);
+				case "install" | "uninstall" | "list":
+					return unavailableUsage('hooks ${subcommand} is not available yet in this build');
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Hooks);
+			}
 		}
 		if (name == "list") {
 			// Upstream listCmd's cobra Args, which run after flag parsing and --help but before the pre-run.

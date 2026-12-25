@@ -24,6 +24,16 @@ extern class OsPkg {
 	/** `os.Getenv`: the variable's value, or an empty string when it is not set. */
 	@:go.name("Getenv") public static function getenv(key:String):String;
 
+	/** `os.Setenv`: sets the value of the environment variable named by `key`. */
+	@:go.name("Setenv") public static function setenv(key:String, value:String):Null<go.NativeError>;
+
+	/** `os.Environ`: returns a copy of strings representing the environment, in the form `"key=value"`. */
+	@:go.name("Environ") public static function environ():go.NativeStringSlice;
+
+	/** `os.Executable`: returns the path name for the executable that started the current process. */
+	@:go.tupleReturn
+	@:go.name("Executable") public static function executable():PathResult;
+
 	/** `os.Create`: creates or truncates `name` with mode 0666 before the umask, for reading and writing. */
 	@:go.tupleReturn
 	@:go.name("Create") public static function create(name:String):CreateResult;
