@@ -9,7 +9,7 @@ export GOWORK=off
 export GOTOOLCHAIN="$go_toolchain"
 
 if [[ $# -ne 1 ]]; then
-    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|write-roundtrip|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
         "$0" >&2
     exit 2
 fi
@@ -29,6 +29,14 @@ case "$lane" in
         oracle="${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}"
         "$repository_root/scripts/beadshx/test-parity-smoke.sh" \
             "$oracle" "$candidate"
+        ;;
+    write-roundtrip)
+        candidate="${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}"
+        oracle="${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}"
+        report="${BEADSHX_WRITE_ROUNDTRIP_REPORT:-$repository_root/build/evidence/write-roundtrip/report.json}"
+        mkdir -p "$(dirname "$report")"
+        "$repository_root/scripts/beadshx/test-write-roundtrip.sh" \
+            --scenarios=all --report="$report" "$oracle" "$candidate"
         ;;
     proxied-readonly)
         "$repository_root/scripts/beadshx/test-proxied-readonly-contract.sh"
@@ -65,6 +73,7 @@ case "$lane" in
             --arg bootstrap "${BOOTSTRAP:-missing}" \
             --arg oracle "${ORACLE:-missing}" \
             --arg parity "${PARITY:-missing}" \
+            --arg writeRoundtrip "${WRITE_ROUNDTRIP:-missing}" \
             --arg proxiedReadonly "${PROXIED_READONLY:-missing}" \
             --arg directServerReadonly "${DIRECT_SERVER_READONLY:-missing}" \
             --arg nocgoSmoke "${NOCGO_SMOKE:-missing}" \
@@ -80,6 +89,7 @@ case "$lane" in
                     bootstrap:$bootstrap,
                     "upstream-oracle":$oracle,
                     "parity-smoke":$parity,
+                    "write-roundtrip":$writeRoundtrip,
                     "proxied-readonly":$proxiedReadonly,
                     "direct-server-readonly":$directServerReadonly,
                     "nocgo-smoke":$nocgoSmoke,
