@@ -3856,6 +3856,10 @@ final class Parser {
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
 			if (!showHelp && positional.length < 2)
 				return usageFailure("requires at least 1 arg(s), only received 0");
+			if (!showHelp && claimIfAssigneeSet && claimIfAssignee == "")
+				return OutputFailure(argumentCheckOutput,
+					handleErrorRespectJson(UsageInvalidFlagValue,
+						CauseMessage("--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it")));
 			return parsedCommand(Command.Unclaim);
 		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).

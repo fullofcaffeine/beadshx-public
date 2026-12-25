@@ -268,6 +268,9 @@ import beadshx.cli.HistoryView.renderHistoryEventsText;
 import beadshx.cli.HistoryView.renderHistoryJson;
 import beadshx.cli.HistoryView.renderHistoryText;
 import beadshx.store.IssueHistory.HISTORY_ROUTE_UNAVAILABLE;
+import beadshx.cli.commands.CommandContext;
+import beadshx.cli.commands.CommandContext.RoutedIssueLookup;
+import beadshx.cli.commands.DomainCommandRouter;
 import beadshx.cli.ClaimView.READY_CLAIM_ROUTE_UNAVAILABLE;
 import beadshx.cli.ClaimView.UNCLAIM_ROUTE_UNAVAILABLE;
 import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
@@ -1086,6 +1089,9 @@ final class Application {
 				return runFailure(invocation.output, unavailableInBuild(databaseVariableRefusal(invocation.command, name)));
 			case NoVariable | VariablePath(_, _, _) | UnsupportedPath(_):
 		}
+		final routedExit = DomainCommandRouter.dispatch(commandContext(), invocation);
+		if (routedExit != null)
+			return routedExit;
 		return switch invocation.command {
 			case RootHelp:
 				runRootHelp(invocation);
@@ -1179,7 +1185,8 @@ final class Application {
 			case Show:
 				runShow(invocation);
 			case Unclaim:
-				runWithIssueQuery(invocation, (query, location) -> runUnclaim(invocation, location, query));
+				final fallbackExit = DomainCommandRouter.dispatch(commandContext(), invocation);
+				fallbackExit != null ? fallbackExit : 1;
 			case Snapshot:
 				runSnapshot(invocation);
 		};
@@ -6385,83 +6392,28 @@ final class Application {
 	}
 
 	/**
-		Upstream `bd unclaim [id...] [--force] [--if-assignee <actor>] [-r <reason>]`
-		(`cmd/bd/unclaim.go`): honors `--readonly` / `readonly` config, refuses
-		server-mode and proxied writes in M09, validates `--if-assignee`, resolves
-		each ID with routing checks, and releases each issue atomically through
-		`EmbeddedWriteAccess.unclaimIssue`.
+		Builds the confined `CommandContext` passed to registered per-domain
+		command handlers (`src/beadshx/cli/commands/DomainCommandRouter.hx`).
 	**/
-	function runUnclaim(invocation:Invocation, location:WorkspaceLocation, query:IssueQueryPort):Int {
-		final config = LayeredConfig.forWorkspace(location.path);
-		if (strictReadonly(invocation, config))
-			return runFailure(Human, readOnlyRefusal("unclaim", true));
-		if (location.proxiedServer || opensServerStore(location))
-			return runFailure(invocation.output, unavailableInBuild(UNCLAIM_ROUTE_UNAVAILABLE));
-
-		final args = invocation.unclaim;
-		if (args.ifAssigneeSet && args.ifAssignee == "")
-			return runFailure(invocation.output,
-				handleErrorRespectJson(UsageInvalidFlagValue,
-					CauseMessage("--if-assignee requires a non-empty assignee; it releases the issue only while that assignee still holds it")));
-
-		final resolvedEntries = new Array<{rawId:String, resolvedId:Null<String>, lookupError:Null<String>}>();
-		for (rawId in args.issueIds) {
-			switch lookupIssueWithRouting(location, rawId, invocation.global, query) {
-				case ReadElsewhere:
-					return runRoutedLookupRefusal(invocation);
-				case ReadHere(Failure(message)):
-					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: message});
-				case ReadHere(Success(IssueMissing)):
-					resolvedEntries.push({rawId: rawId, resolvedId: null, lookupError: 'no issue found matching ${goQuote(rawId)}'});
-				case ReadHere(Success(IssueFound(found))):
-					resolvedEntries.push({rawId: rawId, resolvedId: found.id, lookupError: null});
-			}
-		}
-
-		final rawAutoCommit = invocation.doltAutoCommit != null ? invocation.doltAutoCommit : config.getString(DOLT_AUTO_COMMIT_SETTING);
-		final autoCommitMode = goTrimSpace(rawAutoCommit).toLowerCase();
-		final commitNow = autoCommitMode == "" || autoCommitMode == "on";
-		final batchCommit = commitNow && resolvedEntries.length > 1;
-		final currentActor = actor.resolve(invocation.actor);
-		final expectedAssignee:Null<String> = args.ifAssigneeSet ? args.ifAssignee : null;
-		final unclaimedIssues = new Array<IssueListItem>();
-		var hasFailure = false;
-
-		for (entry in resolvedEntries) {
-			if (entry.resolvedId == null) {
-				output.writeStderr('Error resolving ${entry.rawId}: ${entry.lookupError}\n');
-				hasFailure = true;
-				continue;
-			}
-			switch EmbeddedWriteAccess.unclaimIssue(location.path, location.databaseName, entry.resolvedId, currentActor, args.force, expectedAssignee,
-				args.reason, commitNow && !batchCommit) {
-				case Failure(message):
-					output.writeStderr('Error unclaiming ${entry.resolvedId}: ${message}\n');
-					hasFailure = true;
-				case Success(unclaimed):
-					unclaimedIssues.push(unclaimed);
-					if (invocation.output == Human)
-						output.writeStdout(renderUnclaimHuman(unclaimed.id, args.reason, terminalStyles()));
-			}
-		}
-
-		if (batchCommit && unclaimedIssues.length > 0) {
-			final dirtyTables = args.reason != "" ? ["issues", "events", "comments"] : ["issues", "events"];
-			switch EmbeddedWriteAccess.commitPendingTables(location.path, location.databaseName, dirtyTables,
-				formatAutoCommitMessage("unclaim", currentActor, []), "") {
-				case Success(_):
-				case Failure(message):
-					output.writeStderr('Error committing unclaim changes: ${message}\n');
-					hasFailure = true;
-			}
-		}
-
-		if (invocation.output == Json && unclaimedIssues.length > 0) {
-			final writeExit = writeRenderedJsonStdout(renderBareIssuesJsonArray(unclaimedIssues));
-			if (writeExit != 0)
-				return writeExit;
-		}
-		return hasFailure ? 1 : 0;
+	function commandContext():CommandContext {
+		return {
+			output: output,
+			actor: actor,
+			terminalStyles: terminalStyles,
+			writeRenderedJsonStdout: writeRenderedJsonStdout,
+			renderBareIssuesJsonArray: renderBareIssuesJsonArray,
+			runFailure: runFailure,
+			strictReadonly: strictReadonly,
+			opensServerStore: opensServerStore,
+			readOnlyRefusal: readOnlyRefusal,
+			unavailableInBuild: unavailableInBuild,
+			withIssueQuery: runWithIssueQuery,
+			lookupIssueWithRouting: (location, id, global, query) -> switch lookupIssueWithRouting(location, id, global, query) {
+				case ReadHere(value): LookupHere(value);
+				case ReadElsewhere: LookupElsewhere;
+			},
+			runRoutedLookupRefusal: runRoutedLookupRefusal
+		};
 	}
 
 	/** The proxied route's view, after it gathered its input. */
@@ -10338,6 +10290,8 @@ final class Application {
 					case GateReadFailed(error):
 						writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(RemoteGateFailed(error), false)));
 				}
+			case ToolchainPinMismatch(_, _, _) | ToolchainPinInvalid(_, _):
+				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, true)));
 			case DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateFailed(_):
 				final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
 				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, strictReadonly(invocation, config))));

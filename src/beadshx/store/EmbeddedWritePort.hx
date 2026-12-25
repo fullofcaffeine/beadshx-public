@@ -9,6 +9,8 @@ import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.UpdateRules.UpdateIssueRequest;
 import beadshx.store.UpdateRules.UpdateTxResult;
+import beadshx.store.uow.UnitOfWorkTx;
+import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 
 /**
 	Platform-selected embedded Dolt write boundary (M09).
@@ -144,4 +146,18 @@ interface EmbeddedWritePort {
 		when `commitNow` is true (`cmd/bd/update.go:605`).
 	**/
 	function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool>;
+
+	/**
+		Runs a caller-supplied unit-of-work transaction callback inside an
+		embedded Dolt write session (Wave 0 Cut 1 / `beadshx-m10.2`).
+		Non-generic at the interface boundary for Go compatibility; domain
+		callers use `EmbeddedWriteAccess.runTx<T>`.
+	**/
+	function runUnitOfWork(beadsDir:String, databaseName:String, body:UnitOfWorkTx->UnitOfWorkBodyOutcome<Bool>, ?commitAuthor:String):StoreResult<Bool>;
+
+	/**
+		Flushes any remaining uncommitted embedded Dolt working-set tables with
+		`autoCommitMessage` when `commitNow` is true (Wave 0 Cut 1 / `beadshx-m10.2`).
+	**/
+	function finishAutoCommitPending(beadsDir:String, databaseName:String, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool>;
 }

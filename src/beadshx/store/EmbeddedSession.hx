@@ -33,6 +33,7 @@ import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 import beadshx.store.SchemaSkew.SchemaSkewChecks;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
 import beadshx.store.SchemaSkew.checkSchemaCursor;
+import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
 import haxe.io.Path;
 
 /** The step that failed before a read could run its body. */
@@ -237,6 +238,9 @@ final class EmbeddedSession {
 	}
 
 	static function openSession(beadsDir:String, selectedDatabase:String, checks:Bool, ?context:Context):EmbeddedSessionOpen {
+		final pinRefusal = checkToolchainPinBeforeOpen(beadsDir);
+		if (pinRefusal != null)
+			throw new SchemaSkewAbort(pinRefusal);
 		final config = new Config();
 		config.directory = Path.join([beadsDir, "embeddeddolt"]);
 		config.database = resolveEmbeddedDatabaseName(beadsDir, selectedDatabase);

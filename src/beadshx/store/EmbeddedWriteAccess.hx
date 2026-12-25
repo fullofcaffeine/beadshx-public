@@ -10,6 +10,8 @@ import beadshx.store.SqlDependencyWriter.DependencyEdgeInput;
 import beadshx.store.SqlDependencyWriter.DependencyRemoveInput;
 import beadshx.store.UpdateRules.UpdateIssueRequest;
 import beadshx.store.UpdateRules.UpdateTxResult;
+import beadshx.store.uow.UnitOfWorkTx;
+import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 
 /**
 	Owns platform selection for Haxe-authored embedded Dolt writes (M09).
@@ -105,6 +107,35 @@ final class EmbeddedWriteAccess {
 	public static function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool> {
 		return implementation.commitPendingUpdate(beadsDir, databaseName, actor, issueIds, commitNow);
 	}
+
+	/**
+		Runs a typed domain write callback inside one embedded Dolt unit-of-work
+		transaction without adding a new method to `EmbeddedWritePort` (Wave 0 Cut 1 / `beadshx-m10.2`).
+		Fails cleanly with `NO_CGO_EMBEDDED_ERROR` in `nocgo` builds.
+	**/
+	public static function runTx<T>(beadsDir:String, databaseName:String, body:UnitOfWorkTx->UnitOfWorkBodyOutcome<T>, ?commitAuthor:String):StoreResult<T> {
+		var captured:Null<T> = null;
+		return switch implementation.runUnitOfWork(beadsDir, databaseName, tx -> switch body(tx) {
+			case TxCommit(value, commitMessage):
+				captured = value;
+				TxCommit(true, commitMessage);
+			case TxAbort(kind, message):
+				TxAbort(kind, message);
+		}, commitAuthor) {
+			case Success(_):
+				Success(captured);
+			case Failure(message):
+				Failure(message);
+		};
+	}
+
+	/**
+		Sweeps any remaining uncommitted embedded Dolt working-set tables when
+		`commitNow` is true and `autoCommitMessage` is non-empty.
+	**/
+	public static function finishAutoCommitPending(beadsDir:String, databaseName:String, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
+		return implementation.finishAutoCommitPending(beadsDir, databaseName, commitNow, autoCommitMessage);
+	}
 }
 
 private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
@@ -183,6 +214,15 @@ private final class UnavailableEmbeddedWriter implements EmbeddedWritePort {
 	}
 
 	public function commitPendingUpdate(beadsDir:String, databaseName:String, actor:String, issueIds:Array<String>, commitNow:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function runUnitOfWork(beadsDir:String, databaseName:String, body:UnitOfWorkTx->UnitOfWorkBodyOutcome<Bool>,
+			?commitAuthor:String):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function finishAutoCommitPending(beadsDir:String, databaseName:String, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

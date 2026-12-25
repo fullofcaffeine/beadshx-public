@@ -1,0 +1,24 @@
+package beadshx.cli.commands;
+
+import beadshx.cli.Invocation;
+
+/**
+	Dispatches registered per-domain `CommandGroupSpec` handlers before falling
+	back to legacy `Application` command switches (Wave 0 Cut 1 / `beadshx-m10.2`).
+
+	Future domain lanes (M10 workflow, M11 setup/hooks, M12 schema/doctor) add
+	their own `src/beadshx/cli/commands/<Group>Command.hx` file and register one
+	entry in `GROUPS` without editing `Application.hx` command bodies.
+**/
+final class DomainCommandRouter {
+	static final GROUPS:Array<CommandGroupSpec> = [new UnclaimCommand()];
+
+	/** Dispatches `invocation` to its registered group, or returns `null` when unhandled. */
+	public static function dispatch(ctx:CommandContext, invocation:Invocation):Null<Int> {
+		for (group in GROUPS) {
+			if (group.handles(invocation.command))
+				return group.run(ctx, invocation);
+		}
+		return null;
+	}
+}

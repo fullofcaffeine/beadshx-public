@@ -1,0 +1,50 @@
+package beadshx.cli.commands;
+
+import beadshx.cli.Invocation;
+import beadshx.cli.OutputMode;
+import beadshx.cli.OutputPort;
+import beadshx.cli.TerminalStyles;
+import beadshx.config.LayeredConfig;
+import beadshx.diagnostic.Diagnostic;
+import beadshx.identity.ActorPort;
+import beadshx.store.IssueListItem;
+import beadshx.store.IssueLookup;
+import beadshx.store.IssueQueryPort;
+import beadshx.store.StoreResult;
+import beadshx.workspace.WorkspaceLocation;
+
+/**
+	Public routed lookup outcome passed from `Application` to per-domain command
+	handlers (`src/beadshx/cli/commands/`).
+**/
+enum RoutedIssueLookup {
+	/** Resolved inside the current workspace store. */
+	LookupHere(result:StoreResult<IssueLookup>);
+
+	/** Upstream would route this ID to a different repository; refuse in this build. */
+	LookupElsewhere;
+}
+
+/**
+	Confined runtime services provided by `Application` to per-domain command
+	groups (`CommandGroupSpec`).
+
+	Why: allows parallel domain lanes (`WorkflowCommands`, `SetupCommands`,
+	`SchemaCommands`, etc.) to implement complete CLI handlers in disjoint files
+	without importing or editing `Application.hx` (Wave 0 Cut 1 / `beadshx-m10.2`).
+**/
+typedef CommandContext = {
+	final output:OutputPort;
+	final actor:ActorPort;
+	final terminalStyles:() -> TerminalStyles;
+	final writeRenderedJsonStdout:StoreResult<String>->Int;
+	final renderBareIssuesJsonArray:Array<IssueListItem>->StoreResult<String>;
+	final runFailure:(OutputMode, Diagnostic) -> Int;
+	final strictReadonly:(Invocation, LayeredConfig) -> Bool;
+	final opensServerStore:WorkspaceLocation->Bool;
+	final readOnlyRefusal:(String, Bool) -> Diagnostic;
+	final unavailableInBuild:String->Diagnostic;
+	final withIssueQuery:(Invocation, (IssueQueryPort, WorkspaceLocation) -> Int) -> Int;
+	final lookupIssueWithRouting:(WorkspaceLocation, String, Bool, IssueQueryPort) -> RoutedIssueLookup;
+	final runRoutedLookupRefusal:Invocation->Int;
+}

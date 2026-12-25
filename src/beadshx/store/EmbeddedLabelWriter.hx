@@ -11,6 +11,7 @@ import beadshx.store.UpdateRules.UpdateIssueRequest;
 import beadshx.store.UpdateRules.UpdateTxResult;
 import beadshx.store.uow.EmbeddedWriteSession;
 import beadshx.store.uow.EmbeddedWriteSession.EmbeddedWriteConfig;
+import beadshx.store.uow.UnitOfWorkTx;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
@@ -62,7 +63,7 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 			case UoWFailed(failure):
 				return Failure(failure.formattedMessage());
 		}
-		return finishAutoCommitPending(cfg, commitNow, autoCommitMessage);
+		return finishPendingCommit(cfg, commitNow, autoCommitMessage);
 	}
 
 	public function removeDependency(beadsDir:String, databaseName:String, issueId:String, dependsOnId:String, actor:String, commitNow:Bool,
@@ -78,10 +79,10 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 			case UoWFailed(failure):
 				return Failure(failure.formattedMessage());
 		}
-		return finishAutoCommitPending(cfg, commitNow, autoCommitMessage);
+		return finishPendingCommit(cfg, commitNow, autoCommitMessage);
 	}
 
-	static function finishAutoCommitPending(cfg:EmbeddedWriteConfig, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
+	static function finishPendingCommit(cfg:EmbeddedWriteConfig, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
 		if (!commitNow || autoCommitMessage == null || autoCommitMessage == "")
 			return Success(true);
 		return switch EmbeddedWriteSession.commitPending(cfg, autoCommitMessage) {
@@ -136,7 +137,7 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 		};
 		final hasEdges = request.parentId != "" || request.dependencies.length > 0 || request.waitsFor != null;
 		final autoCommitMessage = hasEdges ? SqlDependencyWriter.formatDoltAutoCommitMessage("create", request.actor, []) : 'bd: create ${created.id}';
-		return switch finishAutoCommitPending(cfg, commitNow, autoCommitMessage) {
+		return switch finishPendingCommit(cfg, commitNow, autoCommitMessage) {
 			case Success(_):
 				Success(created);
 			case Failure(message):
@@ -158,7 +159,7 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 				return Failure(failure.formattedMessage());
 		};
 		final autoCommitMessage = SqlDependencyWriter.formatDoltAutoCommitMessage("create", request.actor, []);
-		return switch finishAutoCommitPending(cfg, commitNow, autoCommitMessage) {
+		return switch finishPendingCommit(cfg, commitNow, autoCommitMessage) {
 			case Success(_):
 				Success(created);
 			case Failure(message):
@@ -305,6 +306,35 @@ final class EmbeddedLabelWriter implements EmbeddedWritePort {
 			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
 		};
 		final message = SqlDependencyWriter.formatDoltAutoCommitMessage("update", actor, issueIds);
-		return finishAutoCommitPending(cfg, commitNow, message);
+		return finishPendingCommit(cfg, commitNow, message);
+	}
+
+	public function runUnitOfWork(beadsDir:String, databaseName:String, body:UnitOfWorkTx->UnitOfWorkBodyOutcome<Bool>,
+			?commitAuthor:String):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = commitAuthor != null ? {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY,
+			commitAuthor: commitAuthor
+		} : {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+			};
+		return switch EmbeddedWriteSession.run(cfg, body) {
+			case UoWCommitted(value, _, _):
+				Success(value);
+			case UoWFailed(failure):
+				Failure(failure.formattedMessage());
+		};
+	}
+
+	public function finishAutoCommitPending(beadsDir:String, databaseName:String, commitNow:Bool, autoCommitMessage:Null<String>):StoreResult<Bool> {
+		final cfg:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
+		return finishPendingCommit(cfg, commitNow, autoCommitMessage);
 	}
 }

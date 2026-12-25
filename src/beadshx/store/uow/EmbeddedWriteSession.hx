@@ -15,7 +15,9 @@ import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.EmbeddedSession;
 import beadshx.store.InvalidDatabaseName;
 import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
+import beadshx.store.SchemaSkew.SchemaSkewAbort;
 import beadshx.store.SchemaSkew.SchemaSkewChecks;
+import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
 import beadshx.store.uow.SqlUnitOfWorkRunner.AttemptOpenResult;
 import beadshx.store.uow.SqlUnitOfWorkRunner.UnitOfWorkRunOptions;
 import beadshx.store.uow.SqlWriteBoundary.WriteDB;
@@ -83,6 +85,11 @@ final class EmbeddedWriteSession {
 			if (validationError != null)
 				return UoWFailed(new UnitOfWorkFailure(ValidationFailed, validationError, false));
 		}
+
+		// Enforce .beads-toolchain schema= pin BEFORE opening or auto-migrating embeddeddolt (BHX-M12-11).
+		final pinRefusal = checkToolchainPinBeforeOpen(config.beadsDir);
+		if (pinRefusal != null)
+			throw new SchemaSkewAbort(pinRefusal);
 
 		// Enforce schema skew & remote-migrate gate before opening a writable handle (ADR 0009 step 3).
 		if (config.skipSchemaCheck != true && !SchemaSkewChecks.isChecked(config.beadsDir)) {

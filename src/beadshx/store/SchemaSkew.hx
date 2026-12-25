@@ -4,6 +4,7 @@ import beadshx.store.RemoteMigrateGate.RemoteGateOutcome;
 import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
 import beadshx.store.RemoteMigrateGate.remoteGateError;
+import beadshx.store.ToolchainSchemaPin;
 
 /**
 	Upstream `schema.LatestVersion()` in the pinned v1.2.1 binary: the highest
@@ -38,6 +39,12 @@ enum SchemaSkewRefusal {
 
 	/** A read of upstream's remote-migrate gate failed: `remote-migrate gate: ...`. */
 	RemoteGateFailed(error:String);
+
+	/** Workspace `.beads-toolchain` pins a different `schema=<N>` than this binary (BHX-M12-11). */
+	ToolchainPinMismatch(pinnedVersion:Int, binaryVersion:Int, pinPath:String);
+
+	/** Workspace `.beads-toolchain` could not be read or contained a malformed `schema=` pin (BHX-M12-11). */
+	ToolchainPinInvalid(error:String, pinPath:String);
 }
 
 /** How upstream's pre-run opens the embedded store for the command (cmd/bd/store_factory.go). */
@@ -120,6 +127,21 @@ final class SchemaSkewBoundary {
 	}
 }
 
+/** Checks the workspace `.beads-toolchain` pin before opening Dolt, converting refusals into `SchemaSkewRefusal`. */
+function checkToolchainPinBeforeOpen(beadsDir:String):Null<SchemaSkewRefusal> {
+	return switch ToolchainSchemaPin.checkToolchainSchemaPin(beadsDir, BINARY_SCHEMA_VERSION) {
+		case PinAllowed:
+			null;
+		case PinAllowedWithWarning(warning):
+			SchemaSkewWarning.hold(warning);
+			null;
+		case PinMismatch(pinned, binary, label):
+			ToolchainPinMismatch(pinned, binary, label);
+		case PinInvalid(reason, label):
+			ToolchainPinInvalid(reason, label);
+	};
+}
+
 /** Upstream's `Error()` text of each refusal. */
 function schemaSkewRefusalError(refusal:SchemaSkewRefusal):String {
 	return switch refusal {
@@ -139,6 +161,10 @@ function schemaSkewRefusalError(refusal:SchemaSkewRefusal):String {
 			"the remote-migrate gate would let upstream write";
 		case RemoteGateFailed(error):
 			error;
+		case ToolchainPinMismatch(pinned, binary, _):
+			ToolchainSchemaPin.formatPinMismatchMessage(pinned, binary);
+		case ToolchainPinInvalid(error, _):
+			ToolchainSchemaPin.formatPinInvalidMessage(error);
 	};
 }
 
@@ -163,7 +189,8 @@ function schemaSkewOpenError(refusal:SchemaSkewRefusal, strictOpen:Bool):String 
 		// Only the plain open runs the gate.
 		case RemoteGateFailed(_):
 			'embeddeddolt: init schema: ${schemaSkewRefusalError(refusal)}';
-		case DatabaseAhead(_, _) | DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateStopped(_) | RemoteGateWouldWrite(_):
+		case DatabaseAhead(_, _) | DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateStopped(_) | RemoteGateWouldWrite(_) |
+			ToolchainPinMismatch(_, _, _) | ToolchainPinInvalid(_, _):
 			schemaSkewRefusalError(refusal);
 	};
 }
