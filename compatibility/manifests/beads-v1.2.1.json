@@ -74,7 +74,7 @@
       "path": "compatibility/native-pressure/policy.json",
       "encoding": "json",
       "schemaVersion": 1,
-      "sha256": "1c76b362f0a572771ddab94772071dd021617ebc01ad2301942740f821f35d54",
+      "sha256": "f67a86c4a56daa4e50023ca1c093609d1bc3c5fbe155949a50a30b77f9e9ac98",
       "commitPointer": "/compatibilityTarget/commit"
     },
     {
