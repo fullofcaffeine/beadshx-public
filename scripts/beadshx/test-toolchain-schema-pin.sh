@@ -9,6 +9,10 @@ set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 candidate="${1:-$repository_root/build/bin/bdhx}"
+case "$candidate" in
+	/*) ;;
+	*) candidate="$PWD/$candidate" ;;
+esac
 
 if [[ ! -x "$candidate" ]]; then
 	printf 'bdhx binary is missing or not executable: %s\n' "$candidate" >&2
