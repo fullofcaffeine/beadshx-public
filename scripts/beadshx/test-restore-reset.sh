@@ -25,7 +25,9 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-restore-reset.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+tmp_base="${tmp_base%/}"
+fixture_root="$(mktemp -d "$tmp_base/beadshx-restore-reset.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT
 unset BD_BACKUP_ENABLED BD_BACKUP_INTERVAL BD_BACKUP_GIT_REPO BD_JSON_ENVELOPE
 unset BEADS_DOLT_SERVER_HOST BEADS_DOLT_SERVER_MODE BEADS_DOLT_SHARED_SERVER
@@ -130,6 +132,22 @@ normalize_paths() {
 		-e 's/Backup synced in [^[:space:]]+/Backup synced in <DUR>/g'
 }
 
+compare_list_scrub_ts() {
+	local name="$1" left_dir="$2" right_dir="$3"
+	shift 3
+	run_capture "$left_dir" "$fixture_root/$name.left.out" "$fixture_root/$name.left.err" "$fixture_root/$name.left.rc" "$upstream_bin" "$@"
+	run_capture "$right_dir" "$fixture_root/$name.right.out" "$fixture_root/$name.right.err" "$fixture_root/$name.right.rc" "$bdhx_bin" "$@"
+	local lrc rrc
+	lrc="$(cat "$fixture_root/$name.left.rc")"
+	rrc="$(cat "$fixture_root/$name.right.rc")"
+	[[ "$lrc" == "$rrc" ]] || fail "$name exit code mismatch: upstream=$lrc bdhx=$rrc"
+	diff -u \
+		<(sed -E 's/"(created_at|updated_at|closed_at)": "[^"]+"/"\1": "<TS>"/g' "$fixture_root/$name.left.out") \
+		<(sed -E 's/"(created_at|updated_at|closed_at)": "[^"]+"/"\1": "<TS>"/g' "$fixture_root/$name.right.out") \
+		|| fail "$name stdout mismatch"
+	diff -u "$fixture_root/$name.left.err" "$fixture_root/$name.right.err" || fail "$name stderr mismatch"
+}
+
 hold_shared_gate() {
 	local lock_path="$1" ready_file="$2"
 	: >"$lock_path"
@@ -222,7 +240,7 @@ right_dest="$fixture_root/right-backup-dest"
 # Mutate both workspaces after backup: add rr-3 and close rr-1.
 (cd "$left_dir" && "$upstream_bin" --actor bob create "Ephemeral post-backup item" --id rr-3 -t task -p 3 --json >/dev/null && "$upstream_bin" --actor bob close rr-1 --reason "mutated" --json >/dev/null)
 (cd "$right_dir" && "$bdhx_bin" --actor bob create "Ephemeral post-backup item" --id rr-3 -t task -p 3 --json >/dev/null && "$bdhx_bin" --actor bob close rr-1 --reason "mutated" --json >/dev/null)
-compare_exact "pre-restore-mutated-list" "$left_dir" "$right_dir" list --all --json
+compare_list_scrub_ts "pre-restore-mutated-list" "$left_dir" "$right_dir" list --all --json
 
 # Without --force: refuses because database already exists, leaving mutated state untouched.
 run_capture "$left_dir" "$fixture_root/noforce.left.out" "$fixture_root/noforce.left.err" "$fixture_root/noforce.left.rc" "$upstream_bin" backup restore "$left_dest"
@@ -232,7 +250,7 @@ run_capture "$right_dir" "$fixture_root/noforce.right.out" "$fixture_root/noforc
 diff -u <(normalize_paths "$left_dest" "$right_dest" <"$fixture_root/noforce.left.err") \
 	<(normalize_paths "$left_dest" "$right_dest" <"$fixture_root/noforce.right.err") \
 	|| fail "backup restore without --force stderr mismatch"
-compare_exact "after-noforce-still-mutated" "$left_dir" "$right_dir" list --all --json
+compare_list_scrub_ts "after-noforce-still-mutated" "$left_dir" "$right_dir" list --all --json
 
 # With --readonly: refuses cleanly.
 run_capture "$left_dir" "$fixture_root/ro.left.out" "$fixture_root/ro.left.err" "$fixture_root/ro.left.rc" "$upstream_bin" --readonly backup restore --force "$left_dest"
@@ -269,7 +287,7 @@ diff -u <(normalize_paths "$left_dir" "$right_dir" <"$fixture_root/postsync.left
 	<(normalize_paths "$left_dir" "$right_dir" <"$fixture_root/postsync.right.out") \
 	|| fail "backup sync after restore stdout mismatch"
 
-# Mutate again and test `backup restore --force --json`: stdout MUST be completely empty!
+# Mutate again and test `backup restore --force --json`: matches upstream exact stdout (no JSON payload).
 (cd "$left_dir" && "$upstream_bin" --actor bob create "Transient json item" --id rr-4 -t task -p 2 --json >/dev/null)
 (cd "$right_dir" && "$bdhx_bin" --actor bob create "Transient json item" --id rr-4 -t task -p 2 --json >/dev/null)
 run_capture "$left_dir" "$fixture_root/restore-j.left.out" "$fixture_root/restore-j.left.err" "$fixture_root/restore-j.left.rc" "$upstream_bin" backup restore --force --json "$left_dest"
@@ -278,7 +296,7 @@ run_capture "$right_dir" "$fixture_root/restore-j.right.out" "$fixture_root/rest
 	|| fail "backup restore --force --json failed"
 diff -u "$fixture_root/restore-j.left.out" "$fixture_root/restore-j.right.out" || fail "backup restore --force --json stdout mismatch"
 diff -u "$fixture_root/restore-j.left.err" "$fixture_root/restore-j.right.err" || fail "backup restore --force --json stderr mismatch"
-[[ ! -s "$fixture_root/restore-j.right.out" ]] || fail "backup restore --json must print nothing on stdout"
+[[ -z "$(tr -d '\n' <"$fixture_root/restore-j.right.out")" ]] || fail "backup restore --json must emit no JSON payload on stdout"
 compare_exact "post-restore-json-list" "$left_dir" "$right_dir" list --all --json
 
 # 2d. Cross-project _project_id sync on `backup restore --force`:

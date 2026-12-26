@@ -20,7 +20,9 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-backup.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+tmp_base="${tmp_base%/}"
+fixture_root="$(mktemp -d "$tmp_base/beadshx-backup.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT
 unset BD_BACKUP_ENABLED BD_BACKUP_INTERVAL BD_BACKUP_GIT_REPO BD_JSON_ENVELOPE
 unset BEADS_DOLT_SERVER_HOST BEADS_DOLT_SERVER_MODE BEADS_DOLT_SHARED_SERVER
@@ -118,12 +120,13 @@ normalize_human_status() {
 		-e 's/Backup synced in [^[:space:]]+/Backup synced in <DUR>/g' \
 		-e 's/Database size: [0-9.]+ [KMGTP]?B/Database size: <SIZE>/g' \
 		-e 's/Dolt commit: [0-9a-z]+/Dolt commit: <HASH>/g' \
+		-e "s|/private$fixture_root|$fixture_root|g" \
 		-e "s|$fixture_root/auto-left|<AUTO>|g" \
 		-e "s|$fixture_root/auto-right|<AUTO>|g" \
-		-e "s|$fixture_root/left-dest|<DEST>|g" \
-		-e "s|$fixture_root/right-dest|<DEST>|g" \
 		-e "s|$fixture_root/left-dest2|<DEST2>|g" \
 		-e "s|$fixture_root/right-dest2|<DEST2>|g" \
+		-e "s|$fixture_root/left-dest|<DEST>|g" \
+		-e "s|$fixture_root/right-dest|<DEST>|g" \
 		-e "s|$fixture_root/left|<WORK>|g" \
 		-e "s|$fixture_root/right|<WORK>|g"
 }
