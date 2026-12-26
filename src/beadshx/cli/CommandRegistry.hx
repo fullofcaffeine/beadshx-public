@@ -68,6 +68,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"hooks list",
 	"hooks run",
 	"hooks uninstall",
+	"import",
 	"info",
 	"label",
 	"label add",

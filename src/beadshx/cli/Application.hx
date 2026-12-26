@@ -283,6 +283,7 @@ import beadshx.cli.HooksView.hooksInstallHelp;
 import beadshx.cli.HooksView.hooksListHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
 import beadshx.cli.HooksView.hooksUninstallHelp;
+import beadshx.cli.ImportView.importHelp;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.TodoView.quickHelp;
 import beadshx.cli.TodoView.todoAddHelp;
@@ -948,9 +949,9 @@ final class Application {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				HooksList | EventsTail | EventsExport | Export | TodoList: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Types | Statuses |
-				Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo |
-				TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Types |
+				Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick |
+				Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -966,7 +967,8 @@ final class Application {
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
 		if (strictReadonly(invocation, config))
 			return StrictReadOnlyOpen;
-		return isReadOnlyCommand(invocation.command) ? ReadOnlyCommandOpen : PlainOpen;
+		return (isReadOnlyCommand(invocation.command)
+			|| (invocation.command == Import && invocation.importReq.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
 	}
 
 	static function usesStore(command:Command):Bool {
@@ -974,7 +976,8 @@ final class Application {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
 				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
-				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
+				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import |
+				Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun: false;
 		};
 	}
@@ -1018,6 +1021,7 @@ final class Application {
 			case HooksUninstall: "uninstall";
 			case HooksList: "list";
 			case HooksRun: "run";
+			case Import: "import";
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
@@ -1084,8 +1088,8 @@ final class Application {
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Hooks | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo | Unclaim | Update | Snapshot |
-				RootHelp | Version | Where:
+				History | Hooks | Import | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo | Unclaim | Update |
+				Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1242,7 +1246,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11363,6 +11367,7 @@ final class Application {
 			case HooksUninstall: hooksUninstallHelp(upstreamGlobalFlags());
 			case HooksList: hooksListHelp(upstreamGlobalFlags());
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
+			case Import: importHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());

@@ -189,6 +189,7 @@ private enum ExpectedValue {
 	ExportExcludeOwner;
 	TodoDescription;
 	TodoReason;
+	ImportInput;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -633,6 +634,10 @@ final class Parser {
 		var hooksInstallShared = false;
 		var hooksInstallChain = false;
 		var hooksInstallBeads = false;
+		var importInput = "";
+		var importDryRun = false;
+		var importDedup = false;
+		var importAllowStale = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -734,6 +739,7 @@ final class Parser {
 		final todoSubcommand = todoCommand ? searchTodoSubcommand(args, commandIndex) : "";
 		final todoAddCommand = todoCommand && todoSubcommand == "add";
 		final todoDoneCommand = todoCommand && todoSubcommand == "done";
+		final importCommand = commandIndex >= 0 && args[commandIndex] == "import";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1058,6 +1064,8 @@ final class Parser {
 						todoDescription = argument;
 					case TodoReason:
 						todoReason = argument;
+					case ImportInput:
+						importInput = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1069,7 +1077,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand) {
+					updateCommand, exportCommand, importCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1097,7 +1105,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1482,6 +1490,7 @@ final class Parser {
 						createSilent = enabled;
 					case "--dry-run":
 						createDryRun = enabled;
+						importDryRun = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -2063,6 +2072,25 @@ final class Parser {
 					exportNoMemories = value;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--input=")) {
+				useCommandFlag("--input");
+				importInput = argument.substr(8);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--dedup=")) {
+				useCommandFlag("--dedup");
+				final value = booleanValue("--dedup", argument.substr(8));
+				if (value != null)
+					importDedup = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--allow-stale=")) {
+				useCommandFlag("--allow-stale");
+				final value = booleanValue("--allow-stale", argument.substr(14));
+				if (value != null)
+					importAllowStale = value;
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--verbose=")) {
 				final value = booleanValue("--verbose", argument.substr(10));
 				if (value != null) {
@@ -2244,6 +2272,7 @@ final class Parser {
 				case "--dry-run":
 					useCommandFlag(argument);
 					createDryRun = true;
+					importDryRun = true;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -2692,6 +2721,15 @@ final class Parser {
 				case "--exclude-owner":
 					useCommandFlag(argument);
 					expectedValue = ExportExcludeOwner;
+				case "--input" | "-i":
+					useCommandFlag(argument);
+					expectedValue = ImportInput;
+				case "--dedup":
+					useCommandFlag(argument);
+					importDedup = true;
+				case "--allow-stale":
+					useCommandFlag(argument);
+					importAllowStale = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
@@ -3316,6 +3354,13 @@ final class Parser {
 					excludeOwners: [],
 					verbose: false
 				},
+				importReq: {
+					positionalArgs: [],
+					inputPath: "",
+					dryRun: false,
+					dedup: false,
+					allowStale: false
+				},
 				hooksRun: {hookName: "", hookArgs: []},
 				quick: {
 					titleArgs: [],
@@ -3845,6 +3890,13 @@ final class Parser {
 					excludeOwners: exportExcludeOwners,
 					verbose: exportVerbose
 				},
+				importReq: {
+					positionalArgs: name == "import" ? positional.slice(1) : [],
+					inputPath: importInput,
+					dryRun: importDryRun,
+					dedup: importDedup,
+					allowStale: importAllowStale
+				},
 				hooksRun: {
 					hookName: name == "hooks" && positional.length > 2 && positional[1] == "run" ? positional[2] : "",
 					hookArgs: name == "hooks" && positional.length > 3 && positional[1] == "run" ? positional.slice(3) : []},
@@ -4132,6 +4184,8 @@ final class Parser {
 					return parsedCommand(Command.Todo);
 			}
 		}
+		if (name == "import")
+			return parsedCommand(Command.Import);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -4453,9 +4507,9 @@ final class Parser {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -v is unknown on export (shadowed by local --verbose). */
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
@@ -4463,6 +4517,7 @@ final class Parser {
 			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
+			case "i": importCommand ? ValueShorthand : UnknownShorthand;
 			case "v": exportCommand ? UnknownShorthand : BooleanShorthand;
 			case "h" | "u" | "w" | "q" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
@@ -4482,7 +4537,7 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -4491,7 +4546,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand) {
+				updateCommand, exportCommand, importCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -4576,8 +4631,9 @@ final class Parser {
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
+			case "--dry-run": !isCreate && name != "import";
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
-				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels": !isCreate;
+				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -4604,6 +4660,7 @@ final class Parser {
 			case "-r" if (name == "unclaim"): false;
 			case "--claim": name != "ready" && name != "update";
 			case "--output" | "-o" | "--scrub" | "--include-memories" | "--no-memories" | "--exclude-owner": name != "export";
+			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
 			case _:

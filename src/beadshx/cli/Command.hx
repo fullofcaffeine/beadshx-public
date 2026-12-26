@@ -37,6 +37,7 @@ enum Command {
 	HooksUninstall;
 	HooksList;
 	HooksRun;
+	Import;
 	Events;
 	EventsTail;
 	EventsExport;

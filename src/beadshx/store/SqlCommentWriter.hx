@@ -121,6 +121,72 @@ final class SqlCommentWriter {
 		};
 	}
 
+	/**
+		Persists one imported comment inside `tx`, mirroring upstream
+		`issueops.PersistComments` (`internal/storage/issueops/create.go:781-848`):
+		- Missing `createdAtText` stamps via `nextLiveCommentTime`.
+		- Empty `commentId` uses `insertDerivedComment` (content-derived UUIDv5
+		  collapsing onto an identical existing row).
+		- Non-empty `commentId` preserves the incoming ID and deduplicates by
+		  `(issue_id, author, created_at, text)`.
+		Returns `Success(true)` when a new comment row was inserted.
+	**/
+	public static function persistImportCommentInTx(tx:UnitOfWorkTx, commentTable:String, issueId:String, commentId:String, author:String, text:String,
+			createdAtText:Null<String>, now:Time):StoreResult<Bool> {
+		final effectiveCreatedAt = if (createdAtText != null && createdAtText != "") {
+			createdAtText;
+		} else {
+			final oneSecond = TimePkg.duration(ONE_SECOND_NANOS);
+			final base = now.utc().truncate(oneSecond);
+			switch nextLiveCommentTime(tx, commentTable, issueId, base) {
+				case NextTimeValue(stamped): stamped.utc().format(AUX_TIME_LAYOUT);
+				case NextTimeError(message): return Failure('failed to insert comment for $issueId: $message');
+			}
+		};
+
+		if (commentId == "") {
+			return switch insertDerivedComment(tx, commentTable, issueId, author, text, effectiveCreatedAt) {
+				case CommentInsertError(message):
+					Failure('failed to insert comment for $issueId: $message');
+				case CommentInserted(_, existed):
+					Success(!existed);
+			};
+		}
+
+		final checkQuery = tx.queryNative('SELECT COUNT(*) FROM $commentTable WHERE issue_id = ? AND author = ? AND created_at = ? AND text = ?', issueId,
+			author, effectiveCreatedAt, text);
+		if (checkQuery.error != null)
+			return Failure('failed to check comment existence for $issueId: ${checkQuery.error.text()}');
+		final rows = checkQuery.rows;
+		var existsCount = 0;
+		if (rows.next()) {
+			final cell = new beadshx.nativeextern.database.sql.NullInt64();
+			final scanErr = rows.scanNative(cell);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('failed to check comment existence for $issueId: ${scanErr.text()}');
+			}
+			if (cell.valid) {
+				final parsed = Std.parseInt(NativeIntegers.fromInt64(cell.value).wireValue());
+				existsCount = parsed != null ? parsed : 0;
+			}
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('failed to check comment existence for $issueId: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('failed to check comment existence for $issueId: ${closeErr.text()}');
+		if (existsCount > 0)
+			return Success(false);
+
+		final inserted = tx.execNative('INSERT INTO $commentTable (id, issue_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)', commentId, issueId,
+			author, text, effectiveCreatedAt);
+		if (inserted.error != null)
+			return Failure('failed to insert comment for $issueId: ${inserted.error.text()}');
+		return Success(true);
+	}
+
 	/** Resolves whether `issueId` lives in `wisps` or `issues` inside `tx`. */
 	static function resolveIssuePlane(tx:UnitOfWorkTx, issueId:String):CommentPlaneLookup {
 		// Check wisps first, matching upstream IsActiveWispInTx + resolveCommentPlaneInTx.
