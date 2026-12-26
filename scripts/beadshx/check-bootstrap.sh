@@ -27,6 +27,7 @@ baseline="$(jq -er '.compatibilityTarget.commit' \
 ./scripts/beadshx/test-setup-haxe-worktree.sh
 ./scripts/beadshx/check-program-ledger.sh
 ./scripts/beadshx/test-data-safety.sh
+./scripts/beadshx/test-m09-qualification-verifier.sh
 ./scripts/beadshx/test-command-surface.sh
 ./scripts/beadshx/test-generated-governance.sh
 ./scripts/beadshx/test-release-identity.sh

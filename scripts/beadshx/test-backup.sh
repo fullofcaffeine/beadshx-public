@@ -331,6 +331,17 @@ compare_exact "auto-readonly" "$auto_left" "$auto_right" --readonly status
 [[ ! -e "$auto_left/.beads/backup/backup_state.json" && ! -e "$auto_right/.beads/backup/backup_state.json" ]] \
 	|| fail "auto-backup ran under --readonly"
 
+# 7d2. Preview --dry-run commands must NEVER trigger post-run auto-backup or create .beads/backup.
+run_capture "$auto_right" "$fixture_root/auto-create-dry.right.out" "$fixture_root/auto-create-dry.right.err" "$fixture_root/auto-create-dry.right.rc" "$bdhx_bin" create "Preview dry-run item" --dry-run
+[[ "$(cat "$fixture_root/auto-create-dry.right.rc")" == "0" ]] || fail "create --dry-run failed in auto-backup repo"
+[[ ! -e "$auto_right/.beads/backup" ]] || fail "create --dry-run unexpectedly created .beads/backup"
+
+preview_jsonl="$fixture_root/preview-import.jsonl"
+printf '{"id":"bk-preview","title":"Preview import item","status":"open","priority":2,"issue_type":"task"}\n' >"$preview_jsonl"
+run_capture "$auto_right" "$fixture_root/auto-import-dry.right.out" "$fixture_root/auto-import-dry.right.err" "$fixture_root/auto-import-dry.right.rc" "$bdhx_bin" import --dry-run "$preview_jsonl"
+[[ "$(cat "$fixture_root/auto-import-dry.right.rc")" == "0" ]] || fail "import --dry-run failed in auto-backup repo"
+[[ ! -e "$auto_right/.beads/backup" ]] || fail "import --dry-run unexpectedly created .beads/backup"
+
 # 7e. Default backup.enabled + git remote triggers auto-backup on post-run!
 compare_exact "auto-remote-enabled" "$auto_left" "$auto_right" status
 [[ -f "$auto_left/.beads/backup/backup_state.json" ]] || fail "upstream did not write auto-backup state"
@@ -354,5 +365,39 @@ diff -u <(normalize_human_status <"$fixture_root/conflict.left.out") <(normalize
 	|| fail "address-conflict backup init stdout mismatch"
 diff -u "$fixture_root/conflict.left.err" "$fixture_root/conflict.right.err" \
 	|| fail "address-conflict backup init stderr mismatch"
+
+# 8. Symlinked .beads/backup directory (live and dangling) is refused cleanly without writing to external target.
+sym_live_repo="$fixture_root/sym-backup-live"
+sym_victim_dir="$fixture_root/sym-backup-victim"
+mkdir -p "$sym_victim_dir"
+cp -a "$seed_dir" "$sym_live_repo"
+git -C "$sym_live_repo" remote add origin https://example.invalid/team/repo.git
+rm -rf "$sym_live_repo/.beads/backup"
+ln -s "$sym_victim_dir" "$sym_live_repo/.beads/backup"
+
+run_capture "$sym_live_repo" "$fixture_root/sym-status-live.out" "$fixture_root/sym-status-live.err" "$fixture_root/sym-status-live.rc" "$bdhx_bin" backup status
+[[ "$(cat "$fixture_root/sym-status-live.rc")" != "0" ]] || fail "backup status must refuse live .beads/backup symlink"
+grep -qi "symlink" "$fixture_root/sym-status-live.err" || fail "backup status symlink refusal missing symlink diagnostic"
+[[ -z "$(ls -A "$sym_victim_dir")" ]] || fail "backup status wrote through live .beads/backup symlink"
+
+run_capture "$sym_live_repo" "$fixture_root/sym-auto-live.out" "$fixture_root/sym-auto-live.err" "$fixture_root/sym-auto-live.rc" "$bdhx_bin" status
+[[ "$(cat "$fixture_root/sym-auto-live.rc")" == "0" ]] || fail "status should succeed while skipping symlinked auto-backup"
+grep -qi "symlink" "$fixture_root/sym-auto-live.err" || fail "auto-backup symlink refusal missing warning diagnostic"
+[[ -z "$(ls -A "$sym_victim_dir")" ]] || fail "auto-backup wrote through live .beads/backup symlink"
+
+sym_dangling_repo="$fixture_root/sym-backup-dangling"
+sym_dangling_target="$fixture_root/sym-backup-dangling-target"
+cp -a "$seed_dir" "$sym_dangling_repo"
+git -C "$sym_dangling_repo" remote add origin https://example.invalid/team/repo.git
+rm -rf "$sym_dangling_repo/.beads/backup"
+ln -s "$sym_dangling_target" "$sym_dangling_repo/.beads/backup"
+
+run_capture "$sym_dangling_repo" "$fixture_root/sym-status-dangling.out" "$fixture_root/sym-status-dangling.err" "$fixture_root/sym-status-dangling.rc" "$bdhx_bin" backup status
+[[ "$(cat "$fixture_root/sym-status-dangling.rc")" != "0" ]] || fail "backup status must refuse dangling .beads/backup symlink"
+[[ ! -e "$sym_dangling_target" ]] || fail "backup status created target of dangling .beads/backup symlink"
+
+run_capture "$sym_dangling_repo" "$fixture_root/sym-auto-dangling.out" "$fixture_root/sym-auto-dangling.err" "$fixture_root/sym-auto-dangling.rc" "$bdhx_bin" status
+[[ "$(cat "$fixture_root/sym-auto-dangling.rc")" == "0" ]] || fail "status should succeed while skipping dangling symlinked auto-backup"
+[[ ! -e "$sym_dangling_target" ]] || fail "auto-backup created target of dangling .beads/backup symlink"
 
 printf 'BeadsHX backup differential parity: PASS\n'

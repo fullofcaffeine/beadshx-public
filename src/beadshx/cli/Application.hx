@@ -929,7 +929,7 @@ final class Application {
 	function postRunLookups(invocation:Invocation):Void {
 		final location = boundWorkspace;
 		final canAutoBackup = location != null && !location.proxiedServer && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped
-			&& invocation.command != AdminReset;
+			&& invocation.command != AdminReset && !isPreviewInvocation(invocation);
 		if (!canAutoBackup && lookups.followsNothing() && !debugLogging)
 			return;
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
@@ -965,6 +965,20 @@ final class Application {
 	}
 
 	/**
+		Reports whether `invocation` is a non-mutating preview invocation
+		(`create --dry-run`, `import --dry-run`, or `admin reset` without `--force`)
+		that must never run post-run auto-backup or events-journal pruning.
+	**/
+	static function isPreviewInvocation(invocation:Invocation):Bool {
+		return switch invocation.command {
+			case Create: invocation.create.dryRun;
+			case Import: invocation.importReq.dryRun;
+			case AdminReset: !invocation.resetForce;
+			case _: false;
+		};
+	}
+
+	/**
 		Upstream shouldAutoPruneEventsJournal (cmd/bd/events_journal.go:145-156)
 		for a command that may run maintenance: not one of upstream's read-only
 		commands by cobra's leaf name (readOnlyCommands, cmd/bd/main.go:155-172),
@@ -972,11 +986,7 @@ final class Application {
 	**/
 	static function prunesEventsJournal(invocation:Invocation):Bool {
 		final command = invocation.command;
-		if (command == Events || isReadOnlyCommand(command))
-			return false;
-		if (command == Import && invocation.importReq.dryRun)
-			return false;
-		if (command == Create && invocation.create.dryRun)
+		if (command == Events || isReadOnlyCommand(command) || isPreviewInvocation(invocation))
 			return false;
 		return true;
 	}
@@ -1007,7 +1017,8 @@ final class Application {
 		if (strictReadonly(invocation, config))
 			return StrictReadOnlyOpen;
 		return (isReadOnlyCommand(invocation.command)
-			|| (invocation.command == Import && invocation.importReq.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
+			|| (invocation.command == Import && invocation.importReq.dryRun)
+			|| (invocation.command == Create && invocation.create.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
 	}
 
 	static function usesStore(command:Command):Bool {

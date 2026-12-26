@@ -13,6 +13,7 @@ import beadshx.nativeextern.syscall.SyscallPkg;
 import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.AtomicFileWriter;
+import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.JsonValue.GoJsonFieldKind;
 import beadshx.store.JsonValue.GoJsonStruct;
 import beadshx.store.JsonValue.decodeGoStruct;
@@ -206,8 +207,12 @@ final class WorkspaceGate {
 		@return Exclusive acquisition outcome with an idempotent release handle on success.
 	**/
 	public static function takeExclusive(beadsDir:String, config:LayeredConfig, reason:String, quiet:Bool, writeStderr:String->Void):ExclusiveGateOutcome {
-		if (OsPkg.stat(beadsDir).value2 != null)
-			return ExclusiveGatesHeld(null);
+		final statErr = OsPkg.stat(beadsDir).value2;
+		if (statErr != null) {
+			if (OsPkg.isNotExist(statErr))
+				return ExclusiveGatesHeld(null);
+			return ExclusiveGatesFailed(exclusiveGateError('stat ${beadsDir}: ${statErr.text()}'));
+		}
 		final paths = switch gatePlan(beadsDir, config) {
 			case GatePaths(paths): paths;
 			case GatePlanFailed(error): return ExclusiveGatesFailed(exclusiveGateError(error));
@@ -293,21 +298,22 @@ final class WorkspaceGate {
 
 	/** Plans the workspace gate path plus existing physical roots and `extraRoots` for bootstrap/init locking. */
 	static function exclusiveGatePlan(beadsDir:String, config:LayeredConfig, extraRoots:Array<String>):GatePlan {
+		if (goTrimSpace(beadsDir) == "")
+			return GatePlanFailed("empty beads directory");
 		final absolute = FilepathPkg.abs(beadsDir);
 		final absoluteError = absolute.value2;
 		if (absoluteError != null)
 			return GatePlanFailed('resolving beads dir ${beadsDir}: ${absoluteError.message}');
 		final workspaceDirectory = FilepathPkg.clean(absolute.value1);
 		final paths = new Array<String>();
-		if (OsPkg.stat(FilepathPkg.dir(workspaceDirectory)).value2 == null) {
-			switch gateFor(workspaceDirectory) {
-				case GateFile(path):
-					paths.push(path);
-				case GatePathFailed(error):
-					return GatePlanFailed(error);
-			}
+		switch gateFor(workspaceDirectory) {
+			case GateFile(path):
+				paths.push(path);
+			case GatePathFailed(error):
+				return GatePlanFailed(error);
 		}
-		if (OsPkg.stat(workspaceDirectory).value2 == null) {
+		final wsStatErr = OsPkg.stat(workspaceDirectory).value2;
+		if (wsStatErr == null) {
 			switch physicalRoots(workspaceDirectory, config) {
 				case Roots(roots):
 					for (root in roots) {
@@ -323,6 +329,8 @@ final class WorkspaceGate {
 				case RootsFailed(error):
 					return GatePlanFailed(error);
 			}
+		} else if (!OsPkg.isNotExist(wsStatErr)) {
+			return GatePlanFailed('stat ${workspaceDirectory}: ${wsStatErr.text()}');
 		}
 		for (extra in extraRoots) {
 			if (extra == null || extra == "")

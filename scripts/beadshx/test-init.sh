@@ -150,6 +150,16 @@ touch "$nogit_dir/.beadshx-disposable-fixture"
 	BEADS_DIR="$nogit_dir/custom-beads" "$bdhx_bin" list --json </dev/null >/dev/null
 ) || fail "bdhx list failed on git-free BEADS_DIR"
 
+# 4b. Missing-parent BEADS_DIR fails closed via exclusive workspace gate without creating parent directories.
+missing_parent_beads="$fixture_root/nonexistent-parent/custom-beads"
+if (
+	cd "$nogit_dir"
+	BEADS_DIR="$missing_parent_beads" "$bdhx_bin" init --prefix solo --quiet --skip-hooks --skip-agents </dev/null >"$fixture_root/missing-parent.out" 2>"$fixture_root/missing-parent.err"
+); then
+	fail "missing-parent BEADS_DIR must fail closed"
+fi
+[[ ! -e "$fixture_root/nonexistent-parent" ]] || fail "missing-parent BEADS_DIR created missing parent directory"
+
 # 5. --stealth mode + cleaning leaked project .gitignore section.
 repo_stealth="$fixture_root/stealth"
 init_git_repo "$repo_stealth"
@@ -277,5 +287,84 @@ EOF
 	"$bdhx_bin" bootstrap -y </dev/null >/dev/null
 	"$upstream_bin" show bootimp-1 --json </dev/null | jq -er '.[0].title == "Bootstrapped from JSONL"' >/dev/null
 ) || fail "bootstrap jsonl-import dry-run/execute/upstream verify failed"
+
+# 11. Symlink-escape refusals (live and dangling symlinks for .beads, .beads/config.yaml, .gitignore, AGENTS.md).
+sym_beads_live="$fixture_root/sym-beads-live"
+victim_beads_dir="$fixture_root/victim-beads-dir"
+mkdir -p "$victim_beads_dir"
+init_git_repo "$sym_beads_live"
+ln -s "$victim_beads_dir" "$sym_beads_live/.beads"
+if (cd "$sym_beads_live" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .beads (live) must fail"
+fi
+[[ -z "$(ls -A "$victim_beads_dir")" ]] || fail "symlinked .beads (live) wrote into external victim directory"
+
+sym_beads_dangling="$fixture_root/sym-beads-dangling"
+victim_beads_dangling="$fixture_root/victim-beads-dangling"
+init_git_repo "$sym_beads_dangling"
+ln -s "$victim_beads_dangling" "$sym_beads_dangling/.beads"
+if (cd "$sym_beads_dangling" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .beads (dangling) must fail"
+fi
+[[ ! -e "$victim_beads_dangling" ]] || fail "symlinked .beads (dangling) created external target directory"
+
+sym_cfg_live="$fixture_root/sym-cfg-live"
+victim_cfg_live="$fixture_root/victim-cfg-live.yaml"
+printf 'sentinel-cfg-live\n' >"$victim_cfg_live"
+init_git_repo "$sym_cfg_live"
+mkdir -p "$sym_cfg_live/.beads"
+ln -s "$victim_cfg_live" "$sym_cfg_live/.beads/config.yaml"
+if (cd "$sym_cfg_live" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .beads/config.yaml (live) must fail"
+fi
+[[ "$(cat "$victim_cfg_live")" == "sentinel-cfg-live" ]] || fail "symlinked .beads/config.yaml (live) modified external victim"
+
+sym_cfg_dangling="$fixture_root/sym-cfg-dangling"
+victim_cfg_dangling="$fixture_root/victim-cfg-dangling.yaml"
+init_git_repo "$sym_cfg_dangling"
+mkdir -p "$sym_cfg_dangling/.beads"
+ln -s "$victim_cfg_dangling" "$sym_cfg_dangling/.beads/config.yaml"
+if (cd "$sym_cfg_dangling" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .beads/config.yaml (dangling) must fail"
+fi
+[[ ! -e "$victim_cfg_dangling" ]] || fail "symlinked .beads/config.yaml (dangling) created external victim"
+
+sym_gi_live="$fixture_root/sym-gi-live"
+victim_gi_live="$fixture_root/victim-gi-live"
+printf 'sentinel-gi-live\n' >"$victim_gi_live"
+init_git_repo "$sym_gi_live"
+ln -s "$victim_gi_live" "$sym_gi_live/.gitignore"
+if (cd "$sym_gi_live" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .gitignore (live) must fail"
+fi
+[[ "$(cat "$victim_gi_live")" == "sentinel-gi-live" ]] || fail "symlinked .gitignore (live) modified external victim"
+
+sym_gi_dangling="$fixture_root/sym-gi-dangling"
+victim_gi_dangling="$fixture_root/victim-gi-dangling"
+init_git_repo "$sym_gi_dangling"
+ln -s "$victim_gi_dangling" "$sym_gi_dangling/.gitignore"
+if (cd "$sym_gi_dangling" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks --skip-agents </dev/null 2>/dev/null); then
+	fail "symlinked .gitignore (dangling) must fail"
+fi
+[[ ! -e "$victim_gi_dangling" ]] || fail "symlinked .gitignore (dangling) created external victim"
+
+sym_agents_live="$fixture_root/sym-agents-live"
+victim_agents_live="$fixture_root/victim-agents-live.md"
+printf 'sentinel-agents-live\n' >"$victim_agents_live"
+init_git_repo "$sym_agents_live"
+ln -s "$victim_agents_live" "$sym_agents_live/AGENTS.md"
+if (cd "$sym_agents_live" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks </dev/null 2>/dev/null); then
+	fail "symlinked AGENTS.md (live) must fail"
+fi
+[[ "$(cat "$victim_agents_live")" == "sentinel-agents-live" ]] || fail "symlinked AGENTS.md (live) modified external victim"
+
+sym_agents_dangling="$fixture_root/sym-agents-dangling"
+victim_agents_dangling="$fixture_root/victim-agents-dangling.md"
+init_git_repo "$sym_agents_dangling"
+ln -s "$victim_agents_dangling" "$sym_agents_dangling/AGENTS.md"
+if (cd "$sym_agents_dangling" && "$bdhx_bin" init --prefix sym --quiet --skip-hooks </dev/null 2>/dev/null); then
+	fail "symlinked AGENTS.md (dangling) must fail"
+fi
+[[ ! -e "$victim_agents_dangling" ]] || fail "symlinked AGENTS.md (dangling) created external victim"
 
 printf 'PASS: init and bootstrap parity suite (%s vs %s)\n' "$upstream_bin" "$bdhx_bin"

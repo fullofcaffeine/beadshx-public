@@ -46,6 +46,7 @@ run_command() {
 		"$repository_root/scripts/beadshx/test-data-safety.sh" &&
 			"$repository_root/scripts/beadshx/test-toolchain-locks.sh" &&
 			"$repository_root/scripts/beadshx/test-oracle-manifest.sh" &&
+			"$repository_root/scripts/beadshx/test-m09-qualification-verifier.sh" &&
 			"$repository_root/scripts/beadshx/test-bdhx-entrypoint.sh" &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/query/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/stored_metadata/compile.hxml) &&

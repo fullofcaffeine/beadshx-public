@@ -7,6 +7,43 @@ import beadshx.cli.InitRules.RemoteSafetyAction;
 import beadshx.cli.InitView;
 import beadshx.store.uow.SchemaMigrationEmbed;
 
+/** Typed optional field overrides for concise flag-validation test cases. */
+typedef InitFlagValidationOverrides = {
+	?backend:String,
+	?database:String,
+	?role:String,
+	?agentsProfile:String,
+	?agentsFile:String,
+	?contributor:Bool,
+	?team:Bool,
+	?remote:String,
+	?remoteChanged:Bool,
+	?server:Bool,
+	?serverHost:String,
+	?serverPort:Int,
+	?serverPortChanged:Bool,
+	?serverSocket:String,
+	?serverSocketChanged:Bool,
+	?serverUser:String,
+	?serverTls:Bool,
+	?sharedServer:Bool,
+	?external:Bool,
+	?debug:Bool,
+	?proxiedServer:Bool,
+	?teamServer:Bool,
+	?proxiedServerFlagUsed:String,
+	?removedFlagValues:Map<String, String>,
+	?nonInteractive:Bool,
+	?envServerMode:String,
+	?envSharedServer:String,
+	?envProxiedServer:String,
+	?configDoltHost:String,
+	?envDoltHost:String,
+	?configDoltPort:String,
+	?envDoltPort:String,
+	?userConfigDisplayPath:String
+}
+
 /**
 	Target-neutral `--interp` unit test suite for `InitRules`, `InitView`, and
 	compile-time `SchemaMigrationEmbed` embedding (`beadshx-m11-01` Slice 1).
@@ -454,45 +491,42 @@ class Main {
 		assertTrue(main[61].hasCall, "migration 0062 flagged hasCall=true");
 	}
 
-	/** Clones `base` overriding selected fields for concise flag-validation test cases. */
-	static function cloneFlags(base:InitFlagValidationInput, overrides:Dynamic):InitFlagValidationInput {
-		inline function pick<T>(field:String, fallback:T):T {
-			return Reflect.hasField(overrides, field) ? Reflect.field(overrides, field) : fallback;
-		}
+	/** Clones `base` overriding selected typed fields for concise flag-validation test cases. */
+	static function cloneFlags(base:InitFlagValidationInput, overrides:InitFlagValidationOverrides):InitFlagValidationInput {
 		return {
-			backend: pick("backend", base.backend),
-			database: pick("database", base.database),
-			role: pick("role", base.role),
-			agentsProfile: pick("agentsProfile", base.agentsProfile),
-			agentsFile: pick("agentsFile", base.agentsFile),
-			contributor: pick("contributor", base.contributor),
-			team: pick("team", base.team),
-			remote: pick("remote", base.remote),
-			remoteChanged: pick("remoteChanged", base.remoteChanged),
-			server: pick("server", base.server),
-			serverHost: pick("serverHost", base.serverHost),
-			serverPort: pick("serverPort", base.serverPort),
-			serverPortChanged: pick("serverPortChanged", base.serverPortChanged),
-			serverSocket: pick("serverSocket", base.serverSocket),
-			serverSocketChanged: pick("serverSocketChanged", base.serverSocketChanged),
-			serverUser: pick("serverUser", base.serverUser),
-			serverTls: pick("serverTls", base.serverTls),
-			sharedServer: pick("sharedServer", base.sharedServer),
-			external: pick("external", base.external),
-			debug: pick("debug", base.debug),
-			proxiedServer: pick("proxiedServer", base.proxiedServer),
-			teamServer: pick("teamServer", base.teamServer),
-			proxiedServerFlagUsed: pick("proxiedServerFlagUsed", base.proxiedServerFlagUsed),
-			removedFlagValues: pick("removedFlagValues", base.removedFlagValues),
-			nonInteractive: pick("nonInteractive", base.nonInteractive),
-			envServerMode: pick("envServerMode", base.envServerMode),
-			envSharedServer: pick("envSharedServer", base.envSharedServer),
-			envProxiedServer: pick("envProxiedServer", base.envProxiedServer),
-			configDoltHost: pick("configDoltHost", base.configDoltHost),
-			envDoltHost: pick("envDoltHost", base.envDoltHost),
-			configDoltPort: pick("configDoltPort", base.configDoltPort),
-			envDoltPort: pick("envDoltPort", base.envDoltPort),
-			userConfigDisplayPath: pick("userConfigDisplayPath", base.userConfigDisplayPath)
+			backend: overrides.backend != null ? overrides.backend : base.backend,
+			database: overrides.database != null ? overrides.database : base.database,
+			role: overrides.role != null ? overrides.role : base.role,
+			agentsProfile: overrides.agentsProfile != null ? overrides.agentsProfile : base.agentsProfile,
+			agentsFile: overrides.agentsFile != null ? overrides.agentsFile : base.agentsFile,
+			contributor: overrides.contributor != null ? overrides.contributor : base.contributor,
+			team: overrides.team != null ? overrides.team : base.team,
+			remote: overrides.remote != null ? overrides.remote : base.remote,
+			remoteChanged: overrides.remoteChanged != null ? overrides.remoteChanged : base.remoteChanged,
+			server: overrides.server != null ? overrides.server : base.server,
+			serverHost: overrides.serverHost != null ? overrides.serverHost : base.serverHost,
+			serverPort: overrides.serverPort != null ? overrides.serverPort : base.serverPort,
+			serverPortChanged: overrides.serverPortChanged != null ? overrides.serverPortChanged : base.serverPortChanged,
+			serverSocket: overrides.serverSocket != null ? overrides.serverSocket : base.serverSocket,
+			serverSocketChanged: overrides.serverSocketChanged != null ? overrides.serverSocketChanged : base.serverSocketChanged,
+			serverUser: overrides.serverUser != null ? overrides.serverUser : base.serverUser,
+			serverTls: overrides.serverTls != null ? overrides.serverTls : base.serverTls,
+			sharedServer: overrides.sharedServer != null ? overrides.sharedServer : base.sharedServer,
+			external: overrides.external != null ? overrides.external : base.external,
+			debug: overrides.debug != null ? overrides.debug : base.debug,
+			proxiedServer: overrides.proxiedServer != null ? overrides.proxiedServer : base.proxiedServer,
+			teamServer: overrides.teamServer != null ? overrides.teamServer : base.teamServer,
+			proxiedServerFlagUsed: overrides.proxiedServerFlagUsed != null ? overrides.proxiedServerFlagUsed : base.proxiedServerFlagUsed,
+			removedFlagValues: overrides.removedFlagValues != null ? overrides.removedFlagValues : base.removedFlagValues,
+			nonInteractive: overrides.nonInteractive != null ? overrides.nonInteractive : base.nonInteractive,
+			envServerMode: overrides.envServerMode != null ? overrides.envServerMode : base.envServerMode,
+			envSharedServer: overrides.envSharedServer != null ? overrides.envSharedServer : base.envSharedServer,
+			envProxiedServer: overrides.envProxiedServer != null ? overrides.envProxiedServer : base.envProxiedServer,
+			configDoltHost: overrides.configDoltHost != null ? overrides.configDoltHost : base.configDoltHost,
+			envDoltHost: overrides.envDoltHost != null ? overrides.envDoltHost : base.envDoltHost,
+			configDoltPort: overrides.configDoltPort != null ? overrides.configDoltPort : base.configDoltPort,
+			envDoltPort: overrides.envDoltPort != null ? overrides.envDoltPort : base.envDoltPort,
+			userConfigDisplayPath: overrides.userConfigDisplayPath != null ? overrides.userConfigDisplayPath : base.userConfigDisplayPath
 		};
 	}
 

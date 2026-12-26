@@ -311,6 +311,16 @@ final class InitCommand implements CommandGroupSpec {
 				ctx.output.writeStdout("Initialized empty Git repository.\n");
 		}
 
+		// 1b. Refuse live or dangling symlinks on any target init path before mutating files or Dolt.
+		final repoRootPre = inGitRepo ? InitRunner.gitRepoRoot(directory) : workDir;
+		final effectiveRootPre = repoRootPre != "" ? repoRootPre : workDir;
+		final agentsFilename = req.agentsFile != "" ? req.agentsFile : "AGENTS.md";
+		final targetAgentsPre = (!req.skipAgents && !req.stealth) ? agentsFilename : "";
+		final symlinkRootPre = (!req.stealth || inGitRepo) ? effectiveRootPre : "";
+		final symlinkErr = InitRunner.validateInitTargetPaths(beadsDir, symlinkRootPre, targetAgentsPre);
+		if (symlinkErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(symlinkErr));
+
 		// 2. Create `.beads/` (`0700`) and `.beads/.gitignore` (`0600`).
 		final mkErr = InitRunner.ensureBeadsDir(beadsDir);
 		if (mkErr != null)
@@ -320,21 +330,20 @@ final class InitCommand implements CommandGroupSpec {
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(giErr));
 
 		// 3. Configure project-root `.gitignore` OR stealth `.git/info/exclude` + strip leaked section.
-		final repoRoot = inGitRepo ? InitRunner.gitRepoRoot(directory) : workDir;
-		final effectiveRoot = repoRoot != "" ? repoRoot : workDir;
+		final effectiveRoot = effectiveRootPre;
 		if (req.stealth) {
 			if (inGitRepo) {
 				final stealthErr = InitRunner.setupStealthExclude(directory);
 				if (stealthErr != null)
 					return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to setup stealth exclude: $stealthErr'));
 				final cleanErr = InitRunner.removeBeadsProjectGitignoreSection(effectiveRoot);
-				if (cleanErr != null && !quiet)
-					ctx.output.writeStderr('Warning: $cleanErr\n');
+				if (cleanErr != null)
+					return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(cleanErr));
 			}
 		} else {
 			final projGiErr = InitRunner.ensureProjectGitignore(effectiveRoot);
-			if (projGiErr != null && !quiet)
-				ctx.output.writeStderr('Warning: $projGiErr\n');
+			if (projGiErr != null)
+				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(projGiErr));
 			final forkUpstream = inGitRepo ? InitRunner.detectForkUpstreamUrl(directory) : "";
 			if (req.setupExclude || (forkUpstream != "" && nonInteractive)) {
 				final forkErr = InitRunner.setupForkExclude(directory);
@@ -406,11 +415,11 @@ final class InitCommand implements CommandGroupSpec {
 
 		// 9. Create `.beads/README.md` (`0644`) and `.beads/.local_version` (`0600`).
 		final readmeErr = InitRunner.ensureReadme(beadsDir);
-		if (readmeErr != null && !quiet)
-			ctx.output.writeStderr('Warning: $readmeErr\n');
+		if (readmeErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(readmeErr));
 		final verErr = InitRunner.writeLocalVersion(beadsDir);
-		if (verErr != null && !quiet)
-			ctx.output.writeStderr('Warning: $verErr\n');
+		if (verErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(verErr));
 
 		// 10. Write tracking metadata (`bd_version`, verified `repo_id`, verified `clone_id`, `last_import_time`).
 		final repoId = inGitRepo ? InitRunner.computeRepoId(directory) : "";
@@ -485,7 +494,6 @@ final class InitCommand implements CommandGroupSpec {
 
 		// 15. Create/update `AGENTS.md` (or `--agents-file`) unless `--skip-agents` or `--stealth`.
 		var updatedAgentsFile = "";
-		final agentsFilename = req.agentsFile != "" ? req.agentsFile : "AGENTS.md";
 		if (!req.skipAgents && !req.stealth) {
 			final refreshedCfg = LayeredConfig.forWorkspace(beadsDir);
 			final hasRemote = goTrimSpace(refreshedCfg.getString("sync.remote")) != "";
@@ -494,12 +502,9 @@ final class InitCommand implements CommandGroupSpec {
 				hasRemote: hasRemote,
 				noPush: noPush
 			});
-			if (!agentRes.ok) {
-				if (!quiet)
-					ctx.output.writeStderr('Warning: ${agentRes.error}\n');
-			} else {
-				updatedAgentsFile = agentsFilename;
-			}
+			if (!agentRes.ok)
+				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(agentRes.error));
+			updatedAgentsFile = agentsFilename;
 		}
 
 		// 16. Auto-stage and create bootstrap git commit when not stealth, in a git repo, and local `.beads`.

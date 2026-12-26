@@ -14,6 +14,9 @@
 #   7. machine-local path leaked inside a bundle artifact
 #   8. unhashed extra file smuggled into the bundle
 #   9. unexplained mismatch (failureReason on a passing report case)
+#  10. --require-external-key without --allowed-signers
+#  11. rogue-signed bundle claiming external-ed25519 against pinned allowed-signers
+#  12. partial 18-case report missing required differential/roundtrip/fault cases
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -106,12 +109,39 @@ build_valid_bundle() {
 		schemaVersion: 1,
 		verdict: "PASS",
 		expectFail: false,
-		total: 18,
-		passed: 18,
+		total: 45,
+		passed: 45,
 		failed: 0,
 		cases: [
+			{mode: "differential", scenario: "label-add", milestoneTask: "beadshx-m09-01", passed: true},
+			{mode: "differential", scenario: "label-remove", milestoneTask: "beadshx-m09-08", passed: true},
+			{mode: "differential", scenario: "create-explicit-id", milestoneTask: "beadshx-m09-02", passed: true},
+			{mode: "differential", scenario: "create-generated-id", milestoneTask: "beadshx-m09-02", passed: true},
+			{mode: "differential", scenario: "update", milestoneTask: "beadshx-m09-05", passed: true},
+			{mode: "differential", scenario: "claim-unclaim", milestoneTask: "beadshx-m09-04", passed: true},
+			{mode: "differential", scenario: "close-reopen", milestoneTask: "beadshx-m09-06", passed: true},
+			{mode: "differential", scenario: "comment-add", milestoneTask: "beadshx-m09-07", passed: true},
+			{mode: "differential", scenario: "dep-add-remove", milestoneTask: "beadshx-m09-08", passed: true},
+			{mode: "differential", scenario: "batch-deferred", milestoneTask: "beadshx-m09-01", passed: true},
+			{mode: "differential", scenario: "wisp-write", milestoneTask: "beadshx-m09-01", passed: true},
 			{mode: "differential", scenario: "lifecycle-stitched", milestoneTask: "beadshx-m09-11", passed: true},
+			{mode: "roundtrip", scenario: "label-add", milestoneTask: "beadshx-m09-01", passed: true},
+			{mode: "roundtrip", scenario: "label-remove", milestoneTask: "beadshx-m09-08", passed: true},
+			{mode: "roundtrip", scenario: "create-explicit-id", milestoneTask: "beadshx-m09-02", passed: true},
+			{mode: "roundtrip", scenario: "create-generated-id", milestoneTask: "beadshx-m09-02", passed: true},
+			{mode: "roundtrip", scenario: "update", milestoneTask: "beadshx-m09-05", passed: true},
+			{mode: "roundtrip", scenario: "claim-unclaim", milestoneTask: "beadshx-m09-04", passed: true},
+			{mode: "roundtrip", scenario: "close-reopen", milestoneTask: "beadshx-m09-06", passed: true},
+			{mode: "roundtrip", scenario: "comment-add", milestoneTask: "beadshx-m09-07", passed: true},
+			{mode: "roundtrip", scenario: "dep-add-remove", milestoneTask: "beadshx-m09-08", passed: true},
+			{mode: "roundtrip", scenario: "batch-deferred", milestoneTask: "beadshx-m09-01", passed: true},
+			{mode: "roundtrip", scenario: "wisp-write", milestoneTask: "beadshx-m09-01", passed: true},
 			{mode: "roundtrip", scenario: "lifecycle-stitched", milestoneTask: "beadshx-m09-11", passed: true},
+			{mode: "fault-injection", scenario: "readonly-label-add", category: "fault", oracleExitCode: 1, candidateExitCode: 1, passed: true},
+			{mode: "fault-injection", scenario: "readonly-update", category: "fault", oracleExitCode: 1, candidateExitCode: 1, passed: true},
+			{mode: "fault-injection", scenario: "missing-issue-update", category: "fault", oracleExitCode: 1, candidateExitCode: 1, passed: true},
+			{mode: "fault-injection", scenario: "empty-label-add", category: "fault", oracleExitCode: 1, candidateExitCode: 1, passed: true},
+			{mode: "fault-injection", scenario: "self-cycle-dep-add", category: "fault", oracleExitCode: 1, candidateExitCode: 1, passed: true},
 			{mode: "fault-injection", scenario: "stale-if-status-update", category: "stale-cas", oracleExitCode: 13, candidateExitCode: 13, passed: true},
 			{mode: "fault-injection", scenario: "stale-if-assignee-update", category: "stale-cas", oracleExitCode: 13, candidateExitCode: 13, passed: true},
 			{mode: "fault-injection", scenario: "stale-unclaim-if-assignee", category: "stale-cas", oracleExitCode: 1, candidateExitCode: 1, passed: true},
@@ -127,7 +157,7 @@ build_valid_bundle() {
 			{mode: "fault-injection", scenario: "rollback-invalid-dep-create", category: "rollback", oracleExitCode: 1, candidateExitCode: 1, passed: true},
 			{mode: "qualification", scenario: "concurrent-claim-race", category: "concurrency", passed: true},
 			{mode: "qualification", scenario: "export-import-roundtrip", category: "export-import", passed: true},
-			{mode: "qualification", scenario: "backup-restore-drill", category: "backup-restore", binaryRoles: {mutator: "candidate", backupSync: "oracle (candidate backup subcommand not yet registered)", backupRestore: "oracle (candidate backup subcommand not yet registered)"}, passed: true}
+			{mode: "qualification", scenario: "backup-restore-drill", category: "backup-restore", binaryRoles: {mutator: "candidate", backupSync: "candidate", backupRestore: "candidate"}, passed: true}
 		]
 	}' >"$bundle/write-roundtrip-report.json"
 
@@ -254,4 +284,42 @@ mv "$b9/report.tmp" "$b9/write-roundtrip-report.json"
 rebuild_sums_and_sign "$b9" "$key_dir/primary_key"
 expect_fail "unexplained mismatch in report" "$verifier" "$b9"
 
-printf 'M09-11 qualification verifier tests: PASS (1 valid + 9 negative fail-closed cases)\n'
+# 10. --require-external-key WITHOUT --allowed-signers (even when manifest claims external-ed25519) fails closed.
+expect_fail "--require-external-key without --allowed-signers" \
+	env -u BEADSHX_ALLOWED_SIGNERS_FILE "$verifier" --require-external-key "$valid_bundle"
+
+# 11. Rogue self-signed bundle claiming external-ed25519 fails closed without --allowed-signers AND against trusted allowed-signers.
+b11="$test_root/rogue-external-claim"
+cp -R "$valid_bundle" "$b11"
+cp "$key_dir/rogue_key.pub" "$b11/bundle-signing.pub"
+rogue_pub_sha="$(sha256_file "$b11/bundle-signing.pub")"
+jq --arg pubSha "$rogue_pub_sha" '.signingMode = "external-ed25519" | .signingPublicKeySha256 = $pubSha' \
+	"$b11/manifest.json" >"$b11/manifest.tmp"
+mv "$b11/manifest.tmp" "$b11/manifest.json"
+rebuild_sums_and_sign "$b11" "$key_dir/rogue_key"
+expect_fail "rogue external-ed25519 without --allowed-signers" \
+	env -u BEADSHX_ALLOWED_SIGNERS_FILE "$verifier" --require-external-key "$b11"
+expect_fail "rogue external-ed25519 against pinned allowed-signers" \
+	"$verifier" --allowed-signers "$allowed_signers" --require-external-key "$b11"
+
+# 12. Partial 18-case report (missing required differential/roundtrip/fault cases) fails closed even when freshly re-signed.
+b12="$test_root/partial-18-case-report"
+cp -R "$valid_bundle" "$b12"
+jq '
+	.cases = [
+		.cases[] | select(
+			(.mode == "differential" and .scenario == "lifecycle-stitched") or
+			(.mode == "roundtrip" and .scenario == "lifecycle-stitched") or
+			(.mode == "fault-injection" and .category != "fault") or
+			(.mode == "qualification")
+		)
+	] |
+	.total = (.cases | length) |
+	.passed = .total |
+	.failed = 0
+' "$b12/write-roundtrip-report.json" >"$b12/report.tmp"
+mv "$b12/report.tmp" "$b12/write-roundtrip-report.json"
+rebuild_sums_and_sign "$b12" "$key_dir/primary_key"
+expect_fail "partial 18-case report" "$verifier" "$b12"
+
+printf 'M09-11 qualification verifier tests: PASS (1 valid + 12 negative fail-closed cases)\n'

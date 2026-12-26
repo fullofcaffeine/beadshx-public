@@ -24,6 +24,7 @@ import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
+import beadshx.workspace.WorkspaceGateRules.modeTextIsSymlink;
 import haxe.Int64;
 
 /**
@@ -74,19 +75,13 @@ final class BackupFiles {
 				warnStderr('Warning: backup.git-repo ${gitRepo} is not a git repo, falling back to .beads/backup\n');
 			} else {
 				final dir = FilepathPkg.join(resolvedRepo, "backup");
-				final mkErr = OsPkg.mkdirAll(dir, FsPkg.fileMode(BACKUP_DIR_MODE));
-				if (mkErr != null)
-					return Failure('failed to create backup dir in git-repo: ${mkErr.text()}');
-				return Success(dir);
+				return ensureSafeBackupDir(dir, "failed to create backup dir in git-repo");
 			}
 		}
 		if (beadsDir == "")
 			return Failure("no active beads workspace found");
 		final dir = FilepathPkg.join(beadsDir, "backup");
-		final mkErr = OsPkg.mkdirAll(dir, FsPkg.fileMode(BACKUP_DIR_MODE));
-		if (mkErr != null)
-			return Failure('failed to create backup directory: ${mkErr.text()}');
-		return Success(dir);
+		return ensureSafeBackupDir(dir, "failed to create backup directory");
 	}
 
 	/**
@@ -478,8 +473,42 @@ final class BackupFiles {
 		return Success(total);
 	}
 
-	/** Writes `content` atomically to `path` with mode `0600`. */
+	/**
+		Ensures `dir` exists (`0700`) and is not a live or dangling symbolic link,
+		failing closed on any symlink or non-`ENOENT` `lstat` error.
+	**/
+	static function ensureSafeBackupDir(dir:String, errorPrefix:String):StoreResult<String> {
+		final cleaned = FilepathPkg.clean(dir);
+		final lstat = OsPkg.lstat(cleaned);
+		final lstatErr = lstat.value2;
+		if (lstatErr == null) {
+			final info = lstat.value1;
+			if (info != null && modeTextIsSymlink(info.mode().toString()))
+				return Failure('${cleaned} is a symlink; refusing to follow symbolic link');
+			if (info != null && !info.isDir())
+				return Failure('${cleaned} is not a directory');
+			return Success(dir);
+		}
+		if (!OsPkg.isNotExist(lstatErr))
+			return Failure('failed to stat backup directory: ${lstatErr.text()}');
+		final mkErr = OsPkg.mkdirAll(dir, FsPkg.fileMode(BACKUP_DIR_MODE));
+		if (mkErr != null)
+			return Failure('${errorPrefix}: ${mkErr.text()}');
+		return Success(dir);
+	}
+
+	/** Writes `content` atomically to `path` with mode `0600`, refusing symlinks at `path`. */
 	static function writeAtomic0600(path:String, content:String):StoreResult<Bool> {
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		final lstatErr = lstat.value2;
+		if (lstatErr == null) {
+			final info = lstat.value1;
+			if (info != null && modeTextIsSymlink(info.mode().toString()))
+				return Failure('${cleaned} is a symlink; refusing to follow symbolic link');
+		} else if (!OsPkg.isNotExist(lstatErr)) {
+			return Failure('failed to stat ${cleaned}: ${lstatErr.text()}');
+		}
 		return switch AtomicFileWriter.writeString(path, content, BACKUP_FILE_MODE) {
 			case AtomicWritten: Success(true);
 			case AtomicCreateFailed(message): Failure(message);

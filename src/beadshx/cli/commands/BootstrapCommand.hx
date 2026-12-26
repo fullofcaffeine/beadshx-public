@@ -189,6 +189,10 @@ final class BootstrapCommand implements CommandGroupSpec {
 		if (embErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $embErr'));
 
+		final symlinkErr = InitRunner.validateInitTargetPaths(beadsDir, "", "");
+		if (symlinkErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $symlinkErr'));
+
 		final mkErr = InitRunner.ensureBeadsDir(beadsDir);
 		if (mkErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $mkErr'));
@@ -236,9 +240,15 @@ final class BootstrapCommand implements CommandGroupSpec {
 		final metaErr = InitRunner.writeMetadataJsonAtomic(beadsDir, metadataJson);
 		if (metaErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $metaErr'));
-		InitRunner.ensureConfigYaml(beadsDir, resolvedPrefix);
-		InitRunner.ensureReadme(beadsDir);
-		InitRunner.writeLocalVersion(beadsDir);
+		final cfgErr = InitRunner.ensureConfigYaml(beadsDir, resolvedPrefix);
+		if (cfgErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $cfgErr'));
+		final readmeErr = InitRunner.ensureReadme(beadsDir);
+		if (readmeErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $readmeErr'));
+		final verErr = InitRunner.writeLocalVersion(beadsDir);
+		if (verErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $verErr'));
 
 		// 4. Write tracking metadata & commit initial schema/config state.
 		final inGit = InitRunner.isGitRepo(invocation.directory);

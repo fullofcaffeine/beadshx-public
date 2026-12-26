@@ -50,6 +50,10 @@ fail() {
 	exit 1
 }
 
+if [[ "$require_external_key" -eq 1 && -z "$allowed_signers" ]]; then
+	fail "--require-external-key requires --allowed-signers FILE (or BEADSHX_ALLOWED_SIGNERS_FILE); refusing to trust in-bundle bundle-signing.pub"
+fi
+
 if [[ -L "$bundle_dir" || ! -d "$bundle_dir" ]]; then
 	fail "bundle directory does not exist or is a symlink: $bundle_dir"
 fi
@@ -192,6 +196,8 @@ if [[ -n "$allowed_signers" ]]; then
 		fail "allowed-signers file is not readable: $allowed_signers"
 	fi
 	signers_file="$allowed_signers"
+elif [[ "$require_external_key" -eq 1 ]]; then
+	fail "--require-external-key requires --allowed-signers FILE (or BEADSHX_ALLOWED_SIGNERS_FILE)"
 else
 	key_type="$(awk 'NR==1 {print $1}' "$pub")"
 	key_blob="$(awk 'NR==1 {print $2}' "$pub")"
@@ -211,26 +217,63 @@ if ! ssh-keygen -Y verify \
 	fail "cryptographic signature verification failed: $(cat "$verify_scratch/verify.err")"
 fi
 
-# 4. Validate write-roundtrip-report.json schema, zero unexplained mismatches, and required M09-11 cases.
+# 4. Validate write-roundtrip-report.json schema, zero unexplained mismatches, and ALL 45 required M09-11 cases.
 jq -e '
 	. as $root |
 	.schemaVersion == 1 and
 	.verdict == "PASS" and
 	.expectFail == false and
 	.failed == 0 and
-	.total > 0 and
+	.total >= 45 and
 	.total == (.cases | length) and
 	.passed == .total and
 	all(.cases[]; .passed == true and ((.failureReason // "") == "")) and
-	any(.cases[]; .mode == "differential" and .scenario == "lifecycle-stitched") and
-	any(.cases[]; .mode == "roundtrip" and .scenario == "lifecycle-stitched") and
-	any(.cases[]; .mode == "fault-injection" and .scenario == "stale-if-status-update" and .oracleExitCode == 13 and .candidateExitCode == 13) and
-	any(.cases[]; .mode == "fault-injection" and .scenario == "stale-if-assignee-update" and .oracleExitCode == 13 and .candidateExitCode == 13) and
-	any(.cases[]; .mode == "fault-injection" and .scenario == "stale-unclaim-if-assignee" and .oracleExitCode == .candidateExitCode and .candidateExitCode != 0) and
-	all(["duplicate-explicit-create", "idempotent-same-actor-claim", "conflict-other-actor-claim", "repeat-close-closed", "repeat-label-add", "repeat-dep-add", "rollback-invalid-parent-create", "rollback-invalid-metadata-update", "rollback-blocked-close", "rollback-invalid-dep-create"][];
-		. as $name | any($root.cases[]; .mode == "fault-injection" and .scenario == $name and .oracleExitCode == .candidateExitCode)) and
-	all(["concurrent-claim-race", "export-import-roundtrip", "backup-restore-drill"][];
-		. as $name | any($root.cases[]; .mode == "qualification" and .scenario == $name))
+	all([
+		"label-add",
+		"label-remove",
+		"create-explicit-id",
+		"create-generated-id",
+		"update",
+		"claim-unclaim",
+		"close-reopen",
+		"comment-add",
+		"dep-add-remove",
+		"batch-deferred",
+		"wisp-write",
+		"lifecycle-stitched"
+	][]; . as $name |
+		any($root.cases[]; .mode == "differential" and .scenario == $name and .passed == true) and
+		any($root.cases[]; .mode == "roundtrip" and .scenario == $name and .passed == true)) and
+	all([
+		"readonly-label-add",
+		"readonly-update",
+		"missing-issue-update",
+		"empty-label-add",
+		"self-cycle-dep-add",
+		"stale-unclaim-if-assignee",
+		"duplicate-explicit-create",
+		"conflict-other-actor-claim",
+		"rollback-invalid-parent-create",
+		"rollback-invalid-metadata-update",
+		"rollback-blocked-close",
+		"rollback-invalid-dep-create"
+	][]; . as $name |
+		any($root.cases[]; .mode == "fault-injection" and .scenario == $name and .passed == true and .oracleExitCode == .candidateExitCode and .candidateExitCode != 0)) and
+	any(.cases[]; .mode == "fault-injection" and .scenario == "stale-if-status-update" and .passed == true and .oracleExitCode == 13 and .candidateExitCode == 13) and
+	any(.cases[]; .mode == "fault-injection" and .scenario == "stale-if-assignee-update" and .passed == true and .oracleExitCode == 13 and .candidateExitCode == 13) and
+	all([
+		"idempotent-same-actor-claim",
+		"repeat-close-closed",
+		"repeat-label-add",
+		"repeat-dep-add"
+	][]; . as $name |
+		any($root.cases[]; .mode == "fault-injection" and .scenario == $name and .passed == true and .oracleExitCode == .candidateExitCode)) and
+	all([
+		"concurrent-claim-race",
+		"export-import-roundtrip",
+		"backup-restore-drill"
+	][]; . as $name |
+		any($root.cases[]; .mode == "qualification" and .scenario == $name and .passed == true))
 ' "$report" >/dev/null || fail "write-roundtrip-report.json failed verdict, unexplained-mismatch, or required-case verification"
 
 # 5. Validate locks.json structure.

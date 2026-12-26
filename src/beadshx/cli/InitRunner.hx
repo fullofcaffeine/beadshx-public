@@ -27,6 +27,7 @@ import beadshx.nativeextern.term.TermPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.nativeextern.url.UrlPkg;
 import beadshx.nativeextern.uuid.UuidPkg;
+import beadshx.store.AtomicFileWriter;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.ImportRules;
@@ -37,6 +38,7 @@ import beadshx.workspace.BeadsDirSearch;
 import beadshx.workspace.GitContext;
 import beadshx.workspace.LegacyUpgradeGuard;
 import beadshx.workspace.RedirectSource;
+import beadshx.workspace.WorkspaceGateRules.modeTextIsSymlink;
 import haxe.Json;
 import haxe.crypto.Sha256;
 import haxe.io.Bytes;
@@ -697,27 +699,92 @@ final class InitRunner {
 	}
 
 	/**
-		Ensures `<beadsDir>` exists with mode `0700` (`os.MkdirAll` + `os.Chmod`).
+		Refuses a live or dangling symbolic link at `path` via `os.Lstat`, and
+		fails closed on any non-`ENOENT` stat error.
+
+		@param path Target file or directory path to inspect without following a final symlink.
+		@return `null` when `path` is absent or not a symbolic link, or an error string.
+	**/
+	public static function refuseSymlink(path:String):Null<String> {
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		final lstatErr = lstat.value2;
+		if (lstatErr != null) {
+			if (OsPkg.isNotExist(lstatErr))
+				return null;
+			return 'failed to stat $cleaned: ${lstatErr.text()}';
+		}
+		final info = lstat.value1;
+		if (info != null && modeTextIsSymlink(info.mode().toString()))
+			return '$cleaned is a symlink; refusing to follow symbolic link';
+		return null;
+	}
+
+	/**
+		Checks that none of the target files or directories touched by `bd init`
+		is a live or dangling symbolic link before mutating workspace state.
+
+		@param beadsDir Target `.beads` directory path.
+		@param effectiveRoot Repository or working root directory.
+		@param agentsFilename Target agents markdown filename, or `""` when skipped.
+		@return `null` when all target paths are safe, or the first refusal error.
+	**/
+	public static function validateInitTargetPaths(beadsDir:String, effectiveRoot:String, agentsFilename:String):Null<String> {
+		final targets = [
+			beadsDir,
+			FilepathPkg.join(beadsDir, ".gitignore"),
+			FilepathPkg.join(beadsDir, "metadata.json"),
+			FilepathPkg.join(beadsDir, "config.yaml"),
+			FilepathPkg.join(beadsDir, "README.md"),
+			FilepathPkg.join(beadsDir, ".local_version")
+		];
+		if (effectiveRoot != "") {
+			targets.push(FilepathPkg.join(effectiveRoot, ".gitignore"));
+			if (agentsFilename != "")
+				targets.push(FilepathPkg.join(effectiveRoot, agentsFilename));
+		}
+		for (target in targets) {
+			final err = refuseSymlink(target);
+			if (err != null)
+				return err;
+		}
+		return null;
+	}
+
+	/**
+		Ensures `<beadsDir>` exists with mode `0700` (`os.MkdirAll` + `os.Chmod`),
+		refusing live or dangling symlinks at `<beadsDir>`.
 
 		@param beadsDir Target `.beads` directory path.
 		@return `null` on success, or an error string.
 	**/
 	public static function ensureBeadsDir(beadsDir:String):Null<String> {
+		final linkErr = refuseSymlink(beadsDir);
+		if (linkErr != null)
+			return linkErr;
 		final mkErr = OsPkg.mkdirAll(beadsDir, FsPkg.fileMode(MODE_0700));
 		if (mkErr != null)
 			return 'failed to create .beads directory: ${mkErr.text()}';
-		OsPkg.chmod(beadsDir, FsPkg.fileMode(MODE_0700));
+		final postLinkErr = refuseSymlink(beadsDir);
+		if (postLinkErr != null)
+			return postLinkErr;
+		final chmodErr = OsPkg.chmod(beadsDir, FsPkg.fileMode(MODE_0700));
+		if (chmodErr != null)
+			return 'failed to chmod .beads directory: ${chmodErr.text()}';
 		return null;
 	}
 
 	/**
-		Creates or append-merges `<beadsDir>/.gitignore` with mode `0600`.
+		Creates or append-merges `<beadsDir>/.gitignore` atomically with mode `0600`.
 
 		@param beadsDir Target `.beads` directory.
 		@return `null` on success, or an error string.
 	**/
 	public static function ensureBeadsGitignore(beadsDir:String):Null<String> {
 		final path = FilepathPkg.join(beadsDir, ".gitignore");
+		final linkErr = refuseSymlink(path);
+		if (linkErr != null)
+			return linkErr;
 		final read = OsPkg.readFile(path);
 		final existing = if (read.value2 == null) {
 			BytesPkg.newBuffer(read.value1).stringValue();
@@ -729,21 +796,21 @@ final class InitRunner {
 		final updated = InitRules.mergeBeadsGitignore(existing);
 		if (updated == null)
 			return null;
-		final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString(updated).bytes(), FsPkg.fileMode(MODE_0600));
-		if (writeErr != null)
-			return 'failed to write $path: ${writeErr.text()}';
-		return null;
+		return writeStringAtomic(path, updated, MODE_0600, path);
 	}
 
 	/**
-		Creates or append-merges the project-root `.gitignore` with Dolt and
-		workspace-gate ignore patterns (`0644`).
+		Creates or append-merges the project-root `.gitignore` atomically with
+		Dolt and workspace-gate ignore patterns (`0644`).
 
 		@param repoRoot Repository or project root directory.
 		@return `null` on success, or an error string.
 	**/
 	public static function ensureProjectGitignore(repoRoot:String):Null<String> {
 		final path = FilepathPkg.join(repoRoot, ".gitignore");
+		final linkErr = refuseSymlink(path);
+		if (linkErr != null)
+			return linkErr;
 		final read = OsPkg.readFile(path);
 		final existing = if (read.value2 == null) {
 			BytesPkg.newBuffer(read.value1).stringValue();
@@ -755,21 +822,22 @@ final class InitRunner {
 		final updated = InitRules.mergeProjectGitignore(existing);
 		if (updated == null)
 			return null;
-		final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString(updated).bytes(), FsPkg.fileMode(MODE_0644));
-		if (writeErr != null)
-			return 'failed to write $path: ${writeErr.text()}';
-		return null;
+		return writeStringAtomic(path, updated, MODE_0644, path);
 	}
 
 	/**
 		Removes any leaked bd-managed section from `<repoRoot>/.gitignore` during
-		stealth initialization, deleting the file if it becomes empty.
+		stealth initialization, deleting the file if it becomes empty or writing
+		atomically otherwise.
 
 		@param repoRoot Repository root directory.
 		@return `null` on success, or an error string.
 	**/
 	public static function removeBeadsProjectGitignoreSection(repoRoot:String):Null<String> {
 		final path = FilepathPkg.join(repoRoot, ".gitignore");
+		final linkErr = refuseSymlink(path);
+		if (linkErr != null)
+			return linkErr;
 		final read = OsPkg.readFile(path);
 		if (read.value2 != null) {
 			if (OsPkg.isNotExist(read.value2))
@@ -785,10 +853,7 @@ final class InitRunner {
 				return 'failed to remove emptied $path: ${remErr.text()}';
 			return null;
 		}
-		final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString(stripped.content).bytes(), FsPkg.fileMode(MODE_0644));
-		if (writeErr != null)
-			return 'failed to write $path: ${writeErr.text()}';
-		return null;
+		return writeStringAtomic(path, stripped.content, MODE_0644, path);
 	}
 
 	/**
@@ -818,66 +883,44 @@ final class InitRunner {
 
 	/**
 		Atomically writes `<beadsDir>/metadata.json` (`0600`) via temp file,
-		chmod, fsync, and rename.
+		chmod, fsync, and rename, refusing any symlink at the target path.
 
 		@param beadsDir Target `.beads` directory.
 		@param content Rendered JSON payload.
 		@return `null` on success, or an error string.
 	**/
 	public static function writeMetadataJsonAtomic(beadsDir:String, content:String):Null<String> {
-		final created = OsPkg.createTemp(beadsDir, ".metadata.json.*");
-		if (created.value2 != null || created.value1 == null)
-			return 'failed to create temp metadata.json: ${created.value2 != null ? created.value2.text() : beadsDir}';
-		final file = created.value1;
-		final tmpName = file.name();
-		final writeRes = file.writeString(content);
-		if (writeRes.value2 != null) {
-			file.close();
-			OsPkg.remove(tmpName);
-			return 'failed to write metadata.json: ${writeRes.value2.text()}';
-		}
-		final chmodErr = file.chmod(FsPkg.fileMode(MODE_0600));
-		if (chmodErr != null) {
-			file.close();
-			OsPkg.remove(tmpName);
-			return 'failed to chmod metadata.json: ${chmodErr.text()}';
-		}
-		file.sync();
-		final closeErr = file.close();
-		if (closeErr != null) {
-			OsPkg.remove(tmpName);
-			return 'failed to close metadata.json: ${closeErr.text()}';
-		}
 		final target = FilepathPkg.join(beadsDir, "metadata.json");
-		final renErr = OsPkg.rename(tmpName, target);
-		if (renErr != null) {
-			OsPkg.remove(tmpName);
-			return 'failed to rename metadata.json: ${renErr.text()}';
-		}
-		return null;
+		return writeStringAtomic(target, content, MODE_0600, "metadata.json");
 	}
 
 	/**
-		Creates `<beadsDir>/config.yaml` (`0600`) from the canonical template
-		when it does not already exist.
+		Creates `<beadsDir>/config.yaml` (`0600`) atomically from the canonical
+		template when it does not already exist, refusing live or dangling symlinks.
 
 		@param beadsDir Target `.beads` directory.
 		@param prefix Normalized issue prefix.
 		@return `null` on success, or an error string.
 	**/
 	public static function ensureConfigYaml(beadsDir:String, prefix:String):Null<String> {
-		final path = FilepathPkg.join(beadsDir, "config.yaml");
-		if (OsPkg.stat(path).value2 == null)
+		final path = FilepathPkg.clean(FilepathPkg.join(beadsDir, "config.yaml"));
+		final lstat = OsPkg.lstat(path);
+		final lstatErr = lstat.value2;
+		if (lstatErr == null) {
+			final info = lstat.value1;
+			if (info != null && modeTextIsSymlink(info.mode().toString()))
+				return '$path is a symlink; refusing to follow symbolic link';
 			return null;
+		}
+		if (!OsPkg.isNotExist(lstatErr))
+			return 'failed to stat config.yaml: ${lstatErr.text()}';
 		final body = InitRules.renderInitConfigYaml(prefix, false);
-		final err = OsPkg.writeFile(path, BytesPkg.newBufferString(body).bytes(), FsPkg.fileMode(MODE_0600));
-		if (err != null)
-			return 'failed to write config.yaml: ${err.text()}';
-		return null;
+		return writeStringAtomic(path, body, MODE_0600, "config.yaml");
 	}
 
 	/**
-		Updates or inserts one YAML key in `<beadsDir>/config.yaml` (`0600`).
+		Updates or inserts one YAML key in `<beadsDir>/config.yaml` (`0600`)
+		atomically, refusing live or dangling symlinks.
 
 		@param beadsDir Target `.beads` directory.
 		@param key Top-level or one-level dotted key (e.g. `"no-git-ops"`, `"agents.file"`).
@@ -886,6 +929,9 @@ final class InitRunner {
 	**/
 	public static function setConfigYamlKey(beadsDir:String, key:String, renderedValue:String):Null<String> {
 		final path = FilepathPkg.join(beadsDir, "config.yaml");
+		final linkErr = refuseSymlink(path);
+		if (linkErr != null)
+			return linkErr;
 		final read = OsPkg.readFile(path);
 		final existing = if (read.value2 == null) {
 			BytesPkg.newBuffer(read.value1).stringValue();
@@ -895,45 +941,47 @@ final class InitRunner {
 			return 'failed to read config.yaml: ${read.value2.text()}';
 		};
 		final updated = InitRules.upsertYamlKey(existing, key, renderedValue);
-		final err = OsPkg.writeFile(path, BytesPkg.newBufferString(updated).bytes(), FsPkg.fileMode(MODE_0600));
-		if (err != null)
-			return 'failed to write config.yaml: ${err.text()}';
-		return null;
+		return writeStringAtomic(path, updated, MODE_0600, "config.yaml");
 	}
 
 	/**
-		Creates `<beadsDir>/README.md` (`0644`) when it does not already exist.
+		Creates `<beadsDir>/README.md` (`0644`) atomically when it does not
+		already exist, refusing live or dangling symlinks.
 
 		@param beadsDir Target `.beads` directory.
 		@return `null` on success, or an error string.
 	**/
 	public static function ensureReadme(beadsDir:String):Null<String> {
-		final path = FilepathPkg.join(beadsDir, "README.md");
-		if (OsPkg.stat(path).value2 == null)
+		final path = FilepathPkg.clean(FilepathPkg.join(beadsDir, "README.md"));
+		final lstat = OsPkg.lstat(path);
+		final lstatErr = lstat.value2;
+		if (lstatErr == null) {
+			final info = lstat.value1;
+			if (info != null && modeTextIsSymlink(info.mode().toString()))
+				return '$path is a symlink; refusing to follow symbolic link';
 			return null;
-		final err = OsPkg.writeFile(path, BytesPkg.newBufferString(BEADS_README_TEMPLATE).bytes(), FsPkg.fileMode(MODE_0644));
-		if (err != null)
-			return 'failed to write README.md: ${err.text()}';
-		return null;
+		}
+		if (!OsPkg.isNotExist(lstatErr))
+			return 'failed to stat README.md: ${lstatErr.text()}';
+		return writeStringAtomic(path, BEADS_README_TEMPLATE, MODE_0644, "README.md");
 	}
 
 	/**
-		Writes the pinned version witness `<beadsDir>/.local_version` (`0600`).
+		Writes the pinned version witness `<beadsDir>/.local_version` (`0600`)
+		atomically, refusing live or dangling symlinks.
 
 		@param beadsDir Target `.beads` directory.
 		@return `null` on success, or an error string.
 	**/
 	public static function writeLocalVersion(beadsDir:String):Null<String> {
 		final path = FilepathPkg.join(beadsDir, ".local_version");
-		final err = OsPkg.writeFile(path, BytesPkg.newBufferString('$CURRENT_BD_VERSION\n').bytes(), FsPkg.fileMode(MODE_0600));
-		if (err != null)
-			return 'failed to write .local_version: ${err.text()}';
-		return null;
+		return writeStringAtomic(path, '$CURRENT_BD_VERSION\n', MODE_0600, ".local_version");
 	}
 
 	/**
 		Creates or updates `AGENTS.md` (or a custom `--agents-file`) inside
-		`workDir` using `InitRules.applyAgentsUpdate`.
+		`workDir` atomically using `InitRules.applyAgentsUpdate`, refusing live
+		or dangling symlinks.
 
 		@param workDir Project root directory.
 		@param filename Target markdown filename (e.g. `"AGENTS.md"`).
@@ -945,6 +993,16 @@ final class InitRunner {
 	public static function updateAgentsFile(workDir:String, filename:String, templatePath:String, profile:String,
 			opts:AgentsRenderOpts):AgentsFileUpdateResult {
 		final targetPath = FilepathPkg.join(workDir, filename);
+		final linkErr = refuseSymlink(targetPath);
+		if (linkErr != null) {
+			return {
+				ok: false,
+				created: false,
+				changed: false,
+				preservedFull: false,
+				error: linkErr
+			};
+		}
 		final read = OsPkg.readFile(targetPath);
 		final existing = if (read.value2 == null) {
 			BytesPkg.newBuffer(read.value1).stringValue();
@@ -994,14 +1052,14 @@ final class InitRunner {
 				error: ""
 			};
 		}
-		final writeErr = OsPkg.writeFile(targetPath, BytesPkg.newBufferString(plan.content).bytes(), FsPkg.fileMode(MODE_0644));
+		final writeErr = writeStringAtomic(targetPath, plan.content, MODE_0644, filename);
 		if (writeErr != null) {
 			return {
 				ok: false,
 				created: false,
 				changed: false,
 				preservedFull: plan.preservedFull,
-				error: 'failed to write $filename: ${writeErr.text()}'
+				error: writeErr
 			};
 		}
 		return {
@@ -1359,23 +1417,45 @@ final class InitRunner {
 		return db != "" ? db : "beads";
 	}
 
-	/** Adds missing `patterns` to `.git/info/exclude` under `header`. */
+	/** Adds missing `patterns` to `.git/info/exclude` atomically under `header`, refusing symlinks. */
 	static function addExcludePatterns(directory:String, header:String, patterns:Array<String>):Null<String> {
 		final excludePath = resolveGitExcludePath(directory);
 		if (excludePath == null)
 			return null;
-		final mkErr = OsPkg.mkdirAll(FilepathPkg.dir(excludePath), FsPkg.fileMode(MODE_0755));
+		final infoDir = FilepathPkg.dir(excludePath);
+		final dirLinkErr = refuseSymlink(infoDir);
+		if (dirLinkErr != null)
+			return dirLinkErr;
+		final mkErr = OsPkg.mkdirAll(infoDir, FsPkg.fileMode(MODE_0755));
 		if (mkErr != null)
 			return 'failed to create git info directory: ${mkErr.text()}';
+		final linkErr = refuseSymlink(excludePath);
+		if (linkErr != null)
+			return linkErr;
 		final read = OsPkg.readFile(excludePath);
-		final existing = read.value2 == null ? BytesPkg.newBuffer(read.value1).stringValue() : "";
+		final existing = if (read.value2 == null) {
+			BytesPkg.newBuffer(read.value1).stringValue();
+		} else if (OsPkg.isNotExist(read.value2)) {
+			"";
+		} else {
+			return 'failed to read git exclude file: ${read.value2.text()}';
+		};
 		final merged = InitRules.mergeExcludePatterns(existing, header, patterns);
 		if (merged.added.length == 0)
 			return null;
-		final writeErr = OsPkg.writeFile(excludePath, BytesPkg.newBufferString(merged.content).bytes(), FsPkg.fileMode(MODE_0644));
-		if (writeErr != null)
-			return 'failed to write git exclude file: ${writeErr.text()}';
-		return null;
+		return writeStringAtomic(excludePath, merged.content, MODE_0644, "git exclude file");
+	}
+
+	/** Refuses symlinks at `path` and atomically writes `content` with `modeBits`. */
+	static function writeStringAtomic(path:String, content:String, modeBits:Int, label:String):Null<String> {
+		final linkErr = refuseSymlink(path);
+		if (linkErr != null)
+			return linkErr;
+		return switch AtomicFileWriter.writeString(path, content, modeBits) {
+			case AtomicWritten: null;
+			case AtomicCreateFailed(message) | AtomicWriteFailed(message) | AtomicFinalizeFailed(message):
+				'failed to write $label: $message';
+		};
 	}
 
 	/** Resolves `<git-common-dir>/info/exclude` so worktrees share the main repo's exclude file. */
