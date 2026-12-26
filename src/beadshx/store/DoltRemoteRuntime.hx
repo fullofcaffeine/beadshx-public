@@ -389,7 +389,7 @@ final class DoltRemoteRuntime {
 		ctxRes.cancel();
 		final outStr = BytesPkg.newBuffer(res.value1).stringValue();
 		if (res.value2 != null)
-			return Failure('git ls-remote ${gitUrl} failed: ${goTrimSpace(outStr)}: ${res.value2.text()}');
+			return Failure('git ls-remote ${gitUrl} failed: ${goTrimSpace(outStr)}: ${res.value2.message}');
 		return Success(DoltRemoteRules.parseLsRemoteRefsOutput(outStr));
 	}
 
@@ -407,7 +407,7 @@ final class DoltRemoteRuntime {
 		final res = cmd.combinedOutput();
 		final outStr = BytesPkg.newBuffer(res.value1).stringValue();
 		if (res.value2 != null)
-			return Failure('git push (delete ${refs.join(", ")}) failed: ${goTrimSpace(outStr)}: ${res.value2.text()}');
+			return Failure('git push (delete ${refs.join(", ")}) failed: ${goTrimSpace(outStr)}: ${res.value2.message}');
 		return Success(true);
 	}
 

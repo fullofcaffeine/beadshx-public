@@ -302,23 +302,21 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final conn = connRes.conn;
 			var branchCreated = false;
 
-			final execStep = (stepName : String, query : String, ?arg : String)
-			:Null<String> -> {
+			function execStep(stepName:String, query:String, ?arg:String):Null<String> {
 				final res = arg == null ? conn.execNativeContext(context, query) : conn.execNativeContext(context, query, arg);
 				if (res.error != null)
 					return 'compact step ${MaintenanceRules.quoteGoString(stepName)}: ${res.error.text()}';
 				return null;
-			};
+			}
 
-			final fail = (message : String)
-			:StoreResult<Bool> -> {
+			function fail(message:String):StoreResult<Bool> {
 				if (branchCreated) {
 					conn.execNativeContext(context, "CALL DOLT_CHECKOUT('main')");
 					conn.execNativeContext(context, "CALL DOLT_BRANCH('-D', 'compact-tmp')");
 				}
 				conn.closeNative();
 				return Failure(message);
-			};
+			}
 
 			var err = execStep("create temp branch", "CALL DOLT_BRANCH('compact-tmp', ?)", boundaryHash);
 			if (err != null)

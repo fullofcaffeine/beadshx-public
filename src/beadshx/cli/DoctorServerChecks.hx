@@ -256,7 +256,7 @@ final class DoctorServerChecks {
 
 		// Check 4: Schema Compatible
 		final targetDb = dbExistsRes.targetDb;
-		final schemaCheck = targetDb != null ? checkSchemaCompatible(targetDb) : {
+		final schemaCheck:DoctorCheck = targetDb != null ? checkSchemaCompatible(targetDb) : {
 			name: "Schema Compatible",
 			status: DoctorRules.STATUS_ERROR,
 			message: "Cannot query issues table",
@@ -476,7 +476,7 @@ final class DoctorServerChecks {
 						&& depInt.status != DoctorRules.STATUS_ERROR
 						&& mail.status != DoctorRules.STATUS_ERROR
 						&& mol.status != DoctorRules.STATUS_ERROR;
-					return {
+					final deepResult:DeepValidationResult = {
 						parentConsistency: parent,
 						dependencyIntegrity: depInt,
 						epicCompleteness: epic,
@@ -487,24 +487,25 @@ final class DoctorServerChecks {
 						totalDependencies: totalDeps,
 						overallOk: overallOk
 					};
+					return deepResult;
 				}) {
 					case ServerReadFinished(res, _): res;
-					case ServerReadNotStarted(msg, _): {
+					case ServerReadNotStarted(msg, _):
+						final errCheck:DoctorCheck = {
+							name: "Deep Validation",
+							status: DoctorRules.STATUS_ERROR,
+							message: "Unable to open database",
+							detail: msg,
+							fix: "",
+							category: DoctorServerView.CATEGORY_MAINTENANCE
+						};
+						{
 							parentConsistency: emptyCheck,
 							dependencyIntegrity: emptyCheck,
 							epicCompleteness: emptyCheck,
 							mailThreadIntegrity: emptyCheck,
 							moleculeIntegrity: emptyCheck,
-							allChecks: [
-								{
-									name: "Deep Validation",
-									status: DoctorRules.STATUS_ERROR,
-									message: "Unable to open database",
-									detail: msg,
-									fix: "",
-									category: DoctorServerView.CATEGORY_MAINTENANCE
-								}
-							],
+							allChecks: [errCheck],
 							totalIssues: 0,
 							totalDependencies: 0,
 							overallOk: false

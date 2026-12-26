@@ -202,7 +202,7 @@ final class MaintenanceCommand implements CommandGroupSpec {
 		final databaseName = invocation.databaseName == "" ? location.databaseName : invocation.databaseName;
 		final entries = switch MaintenanceStoreAccess.doltLog(location.path, databaseName, 0) {
 			case Failure(message):
-				return ctx.runFailure(Human, handleError(StorageQueryFailed, CauseMessage('failed to read commit log: ${message}')));
+				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('failed to read commit log: ${message}')));
 			case Success(rows):
 				rows;
 		};
@@ -232,7 +232,7 @@ final class MaintenanceCommand implements CommandGroupSpec {
 		}
 
 		if (plan.boundaryHash == "")
-			return ctx.runFailure(Human, handleError(StorageQueryFailed, CauseMessage("could not find boundary commit for compaction")));
+			return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage("could not find boundary commit for compaction")));
 
 		if (!req.force) {
 			return ctx.runFailure(invocation.output,
@@ -246,7 +246,7 @@ final class MaintenanceCommand implements CommandGroupSpec {
 
 		switch MaintenanceStoreAccess.compactHistory(location.path, databaseName, plan.initialHash, plan.boundaryHash, plan.oldCommits, plan.recentHashes) {
 			case Failure(message):
-				return ctx.runFailure(Human, handleError(StorageQueryFailed, CauseMessage('compact failed: ${message}')));
+				return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('compact failed: ${message}')));
 			case Success(_):
 		}
 

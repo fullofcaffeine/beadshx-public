@@ -5,6 +5,7 @@ package beadshx.nativeextern.time;
 @:go.package("time")
 @:go.name("Duration")
 @:go.valueType
+@:goNative
 extern class Duration {
 	@:go.name("String")
 	public function toString():String;

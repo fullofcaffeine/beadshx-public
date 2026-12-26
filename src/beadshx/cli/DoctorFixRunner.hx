@@ -23,6 +23,7 @@ import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.IssueListItem;
 import beadshx.store.SqlBlockedState;
+import beadshx.store.SqlBlockedState.AffectedBlockedIds;
 import beadshx.store.SqlBlockedState.AffectedBlockedLookup;
 import beadshx.store.SqlBlockedState.BlockedUpdateOutcome;
 import beadshx.store.StoreResult;
@@ -908,7 +909,7 @@ final class DoctorFixRunner {
 			if (issueIds == null)
 				return TxAbort(StorageError, "failed to list issues for is_blocked recompute");
 			final wispIds = loadAllIdsInTx(tx, "wisps", true);
-			final affected = {issueIds: issueIds, wispIds: wispIds != null ? wispIds : []};
+			final affected:AffectedBlockedIds = {issueIds: issueIds, wispIds: wispIds != null ? wispIds : []};
 			return switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 				case BlockedUpdateError(message):
 					TxAbort(StorageError, 'failed to recompute is_blocked: ${message}');

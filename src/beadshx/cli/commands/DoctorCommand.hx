@@ -202,7 +202,7 @@ final class DoctorCommand implements CommandGroupSpec {
 			if (clean && report.safeDeleteCount > 0) {
 				switch DoctorFixRunner.cleanClassicArtifacts(absPath, ctx.output.writeStdout) {
 					case Failure(message):
-						return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('during cleanup: ${message}')));
+						return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('during cleanup: ${message}')));
 					case Success(_):
 				}
 				report = switch DoctorRunner.scanForArtifacts(absPath) {
@@ -230,7 +230,7 @@ final class DoctorCommand implements CommandGroupSpec {
 
 		return switch DoctorFixRunner.cleanClassicArtifacts(absPath, ctx.output.writeStdout) {
 			case Failure(message):
-				ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('during cleanup: ${message}')));
+				ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('during cleanup: ${message}')));
 			case Success(_):
 				0;
 		};
@@ -429,7 +429,7 @@ final class DoctorCommand implements CommandGroupSpec {
 
 			switch DoctorFixRunner.backupPollutedIssues(backupDiskPath, pollutedItems) {
 				case Failure(message):
-					return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('backing up issues: ${message}')));
+					return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('backing up issues: ${message}')));
 				case Success(_):
 			}
 			ctx.output.writeStdout('Backed up ${polluted.length} issues to ${backupDisplayPath}\n');
@@ -525,7 +525,7 @@ final class DoctorCommand implements CommandGroupSpec {
 		if (req.outputPath != "") {
 			switch DoctorServerChecks.exportDiagnosticsFile(req.outputPath, DoctorServerView.renderDoctorExportJson(result)) {
 				case Failure(message):
-					return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('failed to export diagnostics: ${message}')));
+					return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('failed to export diagnostics: ${message}')));
 				case Success(_):
 					ctx.output.writeStdout('✓ Diagnostics exported to ${req.outputPath}\n');
 			}

@@ -13,6 +13,7 @@ import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.DiagnosticCode;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.AdoptDecision;
+import beadshx.remote.DoltRemoteRules.AdoptPolicy;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.DoltRemoteRules.ResetDataClassifyResult;
 import beadshx.remote.DoltRemoteRules.ResetDataKind;
@@ -729,8 +730,7 @@ final class DoltCommand implements CommandGroupSpec {
 		return DoltRemoteRules.isAffirmativePromptResponse(InitRunner.readInteractiveLine());
 	}
 
-	function tryAdoptGitOriginRemoteForPush(ctx:CommandContext, invocation:Invocation, beadsDir:String, databaseName:String,
-			policy:DoltRemoteRules.AdoptPolicy):AdoptOutcome {
+	function tryAdoptGitOriginRemoteForPush(ctx:CommandContext, invocation:Invocation, beadsDir:String, databaseName:String, policy:AdoptPolicy):AdoptOutcome {
 		final configured = switch hasConfiguredRemote(beadsDir, databaseName) {
 			case Failure(err): return AdoptFailed(err);
 			case Success(v): v;
