@@ -8,6 +8,7 @@ import beadshx.cli.BackupView.DoltBackupStateRecord;
 import beadshx.cli.BackupView.backupGroupHelp;
 import beadshx.cli.BackupView.backupInitHelp;
 import beadshx.cli.BackupView.backupRemoveHelp;
+import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
 import beadshx.cli.BackupView.extractAddressConflictName;
 import beadshx.cli.BackupView.extractUsageSection;
@@ -19,6 +20,7 @@ import beadshx.cli.BackupView.renderBackupInitHuman;
 import beadshx.cli.BackupView.renderBackupInitJson;
 import beadshx.cli.BackupView.renderBackupRemoveHuman;
 import beadshx.cli.BackupView.renderBackupRemoveJson;
+import beadshx.cli.BackupView.renderBackupRestoreHuman;
 import beadshx.cli.BackupView.renderBackupStatusHuman;
 import beadshx.cli.BackupView.renderBackupStatusRawJson;
 import beadshx.cli.BackupView.renderBackupSyncHuman;
@@ -41,12 +43,13 @@ import haxe.Int64;
 
 /**
 	Per-domain handler for `bd backup`, `bd backup init`/`add`, `bd backup sync`,
-	`bd backup remove`/`rm`, and `bd backup status` (`cmd/bd/backup.go`,
-	`cmd/bd/backup_dolt.go`, `cmd/bd/backup_export.go`, `beadshx-m12-04`).
+	`bd backup remove`/`rm`, `bd backup restore`, and `bd backup status`
+	(`cmd/bd/backup.go`, `cmd/bd/backup_dolt.go`, `cmd/bd/backup_export.go`,
+	`cmd/bd/backup_restore.go`, `beadshx-m12-04`, `beadshx-m12-05`).
 
-	Why: provides full Dolt-native backup destination management and status
-	inspection through `BackupStoreAccess` + `BackupFiles` without modifying
-	`EmbeddedWritePort`, `EmbeddedStorePort`, or `SqlWriteBoundary`.
+	Why: provides full Dolt-native backup destination management, restore, and
+	status inspection through `BackupStoreAccess` + `BackupFiles` without
+	modifying `EmbeddedWritePort`, `EmbeddedStorePort`, or `SqlWriteBoundary`.
 **/
 final class BackupCommand implements CommandGroupSpec {
 	public final name:String = "backup";
@@ -57,14 +60,14 @@ final class BackupCommand implements CommandGroupSpec {
 	/** Reports whether `command` belongs to the `backup` command group. */
 	public function handles(command:Command):Bool {
 		return switch command {
-			case Backup | BackupInit | BackupSync | BackupRemove | BackupStatus: true;
+			case Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus: true;
 			case _: false;
 		};
 	}
 
 	/**
 		Executes bare `bd backup` (prints group help and exits 0) or dispatches
-		`init`/`sync`/`remove`/`status` inside the standard workspace store lifecycle.
+		`init`/`sync`/`remove`/`restore`/`status` inside the standard workspace store lifecycle.
 
 		@param ctx Confined command runtime services from `Application`.
 		@param invocation Parsed CLI invocation.
@@ -84,6 +87,7 @@ final class BackupCommand implements CommandGroupSpec {
 			case BackupInit: runInit(ctx, invocation, location);
 			case BackupSync: runSync(ctx, invocation, location);
 			case BackupRemove: runRemove(ctx, invocation, location);
+			case BackupRestore: runRestore(ctx, invocation, location);
 			case BackupStatus: runStatus(ctx, invocation, location);
 			case _: 1;
 		};
@@ -215,6 +219,105 @@ final class BackupCommand implements CommandGroupSpec {
 
 		ctx.output.writeStdout(renderBackupRemoveHuman());
 		return 0;
+	}
+
+	/**
+		Executes `bd backup restore [path] [--force]` (`cmd/bd/backup_restore.go:34-166`).
+
+		Resolves the backup source directory (explicit `[path]` or default
+		`backupDir()`), validates it before mutating storage, runs
+		`CALL DOLT_BACKUP('restore', ['--force',] url, db)`, syncs `_project_id`
+		into `metadata.json` when `--force` is set, registers `"default"` backup
+		remote and `.beads/dolt-backup.json`, commits `"bd backup restore"`, and
+		prints `✓ Restore complete` in human mode (nothing in `--json` mode).
+	**/
+	function runRestore(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
+		final usage = extractUsageSection(backupRestoreHelp(ctx.upstreamGlobalFlags()));
+		if (location.proxiedServer)
+			return failUnsilencedProxied(ctx, invocation.output, "backup restore is not supported in proxied-server mode", usage);
+		if (ctx.opensServerStore(location))
+			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(BACKUP_SERVER_ROUTE_UNAVAILABLE));
+
+		ctx.checkStoreSchema();
+		final config = LayeredConfig.forWorkspace(location.path);
+		final readOnly = ctx.strictReadonly(invocation, config);
+		final databaseName = selectedDatabaseName(invocation, location);
+		final workDir = goTrimSpace(invocation.directory);
+
+		final resolvedDir = if (invocation.backupPath != "") {
+			switch BackupFiles.validateBackupRestoreDir(invocation.backupPath, workDir) {
+				case Failure(message): return failUnsilenced(ctx, message, usage);
+				case Success(path): path;
+			}
+		} else {
+			final dir = switch BackupFiles.resolveBackupDir(location.path, config.getString("backup.git-repo"), msg -> ctx.output.writeStderr(msg), workDir) {
+				case Failure(message): return failUnsilenced(ctx, 'failed to find backup directory: ${message}', usage);
+				case Success(path): path;
+			};
+			switch BackupFiles.validateBackupRestoreDir(dir, "") {
+				case Failure(message): return failUnsilenced(ctx, message, usage);
+				case Success(path): path;
+			}
+		};
+
+		final force = invocation.backupRestoreForce;
+		switch BackupStoreAccess.backupRestore(location.path, databaseName, resolvedDir, force, readOnly) {
+			case Failure(restoreErr):
+				return failUnsilenced(ctx, restoreErr, usage);
+			case Success(_):
+		}
+
+		// After a --force restore, sync _project_id into metadata.json so subsequent opens pass identity checks.
+		if (force) {
+			switch BackupStoreAccess.getMetadata(location.path, databaseName, "_project_id") {
+				case Failure(metaErr):
+					ctx.output.writeStderr('Warning: failed to sync project ID after restore: ${metaErr}\n');
+				case Success(dbId):
+					if (dbId != "") {
+						switch BackupFiles.syncMetadataProjectId(location.path, dbId) {
+							case Failure(syncErr):
+								ctx.output.writeStderr('Warning: failed to sync project ID after restore: ${syncErr}\n');
+							case Success(_):
+						}
+					}
+			}
+		}
+
+		// Register the restore source as the default backup remote and persist .beads/dolt-backup.json.
+		registerRestoredBackupRemote(ctx, location.path, databaseName, resolvedDir, readOnly);
+
+		switch BackupStoreAccess.commitPending(location.path, databaseName, "bd backup restore", readOnly) {
+			case Success(_):
+			case Failure(commitErr):
+				if (!isNothingToCommitError(commitErr))
+					return failUnsilenced(ctx, 'failed to commit restore: ${commitErr}', usage);
+		}
+
+		if (invocation.output != Json)
+			ctx.output.writeStdout(renderBackupRestoreHuman(ctx.terminalStyles().renderPass("✓")));
+
+		return 0;
+	}
+
+	/**
+		Best-effort registration of `dir` as the `"default"` backup remote plus
+		`.beads/dolt-backup.json` persistence (`registerBackupRemote`,
+		`cmd/bd/backup_restore.go:121-133`). Errors print warnings only.
+	**/
+	static function registerRestoredBackupRemote(ctx:CommandContext, beadsDir:String, databaseName:String, dir:String, readOnly:Bool):Void {
+		final backupUrl = BackupFiles.resolveDoltBackupUrlNative(dir, "");
+		BackupStoreAccess.backupRemove(beadsDir, databaseName, DEFAULT_DOLT_BACKUP_NAME, readOnly);
+		switch BackupStoreAccess.backupAdd(beadsDir, databaseName, DEFAULT_DOLT_BACKUP_NAME, backupUrl, readOnly) {
+			case Failure(addErr):
+				ctx.output.writeStderr('Warning: failed to register backup remote: ${addErr}\n');
+				return;
+			case Success(_):
+		}
+		switch BackupFiles.saveDoltBackupConfig(beadsDir, backupUrl) {
+			case Failure(saveErr):
+				ctx.output.writeStderr('Warning: backup registered but failed to save config: ${saveErr}\n');
+			case Success(_):
+		}
 	}
 
 	/** Executes `bd backup status` (silenced usage/errors, raw JSON without envelope/schema_version). */

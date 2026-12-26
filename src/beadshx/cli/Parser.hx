@@ -300,14 +300,21 @@ final class Parser {
 					&& !(positional.length > 1
 						&& (positional[1] == "run" || positional[1] == "install" || positional[1] == "uninstall" || positional[1] == "list"))):
 				GroupUsageFailure(diagnostic, Command.Hooks);
-			// `bd backup` and its `init`/`sync`/`remove` subcommands have no SilenceUsage; `status` does.
+			// `bd admin` has no SilenceUsage, unlike `admin reset`; every usage failure on `admin` is a flag error.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "admin"
+					&& !(positional.length > 1 && (positional[1] == "reset" || positional[1] == "cleanup" || positional[1] == "compact"))):
+				GroupUsageFailure(diagnostic, Command.Admin);
+			// `bd backup` and its `init`/`sync`/`remove`/`restore` subcommands have no SilenceUsage; `status` does.
 			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "backup"):
 				final sub = positional.length > 1 ? positional[1] : "";
 				switch sub {
 					case "init" | "add": GroupUsageFailure(diagnostic, Command.BackupInit);
 					case "sync": GroupUsageFailure(diagnostic, Command.BackupSync);
 					case "remove" | "rm": GroupUsageFailure(diagnostic, Command.BackupRemove);
-					case "status" | "restore": UsageFailure(diagnostic);
+					case "restore": GroupUsageFailure(diagnostic, Command.BackupRestore);
+					case "status": UsageFailure(diagnostic);
 					case _: GroupUsageFailure(diagnostic, Command.Backup);
 				};
 			case result: result;
@@ -498,6 +505,8 @@ final class Parser {
 		var createDryRun = false;
 		var createForce = false;
 		var createForceSet = false;
+		var backupRestoreForce = false;
+		var resetForce = false;
 		var createValidate = false;
 		var createNoInheritLabels = false;
 		var createEphemeral = false;
@@ -1724,6 +1733,8 @@ final class Parser {
 						updateForceSet = true;
 						hooksInstallForce = enabled;
 						initForce = enabled;
+						backupRestoreForce = enabled;
+						resetForce = enabled;
 					case "--stealth":
 						initStealth = enabled;
 					case "--setup-exclude":
@@ -2552,6 +2563,8 @@ final class Parser {
 					updateForceSet = true;
 					hooksInstallForce = true;
 					initForce = true;
+					backupRestoreForce = true;
+					resetForce = true;
 				case "--shared":
 					useCommandFlag(argument);
 					hooksInstallShared = true;
@@ -3804,7 +3817,9 @@ final class Parser {
 					yes: false,
 					nonInteractive: false
 				},
-				backupPath: ""
+				backupPath: "",
+				backupRestoreForce: false,
+				resetForce: false
 			});
 		}
 		var helpCommand = false;
@@ -4392,7 +4407,9 @@ final class Parser {
 				},
 				backupPath: name == "backup"
 				&& positional.length > 2
-				&& (positional[1] == "init" || positional[1] == "add") ? positional[2] : ""});
+				&& (positional[1] == "init" || positional[1] == "add" || positional[1] == "restore") ? positional[2] : "",
+				backupRestoreForce: name == "backup" && positional.length > 1 && positional[1] == "restore" ? backupRestoreForce : false,
+				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false});
 		}
 		if (name == "version")
 			return parsedCommand(Command.Version);
@@ -4580,6 +4597,18 @@ final class Parser {
 					return parsedCommand(Command.Hooks);
 			}
 		}
+		if (name == "admin") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "reset":
+					return parsedCommand(Command.AdminReset);
+				case "cleanup" | "compact":
+					return unavailableUsage('admin ${subcommand} is not available yet in this build');
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Admin);
+			}
+		}
 		if (name == "backup") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
@@ -4595,7 +4624,11 @@ final class Parser {
 				case "status":
 					return parsedCommand(Command.BackupStatus);
 				case "restore":
-					return unavailableUsage("backup restore is not available yet in this build");
+					if (!showHelp && positional.length > 3)
+						return GroupUsageFailure(handleError(UsageInvalidArguments,
+							CauseMessage('accepts at most 1 arg(s), received ${positional.length - 2}')),
+							Command.BackupRestore);
+					return parsedCommand(Command.BackupRestore);
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Backup);
@@ -5120,7 +5153,8 @@ final class Parser {
 				&& name != "update"
 				&& !hooksInstall
 				&& name != "init"
-				&& !(name == "backup" && subcommand == "restore");
+				&& !(name == "backup" && subcommand == "restore")
+				&& !(name == "admin" && subcommand == "reset");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";

@@ -281,8 +281,12 @@ import beadshx.cli.AutoBackupRunner;
 import beadshx.cli.BackupView.backupGroupHelp;
 import beadshx.cli.BackupView.backupInitHelp;
 import beadshx.cli.BackupView.backupRemoveHelp;
+import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupStatusHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
+import beadshx.cli.BackupView.extractUsageSection;
+import beadshx.cli.ResetView.adminGroupHelp;
+import beadshx.cli.ResetView.adminResetHelp;
 import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
 import beadshx.cli.HooksView.hooksInstallHelp;
@@ -354,6 +358,8 @@ import beadshx.workspace.RedirectLookups;
 import beadshx.workspace.RedirectSource;
 import beadshx.workspace.WorkspaceDiscovery;
 import beadshx.workspace.WorkspaceGate;
+import beadshx.workspace.WorkspaceGate.ExclusiveGateOutcome;
+import beadshx.workspace.WorkspaceGate.WorkspaceGateHandle;
 import beadshx.workspace.WorkspaceGate.WorkspaceGateOutcome;
 import beadshx.workspace.WorkspaceLocation;
 import beadshx.workspace.WorkspacePort;
@@ -769,6 +775,9 @@ final class Application {
 	**/
 	var databaseLookupsAfterOpen = false;
 
+	/** Exclusive workspace gate handle acquired for maintenance commands such as `bd backup restore`. */
+	var heldExclusiveGate:Null<WorkspaceGateHandle> = null;
+
 	public function new(parser:Parser, output:OutputPort, actor:ActorPort, gitHistory:GitHistoryPort, workspace:WorkspacePort, store:ReadonlyStorePort,
 			profiler:ProfilePort, watch:WatchPort, ?lookups:RedirectLookups) {
 		this.lookups = lookups != null ? lookups : new RedirectLookups();
@@ -831,13 +840,20 @@ final class Application {
 			case Parsed(invocation):
 				if (invocation.cpuProfile && !invocation.showHelp && usesStore(invocation.command))
 					profiler.startCpu(commandName(invocation.command));
-				final exitCode = SchemaSkewBoundary.runCommand(() -> runInvocation(invocation), refusal -> runSchemaSkewRefusal(invocation, refusal));
-				// A command that wrote nothing after its schema check still prints the escape-hatch warning.
-				output.flushHeldWarning();
-				if (exitCode == 0 && runsPreRun(invocation))
-					postRunLookups(invocation);
-				if (exitCode == 0 && !invocation.showHelp)
-					profiler.finish(invocation.memProfilePath);
+				final exitCode = try {
+					final code = SchemaSkewBoundary.runCommand(() -> runInvocation(invocation), refusal -> runSchemaSkewRefusal(invocation, refusal));
+					// A command that wrote nothing after its schema check still prints the escape-hatch warning.
+					output.flushHeldWarning();
+					if (code == 0 && runsPreRun(invocation))
+						postRunLookups(invocation);
+					if (code == 0 && !invocation.showHelp)
+						profiler.finish(invocation.memProfilePath);
+					code;
+				} catch (error:haxe.Exception) {
+					releaseExclusiveGate();
+					throw error;
+				};
+				releaseExclusiveGate();
 				exitCode;
 		};
 	}
@@ -852,7 +868,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Label | Events | Config | Hooks | Backup: false;
+			case Admin | Label | Events | Config | Hooks | Backup: false;
 			case _: true;
 		};
 	}
@@ -912,7 +928,8 @@ final class Application {
 	**/
 	function postRunLookups(invocation:Invocation):Void {
 		final location = boundWorkspace;
-		final canAutoBackup = location != null && !location.proxiedServer && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped;
+		final canAutoBackup = location != null && !location.proxiedServer && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped
+			&& invocation.command != AdminReset;
 		if (!canAutoBackup && lookups.followsNothing() && !debugLogging)
 			return;
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
@@ -969,10 +986,11 @@ final class Application {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				HooksList | EventsTail | EventsExport | Export | TodoList | Backup: true;
-			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
-				Bootstrap | BackupInit | BackupSync | BackupRemove | BackupStatus | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
-				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
+			case RootHelp | Admin | AdminReset | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove |
+				DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import |
+				Init | Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet |
+				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone |
+				Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -994,13 +1012,13 @@ final class Application {
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
-				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				BackupInit | BackupSync | BackupRemove | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List |
-				Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow |
-				ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap |
-				Backup: false;
+			case AdminReset | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd |
+				DepRemove | DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd |
+				History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove |
+				LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Update | Types | Statuses |
+				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
+			case RootHelp | Admin | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init |
+				Bootstrap | Backup: false;
 		};
 	}
 
@@ -1011,6 +1029,8 @@ final class Application {
 	**/
 	static function commandName(command:Command):String {
 		return switch command {
+			case Admin: "admin";
+			case AdminReset: "reset";
 			case Info: "info";
 			case Ping: "ping";
 			case Status: "status";
@@ -1050,6 +1070,7 @@ final class Application {
 			case BackupInit: "init";
 			case BackupSync: "sync";
 			case BackupRemove: "remove";
+			case BackupRestore: "restore";
 			case BackupStatus: "status";
 			case Events: "events";
 			case EventsTail: "tail";
@@ -1088,6 +1109,7 @@ final class Application {
 	/** The full command name, such as `dep tree` or `config get`, as the store refusals print it. */
 	static function commandPath(command:Command):String {
 		return switch command {
+			case AdminReset: "admin reset";
 			case DepAdd: "dep add";
 			case DepRemove: "dep remove";
 			case DepRelate: "dep relate";
@@ -1105,6 +1127,7 @@ final class Application {
 			case BackupInit: "backup init";
 			case BackupSync: "backup sync";
 			case BackupRemove: "backup remove";
+			case BackupRestore: "backup restore";
 			case BackupStatus: "backup status";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
@@ -1120,9 +1143,9 @@ final class Application {
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
-			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Bootstrap |
-				Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show |
-				Todo | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+			case Admin | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked |
+				Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick |
+				Show | Todo | Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1279,8 +1302,8 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Backup | BackupInit | BackupSync | BackupRemove | BackupStatus | Bootstrap | Export | Hooks | HooksInstall | HooksUninstall | HooksList |
-				HooksRun | Import | Init | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Admin | AdminReset | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Export | Hooks |
+				HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -3502,7 +3525,7 @@ final class Application {
 
 	/** Opens the selected workspace's query like `bd blocked`, runs `action` with it, then closes it. */
 	function runWithIssueQuery(invocation:Invocation, action:(IssueQueryPort, WorkspaceLocation) -> Int):Int {
-		return switch discoverStoreWorkspace(invocation) {
+		final exitCode = switch discoverStoreWorkspace(invocation) {
 			case InvalidSelection(diagnostic): runFailure(invocation.output, diagnostic);
 			case NotFound: runDatabaseNotFoundWithoutWorkspace(invocation);
 			case Found(location):
@@ -3511,10 +3534,13 @@ final class Application {
 					case Accepted:
 						if (!findsDatabase(invocation, location)) runWorkspaceDatabaseNotFound(location); else switch openIssueQuery(invocation, location) {
 							case Failure(message): runFailure(invocation.output, untypedError(message));
-							case Success(query): closeIssueQuery(query, action(query, location));
+							case Success(query): return closeIssueQuery(query, action(query, location));
 						}
 				}
 		};
+		if (exitCode != 0 && invocation.command == BackupRestore)
+			output.writeStderr('Error: exit code 1\n${extractUsageSection(commandHelp(BackupRestore))}\n');
+		return exitCode;
 	}
 
 	/**
@@ -10139,18 +10165,39 @@ final class Application {
 	function holdWorkspaceGates(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Null<Diagnostic> {
 		if (!reachesSharedServer(invocation, location))
 			return null;
-		switch WorkspaceGate.takeShared(gateBeadsDir(invocation, location), config) {
-			case GatesHeld:
-			case GatesUngated(warning):
-				if (!invocation.quiet)
-					output.writeStderr(warning);
-			case GatesBusy(message):
-				return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+		final gateDir = gateBeadsDir(invocation, location);
+		if (invocation.command == BackupRestore) {
+			switch WorkspaceGate.takeExclusive(gateDir, config, "bd backup restore", invocation.quiet, text -> output.writeStderr(text)) {
+				case ExclusiveGatesHeld(handle):
+					heldExclusiveGate = handle;
+				case ExclusiveGatesBusy(message):
+					return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+				case ExclusiveGatesFailed(message):
+					return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+			}
+		} else {
+			switch WorkspaceGate.takeShared(gateDir, config) {
+				case GatesHeld:
+				case GatesUngated(warning):
+					if (!invocation.quiet)
+						output.writeStderr(warning);
+				case GatesBusy(message):
+					return handleErrorRespectJson(ConflictWorkspaceGateBusy, CauseMessage(message));
+			}
 		}
 		return switch checkDoltAutoCommit(invocation.doltAutoCommit, () -> config.getString(DOLT_AUTO_COMMIT_SETTING)) {
 			case ChecksPassed: null;
 			case CheckFailed(diagnostic): diagnostic;
 		};
+	}
+
+	/** Releases any held exclusive workspace gate handle idempotently after store close and post-run maintenance. */
+	function releaseExclusiveGate():Void {
+		final handle = heldExclusiveGate;
+		if (handle != null) {
+			heldExclusiveGate = null;
+			handle.release();
+		}
 	}
 
 	/**
@@ -11402,12 +11449,15 @@ final class Application {
 			case HooksUninstall: hooksUninstallHelp(upstreamGlobalFlags());
 			case HooksList: hooksListHelp(upstreamGlobalFlags());
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
+			case Admin: adminGroupHelp(upstreamGlobalFlags());
+			case AdminReset: adminResetHelp(upstreamGlobalFlags());
 			case Import: importHelp(upstreamGlobalFlags());
 			case Init: InitView.initHelp(upstreamGlobalFlags());
 			case Backup: backupGroupHelp(upstreamGlobalFlags());
 			case BackupInit: backupInitHelp(upstreamGlobalFlags());
 			case BackupSync: backupSyncHelp(upstreamGlobalFlags());
 			case BackupRemove: backupRemoveHelp(upstreamGlobalFlags());
+			case BackupRestore: backupRestoreHelp(upstreamGlobalFlags());
 			case BackupStatus: backupStatusHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());

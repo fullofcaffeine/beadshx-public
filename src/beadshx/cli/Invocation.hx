@@ -216,8 +216,14 @@ typedef Invocation = {
 	/** The `bd bootstrap` flags as typed. */
 	final bootstrapReq:BootstrapInvocation;
 
-	/** The `bd backup init <path>` target argument as typed; empty for other commands. */
+	/** The `bd backup init <path>` or `bd backup restore [path]` target argument as typed; empty for other commands. */
 	final backupPath:String;
+
+	/** The `bd backup restore --force` flag as typed. */
+	final backupRestoreForce:Bool;
+
+	/** The `bd admin reset --force` flag as typed. */
+	final resetForce:Bool;
 }
 
 /** The `bd init` flags as typed (`cmd/bd/init.go`). */

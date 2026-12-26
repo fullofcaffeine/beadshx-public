@@ -70,6 +70,7 @@ run_command() {
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/hooks_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/init_rules/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/backup_view/compile.hxml) &&
+			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/reset_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/server_open/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/server_session/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/proxied_server/compile.hxml) &&
@@ -121,6 +122,9 @@ run_command() {
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-backup.sh" \
+				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
+				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
+			"$repository_root/scripts/beadshx/test-restore-reset.sh" \
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			(cd "$repository_root" && {

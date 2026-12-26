@@ -161,8 +161,9 @@ final class BootstrapCommand implements CommandGroupSpec {
 		}
 
 		// 9. Acquire exclusive workspace gate and execute local `init` or `jsonl-import`.
-		final gate = switch WorkspaceGate.takeExclusive(beadsDir, config, "bd bootstrap", []) {
-			case ExclusiveGatesFailed(message):
+		final gate = switch WorkspaceGate.takeExclusiveForBootstrap(beadsDir, config, "bd bootstrap", invocation.quiet, text -> ctx.output.writeStderr(text),
+			[]) {
+			case ExclusiveGatesBusy(message) | ExclusiveGatesFailed(message):
 				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('Bootstrap failed: $message'));
 			case ExclusiveGatesHeld(handle):
 				handle;
@@ -171,10 +172,12 @@ final class BootstrapCommand implements CommandGroupSpec {
 		final exitCode = try {
 			executeLocalBootstrap(ctx, invocation, plan, metadata, config);
 		} catch (error:haxe.Exception) {
-			gate.release();
+			if (gate != null)
+				gate.release();
 			throw error;
 		};
-		gate.release();
+		if (gate != null)
+			gate.release();
 		return exitCode;
 	}
 

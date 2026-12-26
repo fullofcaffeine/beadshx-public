@@ -212,6 +212,75 @@ final class EmbeddedBackupDriver implements BackupStorePort {
 	}
 
 	/**
+		Restores the embedded database from a local Dolt backup directory
+		(`EmbeddedDoltStore.RestoreDatabase`,
+		`internal/storage/embeddeddolt/version_control.go:759-776`,
+		`versioncontrolops.BackupRestore`,
+		`internal/storage/versioncontrolops/backup.go:37-48`).
+
+		Checks that `dir` exists and is a directory, converts it to `file://<abs>`,
+		and invokes `CALL DOLT_BACKUP('restore', ['--force',] ?, ?)` on a
+		non-transactional writable connection.
+	**/
+	public function backupRestore(beadsDir:String, databaseName:String, dir:String, force:Bool, readOnly:Bool):StoreResult<Bool> {
+		final stat = OsPkg.stat(dir);
+		final statErr = stat.value2;
+		if (statErr != null)
+			return Failure('backup source does not exist: ${statErr.text()}');
+		final statInfo = stat.value1;
+		if (statInfo == null || !statInfo.isDir())
+			return Failure('backup source is not a directory: ${dir}');
+
+		final absRes = FilepathPkg.abs(dir);
+		final absErr = absRes.value2;
+		if (absErr != null)
+			return Failure('resolve absolute path: ${absErr.toString()}');
+		final backupUrl = "file://" + absRes.value1;
+		final targetDb = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+
+		return withMutatingDBConn(beadsDir, databaseName, readOnly, (database, context) -> {
+			execBackupRestore(database, context, backupUrl, targetDb, force);
+		});
+	}
+
+	/**
+		Reads a single metadata key via `SELECT value FROM metadata WHERE \`key\` = ?`,
+		returning `Success("")` when no row matches (`issueops.GetMetadataInTx`,
+		`internal/storage/issueops/config_metadata.go:67-77`).
+	**/
+	public function getMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String> {
+		return switch EmbeddedSession.withRead(beadsDir, databaseName, (context, tx) -> {
+			final queried = tx.queryNativeContext(context, "SELECT value FROM metadata WHERE `key` = ?", key);
+			final queryErr = queried.error;
+			if (queryErr != null)
+				return Failure('get metadata ${key}: ${queryErr.text()}');
+			final rows = queried.rows;
+			var value = "";
+			var scanErr:Null<String> = null;
+			if (rows.next()) {
+				final dest = new NullString();
+				final err = rows.scanNative(dest);
+				if (err != null)
+					scanErr = err.text();
+				else if (dest.valid)
+					value = dest.string;
+			}
+			final rowsErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (scanErr != null)
+				return Failure('get metadata ${key}: ${scanErr}');
+			if (rowsErr != null)
+				return Failure('get metadata ${key}: ${rowsErr.text()}');
+			if (closeErr != null)
+				return Failure('get metadata ${key}: ${closeErr.text()}');
+			Success(value);
+		}) {
+			case EmbeddedReadNotStarted(_, error, _): Failure(error.toString());
+			case EmbeddedReadFinished(result, _): result;
+		};
+	}
+
+	/**
 		Measures the approximate on-disk size of the active embedded database
 		directory (`EmbeddedDoltStore.ActiveDatabaseSize`,
 		`internal/storage/embeddeddolt/store.go:838-851`).
@@ -339,6 +408,19 @@ final class EmbeddedBackupDriver implements BackupStorePort {
 		final err = res.error;
 		if (err != null)
 			return Failure('remove backup ${name}: ${err.text()}');
+		return Success(true);
+	}
+
+	/** Runs `CALL DOLT_BACKUP('restore', ['--force',] ?, ?)` on a non-transactional connection. */
+	static function execBackupRestore(database:WriteDB, context:Context, url:String, dbName:String, force:Bool):StoreResult<Bool> {
+		final res = if (force) {
+			database.execNativeContext(context, "CALL DOLT_BACKUP('restore', '--force', ?, ?)", url, dbName);
+		} else {
+			database.execNativeContext(context, "CALL DOLT_BACKUP('restore', ?, ?)", url, dbName);
+		};
+		final err = res.error;
+		if (err != null)
+			return Failure('restore from backup ${url}: ${err.text()}');
 		return Success(true);
 	}
 

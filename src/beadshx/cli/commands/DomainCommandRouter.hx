@@ -20,6 +20,7 @@ final class DomainCommandRouter {
 		new InitCommand(),
 		new NoteCommand(),
 		new QuickCommand(),
+		new ResetCommand(),
 		new TodoCommand(),
 		new UnclaimCommand()
 	];

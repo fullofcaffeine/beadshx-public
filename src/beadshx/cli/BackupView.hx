@@ -228,6 +228,39 @@ function backupRemoveHelp(globalFlags:String):String {
 }
 
 /**
+	Renders the `bd backup restore --help` page, matching `bd-upstream backup restore --help`
+	byte-for-byte (`cmd/bd/backup_restore.go:17-33`, `:77`).
+
+	@param globalFlags Pre-rendered Global Flags section ending with a newline.
+	@return Complete help text ready for standard output.
+**/
+function backupRestoreHelp(globalFlags:String):String {
+	return [
+		"Restore the beads database from a Dolt-native backup.",
+		"",
+		"By default, reads from .beads/backup/ (or the configured backup directory).",
+		"Optionally specify a path to a directory containing a Dolt backup.",
+		"",
+		"This restores a full database backup created by 'bd backup sync' or an",
+		"equivalent Dolt backup. JSONL files produced by 'bd export' are issue exports,",
+		"not restore targets for this command.",
+		"",
+		"Use --force to overwrite an existing database with the backup contents.",
+		"",
+		"The database must already be initialized (run 'bd init' first if needed).",
+		"To initialize and restore in one step, use: bd init && bd backup restore",
+		"",
+		"Usage:",
+		"  bd backup restore [path] [flags]",
+		"",
+		"Flags:",
+		"      --force   Overwrite existing database with backup contents",
+		"  -h, --help    help for restore",
+		""
+	].join("\n") + "\n" + globalFlags;
+}
+
+/**
 	Renders the `bd backup status --help` page, matching `bd-upstream backup status --help`
 	byte-for-byte (`cmd/bd/backup.go:52-56`).
 
@@ -795,6 +828,89 @@ function renderBackupStatusRawJson(input:BackupStatusJsonInput):String {
 	topEntries.push(doltBlock);
 
 	return escapeBackupJsonHtml('{\n${topEntries.join(",\n")}\n}\n');
+}
+
+/**
+	Renders human output for `bd backup restore` (`cmd/bd/backup_restore.go:68-70`).
+
+	Note: when `--json` is active, upstream prints nothing on stdout and exits 0.
+
+	@param passMark Styled or plain checkmark rendered via `ui.RenderPass("✓")`.
+	@return Confirmation line ending with a newline.
+**/
+function renderBackupRestoreHuman(passMark:String):String {
+	return '${passMark} Restore complete\n';
+}
+
+/**
+	Formats the missing-directory error returned by `validateBackupRestoreDir`
+	(`cmd/bd/backup_restore.go:161-166`).
+
+	@param dir Backup directory path that was not found on disk.
+	@return Upstream error message text.
+**/
+function formatBackupDirNotFoundError(dir:String):String {
+	return 'backup directory not found: ${dir}\nRun \'bd backup\' first to create a backup';
+}
+
+/**
+	Encodes a `.beads/metadata.json` document matching `configfile.Config.Save`
+	(`internal/configfile/configfile.go:19-70`, `:154-176`) with `project_id`
+	updated to `projectId`.
+
+	Preserves exact Go struct field order, 2-space indentation, `omitempty`
+	rules (`database` is always written), HTML escaping, and strips any absolute
+	`dolt_data_dir` path just as `Config.Save` does.
+
+	@param fields Decoded `metadata.json` fields keyed by JSON tag.
+	@param projectId Restored `_project_id` value to persist as `project_id`.
+	@param isAbsPath Platform predicate reporting whether a path is absolute.
+	@return Pretty-printed JSON payload matching `configfile.Config.Save`.
+**/
+function encodeMetadataConfigJson(fields:Map<String, String>, projectId:String, isAbsPath:String->Bool):String {
+	final entries = new Array<String>();
+	final databaseVal = fields.exists("database") ? fields.get("database") : "";
+	entries.push('  "database": ${Json.stringify(databaseVal != null ? databaseVal : "")}');
+
+	inline function pushString(tag:String, value:Null<String>):Void {
+		if (value != null && value != "")
+			entries.push('  "${tag}": ${Json.stringify(value)}');
+	}
+	inline function pushInt(tag:String, raw:Null<String>):Void {
+		if (raw != null && raw != "" && raw != "0")
+			entries.push('  "${tag}": ${raw}');
+	}
+	inline function pushBool(tag:String, raw:Null<String>):Void {
+		if (raw == "true")
+			entries.push('  "${tag}": true');
+	}
+
+	pushString("backend", fields.get("backend"));
+	pushInt("deletions_retention_days", fields.get("deletions_retention_days"));
+	pushString("dolt_mode", fields.get("dolt_mode"));
+	pushString("dolt_server_host", fields.get("dolt_server_host"));
+	pushInt("dolt_server_port", fields.get("dolt_server_port"));
+	pushString("dolt_server_socket", fields.get("dolt_server_socket"));
+	pushString("dolt_server_user", fields.get("dolt_server_user"));
+	pushString("dolt_database", fields.get("dolt_database"));
+	pushBool("dolt_server_tls", fields.get("dolt_server_tls"));
+	final dataDir = fields.get("dolt_data_dir");
+	if (dataDir != null && dataDir != "" && !isAbsPath(dataDir))
+		pushString("dolt_data_dir", dataDir);
+	pushInt("dolt_remotesapi_port", fields.get("dolt_remotesapi_port"));
+	pushBool("dolt_team_server", fields.get("dolt_team_server"));
+	pushString("postgres_dsn", fields.get("postgres_dsn"));
+	pushString("postgres_schema", fields.get("postgres_schema"));
+	pushString("mysql_dsn", fields.get("mysql_dsn"));
+	pushString("mysql_database", fields.get("mysql_database"));
+	pushString("sqlite_path", fields.get("sqlite_path"));
+	pushString("project_id", projectId);
+	pushString("global_dolt_database", fields.get("global_dolt_database"));
+	pushString("global_project_id", fields.get("global_project_id"));
+	pushInt("stale_closed_issues_days", fields.get("stale_closed_issues_days"));
+	pushString("last_bd_version", fields.get("last_bd_version"));
+
+	return escapeBackupJsonHtml('{\n${entries.join(",\n")}\n}');
 }
 
 /** Validates that `raw` is a syntactically valid JSON object (or `null`), returning trimmed text. */

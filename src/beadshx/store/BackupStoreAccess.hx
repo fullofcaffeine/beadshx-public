@@ -34,6 +34,12 @@ interface BackupStorePort {
 	/** Registers `dir` as `file://` under `backup_export` (reusing any conflicting remote) and syncs. */
 	function backupDatabase(beadsDir:String, databaseName:String, dir:String, readOnly:Bool):StoreResult<Bool>;
 
+	/** Restores the active database from a local Dolt backup directory (`CALL DOLT_BACKUP('restore', ...)`). */
+	function backupRestore(beadsDir:String, databaseName:String, dir:String, force:Bool, readOnly:Bool):StoreResult<Bool>;
+
+	/** Reads a value from the `metadata` table (empty string when absent). */
+	function getMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String>;
+
 	/** Measures the on-disk size in bytes of the active embedded Dolt database directory. */
 	function activeDatabaseSize(beadsDir:String, databaseName:String):StoreResult<Int64>;
 }
@@ -90,6 +96,16 @@ final class BackupStoreAccess {
 		return implementation.backupDatabase(beadsDir, databaseName, dir, readOnly);
 	}
 
+	/** Restores the active database from a local Dolt backup directory (`CALL DOLT_BACKUP('restore', ...)`). */
+	public static function backupRestore(beadsDir:String, databaseName:String, dir:String, force:Bool, readOnly:Bool):StoreResult<Bool> {
+		return implementation.backupRestore(beadsDir, databaseName, dir, force, readOnly);
+	}
+
+	/** Reads a single key from the embedded `metadata` table (`""` when no row exists). */
+	public static function getMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String> {
+		return implementation.getMetadata(beadsDir, databaseName, key);
+	}
+
 	/** Returns the approximate size in bytes of the active embedded Dolt database directory. */
 	public static function activeDatabaseSize(beadsDir:String, databaseName:String):StoreResult<Int64> {
 		return implementation.activeDatabaseSize(beadsDir, databaseName);
@@ -124,6 +140,14 @@ private final class UnavailableBackupStore implements BackupStorePort {
 	}
 
 	public function backupDatabase(beadsDir:String, databaseName:String, dir:String, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function backupRestore(beadsDir:String, databaseName:String, dir:String, force:Bool, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function getMetadata(beadsDir:String, databaseName:String, key:String):StoreResult<String> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 

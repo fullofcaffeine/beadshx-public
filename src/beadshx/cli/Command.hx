@@ -3,6 +3,8 @@ package beadshx.cli;
 /** Commands admitted by the first read-only BeadsHX profile. */
 enum Command {
 	RootHelp;
+	Admin;
+	AdminReset;
 	Version;
 	Where;
 	Info;
@@ -44,6 +46,7 @@ enum Command {
 	BackupInit;
 	BackupSync;
 	BackupRemove;
+	BackupRestore;
 	BackupStatus;
 	Events;
 	EventsTail;

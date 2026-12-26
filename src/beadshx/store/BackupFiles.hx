@@ -8,10 +8,14 @@ import beadshx.cli.BackupView.ZERO_BACKUP_TIMESTAMP;
 import beadshx.cli.BackupView.encodeBackupStateJson;
 import beadshx.cli.BackupView.encodeDoltBackupConfigJson;
 import beadshx.cli.BackupView.encodeDoltBackupStateJson;
+import beadshx.cli.BackupView.encodeMetadataConfigJson;
+import beadshx.cli.BackupView.formatBackupDirNotFoundError;
 import beadshx.cli.BackupView.parseBackupStateJson;
 import beadshx.cli.BackupView.parseDoltBackupConfigJson;
 import beadshx.cli.BackupView.parseDoltBackupStateJson;
 import beadshx.cli.BackupView.resolveDoltBackupUrl;
+import beadshx.config.ConfigShow.WorkspaceMetadataFields;
+import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.fs.FsPkg;
@@ -211,6 +215,55 @@ final class BackupFiles {
 	public static function removeDoltBackupFiles(beadsDir:String):Void {
 		OsPkg.remove(FilepathPkg.join(beadsDir, "dolt-backup.json"));
 		OsPkg.remove(FilepathPkg.join(beadsDir, "dolt-backup-state.json"));
+	}
+
+	/**
+		Verifies that a backup restore source directory exists on disk, resolving
+		a relative path against `-C <workDir>` while preserving the user-supplied
+		`dir` text in any not-found error (`validateBackupRestoreDir`,
+		`cmd/bd/backup_restore.go:161-166`).
+
+		@param dir Backup directory path passed by the user or resolved via `resolveBackupDir`.
+		@param workDir Optional `-C` working directory override (empty uses process CWD).
+		@return Resolved path to pass to the storage restore driver, or upstream's not-found error.
+	**/
+	public static function validateBackupRestoreDir(dir:String, workDir:String = ""):StoreResult<String> {
+		final resolved = (workDir != "" && !FilepathPkg.isAbs(dir)) ? FilepathPkg.join(workDir, dir) : dir;
+		final stat = OsPkg.stat(resolved);
+		final statErr = stat.value2;
+		if (statErr != null && OsPkg.isNotExist(statErr))
+			return Failure(formatBackupDirNotFoundError(dir));
+		return Success(resolved);
+	}
+
+	/**
+		Updates `project_id` in `<beadsDir>/metadata.json` to match `dbProjectId`
+		after a `--force` restore (`syncProjectIDFromDB`, `cmd/bd/backup_restore.go:135-159`).
+
+		Preserves all other `metadata.json` fields and writes atomically with
+		mode `0600`. Returns `Success(false)` without writing when `dbProjectId`
+		is empty, `metadata.json` is absent, or `project_id` already matches.
+
+		@param beadsDir Active `.beads` directory path.
+		@param dbProjectId Restored `_project_id` read from the database.
+		@return `Success(true)` if updated, `Success(false)` if unchanged, or an error message.
+	**/
+	public static function syncMetadataProjectId(beadsDir:String, dbProjectId:String):StoreResult<Bool> {
+		if (dbProjectId == "")
+			return Success(false);
+		return switch readMetadataFields(beadsDir) {
+			case MetadataAbsent:
+				Success(false);
+			case MetadataFieldsUndecodable(error):
+				Failure(error);
+			case MetadataFieldsUnsupported | MetadataFieldsLegacyOnly:
+				Failure("cannot update legacy or unsupported metadata.json");
+			case MetadataFields(fields):
+				if (fields.get("project_id") == dbProjectId)
+					return Success(false);
+				final encoded = encodeMetadataConfigJson(fields, dbProjectId, path -> FilepathPkg.isAbs(path));
+				writeAtomic0600(FilepathPkg.join(beadsDir, "metadata.json"), encoded);
+		};
 	}
 
 	/**

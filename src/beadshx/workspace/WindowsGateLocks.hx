@@ -27,6 +27,7 @@ final class WindowsGateLocks implements GateLockPort {
 
 	public function new() {}
 
+	/** Attempts one non-blocking shared `LockFileEx` on an existing gate file at `path`. */
 	public function tryShared(path:String):GateLockAttempt {
 		final opened = WindowsPkg.open(path, WindowsPkg.oRdonly | WindowsPkg.oCloexec, go.NativeUint32.fromInt(0));
 		final openError = opened.value2;
@@ -43,17 +44,18 @@ final class WindowsGateLocks implements GateLockPort {
 	}
 
 	/**
-		Acquires a non-blocking exclusive Windows `LockFileEx` lock on `path`,
-		creating the gate file (`0600`) if it does not yet exist.
+		Attempts one non-blocking exclusive `LockFileEx` on `path`, opening with
+		`O_CREAT|O_RDWR|O_CLOEXEC` and mode `0o600` (`internal/workspacegate/gate.go:390`,
+		`internal/lockfile/lock_shared_windows.go:34`).
 	**/
 	public function tryExclusive(path:String):GateLockAttempt {
-		final opened = WindowsPkg.open(path, WindowsPkg.oCreat | WindowsPkg.oRdwr | WindowsPkg.oCloexec, go.NativeUint32.fromInt(0x180));
+		final opened = WindowsPkg.open(path, WindowsPkg.oCreat | WindowsPkg.oRdwr | WindowsPkg.oCloexec, go.NativeUint32.fromInt(384));
 		final openError = opened.value2;
 		if (openError != null)
 			return GateLockOpenFailed(openError.text());
 		final handle = opened.value1;
-		final exclusiveFlags = go.NativeUint32.fromInt(go.NativeUint32.toInt(WindowsPkg.lockfileExclusiveLock) | go.NativeUint32.toInt(WindowsPkg.lockfileFailImmediately));
-		final lockError = WindowsPkg.lockFileEx(handle, exclusiveFlags, go.NativeUint32.fromInt(0), MathPkg.maxUint32, MathPkg.maxUint32, new Overlapped());
+		final flags = go.NativeUint32.fromInt(go.NativeUint32.toInt(WindowsPkg.lockfileExclusiveLock) | go.NativeUint32.toInt(WindowsPkg.lockfileFailImmediately));
+		final lockError = WindowsPkg.lockFileEx(handle, flags, go.NativeUint32.fromInt(0), MathPkg.maxUint32, MathPkg.maxUint32, new Overlapped());
 		if (lockError == null)
 			return GateLockHeld(new WindowsGateLock(handle));
 		WindowsPkg.closeHandle(handle);

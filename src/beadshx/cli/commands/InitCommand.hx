@@ -192,8 +192,8 @@ final class InitCommand implements CommandGroupSpec {
 		}
 
 		// 11. Acquire exclusive workspace gate lock before mutating files or opening embedded Dolt.
-		final gate = switch WorkspaceGate.takeExclusive(beadsDir, workspaceConfig, "bd init", []) {
-			case ExclusiveGatesFailed(message):
+		final gate = switch WorkspaceGate.takeExclusiveForBootstrap(beadsDir, workspaceConfig, "bd init", quiet, text -> ctx.output.writeStderr(text), []) {
+			case ExclusiveGatesBusy(message) | ExclusiveGatesFailed(message):
 				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(message));
 			case ExclusiveGatesHeld(handle):
 				handle;
@@ -202,10 +202,12 @@ final class InitCommand implements CommandGroupSpec {
 		final exitCode = try {
 			runMutatingInit(ctx, invocation, workDir, beadsDir, prefix, databaseName, fromJsonlPath, nonInteractive, quiet);
 		} catch (error:haxe.Exception) {
-			gate.release();
+			if (gate != null)
+				gate.release();
 			throw error;
 		};
-		gate.release();
+		if (gate != null)
+			gate.release();
 		return exitCode;
 	}
 

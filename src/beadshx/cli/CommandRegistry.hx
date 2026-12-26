@@ -32,9 +32,12 @@ typedef CommandExtension = {
 	no path here. Keep each table in byte order.
 **/
 final OWNED_COMMANDS:Array<String> = [
+	"admin",
+	"admin reset",
 	"backup",
 	"backup init",
 	"backup remove",
+	"backup restore",
 	"backup status",
 	"backup sync",
 	"blocked",

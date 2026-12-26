@@ -186,12 +186,9 @@ compare_exact "help-cmd-backup-sync" "$no_ws" "$no_ws" help backup sync
 compare_exact "help-cmd-backup-remove" "$no_ws" "$no_ws" help backup remove
 compare_exact "help-cmd-backup-status" "$no_ws" "$no_ws" help backup status
 
-# Verify backup restore remains cleanly unported in this build (M12-05).
-rc=0
-(cd "$no_ws" && "$bdhx_bin" backup restore </dev/null) >"$fixture_root/restore.out" 2>"$fixture_root/restore.err" || rc=$?
-[[ "$rc" -eq 1 ]] || fail "backup restore expected exit 1, got $rc"
-grep -Fq "backup restore is not available yet in this build" "$fixture_root/restore.err" \
-	|| fail "backup restore missing unported message"
+# Verify backup restore help parity (full restore parity runs in test-restore-reset.sh).
+compare_exact "help-backup-restore" "$no_ws" "$no_ws" backup restore --help
+compare_exact "help-cmd-backup-restore" "$no_ws" "$no_ws" help backup restore
 
 # 2. Seed and clone two identical embedded workspaces (no git remote initially).
 seed_dir="$fixture_root/seed"

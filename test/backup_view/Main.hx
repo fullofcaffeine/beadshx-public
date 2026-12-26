@@ -4,14 +4,17 @@ import beadshx.cli.BackupView.ZERO_BACKUP_TIMESTAMP;
 import beadshx.cli.BackupView.backupGroupHelp;
 import beadshx.cli.BackupView.backupInitHelp;
 import beadshx.cli.BackupView.backupRemoveHelp;
+import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupStatusHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
 import beadshx.cli.BackupView.clientServerShareFilesystem;
 import beadshx.cli.BackupView.encodeBackupStateJson;
 import beadshx.cli.BackupView.encodeDoltBackupConfigJson;
 import beadshx.cli.BackupView.encodeDoltBackupStateJson;
+import beadshx.cli.BackupView.encodeMetadataConfigJson;
 import beadshx.cli.BackupView.extractAddressConflictName;
 import beadshx.cli.BackupView.extractUsageSection;
+import beadshx.cli.BackupView.formatBackupDirNotFoundError;
 import beadshx.cli.BackupView.formatBytes;
 import beadshx.cli.BackupView.isBackupAlreadyExistsError;
 import beadshx.cli.BackupView.isBackupAutoEnabled;
@@ -25,6 +28,7 @@ import beadshx.cli.BackupView.renderBackupInitHuman;
 import beadshx.cli.BackupView.renderBackupInitJson;
 import beadshx.cli.BackupView.renderBackupRemoveHuman;
 import beadshx.cli.BackupView.renderBackupRemoveJson;
+import beadshx.cli.BackupView.renderBackupRestoreHuman;
 import beadshx.cli.BackupView.renderBackupStatusHuman;
 import beadshx.cli.BackupView.renderBackupStatusRawJson;
 import beadshx.cli.BackupView.renderBackupSyncHuman;
@@ -52,6 +56,7 @@ class Main {
 		jsonCodecContracts();
 		outputJsonVsRawStatusContracts();
 		humanRenderContracts();
+		restoreContracts();
 		autoBackupDecisionContracts();
 		Sys.println("backup_view Haxe contracts: PASS");
 	}
@@ -80,6 +85,12 @@ class Main {
 
 		final statusHelp = backupStatusHelp(globals);
 		assertTrue(StringTools.startsWith(statusHelp, "Show last backup status\n\nUsage:\n  bd backup status [flags]\n"), "status help");
+
+		final restoreHelp = backupRestoreHelp(globals);
+		assertTrue(StringTools.startsWith(restoreHelp, "Restore the beads database from a Dolt-native backup.\n"), "restore help start");
+		assertTrue(restoreHelp.indexOf("Usage:\n  bd backup restore [path] [flags]\n\nFlags:\n      --force   Overwrite existing database with backup contents\n  -h, --help    help for restore\n") >= 0,
+			"restore usage and flags");
+		assertTrue(StringTools.startsWith(extractUsageSection(restoreHelp), "Usage:\n  bd backup restore [path] [flags]\n"), "extractUsageSection restore");
 	}
 
 	static function formatBytesContracts():Void {
@@ -339,6 +350,45 @@ class Main {
 			+ "  Configured:  2026-03-01T09:00:00Z\n"
 			+ "  Last sync:   2026-03-01T09:05:00Z (3m0s ago, took 45ms)\n"
 			+ "  Database size: 1.0 MB\n");
+	}
+
+	static function restoreContracts():Void {
+		equal(renderBackupRestoreHuman("✓"), "✓ Restore complete\n");
+		equal(formatBackupDirNotFoundError("/tmp/missing-backup"), "backup directory not found: /tmp/missing-backup\nRun 'bd backup' first to create a backup");
+
+		// metadata.json project_id sync preserves field order, omits zeros, strips abs dolt_data_dir, escapes HTML.
+		final fields:Map<String, String> = [
+			"database" => "dolt",
+			"backend" => "dolt",
+			"deletions_retention_days" => "0",
+			"dolt_mode" => "embedded",
+			"dolt_server_port" => "0",
+			"dolt_database" => "bk",
+			"dolt_server_tls" => "false",
+			"dolt_data_dir" => "/abs/should/be/stripped",
+			"project_id" => "old-project-id",
+			"stale_closed_issues_days" => "14"
+		];
+		final encoded = encodeMetadataConfigJson(fields, "restored-proj&<1>", path -> StringTools.startsWith(path, "/"));
+		equal(encoded,
+			'{\n'
+			+ '  "database": "dolt",\n'
+			+ '  "backend": "dolt",\n'
+			+ '  "dolt_mode": "embedded",\n'
+			+ '  "dolt_database": "bk",\n'
+			+ '  "project_id": "restored-proj\\u0026\\u003c1\\u003e",\n'
+			+ '  "stale_closed_issues_days": 14\n'
+			+ '}');
+
+		// Relative dolt_data_dir is preserved and empty database is still emitted (no omitempty).
+		final relFields:Map<String, String> = ["dolt_data_dir" => "custom-dolt", "dolt_server_tls" => "true"];
+		equal(encodeMetadataConfigJson(relFields, "proj-2", path -> StringTools.startsWith(path, "/")),
+			'{\n'
+			+ '  "database": "",\n'
+			+ '  "dolt_server_tls": true,\n'
+			+ '  "dolt_data_dir": "custom-dolt",\n'
+			+ '  "project_id": "proj-2"\n'
+			+ '}');
 	}
 
 	static function autoBackupDecisionContracts():Void {
