@@ -5,24 +5,20 @@
 # early exit without creating or overwriting `-o`), `--exclude-owner` +
 # `--verbose`, YAML `export.exclude_owners`, `--readonly`, flag errors, and
 # verifies the embedded workspace is untouched.
+# Usage: test-export.sh [ORACLE [CANDIDATE]]
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-bdhx_bin="${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}"
-if [[ -n "${BEADSHX_UPSTREAM_BIN:-}" ]]; then
-	upstream_bin="$BEADSHX_UPSTREAM_BIN"
-elif [[ -x "$repository_root/build/bin/bd-upstream" ]]; then
-	upstream_bin="$repository_root/build/bin/bd-upstream"
-elif [[ -x "$repository_root/../beadshx/build/bin/bd-upstream" ]]; then
-	upstream_bin="$repository_root/../beadshx/build/bin/bd-upstream"
-else
-	printf 'missing bd-upstream oracle binary\n' >&2
-	exit 1
-fi
-if [[ ! -x "$bdhx_bin" ]]; then
-	printf 'missing bdhx candidate binary: %s\n' "$bdhx_bin" >&2
-	exit 1
-fi
+upstream_bin="${1:-${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}}"
+bdhx_bin="${2:-${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}}"
+for binary in "$upstream_bin" "$bdhx_bin"; do
+	if [[ ! -x "$binary" ]]; then
+		printf 'required binary is missing: %s\n' "$binary" >&2
+		exit 1
+	fi
+done
+upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream_bin")"
+bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
 fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-export.XXXXXX")"
@@ -269,6 +265,8 @@ compare_normalized_error() {
 }
 compare_normalized_error "bad-output-dir-human" "$left_dir" "$right_dir" export -o nonexistent-dir/out.jsonl
 compare_normalized_error "bad-output-dir-json" "$left_dir" "$right_dir" export --json -o nonexistent-dir/out.jsonl
+compare_normalized_error "empty-no-memories-bad-dir-human" "$empty_left" "$empty_right" export --no-memories -o nonexistent-dir/out.jsonl
+compare_normalized_error "empty-no-memories-bad-dir-json" "$empty_left" "$empty_right" export --no-memories --json -o nonexistent-dir/out.jsonl
 
 # 8. Verify bdhx export did not mutate the workspace database.
 # Restore original config.yaml from seed before comparing the full DB snapshot.

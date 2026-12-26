@@ -125,7 +125,9 @@ function resolveNoteText(positional:Array<String>, useStdin:Bool, filePath:Strin
 	} else if (useStdin) {
 		switch readFile("-") {
 			case Failure(message):
-				return Failure('reading from stdin: ${message}');
+				final readPrefix = "failed to read file: ";
+				final cause = StringTools.startsWith(message, readPrefix) ? message.substr(readPrefix.length) : message;
+				return Failure('reading from stdin: ${cause}');
 			case Success(content):
 				trimRightCrLf(content);
 		}

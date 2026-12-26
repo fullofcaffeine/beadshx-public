@@ -123,15 +123,16 @@ final class GitHooksRunner {
 
 		@param hookName Supported hook name (`pre-commit`, `post-merge`, `pre-push`, `post-checkout`, `prepare-commit-msg`).
 		@param hookArgs Positional arguments after `<hook-name>`.
+		@param directory Optional `-C`/`--directory` target forwarded from CLI invocation.
 		@return Process exit code to return from `bd hooks run`.
 	**/
-	public static function runHook(hookName:String, hookArgs:Array<String>):Int {
+	public static function runHook(hookName:String, hookArgs:Array<String>, directory:String = ""):Int {
 		OsPkg.setenv("BD_GIT_HOOK", "1");
 		return switch hookName {
-			case "pre-commit": runPreCommit();
-			case "post-merge": runPostMerge();
+			case "pre-commit": runPreCommit(directory);
+			case "post-merge": runPostMerge(directory);
 			case "pre-push": runPrePush(hookArgs);
-			case "post-checkout": runPostCheckout(hookArgs);
+			case "post-checkout": runPostCheckout(hookArgs, directory);
 			case "prepare-commit-msg": runPrepareCommitMsg(hookArgs);
 			case _: 1;
 		};
@@ -141,16 +142,17 @@ final class GitHooksRunner {
 		Executes the `pre-commit` hook: runs `pre-commit.old` (propagating non-zero
 		exit codes) and then optional non-blocking `export.auto` JSONL export.
 
+		@param directory Optional `-C`/`--directory` target.
 		@return Exit code (`0` unless `pre-commit.old` fails).
 	**/
-	public static function runPreCommit():Int {
+	public static function runPreCommit(directory:String = ""):Int {
 		final hooksDir = resolveHooksDir();
 		if (hooksDir != null) {
 			final exitCode = runChainedHook(hooksDir, "pre-commit", []);
 			if (exitCode != 0)
 				return exitCode;
 		}
-		exportJsonlForCommit();
+		exportJsonlForCommit(directory);
 		return 0;
 	}
 
@@ -158,16 +160,17 @@ final class GitHooksRunner {
 		Executes the `post-merge` hook: runs `post-merge.old` (propagating non-zero
 		exit codes) and then optional non-blocking legacy JSONL sync import.
 
+		@param directory Optional `-C`/`--directory` target.
 		@return Exit code (`0` unless `post-merge.old` fails).
 	**/
-	public static function runPostMerge():Int {
+	public static function runPostMerge(directory:String = ""):Int {
 		final hooksDir = resolveHooksDir();
 		if (hooksDir != null) {
 			final exitCode = runChainedHook(hooksDir, "post-merge", []);
 			if (exitCode != 0)
 				return exitCode;
 		}
-		importJsonlForSync("post-merge");
+		importJsonlForSync("post-merge", directory);
 		return 0;
 	}
 
@@ -193,9 +196,10 @@ final class GitHooksRunner {
 		checkouts (`hookArgs[2] == "1"`).
 
 		@param hookArgs Arguments passed by git (`[prev-head, new-head, branch-flag]`).
+		@param directory Optional `-C`/`--directory` target.
 		@return Exit code (`0` unless `post-checkout.old` fails).
 	**/
-	public static function runPostCheckout(hookArgs:Array<String>):Int {
+	public static function runPostCheckout(hookArgs:Array<String>, directory:String = ""):Int {
 		final hooksDir = resolveHooksDir();
 		if (hooksDir != null) {
 			final exitCode = runChainedHook(hooksDir, "post-checkout", hookArgs);
@@ -203,7 +207,7 @@ final class GitHooksRunner {
 				return exitCode;
 		}
 		if (hookArgs.length >= 3 && hookArgs[2] == "1")
-			importJsonlForSync("post-checkout");
+			importJsonlForSync("post-checkout", directory);
 		return 0;
 	}
 
@@ -247,9 +251,28 @@ final class GitHooksRunner {
 		return 0;
 	}
 
+	/** Resolves `.beads` honoring `-C`/`--directory` (`applyChangeDirSelection`, `cmd/bd/main.go:815-830`). */
+	static function resolveHookBeadsDir(directory:String):String {
+		final trimmed = goTrimSpace(directory);
+		if (trimmed != "") {
+			final abs = FilepathPkg.abs(trimmed);
+			return BeadsDirSearch.findBeadsDirFrom(abs.value2 == null ? abs.value1 : trimmed);
+		}
+		return BeadsDirSearch.findBeadsDir();
+	}
+
+	/** Builds child `bd export`/`bd import` env with `BD_GIT_HOOK` stripped and `BEADS_DIR` pinned when `-C` resolved a workspace. */
+	static function hookSubprocessEnv(beadsDir:String):go.NativeStringSlice {
+		final strip = beadsDir != "" ? ["BD_GIT_HOOK", "BEADS_DIR"] : ["BD_GIT_HOOK"];
+		final filtered = filterHookSubprocessEnv(processEnv(), strip);
+		if (beadsDir != "")
+			filtered.push('BEADS_DIR=${beadsDir}');
+		return go.NativeStringSlice.fromArray(filtered);
+	}
+
 	/** Optional non-blocking `pre-commit` JSONL export (`cmd/bd/hooks.go:1519-1585`). */
-	static function exportJsonlForCommit():Void {
-		final beadsDir = BeadsDirSearch.findBeadsDir();
+	static function exportJsonlForCommit(directory:String):Void {
+		final beadsDir = resolveHookBeadsDir(directory);
 		final config = beadsDir != "" ? LayeredConfig.forWorkspace(beadsDir) : LayeredConfig.atStartup();
 		if (!config.getBool("export.auto") || beadsDir == "")
 			return;
@@ -261,10 +284,11 @@ final class GitHooksRunner {
 			return;
 		if (!preCommitHasStagedBeadsFiles(beadsDir))
 			return;
-		warnJsonlWithoutDoltRemote("pre-commit auto-export", config);
+		final repoDir = FilepathPkg.dir(beadsDir);
+		warnJsonlWithoutDoltRemote("pre-commit auto-export", config, repoDir);
 		final cmd = ExecPkg.command(currentExecutable(), "export", "-o", fullPath);
-		cmd.dir = FilepathPkg.dir(beadsDir);
-		cmd.env = go.NativeStringSlice.fromArray(filterHookSubprocessEnv(processEnv(), ["BD_GIT_HOOK"]));
+		cmd.dir = repoDir;
+		cmd.env = hookSubprocessEnv(beadsDir);
 		final errStream = OsPkg.stderr;
 		if (errStream != null)
 			cmd.stderrFile = errStream;
@@ -278,8 +302,8 @@ final class GitHooksRunner {
 	}
 
 	/** Optional non-blocking legacy JSONL sync import (`cmd/bd/hooks.go:1651-1692`). */
-	static function importJsonlForSync(reason:String):Void {
-		final beadsDir = BeadsDirSearch.findBeadsDir();
+	static function importJsonlForSync(reason:String, directory:String):Void {
+		final beadsDir = resolveHookBeadsDir(directory);
 		if (beadsDir == "")
 			return;
 		final config = LayeredConfig.forWorkspace(beadsDir);
@@ -292,10 +316,11 @@ final class GitHooksRunner {
 		final info = stat.value1;
 		if (stat.value2 != null || info == null || StrconvPkg.formatInt(info.size(), 10) == "0")
 			return;
-		warnJsonlWithoutDoltRemote('${reason} JSONL import', config);
+		final repoDir = FilepathPkg.dir(beadsDir);
+		warnJsonlWithoutDoltRemote('${reason} JSONL import', config, repoDir);
 		final cmd = ExecPkg.command(currentExecutable(), "import", "--quiet", fullPath);
-		cmd.dir = FilepathPkg.dir(beadsDir);
-		cmd.env = go.NativeStringSlice.fromArray(filterHookSubprocessEnv(processEnv(), ["BD_GIT_HOOK"]));
+		cmd.dir = repoDir;
+		cmd.env = hookSubprocessEnv(beadsDir);
 		final res = cmd.combinedOutput();
 		if (res.value2 == null)
 			return;
@@ -324,12 +349,12 @@ final class GitHooksRunner {
 		return config.getString("sync.git-remote");
 	}
 
-	static function warnJsonlWithoutDoltRemote(reason:String, config:LayeredConfig):Void {
-		if (config.getBool("no-git-ops") || resolveSyncRemote(config) != "" || !isGitRepo())
+	static function warnJsonlWithoutDoltRemote(reason:String, config:LayeredConfig, repoDir:String):Void {
+		if (config.getBool("no-git-ops") || resolveSyncRemote(config) != "" || !isGitRepoIn(repoDir))
 			return;
 		writeStderr('beads: ${reason} warning: no Dolt remote configured.\n');
 		writeStderr("beads: .beads/issues.jsonl is an export, not cross-machine sync or source of truth.\n");
-		final origin = commandOutput("git", ["remote", "get-url", "origin"]);
+		final origin = commandOutputIn(repoDir, "git", ["remote", "get-url", "origin"]);
 		if (origin != null) {
 			final trimmed = goTrimSpace(origin);
 			if (trimmed != "") {
@@ -432,8 +457,11 @@ final class GitHooksRunner {
 		return absPath == absDir || StringTools.startsWith(absPath, absDir + sep);
 	}
 
-	static function isGitRepo():Bool {
-		return ExecPkg.command("git", "rev-parse", "--git-dir").run() == null;
+	static function isGitRepoIn(dir:String):Bool {
+		final cmd = ExecPkg.command("git", "rev-parse", "--git-dir");
+		if (dir != "")
+			cmd.dir = dir;
+		return cmd.run() == null;
 	}
 
 	static function readGitRepository():Null<{commonDir:String, repoRoot:String}> {
@@ -461,7 +489,13 @@ final class GitHooksRunner {
 	}
 
 	static function commandOutput(name:String, arguments:Array<String>):Null<String> {
+		return commandOutputIn("", name, arguments);
+	}
+
+	static function commandOutputIn(dir:String, name:String, arguments:Array<String>):Null<String> {
 		final cmd = arguments.length == 0 ? ExecPkg.command(name) : ExecPkg.command(name, ...arguments);
+		if (dir != "")
+			cmd.dir = dir;
 		final res = cmd.output();
 		return res.value2 != null ? null : BytesPkg.newBuffer(res.value1).stringValue();
 	}

@@ -28,7 +28,7 @@ import beadshx.workspace.WorkspaceLocation;
 	Per-domain handler for `bd note <id> [text...]` (`cmd/bd/note.go`, BHX-M10-03).
 
 	Why: provides the shorthand note-append command required by daily workflows
-	and Cafetera's `TaskPort` contract without touching `Application.hx` command
+	and external task-port integrations without touching `Application.hx` command
 	bodies or adding new methods to `EmbeddedWritePort`.
 
 	How:
@@ -154,7 +154,8 @@ final class NoteCommand implements CommandGroupSpec {
 		switch EmbeddedWriteAccess.finishAutoCommitPending(location.path, location.databaseName, commitNow, autoCommitMsg) {
 			case Success(_):
 			case Failure(message):
-				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to commit: ${message}'));
+				final detail = StringTools.startsWith(message, "failed to commit:") ? message : 'failed to commit: ${message}';
+				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(detail));
 		}
 
 		BodyFileReader.writeLastTouched(location.path, resolvedId);

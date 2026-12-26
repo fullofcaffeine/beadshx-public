@@ -37,8 +37,10 @@ mkdir -p "$work_root/bin" "$work_root/home" "$work_root/config" "$work_root/tmp"
 (
 	cd "$repository_root"
 	go build -mod=readonly -tags gms_pure_go -o "$work_root/bin/logical-state" ./scripts/beadshx/logical-state
+	go build -mod=readonly -tags gms_pure_go -o "$work_root/bin/fixture-sql" ./scripts/beadshx/fixture-sql
 )
 logical_state="$work_root/bin/logical-state"
+fixture_sql="$work_root/bin/fixture-sql"
 
 run_isolated() {
 	local dir="$1"
@@ -62,7 +64,12 @@ touch "$work_root/seed/.beadshx-disposable-fixture"
 
 run_isolated "$work_root/seed" "$oracle" init --prefix nt --non-interactive --skip-agents --skip-hooks --quiet >/dev/null
 issue_id="$(run_isolated "$work_root/seed" "$oracle" create "Note parity target" --id nt-1 --type task --priority 2 --json | jq -er '.id')"
+ambig_a="$(run_isolated "$work_root/seed" "$oracle" create "Ambiguity sibling A" --id nt-ab1 --type task --priority 2 --json | jq -er '.id')"
+ambig_b="$(run_isolated "$work_root/seed" "$oracle" create "Ambiguity sibling B" --id nt-ab2 --type task --priority 2 --json | jq -er '.id')"
+tpl_id="$(run_isolated "$work_root/seed" "$oracle" create "Template target" --id nt-tpl --type epic --priority 2 --json | jq -er '.id')"
 wisp_id="$(run_isolated "$work_root/seed" "$oracle" create "Note wisp target" --id nt-w1 --type task --ephemeral --json | jq -er '.id')"
+test -n "$ambig_a" && test -n "$ambig_b"
+printf "UPDATE issues SET is_template = 1 WHERE id = '%s'\n" "$tpl_id" | TZ=UTC "$fixture_sql" "$work_root/seed" >/dev/null
 "$logical_state" export "$work_root/seed" >"$work_root/base.state.json"
 
 cp -a "$work_root/seed" "$work_root/oracle-clone"
@@ -151,8 +158,12 @@ compare_cmd conflict-pos-stdin exact "piped" note "$issue_id" "inline" --stdin
 compare_cmd missing-text exact "" note "$issue_id"
 compare_cmd empty-pos exact "" note "$issue_id" "   "
 compare_cmd blank-file exact "" note "$issue_id" --file "$work_root/blank.txt"
+compare_cmd empty-stdin exact "" note "$issue_id" --stdin
 compare_cmd readonly-refusal exact "" --readonly note "$issue_id" "denied"
 compare_cmd missing-issue exact "" note nt-doesnotexist "nope"
+compare_cmd ambiguous-id exact "" note nt-ab "ambiguous"
+compare_cmd template-refusal exact "" note "$tpl_id" "cannot update template"
+compare_cmd partial-id-match exact "" note "ab2" "partial prefix note"
 
 # Live mutations: positional, second append, --stdin (CRLF trim), --file (verbatim), --json, wisp, batch.
 compare_cmd pos-multi exact "" note "$issue_id" Fixed the flaky test

@@ -2,7 +2,17 @@ package beadshx.store;
 
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.fs.FsPkg;
+import beadshx.nativeextern.os.File;
 import beadshx.nativeextern.os.OsPkg;
+
+/** Outcome of preflighting/opening a same-directory temporary file for atomic replacement. */
+enum AtomicFileOpenOutcome {
+	/** Temporary file was created in `targetPath`'s directory and is ready for `writeAndCommit` or `abort`. */
+	AtomicOpened(writer:AtomicFileWriter);
+
+	/** Creating the same-directory temporary file failed; target is untouched. */
+	AtomicOpenFailed(message:String);
+}
 
 /** Outcome of an atomic temp-file + chmod + fsync + close + rename write. */
 enum AtomicWriteOutcome {
@@ -23,33 +33,59 @@ enum AtomicWriteOutcome {
 	Atomically writes a complete file via temp-file + chmod + fsync + close +
 	rename, mirroring upstream `internal/atomicfile/atomicfile.go:45-110`.
 
-	Why: `bd export -o <path>` must never leave a truncated or interleaved JSONL
-	file on disk if a write fails or two exports run concurrently.
-	How: creates `.~<base>.*` in `filepath.Dir(targetPath)` so the rename stays
-	on the same filesystem, writes the full payload, sets permissions (default
-	`0644`), fsyncs, closes, and atomically renames into place. Any failure
-	closes and removes the temporary file while leaving `targetPath` untouched.
+	Why: `bd export -o <path>` must validate the output directory before reading
+	or early-exiting on empty results (matching upstream `atomicfile.Create`),
+	abort cleanly when skipping file creation (`--no-memories` with 0 issues),
+	and never leave a truncated or interleaved JSONL file on disk.
+	How: `open` creates `.~<base>.*` in `filepath.Dir(targetPath)` so the rename
+	stays on the same filesystem; `writeAndCommit` writes the full payload, sets
+	permissions (default `0644`), fsyncs, closes, and atomically renames into
+	place; `abort` closes and removes the temporary file leaving `targetPath`
+	untouched.
 **/
 @:goNative
 final class AtomicFileWriter {
 	/** Default file mode (`0o644` = 420), matching upstream `atomicfile.Create(exportOutput, 0o644)`. */
 	public static inline final DEFAULT_FILE_MODE = 420;
 
+	final file:File;
+	final tempPath:String;
+	final targetPath:String;
+	final modeBits:Int;
+	var done:Bool;
+
+	function new(file:File, tempPath:String, targetPath:String, modeBits:Int) {
+		this.file = file;
+		this.tempPath = tempPath;
+		this.targetPath = targetPath;
+		this.modeBits = modeBits;
+		this.done = false;
+	}
+
 	/**
-		Atomically writes `content` to `targetPath` with Unix permission bits
-		`modeBits` (default `0644`).
+		Creates a same-directory temporary file for `targetPath` immediately,
+		failing fast on missing or unwritable parent directories before work runs.
 	**/
-	public static function writeString(targetPath:String, content:String, modeBits:Int = DEFAULT_FILE_MODE):AtomicWriteOutcome {
+	public static function open(targetPath:String, modeBits:Int = DEFAULT_FILE_MODE):AtomicFileOpenOutcome {
 		final dir = FilepathPkg.dir(targetPath);
 		final base = FilepathPkg.base(targetPath);
 		final created = OsPkg.createTemp(dir, '.~${base}.');
 		if (created.value2 != null || created.value1 == null) {
 			final detail = created.value2 != null ? created.value2.text() : "nil temp file";
-			return AtomicCreateFailed('atomicfile: create temp: $detail');
+			return AtomicOpenFailed('atomicfile: create temp: $detail');
 		}
 		final file = created.value1;
-		final tempPath = file.name();
+		return AtomicOpened(new AtomicFileWriter(file, file.name(), targetPath, modeBits));
+	}
 
+	/**
+		Writes `content` to the opened temporary file, applies `modeBits`,
+		fsyncs, closes, and atomically renames into `targetPath`.
+	**/
+	public function writeAndCommit(content:String):AtomicWriteOutcome {
+		if (done)
+			return AtomicFinalizeFailed("atomicfile: writer already closed");
+		done = true;
 		if (content.length > 0) {
 			final written = file.writeString(content);
 			if (written.value2 != null) {
@@ -87,5 +123,22 @@ final class AtomicFileWriter {
 		}
 
 		return AtomicWritten;
+	}
+
+	/** Closes and removes the temporary file if not already committed, leaving `targetPath` untouched. */
+	public function abort():Void {
+		if (done)
+			return;
+		done = true;
+		file.close();
+		OsPkg.remove(tempPath);
+	}
+
+	/** Convenience one-shot atomic write of `content` to `targetPath`. */
+	public static function writeString(targetPath:String, content:String, modeBits:Int = DEFAULT_FILE_MODE):AtomicWriteOutcome {
+		return switch open(targetPath, modeBits) {
+			case AtomicOpenFailed(message): AtomicCreateFailed(message);
+			case AtomicOpened(writer): writer.writeAndCommit(content);
+		};
 	}
 }

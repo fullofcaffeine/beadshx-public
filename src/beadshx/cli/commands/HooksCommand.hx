@@ -2,7 +2,6 @@ package beadshx.cli.commands;
 
 import beadshx.cli.Command;
 import beadshx.cli.GitHooksRunner;
-import beadshx.cli.HooksView.HOOKS_GLOBAL_FLAGS;
 import beadshx.cli.HooksView.hooksGroupHelp;
 import beadshx.cli.HooksView.isSupportedHookName;
 import beadshx.cli.Invocation;
@@ -38,12 +37,12 @@ final class HooksCommand implements CommandGroupSpec {
 	**/
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
 		if (invocation.command == Hooks) {
-			ctx.output.writeStdout(hooksGroupHelp(HOOKS_GLOBAL_FLAGS));
+			ctx.output.writeStdout(hooksGroupHelp(ctx.upstreamGlobalFlags()));
 			return 0;
 		}
 		final hookName = invocation.hooksRun.hookName;
 		if (!isSupportedHookName(hookName))
 			return ctx.runFailure(Human, handleError(UsageInvalidArguments, CauseMessage('unknown hook: ${hookName}')));
-		return GitHooksRunner.runHook(hookName, invocation.hooksRun.hookArgs);
+		return GitHooksRunner.runHook(hookName, invocation.hooksRun.hookArgs, invocation.directory);
 	}
 }

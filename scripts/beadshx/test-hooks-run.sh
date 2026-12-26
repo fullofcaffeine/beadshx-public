@@ -2,24 +2,20 @@
 # Differential parity suite for `bd hooks` and `bd hooks run` (`beadshx-m11-03` Slice 1).
 # Compares `bd-upstream` against `bdhx` inside disposable, fully isolated git
 # repositories (no inherited HOME, XDG_CONFIG_HOME, global or system git config).
+# Usage: test-hooks-run.sh [ORACLE [CANDIDATE]]
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-bdhx_bin="${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}"
-if [[ -n "${BEADSHX_UPSTREAM_BIN:-}" ]]; then
-	upstream_bin="$BEADSHX_UPSTREAM_BIN"
-elif [[ -x "$repository_root/build/bin/bd-upstream" ]]; then
-	upstream_bin="$repository_root/build/bin/bd-upstream"
-elif [[ -x "$repository_root/../beadshx/build/bin/bd-upstream" ]]; then
-	upstream_bin="$repository_root/../beadshx/build/bin/bd-upstream"
-else
-	printf 'missing bd-upstream oracle binary\n' >&2
-	exit 1
-fi
-if [[ ! -x "$bdhx_bin" ]]; then
-	printf 'missing bdhx candidate binary: %s\n' "$bdhx_bin" >&2
-	exit 1
-fi
+upstream_bin="${1:-${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}}"
+bdhx_bin="${2:-${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}}"
+for binary in "$upstream_bin" "$bdhx_bin"; do
+	if [[ ! -x "$binary" ]]; then
+		printf 'required binary is missing: %s\n' "$binary" >&2
+		exit 1
+	fi
+done
+upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream_bin")"
+bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
 fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-hooks-run.XXXXXX")"
@@ -227,6 +223,40 @@ if grep -Fq 'Executed-By:' "$msg_right"; then
 	fail "prepare-commit-msg should skip when BD_ACTOR is unset"
 fi
 
+# 7e. prepare-commit-msg.old chaining: runs before trailer append and aborts on non-zero exit.
+cat >"$plain_left/.git/hooks/prepare-commit-msg.old" <<'EOF'
+#!/bin/sh
+printf 'chained-prep-ok\n' >>"$1"
+exit 0
+EOF
+cp "$plain_left/.git/hooks/prepare-commit-msg.old" "$plain_right/.git/hooks/prepare-commit-msg.old"
+chmod 0755 "$plain_left/.git/hooks/prepare-commit-msg.old" "$plain_right/.git/hooks/prepare-commit-msg.old"
+printf 'feat: chained ok\n' >"$msg_left"
+printf 'feat: chained ok\n' >"$msg_right"
+(cd "$plain_left" && BD_ACTOR=chain-actor "$upstream_bin" hooks run prepare-commit-msg "$msg_left" message)
+(cd "$plain_right" && BD_ACTOR=chain-actor "$bdhx_bin" hooks run prepare-commit-msg "$msg_right" message)
+diff -u "$msg_left" "$msg_right" || fail "prepare-commit-msg.old chained ok mismatch"
+grep -Fq 'chained-prep-ok' "$msg_right" || fail "prepare-commit-msg.old did not run"
+grep -Fq 'Executed-By: chain-actor' "$msg_right" || fail "prepare-commit-msg trailer missing after chained ok"
+
+cat >"$plain_left/.git/hooks/prepare-commit-msg.old" <<'EOF'
+#!/bin/sh
+exit 9
+EOF
+cp "$plain_left/.git/hooks/prepare-commit-msg.old" "$plain_right/.git/hooks/prepare-commit-msg.old"
+chmod 0755 "$plain_left/.git/hooks/prepare-commit-msg.old" "$plain_right/.git/hooks/prepare-commit-msg.old"
+printf 'feat: chained abort\n' >"$msg_left"
+printf 'feat: chained abort\n' >"$msg_right"
+lrc=0 rrc=0
+(cd "$plain_left" && BD_ACTOR=chain-actor "$upstream_bin" hooks run prepare-commit-msg "$msg_left" message) || lrc=$?
+(cd "$plain_right" && BD_ACTOR=chain-actor "$bdhx_bin" hooks run prepare-commit-msg "$msg_right" message) || rrc=$?
+[[ "$lrc" == "9" && "$rrc" == "9" ]] || fail "prepare-commit-msg.old abort exit mismatch: upstream=$lrc bdhx=$rrc"
+diff -u "$msg_left" "$msg_right" || fail "prepare-commit-msg.old abort file mismatch"
+if grep -Fq 'Executed-By:' "$msg_right"; then
+	fail "prepare-commit-msg appended trailer despite chained hook abort"
+fi
+rm -f "$plain_left/.git/hooks/prepare-commit-msg.old" "$plain_right/.git/hooks/prepare-commit-msg.old"
+
 # 8. Custom relative core.hooksPath (resolved relative to repo root even from a nested subdir).
 custom_left="$fixture_root/custom-left"
 custom_right="$fixture_root/custom-right"
@@ -268,5 +298,37 @@ compare_exact "pinned-no-db-open" "$pinned_left" "$pinned_right" hooks run pre-c
 [[ "$(cat "$fixture_root/pinned-no-db-open.right.rc")" == "0" ]] || fail "hooks run opened DB or failed under .beads-toolchain pin"
 after_hash="$(shasum -a 256 "$pinned_right/.beads/embeddeddolt/beads/.dolt/repo_state.json" | awk '{print $1}')"
 [[ "$before_hash" == "$after_hash" ]] || fail "hooks run modified embedded Dolt state"
+
+# 10. -C <target> isolation under export.auto=true: running from caller repo with -C <target>
+#     must export <target>/.beads/issues.jsonl and must NEVER create or mutate caller's issues.jsonl.
+dash_c_seed="$fixture_root/dash-c-seed"
+dash_c_caller_left="$fixture_root/dash-c-caller-left"
+dash_c_caller_right="$fixture_root/dash-c-caller-right"
+dash_c_target_left="$fixture_root/dash-c-target-left"
+dash_c_target_right="$fixture_root/dash-c-target-right"
+init_isolated_repo "$dash_c_seed"
+(cd "$dash_c_seed" && "$upstream_bin" init --prefix dc --non-interactive --skip-agents --skip-hooks --quiet >/dev/null)
+(cd "$dash_c_seed" && "$upstream_bin" create "Dash C target issue" --id dc-1 --type task --priority 2 >/dev/null)
+printf 'export:\n  auto: true\n  git-add: false\nno-git-ops: true\n' >>"$dash_c_seed/.beads/config.yaml"
+printf 'staged-marker\n' >"$dash_c_seed/.beads/staged.txt"
+git -C "$dash_c_seed" add -f .beads/staged.txt
+cp -a "$dash_c_seed" "$dash_c_caller_left"
+cp -a "$dash_c_seed" "$dash_c_caller_right"
+cp -a "$dash_c_seed" "$dash_c_target_left"
+cp -a "$dash_c_seed" "$dash_c_target_right"
+(cd "$dash_c_target_left" && "$upstream_bin" create "Target only" --id dc-2 --type task --priority 1 >/dev/null)
+(cd "$dash_c_target_right" && "$upstream_bin" create "Target only" --id dc-2 --type task --priority 1 >/dev/null)
+rm -f "$dash_c_caller_left/.beads/issues.jsonl" "$dash_c_caller_right/.beads/issues.jsonl" \
+	"$dash_c_target_left/.beads/issues.jsonl" "$dash_c_target_right/.beads/issues.jsonl"
+
+lrc=0 rrc=0
+(cd "$dash_c_caller_left" && "$upstream_bin" -C "$dash_c_target_left" hooks run pre-commit >/dev/null 2>"$fixture_root/dash-c.left.err") || lrc=$?
+(cd "$dash_c_caller_right" && "$bdhx_bin" -C "$dash_c_target_right" hooks run pre-commit >/dev/null 2>"$fixture_root/dash-c.right.err") || rrc=$?
+[[ "$lrc" == "0" && "$rrc" == "0" ]] || fail "-C pre-commit export.auto exit mismatch: upstream=$lrc bdhx=$rrc"
+[[ -f "$dash_c_target_right/.beads/issues.jsonl" ]] || fail "-C pre-commit did not export target .beads/issues.jsonl"
+grep -Fq '"id":"dc-2"' "$dash_c_target_right/.beads/issues.jsonl" || fail "-C pre-commit exported wrong workspace into target"
+if [[ -e "$dash_c_caller_right/.beads/issues.jsonl" ]]; then
+	fail "-C pre-commit mutated caller CWD .beads/issues.jsonl"
+fi
 
 printf 'BeadsHX hooks/hooks-run differential parity: PASS\n'

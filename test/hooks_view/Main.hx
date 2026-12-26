@@ -1,5 +1,4 @@
 import beadshx.cli.HooksView.GIT_HOOK_SCRUB_VARS;
-import beadshx.cli.HooksView.HOOKS_GLOBAL_FLAGS;
 import beadshx.cli.HooksView.SUPPORTED_HOOK_NAMES;
 import beadshx.cli.HooksView.appendExecutedByTrailer;
 import beadshx.cli.HooksView.expandLeadingTilde;
@@ -151,13 +150,14 @@ class Main {
 	}
 
 	static function helpTextContracts():Void {
-		final group = hooksGroupHelp(HOOKS_GLOBAL_FLAGS);
+		final sampleGlobalFlags = "Global Flags:\n  -v, --verbose                   Enable verbose/debug output\n";
+		final group = hooksGroupHelp(sampleGlobalFlags);
 		equal(StringTools.startsWith(group, "Install, uninstall, or list git hooks for beads integration.\n\nThe hooks provide:\n"), true);
 		equal(group.indexOf("\nUsage:\n  bd hooks [command]\n\nAvailable Commands:\n  install     Install bd git hooks\n  list        List installed git hooks status\n  run         Execute a git hook (called by thin shims)\n  uninstall   Uninstall bd git hooks\n\nFlags:\n  -h, --help   help for hooks\n\nGlobal Flags:\n") > 0,
 			true);
 		equal(StringTools.endsWith(group, "\nUse \"bd hooks [command] --help\" for more information about a command.\n"), true);
 
-		final run = hooksRunHelp(HOOKS_GLOBAL_FLAGS);
+		final run = hooksRunHelp(sampleGlobalFlags);
 		equal(StringTools.startsWith(run,
 			"Execute the logic for a git hook. This command is typically called by\nthin shim scripts installed in .git/hooks/.\n"),
 			true);

@@ -6440,6 +6440,7 @@ final class Application {
 			output: output,
 			actor: actor,
 			terminalStyles: terminalStyles,
+			upstreamGlobalFlags: upstreamGlobalFlags,
 			writeRenderedJsonStdout: writeRenderedJsonStdout,
 			renderSingleIssueJson: issue -> renderCreateIssueJson(issue, output.usesJsonEnvelope()),
 			renderBareIssuesJsonArray: renderBareIssuesJsonArray,

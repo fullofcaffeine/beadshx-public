@@ -87,6 +87,6 @@ class Main {
 		assertTrue(help.indexOf("Usage:\n  bd note <id> [text...] [flags]") >= 0, "help contains Usage");
 		assertTrue(help.indexOf("--stdin         Read note text from stdin") >= 0, "help contains --stdin");
 
-		trace("note view Haxe contracts: PASS");
+		Sys.println("note view Haxe contracts: PASS");
 	}
 }

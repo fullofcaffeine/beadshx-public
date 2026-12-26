@@ -10,6 +10,7 @@ import beadshx.cli.Invocation;
 import beadshx.config.LayeredConfig;
 import beadshx.diagnostic.Diagnostic.untypedErrorRespectJson;
 import beadshx.store.AtomicFileWriter;
+import beadshx.store.AtomicFileWriter.AtomicFileOpenOutcome;
 import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
 import beadshx.store.EmbeddedStoreAccess;
 import beadshx.store.ExportIssueLine;
@@ -50,6 +51,19 @@ final class ExportCommand implements CommandGroupSpec {
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(EXPORT_ROUTE_UNAVAILABLE));
 
 		final req = invocation.exportReq;
+		// Mirror upstream cmd/bd/export.go:117-127: create the atomic temp file
+		// up front so unwritable/missing parent directories fail immediately with
+		// exit 1 even when 0 issues would be exported under --no-memories.
+		var atomicWriter:Null<AtomicFileWriter> = null;
+		if (req.outputPath != "") {
+			switch AtomicFileWriter.open(req.outputPath) {
+				case AtomicOpenFailed(message):
+					return ctx.runFailure(invocation.output, untypedErrorRespectJson('failed to create output file: $message'));
+				case AtomicOpened(writer):
+					atomicWriter = writer;
+			}
+		}
+
 		final config = LayeredConfig.forWorkspace(location.path);
 		final databaseName = invocation.databaseName == "" ? location.databaseName : invocation.databaseName;
 		final options:ExportReadOptions = {
@@ -61,10 +75,15 @@ final class ExportCommand implements CommandGroupSpec {
 		};
 
 		final embedded = EmbeddedStoreAccess.exportSnapshot(location.path, databaseName, options);
-		if (embedded == null)
+		if (embedded == null) {
+			if (atomicWriter != null)
+				atomicWriter.abort();
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(EXPORT_ROUTE_UNAVAILABLE));
+		}
 		final snapshot = switch embedded {
 			case Failure(message):
+				if (atomicWriter != null)
+					atomicWriter.abort();
 				return ctx.runFailure(invocation.output, untypedErrorRespectJson(message));
 			case Success(value):
 				value;
@@ -86,6 +105,8 @@ final class ExportCommand implements CommandGroupSpec {
 		// Upstream exits early without creating/overwriting outputPath ONLY when
 		// no issues remain AND --no-memories was requested (cmd/bd/export.go:192-197).
 		if (issues.length == 0 && req.noMemories) {
+			if (atomicWriter != null)
+				atomicWriter.abort();
 			if (req.outputPath != "")
 				ctx.output.writeStderr("No issues to export.\n");
 			return 0;
@@ -95,6 +116,8 @@ final class ExportCommand implements CommandGroupSpec {
 		for (issue in issues) {
 			switch ExportIssueLine.render(issue) {
 				case Failure(message):
+					if (atomicWriter != null)
+						atomicWriter.abort();
 					return ctx.runFailure(invocation.output, untypedErrorRespectJson(message));
 				case Success(line):
 					buffer.add(line);
@@ -107,8 +130,8 @@ final class ExportCommand implements CommandGroupSpec {
 		}
 		final rendered = buffer.toString();
 
-		if (req.outputPath != "") {
-			switch AtomicFileWriter.writeString(req.outputPath, rendered) {
+		if (atomicWriter != null) {
+			switch atomicWriter.writeAndCommit(rendered) {
 				case AtomicWritten:
 				case AtomicCreateFailed(message):
 					return ctx.runFailure(invocation.output, untypedErrorRespectJson('failed to create output file: $message'));

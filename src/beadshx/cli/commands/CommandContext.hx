@@ -37,6 +37,7 @@ typedef CommandContext = {
 	final output:OutputPort;
 	final actor:ActorPort;
 	final terminalStyles:() -> TerminalStyles;
+	final upstreamGlobalFlags:() -> String;
 	final writeRenderedJsonStdout:StoreResult<String>->Int;
 	final renderSingleIssueJson:IssueListItem->StoreResult<String>;
 	final renderBareIssuesJsonArray:Array<IssueListItem>->StoreResult<String>;
