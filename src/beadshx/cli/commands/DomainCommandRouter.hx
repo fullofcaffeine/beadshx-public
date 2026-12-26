@@ -35,7 +35,8 @@ final class DomainCommandRouter {
 		new RulesCommand(),
 		new SyncCommand(),
 		new TodoCommand(),
-		new UnclaimCommand()
+		new UnclaimCommand(),
+		new VcCommand()
 	];
 
 	/** Dispatches `invocation` to its registered group, or returns `null` when unhandled. */

@@ -41,15 +41,16 @@ final class DoltCommand implements CommandGroupSpec {
 	/** Reports whether `command` belongs to the `dolt` command group. */
 	public function handles(command:Command):Bool {
 		return switch command {
-			case Dolt | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltCommit | DoltPush | DoltPull | DoltShow | DoltStatus: true;
+			case Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltCommit | DoltPush | DoltPull | DoltShow |
+				DoltStatus: true;
 			case _: false;
 		};
 	}
 
 	/**
-		Dispatches `bd dolt` group help, no-DB diagnostics (`show`, `status`), or
-		store-opening version-control/remote subcommands (`commit`, `push`, `pull`,
-		`remote add/list/remove`).
+		Dispatches `bd dolt` group help, no-DB diagnostics (`show`, `status`,
+		`clean-databases`), or store-opening version-control/remote subcommands
+		(`commit`, `push`, `pull`, `remote add/list/remove`).
 	**/
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
 		return switch invocation.command {
@@ -59,6 +60,8 @@ final class DoltCommand implements CommandGroupSpec {
 			case DoltRemote:
 				ctx.output.writeStdout(DoltView.doltRemoteGroupHelp(ctx.upstreamGlobalFlags()));
 				0;
+			case DoltCleanDatabases:
+				runCleanDatabases(ctx, invocation);
 			case DoltShow:
 				runShow(ctx, invocation);
 			case DoltStatus:
@@ -176,6 +179,34 @@ final class DoltCommand implements CommandGroupSpec {
 			return ctx.writeRenderedJsonStdout(Success(DoltView.renderDoltStatusExternalJson(extInput)));
 		ctx.output.writeStdout(DoltView.renderDoltStatusExternalHuman(extInput));
 		return 0;
+	}
+
+	/**
+		Executes `bd dolt clean-databases` without opening a Dolt store
+		(`cmd/bd/dolt.go:1439-1467`). Embedded workspaces refuse with upstream's
+		exact message; server-mode workspaces return the build's server-route refusal.
+	**/
+	function runCleanDatabases(ctx:CommandContext, invocation:Invocation):Int {
+		final beadsDir = DoltRemoteRuntime.resolveDoltBeadsDir(invocation.directory);
+		if (beadsDir == "")
+			return ctx.runFailure(invocation.output,
+				handleError(NotFoundWorkspace, CauseMessage("no active beads workspace found"),
+					"Hint: run 'bd where' to inspect the resolved workspace, or 'bd init' to create a new database\n"));
+
+		final meta = switch DoltRemoteRuntime.loadWorkspaceMetadata(beadsDir) {
+			case Failure(err):
+				return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(err)));
+			case Success(m):
+				m;
+		};
+
+		final config = LayeredConfig.forWorkspace(beadsDir);
+		final sharedServer = config.sharedServerMode();
+		final embedded = meta.doltMode != "server" && !meta.proxiedServer && !sharedServer;
+		if (embedded)
+			return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(DoltView.DOLT_CLEAN_DATABASES_EMBEDDED_ERROR)));
+
+		return ctx.runFailure(invocation.output, ctx.unavailableInBuild(DoltView.DOLT_SERVER_ROUTE_UNAVAILABLE));
 	}
 
 	// =========================================================================

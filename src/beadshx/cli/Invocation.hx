@@ -281,6 +281,21 @@ typedef Invocation = {
 
 	/** The `bd sync` flags as typed. */
 	final syncReq:SyncInvocation;
+
+	/** The `bd branch`, `bd diff`, and `bd vc` arguments and flags as typed. */
+	final vcReq:VcInvocation;
+}
+
+/** The `bd branch`, `bd diff`, and `bd vc` subcommand arguments and flags (`cmd/bd/{branch,diff,vc}.go`). */
+typedef VcInvocation = {
+	final branchName:String;
+	final branchNameSet:Bool;
+	final diffFromRef:String;
+	final diffToRef:String;
+	final message:String;
+	final stdinFlag:Bool;
+	final mergeBranch:String;
+	final strategy:String;
 }
 
 /** The `bd sync` flags (`cmd/bd/sync.go:683-688`). */
@@ -300,6 +315,8 @@ typedef DoltInvocation = {
 	final noAdopt:Bool;
 	final strategy:String;
 	final allowGitOrigin:Bool;
+	final dryRun:Bool;
+	final purgeDropped:Bool;
 	final remoteName:String;
 	final remoteUrl:String;
 }

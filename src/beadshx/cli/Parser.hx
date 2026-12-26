@@ -398,6 +398,13 @@ final class Parser {
 							GroupUsageFailure(diagnostic, Command.Dolt);
 					}
 				};
+			// `bd vc` has no SilenceUsage; its subcommands `commit`, `merge`, and `status` all do.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "vc"):
+				final sub = positional.length > 1 ? positional[1] : "";
+				switch sub {
+					case "commit" | "merge" | "status": UsageFailure(diagnostic);
+					case _: GroupUsageFailure(diagnostic, Command.Vc);
+				};
 			case result: result;
 		};
 	}
@@ -908,10 +915,15 @@ final class Parser {
 		var doltNoAdopt = false;
 		var doltStrategy = "";
 		var doltAllowGitOrigin = false;
+		var doltCleanDryRun = false;
+		var doltCleanPurgeDropped = false;
 		var syncRemote = "";
 		var syncAttempts = 3;
 		var syncYes = false;
 		var syncNoAdopt = false;
+		var vcMessage = "";
+		var vcStdin = false;
+		var vcStrategy = "";
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -1071,6 +1083,9 @@ final class Parser {
 		final doltPushCommand = doltCommand && doltSubcommand == "push";
 		final doltPullCommand = doltCommand && doltSubcommand == "pull";
 		final syncCommand = commandIndex >= 0 && args[commandIndex] == "sync";
+		final vcCommand = commandIndex >= 0 && args[commandIndex] == "vc";
+		final vcSubcommand = vcCommand ? searchTodoSubcommand(args, commandIndex) : "";
+		final vcCommitCommand = vcCommand && vcSubcommand == "commit";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1479,11 +1494,13 @@ final class Parser {
 						doctorCheck = argument;
 					case DoltMessage:
 						doltMessage = argument;
+						vcMessage = argument;
 					case DoltRemoteFlag:
 						doltRemote = argument;
 						syncRemote = argument;
 					case DoltStrategy:
 						doltStrategy = argument;
+						vcStrategy = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1496,8 +1513,9 @@ final class Parser {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
 					updateCommand, exportCommand,
-					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand,
-					doltCommitCommand) {
+					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand,
+					doctorCommand, doltCommitCommand
+					|| vcCommitCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1526,8 +1544,9 @@ final class Parser {
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
 					unclaimCommand, updateCommand, exportCommand,
-					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand,
-					doltCommitCommand))
+					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand,
+					doctorCommand, doltCommitCommand
+					|| vcCommitCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1752,8 +1771,9 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--message=")) {
 				useCommandFlag("--message");
 				final val = argument.substr(10);
-				if (doltCommitCommand) {
+				if (doltCommitCommand || vcCommitCommand) {
 					doltMessage = val;
+					vcMessage = val;
 				} else if (closeCommand) {
 					closeMessage = val;
 				} else {
@@ -1992,7 +2012,9 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--strategy=")) {
 				useCommandFlag("--strategy");
-				doltStrategy = argument.substr(11);
+				final val = argument.substr(11);
+				doltStrategy = val;
+				vcStrategy = val;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--server-host=")) {
@@ -2135,7 +2157,8 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--clean=")
 				|| StringTools.startsWith(argument, "--deep=")
 				|| StringTools.startsWith(argument, "--no-adopt=")
-				|| StringTools.startsWith(argument, "--allow-git-origin=")) {
+				|| StringTools.startsWith(argument, "--allow-git-origin=")
+				|| StringTools.startsWith(argument, "--purge-dropped=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -2165,6 +2188,7 @@ final class Parser {
 						duplicatesDryRun = enabled;
 						maintenanceDryRun = enabled;
 						doctorDryRun = enabled;
+						doltCleanDryRun = enabled;
 					case "--repair":
 						renamePrefixRepair = enabled;
 					case "--auto-merge":
@@ -2272,6 +2296,8 @@ final class Parser {
 						syncNoAdopt = enabled;
 					case "--allow-git-origin":
 						doltAllowGitOrigin = enabled;
+					case "--purge-dropped":
+						doltCleanPurgeDropped = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -2315,6 +2341,7 @@ final class Parser {
 						updateStdinSet = true;
 						noteStdin = enabled;
 						noteStdinSet = true;
+						vcStdin = enabled;
 					case "--allow-empty-description":
 						createAllowEmptyDescription = enabled;
 						markCreateSingleIssueFlag("allow-empty-description");
@@ -3044,7 +3071,7 @@ final class Parser {
 					expectedValue = updateCommand ? UpdateBody : CreateBody;
 				case "--message" | "-m":
 					useCommandFlag(argument);
-					expectedValue = doltCommitCommand ? DoltMessage : (closeCommand ? CloseMessage : (updateCommand ? UpdateMessage : CreateMessage));
+					expectedValue = (doltCommitCommand || vcCommitCommand) ? DoltMessage : (closeCommand ? CloseMessage : (updateCommand ? UpdateMessage : CreateMessage));
 				case "--body-file":
 					useCommandFlag(argument);
 					expectedValue = updateCommand ? UpdateBodyFile : CreateBodyFile;
@@ -3130,6 +3157,7 @@ final class Parser {
 					duplicatesDryRun = true;
 					maintenanceDryRun = true;
 					doctorDryRun = true;
+					doltCleanDryRun = true;
 				case "--repair":
 					useCommandFlag(argument);
 					renamePrefixRepair = true;
@@ -3262,6 +3290,7 @@ final class Parser {
 					updateStdinSet = true;
 					noteStdin = true;
 					noteStdinSet = true;
+					vcStdin = true;
 					markCreateSingleIssueFlag("stdin");
 				case "--allow-empty-description":
 					useCommandFlag(argument);
@@ -3822,6 +3851,9 @@ final class Parser {
 				case "--allow-git-origin":
 					useCommandFlag(argument);
 					doltAllowGitOrigin = true;
+				case "--purge-dropped":
+					useCommandFlag(argument);
+					doltCleanPurgeDropped = true;
 				case "--server":
 					useCommandFlag(argument);
 					initServer = true;
@@ -4737,6 +4769,8 @@ final class Parser {
 					noAdopt: false,
 					strategy: "",
 					allowGitOrigin: false,
+					dryRun: false,
+					purgeDropped: false,
 					remoteName: "",
 					remoteUrl: ""
 				},
@@ -4745,6 +4779,16 @@ final class Parser {
 					attempts: 3,
 					yes: false,
 					noAdopt: false
+				},
+				vcReq: {
+					branchName: "",
+					branchNameSet: false,
+					diffFromRef: "",
+					diffToRef: "",
+					message: "",
+					stdinFlag: false,
+					mergeBranch: "",
+					strategy: ""
 				}
 			});
 		}
@@ -5495,6 +5539,8 @@ final class Parser {
 					noAdopt: doltNoAdopt,
 					strategy: doltStrategy,
 					allowGitOrigin: doltAllowGitOrigin,
+					dryRun: doltCleanDryRun,
+					purgeDropped: doltCleanPurgeDropped,
 					remoteName: name == "dolt"
 					&& positional.length > 3
 					&& positional[1] == "remote"
@@ -5508,6 +5554,16 @@ final class Parser {
 					attempts: syncAttempts,
 					yes: syncYes,
 					noAdopt: syncNoAdopt
+				},
+				vcReq: {
+					branchName: name == "branch" && positional.length > 1 ? positional[1] : "",
+					branchNameSet: name == "branch" && positional.length > 1,
+					diffFromRef: name == "diff" && positional.length > 1 ? positional[1] : "",
+					diffToRef: name == "diff" && positional.length > 2 ? positional[2] : "",
+					message: vcMessage,
+					stdinFlag: vcStdin,
+					mergeBranch: name == "vc" && positional.length > 2 && positional[1] == "merge" ? positional[2] : "",
+					strategy: vcStrategy
 				}
 			});
 		}
@@ -5767,11 +5823,39 @@ final class Parser {
 						case _:
 							return parsedCommand(Command.DoltRemote);
 					}
-				case "clean-databases" | "killall" | "set" | "start" | "stop" | "test":
+				case "clean-databases":
+					return parsedCommand(Command.DoltCleanDatabases);
+				case "killall" | "set" | "start" | "stop" | "test":
 					return unavailableUsage('dolt ${subcommand} is not available yet in this build');
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Dolt);
+			}
+		}
+		if (name == "branch") {
+			if (!showHelp && positional.length > 2)
+				return usageFailure('accepts at most 1 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Branch);
+		}
+		if (name == "diff") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Diff);
+		}
+		if (name == "vc") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "status":
+					return parsedCommand(Command.VcStatus);
+				case "commit":
+					return parsedCommand(Command.VcCommit);
+				case "merge":
+					if (!showHelp && positional.length != 3)
+						return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
+					return parsedCommand(Command.VcMerge);
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Vc);
 			}
 		}
 		if (name == "sync")
@@ -6405,7 +6489,10 @@ final class Parser {
 		final doltCommit = name == "dolt" && subcommand == "commit";
 		final doltPush = name == "dolt" && subcommand == "push";
 		final doltPull = name == "dolt" && subcommand == "pull";
+		final doltCleanDatabases = name == "dolt" && subcommand == "clean-databases";
 		final doltRemoteAdd = name == "dolt" && subcommand == "remote" && path.length > 2 && path[2] == "add";
+		final vcCommit = name == "vc" && subcommand == "commit";
+		final vcMerge = name == "vc" && subcommand == "merge";
 		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
@@ -6460,7 +6547,7 @@ final class Parser {
 			case "--skip-decay" | "--skip-dolt": name != "gc";
 			case "--dolt" | "--tier" | "--batch-size" | "--workers" | "--stats" | "--analyze" | "--apply" | "--summary": !adminCompact;
 			case "--auto": !adminCompact && !(name == "rules" && subcommand == "compact");
-			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update" && !doltCommit;
+			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update" && !doltCommit && !vcCommit;
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
 			case "--reason":
@@ -6476,7 +6563,7 @@ final class Parser {
 			case "--any-replica": name != "reclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
-			case "--stdin": !isCreate && name != "update" && name != "note";
+			case "--stdin": !isCreate && name != "update" && name != "note" && !vcCommit;
 			case "--description": !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--ephemeral": !isCreate && name != "update" && !adminCleanup;
 			case "--body" | "--body-file" | "--description-file" | "--allow-empty-description" | "--design" | "--design-file" | "--acceptance" | "--notes" |
@@ -6499,7 +6586,8 @@ final class Parser {
 				&& name != "compact"
 				&& name != "gc"
 				&& !adminCleanup
-				&& !adminCompact;
+				&& !adminCompact
+				&& !doltCleanDatabases;
 			case "--repair": name != "rename-prefix";
 			case "--auto-merge": name != "duplicates";
 			case "--method" | "--model": name != "find-duplicates" && name != "find-dups";
@@ -6546,8 +6634,9 @@ final class Parser {
 			case "--yes" | "-y": name != "bootstrap" && name != "doctor" && !doltPush && name != "sync";
 			case "--no-adopt": !doltPush && name != "sync";
 			case "--attempts": name != "sync";
-			case "--strategy": !doltPull;
+			case "--strategy": !doltPull && !vcMerge;
 			case "--allow-git-origin": !doltRemoteAdd;
+			case "--purge-dropped": !doltCleanDatabases;
 			case "--remote": name != "init" && !doltPush && !doltPull && name != "sync";
 			case "--server": name != "init" && name != "doctor";
 			case "--interactive" | "--fix-child-parent" | "--orchestrator" | "--orchestrator-duplicates-threshold" | "--migration" | "--agent" | "--perf" |

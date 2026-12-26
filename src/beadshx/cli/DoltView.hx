@@ -74,6 +74,9 @@ final class DoltView {
 	/** Server-mode refusal message for embedded-only VC operations in this build. */
 	public static inline final DOLT_SERVER_ROUTE_UNAVAILABLE = "dolt version-control commands are not available yet for server-mode workspaces in this build";
 
+	/** Exact upstream embedded-mode refusal for `bd dolt clean-databases` (`cmd/bd/dolt.go:1448`). */
+	public static inline final DOLT_CLEAN_DATABASES_EMBEDDED_ERROR = "'bd dolt clean-databases' is not supported in embedded mode (no Dolt server)";
+
 	/** Exact port-source labels matching `doltserver.PortSourceLabels()` (`internal/doltserver/doltserver.go:681-743`). */
 	public static final PORT_SOURCE_LABELS:Array<String> = [
 		"Environment variable (BEADS_DOLT_SERVER_PORT)",
@@ -358,6 +361,44 @@ final class DoltView {
 			"",
 			"Flags:",
 			"  -h, --help   help for status",
+			""
+		].join("\n") + "\n" + globalFlags;
+	}
+
+	/** Renders `bd dolt clean-databases --help` (`cmd/bd/dolt.go:1411-1438,1805-1806`). */
+	public static function doltCleanDatabasesHelp(globalFlags:String):String {
+		return [
+			"Identify and drop leftover test and agent databases that accumulate",
+			"on the shared Dolt server from interrupted test runs and terminated agents.",
+			"",
+			"Stale database prefixes: testdb_*, beads_test*, beads_pt*, beads_vr*, doctest_*, doctortest_*, benchdb_*",
+			"",
+			"These waste server memory and can degrade performance under concurrent load.",
+			"Use --dry-run to see what would be dropped without actually dropping.",
+			"",
+			"DROP DATABASE only marks a database as dropped; Dolt keeps its directory",
+			"under .dolt_dropped_databases/ so it can be restored with",
+			"CALL DOLT_UNDROP(name) until an explicit purge — disk is not reclaimed",
+			"until then. Pass --purge-dropped to run CALL DOLT_PURGE_DROPPED_DATABASES()",
+			"after cleanup.",
+			"",
+			"--purge-dropped is SERVER-GLOBAL and IRREVERSIBLE. Dolt has no way to scope",
+			"the purge to only the databases this run dropped: it permanently deletes",
+			"every dropped-but-not-yet-purged database on the server, including ones",
+			"dropped by something else entirely (e.g. an operator's accidental",
+			"DROP DATABASE on an unrelated database that was still recoverable via",
+			"DOLT_UNDROP). It also purges pre-existing residue from earlier",
+			"clean-databases runs even if this run finds no stale databases to drop.",
+			"Only pass it when nothing else on the server may be relying on DOLT_UNDROP",
+			"recovery.",
+			"",
+			"Usage:",
+			"  bd dolt clean-databases [flags]",
+			"",
+			"Flags:",
+			"      --dry-run         Show what would be dropped without dropping",
+			"  -h, --help            help for clean-databases",
+			"      --purge-dropped   After dropping, also run CALL DOLT_PURGE_DROPPED_DATABASES() — server-global and irreversible, see --help",
 			""
 		].join("\n") + "\n" + globalFlags;
 	}

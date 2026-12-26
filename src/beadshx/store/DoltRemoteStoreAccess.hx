@@ -2,6 +2,7 @@ package beadshx.store;
 
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
+import beadshx.remote.VcRules.DiffEntry;
 import beadshx.store.DoltRemoteStorePort.DoltCommitOutcome;
 import beadshx.store.DoltRemoteStorePort.DoltMergeConflictSummary;
 import beadshx.store.DoltRemoteStorePort.DoltPullOutcome;
@@ -86,6 +87,37 @@ final class DoltRemoteStoreAccess {
 	public static function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String> {
 		return implementation.dirtyGraphFingerprint(beadsDir, databaseName);
 	}
+
+	/** Lists all Dolt branch names ordered alphabetically (`dolt_branches`). */
+	public static function listBranches(beadsDir:String, databaseName:String):StoreResult<Array<String>> {
+		return implementation.listBranches(beadsDir, databaseName);
+	}
+
+	/** Returns the active Dolt branch name (`SELECT active_branch()`). */
+	public static function currentBranch(beadsDir:String, databaseName:String):StoreResult<String> {
+		return implementation.currentBranch(beadsDir, databaseName);
+	}
+
+	/** Creates a new Dolt branch from HEAD (`CALL DOLT_BRANCH(?)`). */
+	public static function createBranch(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool> {
+		return implementation.createBranch(beadsDir, databaseName, name, readOnly);
+	}
+
+	/** Returns issue-level changes between `fromRef` and `toRef` via `dolt_diff`. */
+	public static function diffIssues(beadsDir:String, databaseName:String, fromRef:String, toRef:String):StoreResult<Array<DiffEntry>> {
+		return implementation.diffIssues(beadsDir, databaseName, fromRef, toRef);
+	}
+
+	/** Merges `branch` into the active branch without a conflict strategy. */
+	public static function mergeBranch(beadsDir:String, databaseName:String, branch:String, readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		return implementation.mergeBranch(beadsDir, databaseName, branch, readOnly);
+	}
+
+	/** Merges `branch` into the active branch using explicit conflict resolution `strategy` (`ours|theirs`). */
+	public static function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
+			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		return implementation.mergeBranchWithStrategy(beadsDir, databaseName, branch, strategy, readOnly);
+	}
 }
 
 private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
@@ -136,6 +168,31 @@ private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
 	}
 
 	public function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function listBranches(beadsDir:String, databaseName:String):StoreResult<Array<String>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function currentBranch(beadsDir:String, databaseName:String):StoreResult<String> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function createBranch(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function diffIssues(beadsDir:String, databaseName:String, fromRef:String, toRef:String):StoreResult<Array<DiffEntry>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function mergeBranch(beadsDir:String, databaseName:String, branch:String, readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
+			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

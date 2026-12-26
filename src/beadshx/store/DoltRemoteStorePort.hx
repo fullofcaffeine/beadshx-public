@@ -2,6 +2,7 @@ package beadshx.store;
 
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
+import beadshx.remote.VcRules.DiffEntry;
 
 /**
 	Result of executing `bd dolt commit` (`cmd/bd/dolt.go:735-755`).
@@ -127,4 +128,36 @@ interface DoltRemoteStorePort {
 		`""` when clean.
 	**/
 	function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String>;
+
+	/** Lists all Dolt branch names ordered alphabetically (`SELECT name FROM dolt_branches ORDER BY name`). */
+	function listBranches(beadsDir:String, databaseName:String):StoreResult<Array<String>>;
+
+	/** Returns the active Dolt branch name (`SELECT active_branch()`). */
+	function currentBranch(beadsDir:String, databaseName:String):StoreResult<String>;
+
+	/** Creates a new Dolt branch from HEAD (`CALL DOLT_BRANCH(?)`). */
+	function createBranch(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool>;
+
+	/**
+		Returns issue-level changes between `fromRef` and `toRef` using
+		`ValidateRef` + `dolt_diff('<from>', '<to>', 'issues')` (`issueops.DiffInTx`).
+	**/
+	function diffIssues(beadsDir:String, databaseName:String, fromRef:String, toRef:String):StoreResult<Array<DiffEntry>>;
+
+	/**
+		Merges `branch` into the active branch without a conflict strategy via
+		`CALL DOLT_MERGE('--author', ?, ?)` and recomputes `is_blocked` after a
+		conflict-free merge (`EmbeddedDoltStore.Merge`).
+	**/
+	function mergeBranch(beadsDir:String, databaseName:String, branch:String, readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>>;
+
+	/**
+		Merges `branch` into the active branch on a pinned single `*sql.Conn` with
+		conflict-tolerant session flags, resolving every conflicted table via
+		`strategy` (`"ours"` or `"theirs"`), repairing FK cascade violations,
+		staging/committing, and recomputing `is_blocked`
+		(`EmbeddedDoltStore.MergeWithStrategy`).
+	**/
+	function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
+		readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>>;
 }

@@ -44,11 +44,13 @@ enum Command {
 	DepList;
 	DepCycles;
 	DepTree;
+	Diff;
 	Doctor;
 	GraphCheck;
 	Graph;
 	Blocked;
 	Bootstrap;
+	Branch;
 	Comments;
 	CommentsAdd;
 	History;
@@ -66,6 +68,7 @@ enum Command {
 	BackupRestore;
 	BackupStatus;
 	Dolt;
+	DoltCleanDatabases;
 	DoltRemote;
 	DoltRemoteAdd;
 	DoltRemoteList;
@@ -115,6 +118,10 @@ enum Command {
 	Gc;
 	AdminCleanup;
 	AdminCompact;
+	Vc;
+	VcCommit;
+	VcMerge;
+	VcStatus;
 
 	/** The hidden BeadsHX snapshot extension (BHX-M08-09); upstream has no such command. */
 	Snapshot;

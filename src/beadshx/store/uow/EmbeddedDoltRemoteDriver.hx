@@ -23,6 +23,9 @@ import beadshx.remote.DoltRemoteRules.SchemaMigrationConflictDecision;
 import beadshx.remote.SyncLoopRules;
 import beadshx.remote.SyncLoopRules.SyncConstraintViolation;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
+import beadshx.remote.VcRules;
+import beadshx.remote.VcRules.DiffEntry;
+import beadshx.remote.VcRules.DiffIssueSnapshot;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.DoltRemoteStoreAccess;
@@ -99,6 +102,7 @@ private enum FkRepairOutcome {
 final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	static inline final COMMIT_NAME = "beads";
 	static inline final COMMIT_EMAIL = "beads@local";
+	static inline final COMMIT_AUTHOR = "beads <beads@local>";
 	static inline final MAX_CONNECTIONS = 2;
 	static inline final DEFAULT_BRANCH = "main";
 	static inline final DEFAULT_REMOTE = "origin";
@@ -405,9 +409,358 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		});
 	}
 
+	/**
+		Lists all Dolt branch names ordered alphabetically
+		(`versioncontrolops.ListBranches`, `internal/storage/versioncontrolops/branches.go:9-25`).
+	**/
+	public function listBranches(beadsDir:String, databaseName:String):StoreResult<Array<String>> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final queried = database.queryNativeContext(context, "SELECT name FROM dolt_branches ORDER BY name");
+			if (queried.error != null)
+				return Failure('list branches: ${queried.error.text()}');
+			final rows = queried.rows;
+			final branches = new Array<String>();
+			while (rows.next()) {
+				final name = new NullString();
+				final scanErr = rows.scanNative(name);
+				if (scanErr != null) {
+					rows.closeNative();
+					return Failure('scan branch: ${scanErr.text()}');
+				}
+				branches.push(name.valid ? name.string : "");
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return Failure('list branches: ${rowErr.text()}');
+			if (closeErr != null)
+				return Failure('list branches: ${closeErr.text()}');
+			Success(branches);
+		});
+	}
+
+	/**
+		Returns the active Dolt branch name via `SELECT active_branch()`
+		(`versioncontrolops.CurrentBranch`, `internal/storage/versioncontrolops/branches.go:28-34`).
+	**/
+	public function currentBranch(beadsDir:String, databaseName:String):StoreResult<String> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final queried = database.queryNativeContext(context, "SELECT active_branch()");
+			if (queried.error != null)
+				return Failure('get current branch: ${queried.error.text()}');
+			final rows = queried.rows;
+			var branch = "";
+			var hasRow = false;
+			if (rows.next()) {
+				hasRow = true;
+				final dest = new NullString();
+				final scanErr = rows.scanNative(dest);
+				if (scanErr != null) {
+					rows.closeNative();
+					return Failure('get current branch: ${scanErr.text()}');
+				}
+				if (dest.valid)
+					branch = dest.string;
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return Failure('get current branch: ${rowErr.text()}');
+			if (closeErr != null)
+				return Failure('get current branch: ${closeErr.text()}');
+			if (!hasRow)
+				return Failure("get current branch: sql: no rows in result set");
+			Success(branch);
+		});
+	}
+
+	/**
+		Creates a new Dolt branch from HEAD via `CALL DOLT_BRANCH(?)`
+		(`versioncontrolops.CreateBranch`, `internal/storage/versioncontrolops/branches.go:37-42`).
+	**/
+	public function createBranch(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool> {
+		if (readOnly)
+			return Failure(ERR_READ_ONLY);
+
+		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			final res = database.execNativeContext(context, "CALL DOLT_BRANCH(?)", name);
+			if (res.error != null)
+				return Failure('create branch ${name}: ${res.error.text()}');
+			Success(true);
+		});
+	}
+
+	/**
+		Queries `dolt_diff('<fromRef>', '<toRef>', 'issues')` after validating both
+		refs with `VcRules.validateRef` (`internal/storage/issueops/diff.go:16-108`).
+	**/
+	public function diffIssues(beadsDir:String, databaseName:String, fromRef:String, toRef:String):StoreResult<Array<DiffEntry>> {
+		final fromErr = VcRules.validateRef(fromRef);
+		if (fromErr != null)
+			return Failure('invalid fromRef: ${fromErr}');
+		final toErr = VcRules.validateRef(toRef);
+		if (toErr != null)
+			return Failure('invalid toRef: ${toErr}');
+
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final sql = 'SELECT COALESCE(from_id, \'\') as from_id, COALESCE(to_id, \'\') as to_id, diff_type, '
+				+ 'from_title, to_title, from_description, to_description, '
+				+ 'from_status, to_status, from_priority, to_priority '
+				+ 'FROM dolt_diff(\'${fromRef}\', \'${toRef}\', \'issues\')';
+			final queried = database.queryNativeContext(context, sql);
+			if (queried.error != null)
+				return Failure('failed to get diff: ${queried.error.text()}');
+			final rows = queried.rows;
+			final entries = new Array<DiffEntry>();
+			while (rows.next()) {
+				final fromId = new NullString();
+				final toId = new NullString();
+				final diffType = new NullString();
+				final fromTitle = new NullString();
+				final toTitle = new NullString();
+				final fromDesc = new NullString();
+				final toDesc = new NullString();
+				final fromStatus = new NullString();
+				final toStatus = new NullString();
+				final fromPriority = new NullInt64();
+				final toPriority = new NullInt64();
+				final scanErr = rows.scanNative(fromId, toId, diffType, fromTitle, toTitle, fromDesc, toDesc, fromStatus, toStatus, fromPriority, toPriority);
+				if (scanErr != null) {
+					rows.closeNative();
+					return Failure('failed to scan diff: ${scanErr.text()}');
+				}
+				final fromIdStr = fromId.valid ? fromId.string : "";
+				final toIdStr = toId.valid ? toId.string : "";
+				final diffTypeStr = diffType.valid ? diffType.string : "";
+				final issueId = toIdStr != "" ? toIdStr : fromIdStr;
+				final oldVal:Null<DiffIssueSnapshot> = (diffTypeStr != "added" && fromIdStr != "") ? {
+					id: fromIdStr,
+					title: fromTitle.valid ? fromTitle.string : "",
+					description: fromDesc.valid ? fromDesc.string : "",
+					status: fromStatus.valid ? fromStatus.string : "",
+					priority: nullInt64ToInt(fromPriority)
+				} : null;
+				final newVal:Null<DiffIssueSnapshot> = (diffTypeStr != "removed" && toIdStr != "") ? {
+					id: toIdStr,
+					title: toTitle.valid ? toTitle.string : "",
+					description: toDesc.valid ? toDesc.string : "",
+					status: toStatus.valid ? toStatus.string : "",
+					priority: nullInt64ToInt(toPriority)
+				} : null;
+				entries.push({
+					issueId: issueId,
+					diffType: diffTypeStr,
+					oldValue: oldVal,
+					newValue: newVal
+				});
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return Failure('failed to get diff: ${rowErr.text()}');
+			if (closeErr != null)
+				return Failure('failed to get diff: ${closeErr.text()}');
+			Success(entries);
+		});
+	}
+
+	/**
+		Merges `branch` into the active branch without a conflict strategy
+		(`EmbeddedDoltStore.Merge`, `versioncontrolops.Merge`), recomputing
+		`is_blocked` after any conflict-free merge.
+	**/
+	public function mergeBranch(beadsDir:String, databaseName:String, branch:String, readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		if (readOnly)
+			return Failure(ERR_READ_ONLY);
+
+		var preHead = "";
+		final mergeRes = withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			preHead = switch queryCurrentHeadOnDB(database, context) {
+				case Success(h): h;
+				case Failure(_): "";
+			};
+			final res = database.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, ?)", COMMIT_AUTHOR, branch);
+			if (res.error != null) {
+				final text = res.error.text();
+				switch getConflictsOnDB(database, context) {
+					case Success(conflicts) if (conflicts.length > 0):
+						return Success(conflicts);
+					case Success(_) | Failure(_):
+				}
+				if (VcRules.isMergeConflictAutocommitError(text))
+					return Failure(VcRules.formatMergeAutocommitConflictError(branch, text));
+				return Failure('merge branch ${branch}: ${text}');
+			}
+			Success([]);
+		});
+
+		return switch mergeRes {
+			case Failure(err):
+				Failure(err);
+			case Success(conflicts):
+				if (conflicts.length == 0) {
+					switch recomputeBlockedAfterPull(beadsDir, databaseName, preHead) {
+						case Success(_):
+						case Failure(rerr):
+							markBlockedRecomputePendingBestEffort(beadsDir, databaseName, preHead);
+							return Failure('merge succeeded but is_blocked recompute failed: ${rerr}');
+					}
+				}
+				Success(conflicts);
+		};
+	}
+
+	/**
+		Merges `branch` into the active branch on a pinned single `*sql.Conn` with
+		conflict-tolerant session flags (`EmbeddedDoltStore.MergeWithStrategy`,
+		`versioncontrolops.MergeWithStrategy`), resolving every conflicted table
+		with `strategy` (`"ours"` or `"theirs"`), repairing FK cascade violations,
+		staging/committing, and recomputing `is_blocked`.
+	**/
+	public function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
+			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		if (readOnly)
+			return Failure(ERR_READ_ONLY);
+
+		final stratErr = VcRules.validateMergeStrategy(strategy);
+		if (stratErr != null)
+			return Failure(stratErr);
+
+		var preHead = "";
+		final mergeRes = withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			final resolvedDb = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+			final connRes = database.connNativeContext(context);
+			if (connRes.error != null || connRes.conn == null) {
+				final errText = connRes.error != null ? connRes.error.text() : "nil sql.Conn";
+				return Failure('embeddeddolt: pin connection: ${errText}');
+			}
+			final conn:WriteConn = connRes.conn;
+			final innerRes = try {
+				runPinnedMergeWithStrategy(conn, context, resolvedDb, branch, strategy, h -> preHead = h);
+			} catch (e:haxe.Exception) {
+				conn.closeNative();
+				throw e;
+			};
+			conn.closeNative();
+			innerRes;
+		});
+
+		return switch mergeRes {
+			case Failure(err):
+				Failure(err);
+			case Success(conflicts):
+				switch recomputeBlockedAfterPull(beadsDir, databaseName, preHead) {
+					case Success(_):
+					case Failure(rerr):
+						markBlockedRecomputePendingBestEffort(beadsDir, databaseName, preHead);
+						return Failure('merge succeeded but is_blocked recompute failed: ${rerr}');
+				}
+				Success(conflicts);
+		};
+	}
+
 	// =========================================================================
 	// Pinned-connection Fetch, Merge & SettleMerge (`versioncontrolops`)
 	// =========================================================================
+
+	static function runPinnedMergeWithStrategy(conn:WriteConn, context:Context, resolvedDb:String, branch:String, strategy:String,
+			setPreHead:String->Void):StoreResult<Array<DoltMergeConflictSummary>> {
+		if (resolvedDb != "") {
+			final used = conn.execNativeContext(context, 'USE `$resolvedDb`');
+			if (used.error != null)
+				return Failure('select database on pinned merge connection: ${used.error.text()}');
+		}
+
+		setPreHead(queryCurrentHeadOnConn(conn, context));
+		final preMergeClean = workingSetCleanOnConn(conn, context);
+
+		final allowRes = conn.execNativeContext(context, "SET @@dolt_allow_commit_conflicts = 1");
+		if (allowRes.error != null)
+			return Failure('set dolt_allow_commit_conflicts: ${allowRes.error.text()}');
+
+		final forceRes = conn.execNativeContext(context, "SET @@dolt_force_transaction_commit = 1");
+		if (forceRes.error != null)
+			return Failure('set dolt_force_transaction_commit: ${forceRes.error.text()}');
+
+		final mergeRes = conn.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, ?)", COMMIT_AUTHOR, branch);
+		var mergeErr:Null<String> = null;
+		if (mergeRes.error != null) {
+			final text = mergeRes.error.text();
+			if (!DoltRemoteRules.isUpToDateMergeError(text))
+				mergeErr = text;
+		}
+
+		final conflicts = switch getConflictsOnConn(conn, context) {
+			case Failure(cErr):
+				abortMergeOnConn(conn, context, preMergeClean);
+				if (mergeErr != null)
+					return Failure('merge branch ${branch}: ${mergeErr}');
+				return Failure('check merge conflicts for branch ${branch}: ${cErr}');
+			case Success(list):
+				list;
+		};
+
+		if (conflicts.length == 0) {
+			if (mergeErr != null) {
+				abortMergeOnConn(conn, context, preMergeClean);
+				return Failure('merge branch ${branch}: ${mergeErr}');
+			}
+			return Success([]);
+		}
+
+		final dirtyTables = new Array<String>();
+		final seenTables = new Map<String, Bool>();
+		for (c in conflicts) {
+			final table = c.table == "" ? "issues" : c.table;
+			final resolveErr = resolveConflictsWithStrategyOnConn(conn, context, table, strategy);
+			if (resolveErr != null) {
+				abortMergeOnConn(conn, context, preMergeClean);
+				return Failure('resolve ${table} conflicts: ${resolveErr}');
+			}
+			if (!seenTables.exists(table)) {
+				seenTables.set(table, true);
+				dirtyTables.push(table);
+			}
+		}
+
+		switch tryRepairFkCascadeViolationsOnConn(conn, context) {
+			case FkRepairError(violErr):
+				abortMergeOnConn(conn, context, preMergeClean);
+				return Failure(violErr);
+			case FkRepairResult(repaired, had) if (had && !repaired):
+				abortMergeOnConn(conn, context, preMergeClean);
+				return
+					Failure('conflicts resolved with \'${strategy}\' strategy but merge left constraint violations bd cannot auto-repair; inspect dolt_constraint_violations and resolve before retrying');
+			case FkRepairResult(_, _):
+		}
+
+		for (table in dirtyTables) {
+			final addRes = conn.execNativeContext(context, "CALL DOLT_ADD(?)", table);
+			if (addRes.error != null) {
+				abortMergeOnConn(conn, context, preMergeClean);
+				return Failure('conflicts resolved but commit failed: dolt add ${table}: ${addRes.error.text()}');
+			}
+		}
+
+		final commitMsg = 'Resolve merge conflicts from ${branch} using ${strategy} strategy';
+		final commitRes = conn.execNativeContext(context, "CALL DOLT_COMMIT('-m', ?, '--author', ?)", commitMsg, COMMIT_AUTHOR);
+		if (commitRes.error != null) {
+			final commitErrText = commitRes.error.text();
+			if (!DoltRemoteRules.isNothingToCommitError(commitErrText)) {
+				abortMergeOnConn(conn, context, preMergeClean);
+				return Failure('conflicts resolved but commit failed: dolt commit: ${commitErrText}');
+			}
+		}
+
+		return Success(conflicts);
+	}
+
+	static function nullInt64ToInt(value:NullInt64):Int {
+		if (!value.valid)
+			return 0;
+		final parsed = Std.parseInt(StrconvPkg.formatInt(value.value, 10));
+		return parsed != null ? parsed : 0;
+	}
 
 	static function runPinnedPull(conn:WriteConn, context:Context, resolvedDb:String, remote:String, strategy:String, onNotice:String->Void,
 			setPreHead:String->Void):SettleMergeOutcome {
