@@ -53,7 +53,12 @@ enum Command {
 	LabelListAll;
 	List;
 	Note;
+	Quick;
 	Show;
+	Todo;
+	TodoAdd;
+	TodoList;
+	TodoDone;
 	Unclaim;
 	Update;
 

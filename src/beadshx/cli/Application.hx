@@ -281,6 +281,11 @@ import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
 import beadshx.cli.NoteView.noteHelp;
+import beadshx.cli.TodoView.quickHelp;
+import beadshx.cli.TodoView.todoAddHelp;
+import beadshx.cli.TodoView.todoDoneHelp;
+import beadshx.cli.TodoView.todoHelp;
+import beadshx.cli.TodoView.todoListHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
@@ -938,10 +943,11 @@ final class Application {
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				EventsTail | EventsExport | Export: true;
+				EventsTail | EventsExport | Export | TodoList: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksRun | Types | Statuses | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
+				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone |
+				Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -964,8 +970,8 @@ final class Application {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Show | Unclaim | Update | Types | Statuses |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
+				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
 			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksRun: false;
 		};
 	}
@@ -1025,7 +1031,12 @@ final class Application {
 			case LabelListAll: "list-all";
 			case List: "list";
 			case Note: "note";
+			case Quick: "q";
 			case Show: "show";
+			case Todo: "todo";
+			case TodoAdd: "add";
+			case TodoList: "list";
+			case TodoDone: "done";
 			case Unclaim: "unclaim";
 			case Update: "update";
 			case Snapshot: "snapshot";
@@ -1060,9 +1071,12 @@ final class Application {
 			case LabelRemove: "label remove";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
+			case TodoAdd: "todo add";
+			case TodoList: "todo list";
+			case TodoDone: "todo done";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Hooks | Events | Export | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp |
-				Version | Where:
+				History | Hooks | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo | Unclaim | Update | Snapshot |
+				RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1219,7 +1233,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Hooks | HooksRun | Note | Unclaim:
+			case Export | Hooks | HooksRun | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11358,7 +11372,12 @@ final class Application {
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();
 			case Note: noteHelp(upstreamGlobalFlags());
+			case Quick: quickHelp(upstreamGlobalFlags());
 			case Show: showHelp();
+			case Todo: todoHelp(upstreamGlobalFlags());
+			case TodoAdd: todoAddHelp(upstreamGlobalFlags());
+			case TodoList: todoListHelp(upstreamGlobalFlags());
+			case TodoDone: todoDoneHelp(upstreamGlobalFlags());
 			case Unclaim: unclaimHelp(upstreamGlobalFlags());
 			case Update: updateHelp(upstreamGlobalFlags());
 			case Snapshot: snapshotHelp();

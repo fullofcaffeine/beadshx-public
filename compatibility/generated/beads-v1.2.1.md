@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 248 |
-| partial | 54 |
+| not_started | 243 |
+| partial | 59 |
 | implemented | 3 |
 
 ### Requirement state
@@ -214,6 +214,7 @@ verification is unknown or blocked:
 - `cmd:bd/note`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/orphans`: `portable-nocgo`
 - `cmd:bd/ping`: `portable-nocgo`
+- `cmd:bd/q`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/query`: `portable-nocgo`
 - `cmd:bd/ready`: `portable-nocgo`
 - `cmd:bd/reopen`: `portable-nocgo`, `release-cgo`
@@ -222,6 +223,10 @@ verification is unknown or blocked:
 - `cmd:bd/stale`: `portable-nocgo`
 - `cmd:bd/status`: `portable-nocgo`
 - `cmd:bd/statuses`: `portable-nocgo`
+- `cmd:bd/todo`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/todo/add`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/todo/done`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/todo/list`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/types`: `portable-nocgo`
 - `cmd:bd/unclaim`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/update`: `portable-nocgo`, `release-cgo`
@@ -586,7 +591,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/provenance/record` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/prune` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/purge` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/q` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/q` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/query` | no | haxe | partial | D2 | unknown | pass, sampled (98 scenarios) | 18 |
 | `cmd:bd/quickstart` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ready` | no | haxe | partial | D0 | unknown | pass, sampled (319 scenarios) | 27 |
@@ -628,10 +633,10 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/swarm/validate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/sync` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/tag` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/todo` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/todo/add` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/todo/done` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/todo/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/todo` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/todo/add` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/todo/done` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/todo/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/types` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 20 |
 | `cmd:bd/unclaim` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/undefer` | no | haxe | not_started | D2 | unknown | unknown | 0 |
