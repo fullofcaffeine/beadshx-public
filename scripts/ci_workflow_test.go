@@ -60,6 +60,69 @@ func TestPRCIGateRequiresPolicyAndLintWrappers(t *testing.T) {
 	}
 }
 
+func TestPRCIGatePreservesDetectedTierGuard(t *testing.T) {
+	workflow := readCIWorkflow(t, "pr.yml")
+	gate := workflow.job(t, "ci-gate")
+	evalStep := gate.step(t, "Evaluate CI gate")
+	gateEnv := evalStep.Env
+
+	if !contains(gate.Needs, "detect-ci-tier") {
+		t.Errorf("pr.yml ci-gate needs = %v, want detect-ci-tier", gate.Needs)
+	}
+	for key, want := range map[string]string{
+		"DETECT_CI_TIER": "${{ needs.detect-ci-tier.result }}",
+		"FULL_EMBEDDED":  "${{ needs.detect-ci-tier.outputs.full_embedded }}",
+	} {
+		if got := gateEnv[key]; got != want {
+			t.Errorf("pr.yml ci-gate env %s = %q, want %q", key, got, want)
+		}
+	}
+	if !contains(strings.Fields(gateEnv["CI_GATE_REQUIRED"]), "DETECT_CI_TIER") {
+		t.Errorf("pr.yml ci-gate CI_GATE_REQUIRED omits DETECT_CI_TIER: %q", gateEnv["CI_GATE_REQUIRED"])
+	}
+
+	const wantGuard = `if [[ "$DETECT_CI_TIER" == "success" && "$FULL_EMBEDDED" == "false" ]]; then`
+	if !strings.Contains(evalStep.Run, wantGuard) {
+		t.Errorf("pr.yml ci-gate run script must guard skipped_ok with %q:\n%s", wantGuard, evalStep.Run)
+	}
+
+	wantSkipped := []string{
+		"BUILD_ARTIFACTS",
+		"CHECK_CMD_BD_PUREGEO_TESTS",
+		"TEST_WINDOWS_LIVENESS",
+		"WORKTREE_REMOVE_WINDOWS",
+		"CHECK_DOC_FLAGS",
+		"CHECK_DOC_FRESHNESS_PLATFORMS",
+		"PR_PREFLIGHT_PLATFORMS",
+		"DETECT_PACKAGE_GATES",
+		"PACKAGE_MCP",
+		"PACKAGE_NPM",
+		"PR_POLICY_WRAPPER",
+		"PR_CORE_WRAPPER",
+		"PR_LINT_WRAPPER",
+		"TEST_DOMAIN_UOW",
+		"CONTRACT_CORPUS",
+		"LINT",
+		"WINDOWS_MAKE_SHELL",
+	}
+	for _, token := range wantSkipped {
+		if !strings.Contains(evalStep.Run, token) {
+			t.Errorf("pr.yml ci-gate skipped_ok script omits %q", token)
+		}
+	}
+	for _, neverSkipped := range []string{
+		"DETECT_CI_TIER",
+		"CHECK_BUILD_TAGS",
+		"CHECK_VERSION_CONSISTENCY",
+		"CHECK_MIGRATION_HYGIENE",
+		"FMT_CHECK",
+	} {
+		if strings.Contains(evalStep.Run, neverSkipped+" ") || strings.Contains(evalStep.Run, " "+neverSkipped) {
+			t.Errorf("pr.yml ci-gate skipped_ok script must never allow skipping %q", neverSkipped)
+		}
+	}
+}
+
 func TestPRWorkflowExercisesWindowsBenchmarkEnvScrubbing(t *testing.T) {
 	workflow := readCIWorkflow(t, "pr.yml")
 	job := workflow.job(t, "pr-preflight-platforms")
