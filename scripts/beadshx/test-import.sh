@@ -143,6 +143,34 @@ compare_exact() {
 	assert_pair_equal "$name"
 }
 
+compare_normalized() {
+	local name="$1" left_dir="$2" right_dir="$3"
+	shift 3
+	run_capture "$left_dir" "$fixture_root/$name.left.out" "$fixture_root/$name.left.err" "$fixture_root/$name.left.rc" "$upstream_bin" "$@"
+	run_capture "$right_dir" "$fixture_root/$name.right.out" "$fixture_root/$name.right.err" "$fixture_root/$name.right.rc" "$bdhx_bin" "$@"
+	python3 - "$left_dir" "$right_dir" \
+		"$fixture_root/$name.left.out" "$fixture_root/$name.right.out" \
+		"$fixture_root/$name.left.err" "$fixture_root/$name.right.err" <<'PY'
+from pathlib import Path
+import os, sys
+
+left_dir, right_dir = sys.argv[1], sys.argv[2]
+roots = []
+for raw in (left_dir, right_dir):
+    for cand in (os.path.realpath(raw), os.path.normpath(raw), raw):
+        if cand and cand not in roots:
+            roots.append(cand)
+roots.sort(key=len, reverse=True)
+for f in sys.argv[3:]:
+    p = Path(f)
+    text = p.read_text(encoding="utf-8")
+    for r in roots:
+        text = text.replace(r, "<REPO>")
+    p.write_text(text, encoding="utf-8")
+PY
+	assert_pair_equal "$name"
+}
+
 compare_stdin() {
 	local name="$1" left_dir="$2" right_dir="$3" in_file="$4"
 	shift 4
@@ -266,7 +294,7 @@ cat >"$left_dir/.beads/custom-import.jsonl" <<'EOF'
 {"id":"imp-cfg","title":"Imported via import.path","status":"open","priority":2,"issue_type":"task","created_at":"2026-04-01T10:00:00Z","updated_at":"2026-04-01T10:00:00Z"}
 EOF
 cp "$left_dir/.beads/custom-import.jsonl" "$right_dir/.beads/custom-import.jsonl"
-compare_exact "configured-import-path-json" "$left_dir" "$right_dir" import --json
+compare_normalized "configured-import-path-json" "$left_dir" "$right_dir" import --json
 assert_logical_db_equal "after-configured-import-path" "$left_dir" "$right_dir"
 
 printf 'BeadsHX import differential parity: PASS\n'
