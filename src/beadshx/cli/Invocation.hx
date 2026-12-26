@@ -197,6 +197,12 @@ typedef Invocation = {
 
 	/** The `bd hooks run <hook-name> [args...]` arguments as typed. */
 	final hooksRun:HooksRunInvocation;
+
+	/** The `bd q [title]` arguments and flags as typed. */
+	final quick:QuickInvocation;
+
+	/** The `bd todo` / `todo add` / `todo list` / `todo done` arguments and flags as typed. */
+	final todo:TodoInvocation;
 }
 
 /** The `bd export` flags as typed (`cmd/bd/export.go`). */
@@ -215,6 +221,25 @@ typedef ExportInvocation = {
 typedef HooksRunInvocation = {
 	final hookName:String;
 	final hookArgs:Array<String>;
+}
+
+/** The `bd q [title]` arguments and flags as typed (`cmd/bd/quick.go`). */
+typedef QuickInvocation = {
+	final titleArgs:Array<String>;
+	final priorityRaw:String;
+	final issueType:String;
+	final labels:Array<String>;
+	final parentId:String;
+}
+
+/** The `bd todo` / `todo add` / `todo list` / `todo done` arguments and flags as typed (`cmd/bd/todo.go`). */
+typedef TodoInvocation = {
+	final titleArgs:Array<String>;
+	final priority:Int;
+	final description:String;
+	final all:Bool;
+	final doneIds:Array<String>;
+	final reason:String;
 }
 
 /** The `bd note` arguments and flags as typed (BHX-M10-03). */
