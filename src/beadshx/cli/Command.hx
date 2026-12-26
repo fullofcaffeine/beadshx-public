@@ -24,6 +24,14 @@ enum Command {
 	Orphans;
 	Children;
 	Close;
+	Delete;
+	Duplicate;
+	Supersede;
+	Link;
+	Promote;
+	Epic;
+	EpicStatus;
+	EpicCloseEligible;
 	DepAdd;
 	DepRemove;
 	DepRelate;

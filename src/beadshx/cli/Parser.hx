@@ -229,6 +229,11 @@ private enum ExpectedValue {
 	RulesPath;
 	RulesThreshold;
 	RulesGroup;
+	DeleteFromFile;
+	DuplicateOf;
+	SupersedeWith;
+	PromoteReason;
+	EpicReason;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -349,6 +354,17 @@ final class Parser {
 					&& positional[0] == "rules"
 					&& !(positional.length > 1 && (positional[1] == "audit" || positional[1] == "compact"))):
 				GroupUsageFailure(diagnostic, Command.Rules);
+			// `bd duplicate` and `bd supersede` have no SilenceUsage; every flag/arg error prints usage.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "duplicate"):
+				GroupUsageFailure(diagnostic, Command.Duplicate);
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "supersede"):
+				GroupUsageFailure(diagnostic, Command.Supersede);
+			// `bd epic` (group) has no SilenceUsage, unlike its `status` and `close-eligible` subcommands.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "epic"
+					&& !(positional.length > 1 && (positional[1] == "status" || positional[1] == "close-eligible"))):
+				GroupUsageFailure(diagnostic, Command.Epic);
 			case result: result;
 		};
 	}
@@ -638,6 +654,17 @@ final class Parser {
 		var updateSession = "";
 		var updateSessionSet = false;
 		var historyEvents = false;
+		var deleteFromFile = "";
+		var deleteForce = false;
+		var deleteDryRun = false;
+		var deleteCascade = false;
+		var relationTarget = "";
+		var relationTargetSet = false;
+		var linkTypeSet = false;
+		var promoteReason = "";
+		var epicEligibleOnly = false;
+		var epicDryRun = false;
+		var epicReason = "All children completed";
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
 		var eventsFollow = false;
@@ -876,6 +903,7 @@ final class Parser {
 				case "f":
 					orphansFix = enabled;
 					closeForce = enabled;
+					deleteForce = enabled;
 				case "V":
 					versionFlag = enabled;
 				case "q":
@@ -917,6 +945,10 @@ final class Parser {
 		final bootstrapCommand = commandIndex >= 0 && args[commandIndex] == "bootstrap";
 		final deferCommand = commandIndex >= 0 && args[commandIndex] == "defer";
 		final reclaimCommand = commandIndex >= 0 && args[commandIndex] == "reclaim";
+		final promoteCommand = commandIndex >= 0 && args[commandIndex] == "promote";
+		final epicCommand = commandIndex >= 0 && args[commandIndex] == "epic";
+		final epicSubcommand = epicCommand ? searchTodoSubcommand(args, commandIndex) : "";
+		final epicCloseEligibleCommand = epicCommand && epicSubcommand == "close-eligible";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -967,6 +999,7 @@ final class Parser {
 						typeFlag = argument;
 						markCreateSingleIssueFlag("type");
 						updateTypeSet = true;
+						linkTypeSet = true;
 					case IntegerValue(flag, typed):
 						readIntegerValue(flag, typed, argument);
 						if (flag == PriorityFlag)
@@ -1301,6 +1334,15 @@ final class Parser {
 						flagUses.push({typed: "--threshold", argument: flagArgument, check: Float64Argument(argument)});
 					case RulesGroup:
 						addCommaSeparated(rulesGroup, argument);
+					case DeleteFromFile:
+						deleteFromFile = argument;
+					case DuplicateOf | SupersedeWith:
+						relationTarget = argument;
+						relationTargetSet = true;
+					case PromoteReason:
+						promoteReason = argument;
+					case EpicReason:
+						epicReason = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1312,7 +1354,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand, importCommand, bootstrapCommand) {
+					updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1340,7 +1382,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1456,6 +1498,24 @@ final class Parser {
 				typeFlag = argument.substr(7);
 				markCreateSingleIssueFlag("type");
 				updateTypeSet = true;
+				linkTypeSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--from-file=")) {
+				useCommandFlag("--from-file");
+				deleteFromFile = argument.substr(12);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--of=")) {
+				useCommandFlag("--of");
+				relationTarget = argument.substr(5);
+				relationTargetSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--with=")) {
+				useCommandFlag("--with");
+				relationTarget = argument.substr(7);
+				relationTargetSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--blocked-by=")) {
@@ -1837,7 +1897,9 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--export=")
 				|| StringTools.startsWith(argument, "--memories-only=")
 				|| StringTools.startsWith(argument, "--hook-json=")
-				|| StringTools.startsWith(argument, "--auto=")) {
+				|| StringTools.startsWith(argument, "--auto=")
+				|| StringTools.startsWith(argument, "--cascade=")
+				|| StringTools.startsWith(argument, "--eligible-only=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1861,6 +1923,8 @@ final class Parser {
 						importDryRun = enabled;
 						bootstrapDryRun = enabled;
 						rulesDryRun = enabled;
+						deleteDryRun = enabled;
+						epicDryRun = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -1873,6 +1937,11 @@ final class Parser {
 						initForce = enabled;
 						backupRestoreForce = enabled;
 						resetForce = enabled;
+						deleteForce = enabled;
+					case "--cascade":
+						deleteCascade = enabled;
+					case "--eligible-only":
+						epicEligibleOnly = enabled;
 					case "--stealth":
 						initStealth = enabled;
 						primeStealth = enabled;
@@ -1983,6 +2052,10 @@ final class Parser {
 					unclaimReason = val;
 				else if (todoDoneCommand)
 					todoReason = val;
+				else if (promoteCommand)
+					promoteReason = val;
+				else if (epicCloseEligibleCommand)
+					epicReason = val;
 				else if (closeCommand)
 					closeReasons.push(val);
 				else
@@ -2763,6 +2836,8 @@ final class Parser {
 					importDryRun = true;
 					bootstrapDryRun = true;
 					rulesDryRun = true;
+					deleteDryRun = true;
+					epicDryRun = true;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -2777,6 +2852,7 @@ final class Parser {
 					initForce = true;
 					backupRestoreForce = true;
 					resetForce = true;
+					deleteForce = true;
 				case "--any-replica":
 					useCommandFlag(argument);
 					reclaimAnyReplica = true;
@@ -2786,6 +2862,21 @@ final class Parser {
 				case "--older-than":
 					useCommandFlag(argument);
 					expectedValue = ReclaimOlderThan;
+				case "--cascade":
+					useCommandFlag(argument);
+					deleteCascade = true;
+				case "--from-file":
+					useCommandFlag(argument);
+					expectedValue = DeleteFromFile;
+				case "--of":
+					useCommandFlag(argument);
+					expectedValue = DuplicateOf;
+				case "--with":
+					useCommandFlag(argument);
+					expectedValue = SupersedeWith;
+				case "--eligible-only":
+					useCommandFlag(argument);
+					epicEligibleOnly = true;
 				case "--shared":
 					useCommandFlag(argument);
 					hooksInstallShared = true;
@@ -3000,13 +3091,17 @@ final class Parser {
 					useCommandFlag(argument);
 					if (argument == "-r" && unclaimCommand)
 						expectedValue = UnclaimReason;
+					else if (argument == "-r" && promoteCommand)
+						expectedValue = PromoteReason;
+					else if (argument == "-r" && epicCloseEligibleCommand)
+						expectedValue = EpicReason;
 					else if (argument == "-r" && closeOrReopenCommand)
 						expectedValue = CloseReason;
 					else
 						listReverse = true;
 				case "--reason":
 					useCommandFlag(argument);
-					expectedValue = deferCommand ? DeferReason : (unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : CloseReason));
+					expectedValue = deferCommand ? DeferReason : (unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : (promoteCommand ? PromoteReason : (epicCloseEligibleCommand ? EpicReason : CloseReason))));
 				case "--resolution":
 					useCommandFlag(argument);
 					expectedValue = CloseResolution;
@@ -3124,6 +3219,7 @@ final class Parser {
 					else {
 						orphansFix = true;
 						closeForce = true;
+						deleteForce = true;
 					}
 				case "--author":
 					useCommandFlag(argument);
@@ -3413,7 +3509,13 @@ final class Parser {
 		// pflag then parses the flags with those of the command found, and stops at the first problem.
 		function firstFlagFailure():Null<String> {
 			final command = positional.length > 0 ? positional[0] : "";
-			final flagPath = (command == "todo" && todoCommand) ? (todoSubcommand == "" ? ["todo"] : ["todo", todoSubcommand]) : positional;
+			final flagPath = if (command == "todo" && todoCommand) {
+				todoSubcommand == "" ? ["todo"] : ["todo", todoSubcommand];
+			} else if (command == "epic" && epicCommand) {
+				epicSubcommand == "" ? ["epic"] : ["epic", epicSubcommand];
+			} else {
+				positional;
+			};
 			final depTree = command == "dep" && positional.length > 1 && positional[1] == "tree";
 			for (use in flagUses)
 				switch use.check {
@@ -4135,6 +4237,29 @@ final class Parser {
 					group: [],
 					auto: false,
 					dryRun: false
+				},
+				deleteReq: {
+					issueIds: [],
+					fromFile: "",
+					force: false,
+					dryRun: false,
+					cascade: false
+				},
+				relationReq: {
+					sourceId: "",
+					targetId: "",
+					targetSet: false,
+					depType: "blocks",
+					depTypeSet: false
+				},
+				promoteReq: {
+					wispId: "",
+					reason: ""
+				},
+				epicReq: {
+					eligibleOnly: false,
+					dryRun: false,
+					reason: "All children completed"
 				}
 			});
 		}
@@ -4777,6 +4902,29 @@ final class Parser {
 					group: rulesGroup,
 					auto: rulesAuto,
 					dryRun: rulesDryRun
+				},
+				deleteReq: {
+					issueIds: name == "delete" && positional.length > 1 ? positional.slice(1) : [],
+					fromFile: deleteFromFile,
+					force: deleteForce,
+					dryRun: deleteDryRun,
+					cascade: deleteCascade
+				},
+				relationReq: {
+					sourceId: (name == "duplicate" || name == "supersede" || name == "link") && positional.length > 1 ? positional[1] : "",
+					targetId: name == "link" ? (positional.length > 2 ? positional[2] : "") : relationTarget,
+					targetSet: name == "link" ? true : relationTargetSet,
+					depType: linkTypeSet ? typeFlag : "blocks",
+					depTypeSet: linkTypeSet
+				},
+				promoteReq: {
+					wispId: name == "promote" && positional.length > 1 ? positional[1] : "",
+					reason: promoteReason
+				},
+				epicReq: {
+					eligibleOnly: epicEligibleOnly,
+					dryRun: epicDryRun,
+					reason: epicReason
 				}
 			});
 		}
@@ -5096,6 +5244,38 @@ final class Parser {
 					return parsedCommand(Command.Rules);
 			}
 		}
+		if (name == "delete")
+			return parsedCommand(Command.Delete);
+		if (name == "duplicate") {
+			if (!showHelp && positional.length != 2)
+				return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 1}')),
+					Command.Duplicate);
+			return parsedCommand(Command.Duplicate);
+		}
+		if (name == "supersede") {
+			if (!showHelp && positional.length != 2)
+				return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 1}')),
+					Command.Supersede);
+			return parsedCommand(Command.Supersede);
+		}
+		if (name == "link") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Link);
+		}
+		if (name == "promote") {
+			if (!showHelp && positional.length != 2)
+				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Promote);
+		}
+		if (name == "epic") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			return switch subcommand {
+				case "status": parsedCommand(Command.EpicStatus);
+				case "close-eligible": parsedCommand(Command.EpicCloseEligible);
+				case _: parsedCommand(Command.Epic);
+			};
+		}
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -5306,7 +5486,7 @@ final class Parser {
 			case "--reverse" | "-r": "-r, --reverse";
 			case "--watch" | "-w": "-w, --watch";
 			case "--unassigned" | "-u": "-u, --unassigned";
-			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done")): "-f, --force";
+			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done" || path[0] == "delete")): "-f, --force";
 			case "--fix" | "-f": "-f, --fix";
 			case "--verbose" if (path.length > 0 && path[0] == "export"): "--verbose";
 			case "--verbose" | "-v": "-v, --verbose";
@@ -5448,12 +5628,12 @@ final class Parser {
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool, reasonShorthandValue:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
 			case "e": (createCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
-			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
+			case "r": (closeOrReopenCommand || unclaimCommand || reasonShorthandValue) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
 			case "i": importCommand ? ValueShorthand : UnknownShorthand;
@@ -5477,7 +5657,8 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool,
+			reasonShorthandValue:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -5486,7 +5667,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand, importCommand, bootstrapCommand) {
+				updateCommand, exportCommand, importCommand, bootstrapCommand, reasonShorthandValue) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -5555,18 +5736,29 @@ final class Parser {
 			// -d is --description in `create`/`update`/`todo add`, --days in `stale`, and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
-			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
+			case "-f":
+				name != "orphans"
+				&& !(name == "comments" && subcommand == "add")
+				&& !isCreate
+				&& name != "close"
+				&& name != "done"
+				&& name != "delete";
 			case "--force":
 				!isCreate
 				&& name != "assign"
 				&& name != "close"
 				&& name != "done"
+				&& name != "delete"
 				&& name != "unclaim"
 				&& name != "update"
 				&& !hooksInstall
 				&& name != "init"
 				&& !(name == "backup" && subcommand == "restore")
 				&& !(name == "admin" && subcommand == "reset");
+			case "--cascade" | "--from-file": name != "delete";
+			case "--of": name != "duplicate";
+			case "--with": name != "supersede";
+			case "--eligible-only": !(name == "epic" && subcommand == "status");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
@@ -5577,7 +5769,9 @@ final class Parser {
 				&& name != "reopen"
 				&& name != "unclaim"
 				&& name != "defer"
-				&& !(name == "todo" && subcommand == "done");
+				&& name != "promote"
+				&& !(name == "todo" && subcommand == "done")
+				&& !(name == "epic" && subcommand == "close-eligible");
 			case "--until": name != "defer";
 			case "--older-than" | "--any-replica": name != "reclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
@@ -5589,7 +5783,13 @@ final class Parser {
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
-			case "--dry-run": !isCreate && name != "import" && name != "bootstrap" && !(name == "rules" && subcommand == "compact");
+			case "--dry-run":
+				!isCreate
+				&& name != "import"
+				&& name != "bootstrap"
+				&& name != "delete"
+				&& !(name == "rules" && subcommand == "compact")
+				&& !(name == "epic" && subcommand == "close-eligible");
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
@@ -5649,13 +5849,18 @@ final class Parser {
 				&& !(name == "stale" && isStaleFilterFlag(typed))
 				&& !(name == "orphans" && isOrphansFilterFlag(typed))
 				&& !(isCreate && isCreateSharedFlag(typed))
-				&& !((depList || depAdd) && (typed == "--type" || typed == "-t"))
+				&& !((depList || depAdd || name == "link") && (typed == "--type" || typed == "-t"))
 				&& !(depTree && isDepTreeFilterFlag(typed))
 				&& !(graphView && (typed == "--all" || typed == "--max-rows"))
 				&& !(name == "blocked" && typed == "--parent")
 				&& !(name == "history" && typed == "--limit")
 				&& !(name == "comments" && subcommand == "add" && typed == "-a")
-				&& !((name == "close" || name == "done" || name == "reopen") && typed == "-r")
+				&& !((name == "close"
+					|| name == "done"
+					|| name == "reopen"
+					|| name == "promote"
+					|| (name == "epic" && subcommand == "close-eligible"))
+					&& typed == "-r")
 				&& !(name == "update" && isUpdateFlag(typed))
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"))
 				&& !(name == "export" && (typed == "--all" || typed == "--include-infra"))

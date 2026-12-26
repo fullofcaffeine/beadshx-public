@@ -245,6 +245,49 @@ typedef Invocation = {
 
 	/** The `bd rules audit` and `bd rules compact` flags as typed (`cmd/bd/rules.go`). */
 	final rulesReq:RulesInvocation;
+
+	/** The `bd delete` arguments and flags as typed. */
+	final deleteReq:DeleteInvocation;
+
+	/** The `bd duplicate`, `bd supersede`, and `bd link` arguments and flags as typed. */
+	final relationReq:RelationOpsInvocation;
+
+	/** The `bd promote` arguments and flags as typed. */
+	final promoteReq:PromoteInvocation;
+
+	/** The `bd epic status` and `bd epic close-eligible` flags as typed. */
+	final epicReq:EpicInvocation;
+}
+
+/** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */
+typedef DeleteInvocation = {
+	final issueIds:Array<String>;
+	final fromFile:String;
+	final force:Bool;
+	final dryRun:Bool;
+	final cascade:Bool;
+}
+
+/** The `bd duplicate`, `bd supersede`, and `bd link` arguments and flags as typed (`cmd/bd/duplicate.go`, `cmd/bd/link.go`). */
+typedef RelationOpsInvocation = {
+	final sourceId:String;
+	final targetId:String;
+	final targetSet:Bool;
+	final depType:String;
+	final depTypeSet:Bool;
+}
+
+/** The `bd promote` arguments and flags as typed (`cmd/bd/promote.go`). */
+typedef PromoteInvocation = {
+	final wispId:String;
+	final reason:String;
+}
+
+/** The `bd epic status` and `bd epic close-eligible` flags as typed (`cmd/bd/epic.go`). */
+typedef EpicInvocation = {
+	final eligibleOnly:Bool;
+	final dryRun:Bool;
+	final reason:String;
 }
 
 /** The `bd init` flags as typed (`cmd/bd/init.go`). */
