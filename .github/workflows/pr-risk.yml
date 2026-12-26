@@ -358,6 +358,8 @@ jobs:
 
   test-nix:
     name: Test Nix Flake
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -419,8 +421,8 @@ jobs:
           TEST_NIX: ${{ needs.test-nix.result }}
         run: |
           skipped_ok=""
-          if [[ "$FULL_EMBEDDED" != "true" ]]; then
-            skipped_ok="BUILD_EMBEDDED TEST_EMBEDDED_STORAGE TEST_EMBEDDED_CONFORMANCE TEST_SERVER_STORAGE TEST_EMBEDDED_CMD TEST_PROXIED_CMD"
+          if [[ "$DETECT_CI_TIER" == "success" && "$FULL_EMBEDDED" == "false" ]]; then
+            skipped_ok="BUILD_EMBEDDED TEST_EMBEDDED_STORAGE TEST_EMBEDDED_CONFORMANCE TEST_SERVER_STORAGE TEST_EMBEDDED_CMD TEST_PROXIED_CMD TEST_NIX"
           fi
           export CI_GATE_SKIPPED_OK="$skipped_ok"
           bash .github/scripts/ci-gate.sh

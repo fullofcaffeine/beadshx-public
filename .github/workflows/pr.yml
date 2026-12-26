@@ -14,9 +14,28 @@ env:
   BD_DISABLE_EVENT_FLUSH: "1"
 
 jobs:
+  detect-ci-tier:
+    name: Detect CI tier
+    runs-on: ubuntu-latest
+    outputs:
+      full_embedded: ${{ steps.tier.outputs.full_embedded }}
+      reason: ${{ steps.tier.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Decide CI tier
+        id: tier
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/ci-embedded-tier.sh
 
   build-artifacts:
     name: Build Artifacts
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -94,6 +113,8 @@ jobs:
   # Node rather than allowing a missing platform implementation to recur.
   check-cmd-bd-puregeo-tests:
     name: Check pure-Go and js/wasm boundaries (CGO_ENABLED=0)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -180,6 +201,8 @@ jobs:
   # actually executes at PR time.
   test-windows-liveness:
     name: Test (Windows) cmd/bd liveness regression
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -199,6 +222,8 @@ jobs:
   # and fails (rather than skips) when the runner cannot provide it.
   worktree-remove-windows:
     name: Worktree remove boundary (Windows)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -262,6 +287,8 @@ jobs:
   # Check documentation references match actual CLI flags
   check-doc-flags:
     name: Check doc flags freshness
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -301,6 +328,8 @@ jobs:
 
   check-doc-freshness-platforms:
     name: Check doc freshness (${{ matrix.os }})
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -338,6 +367,8 @@ jobs:
 
   pr-preflight-platforms:
     name: PR preflight process (${{ matrix.os }})
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -406,6 +437,8 @@ jobs:
 
   detect-package-gates:
     name: Detect package gates
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     outputs:
       mcp_package: ${{ steps.detect.outputs.mcp_package }}
@@ -428,7 +461,8 @@ jobs:
   package-mcp:
     name: Package Gate (MCP)
     runs-on: ubuntu-latest
-    needs: [detect-package-gates, build-artifacts]
+    needs: [detect-ci-tier, detect-package-gates, build-artifacts]
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     steps:
       - name: Check applicability
         id: applicability
@@ -475,7 +509,8 @@ jobs:
   package-npm:
     name: Package Gate (npm)
     runs-on: ubuntu-latest
-    needs: [detect-package-gates, build-artifacts]
+    needs: [detect-ci-tier, detect-package-gates, build-artifacts]
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     steps:
       - name: Check applicability
         id: applicability
@@ -518,6 +553,8 @@ jobs:
 
   pr-policy-wrapper:
     name: PR Policy (wrapper timing)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -536,7 +573,8 @@ jobs:
   pr-core-wrapper:
     name: PR Core (wrapper timing)
     runs-on: ubuntu-latest
-    needs: build-artifacts
+    needs: [detect-ci-tier, build-artifacts]
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -592,6 +630,8 @@ jobs:
 
   pr-lint-wrapper:
     name: PR Lint (wrapper timing)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -626,7 +666,8 @@ jobs:
   test-domain-uow:
     name: Test (storage domain + uow)
     runs-on: ubuntu-latest
-    needs: build-artifacts
+    needs: [detect-ci-tier, build-artifacts]
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     # The race-enabled storage package has outgrown Go's implicit 10-minute
     # timeout. Keep both per-package deadlines inside one finite job budget.
     timeout-minutes: 30
@@ -708,6 +749,8 @@ jobs:
   # file that run on every PR without yet gating the merge.
   test-macos:
     name: Test (macos-latest)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -785,6 +828,8 @@ jobs:
   # -list` partition — do not reintroduce a hand-written -run regex.
   contract-corpus:
     name: Contract corpus (golden + determinism + conformance)
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -849,6 +894,8 @@ jobs:
   # the trade above.
   lint:
     name: Lint
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -878,6 +925,8 @@ jobs:
 
   windows-make-shell:
     name: Windows Make shell (${{ matrix.host }})
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -1155,6 +1204,7 @@ jobs:
     name: CI Gate / Required
     runs-on: ubuntu-latest
     needs:
+      - detect-ci-tier
       - build-artifacts
       - check-build-tags
       - check-cmd-bd-puregeo-tests
@@ -1185,6 +1235,7 @@ jobs:
         env:
           CI_GATE_NAME: PR baseline gate
           CI_GATE_REQUIRED: >-
+            DETECT_CI_TIER
             BUILD_ARTIFACTS
             CHECK_BUILD_TAGS
             CHECK_CMD_BD_PUREGEO_TESTS
@@ -1207,6 +1258,8 @@ jobs:
             FMT_CHECK
             LINT
             WINDOWS_MAKE_SHELL
+          FULL_EMBEDDED: ${{ needs.detect-ci-tier.outputs.full_embedded }}
+          DETECT_CI_TIER: ${{ needs.detect-ci-tier.result }}
           BUILD_ARTIFACTS: ${{ needs.build-artifacts.result }}
           CHECK_BUILD_TAGS: ${{ needs.check-build-tags.result }}
           CHECK_CMD_BD_PUREGEO_TESTS: ${{ needs.check-cmd-bd-puregeo-tests.result }}
@@ -1233,6 +1286,9 @@ jobs:
           skipped_ok=""
           if [[ "$GITHUB_EVENT_NAME" == "merge_group" ]]; then
             skipped_ok="CHECK_NO_BEADS_CHANGES"
+          fi
+          if [[ "$DETECT_CI_TIER" == "success" && "$FULL_EMBEDDED" == "false" ]]; then
+            skipped_ok="${skipped_ok:+$skipped_ok }BUILD_ARTIFACTS CHECK_CMD_BD_PUREGEO_TESTS TEST_WINDOWS_LIVENESS WORKTREE_REMOVE_WINDOWS CHECK_DOC_FLAGS CHECK_DOC_FRESHNESS_PLATFORMS PR_PREFLIGHT_PLATFORMS DETECT_PACKAGE_GATES PACKAGE_MCP PACKAGE_NPM PR_POLICY_WRAPPER PR_CORE_WRAPPER PR_LINT_WRAPPER TEST_DOMAIN_UOW CONTRACT_CORPUS LINT WINDOWS_MAKE_SHELL"
           fi
           export CI_GATE_SKIPPED_OK="$skipped_ok"
           bash .github/scripts/ci-gate.sh

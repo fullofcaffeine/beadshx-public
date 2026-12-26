@@ -70,8 +70,11 @@ func TestPRWorkflowExercisesWindowsBenchmarkEnvScrubbing(t *testing.T) {
 	if got := job.Strategy.Matrix.OS; !equalStrings(got, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("pr-preflight-platforms matrix os = %v, want required three-host matrix", got)
 	}
-	if job.If != "" {
-		t.Errorf("pr-preflight-platforms job is conditional: %q", job.If)
+	if job.If != fullEmbeddedTierCondition {
+		t.Errorf("pr-preflight-platforms job condition = %q, want %q", job.If, fullEmbeddedTierCondition)
+	}
+	if !contains(job.Needs, "detect-ci-tier") {
+		t.Errorf("pr-preflight-platforms needs = %v, want detect-ci-tier", job.Needs)
 	}
 	if job.ContinueOnError {
 		t.Error("pr-preflight-platforms job may not continue on error")
@@ -114,8 +117,11 @@ func TestPRCIGateRequiresJSWasmHookExecution(t *testing.T) {
 	if job.RunsOn != "ubuntu-latest" {
 		t.Errorf("js/wasm hook job runs-on = %q, want ubuntu-latest", job.RunsOn)
 	}
-	if job.If != "" {
-		t.Errorf("js/wasm hook job is conditional: %q", job.If)
+	if job.If != fullEmbeddedTierCondition {
+		t.Errorf("js/wasm hook job condition = %q, want %q", job.If, fullEmbeddedTierCondition)
+	}
+	if !contains(job.Needs, "detect-ci-tier") {
+		t.Errorf("js/wasm hook job needs = %v, want detect-ci-tier", job.Needs)
 	}
 
 	setupGo := job.step(t, "Set up Go")
@@ -321,9 +327,9 @@ func TestPRPreflightPlatformsRunsTestScriptPrebuiltBinaryContract(t *testing.T) 
 	if job.RunsOn != "${{ matrix.os }}" {
 		t.Errorf("pr-preflight-platforms runs-on = %q, want matrix.os", job.RunsOn)
 	}
-	if job.If != "" || job.TimeoutMinutes != 20 {
-		t.Errorf("pr-preflight-platforms condition/timeout = %q/%d, want unconditional/20",
-			job.If, job.TimeoutMinutes)
+	if job.If != fullEmbeddedTierCondition || job.TimeoutMinutes != 20 {
+		t.Errorf("pr-preflight-platforms condition/timeout = %q/%d, want %q/20",
+			job.If, job.TimeoutMinutes, fullEmbeddedTierCondition)
 	}
 	if got := job.Strategy.Matrix.OS; !equalStrings(got, []string{"ubuntu-latest", "macos-latest", "windows-latest"}) {
 		t.Errorf("pr-preflight-platforms matrix os = %v, want all three hosted platforms", got)
@@ -631,6 +637,7 @@ const (
 	goModuleCacheRestoreID      = "restore-go-module-cache"
 	macOSRunner                 = "macos-latest"
 	macOSMatrixCondition        = "matrix.os == '" + macOSRunner + "'"
+	fullEmbeddedTierCondition   = "needs.detect-ci-tier.outputs.full_embedded == 'true'"
 )
 
 type goCacheStep struct {
