@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Decide whether CI should run the full embedded Dolt build/storage/cmd matrix.
+# Decide whether CI should run the full upstream Go / multi-OS / embedded-Dolt
+# / Nix / cross-version-smoke suites.
 #
 # Fail-closed allowlist policy (beadshx-cs4l):
-# - push, merge_group, non-PR events, missing PR bounds, diff errors, and any
-#   unrecognized/unmapped path ALWAYS fail closed to full_embedded=true.
+# - push, merge_group, workflow_dispatch, non-PR events, missing PR bounds,
+#   empty diffs, diff errors, and any unrecognized/unmapped path ALWAYS fail
+#   closed to full_embedded=true.
 # - Only explicitly allowlisted BeadsHX-only paths (gated on every PR by
-#   beadshx-bootstrap.yml) and pure docs/metadata paths skip the 44 upstream Go
-#   embedded Dolt PR Risk shards.
+#   beadshx-bootstrap.yml) and pure docs/metadata paths skip unchanged upstream
+#   jobs in pr.yml, pr-risk.yml, and cross-version-smoke.yml.
 
 set -euo pipefail
 
@@ -82,7 +84,8 @@ while IFS= read -r -d '' path; do
 done < "$diff_file"
 
 if [ "${#changed_paths[@]}" -eq 0 ]; then
-  reason="no changed files detected; skipping embedded Dolt matrix"
+  full_embedded=true
+  reason="no changed files detected; defaulting to full embedded Dolt coverage"
   write_outputs
   echo "$reason"
   exit 0
@@ -90,6 +93,13 @@ fi
 
 for path in "${changed_paths[@]}"; do
   case "$path" in
+    # Upstream Go test packages under test/ are exercised by upstream CI
+    # (pr.yml / pr-risk.yml / conformance.yml) and must never be skipped.
+    test/docsync|test/docsync/*|test/conformance|test/conformance/*)
+      full_embedded=true
+      reason="changed $path"
+      break
+      ;;
     # BeadsHX-owned Haxe/Go-module/script/governance/Caf paths are gated on
     # every PR by beadshx-bootstrap.yml and never imported by upstream Go
     # cmd/bd or internal/storage/embeddeddolt.
@@ -98,9 +108,10 @@ for path in "${changed_paths[@]}"; do
       ;;
     # Pure documentation and non-build metadata (deliberately excluding
     # AGENTS.md, AGENT_INSTRUCTIONS.md, CONTRIBUTING.md, RELEASING.md,
-    # .buildflags, overlay.nix, .github/workflows/*, .github/scripts/*,
-    # and .github/actions/* which fall through to fail-closed full_embedded=true).
-    docs/*|engdocs/*.md|engdocs/*.mdx|README.md|CHANGELOG.md|ARTICLES.md|BENCHMARKS.md|NEWSLETTER.md|LICENSE|THIRD_PARTY_LICENSES|SECURITY.md|.gitignore|.gitleaksignore|.pre-commit-config.yaml|.golangci.yml|.claude/*|.github/CODEOWNERS|integrations/beads-mcp/*)
+    # integrations/beads-mcp/*, .buildflags, overlay.nix,
+    # .github/workflows/*, .github/scripts/*, and .github/actions/* which
+    # fall through to fail-closed full_embedded=true).
+    docs/*|engdocs/*.md|engdocs/*.mdx|README.md|CHANGELOG.md|ARTICLES.md|BENCHMARKS.md|NEWSLETTER.md|LICENSE|THIRD_PARTY_LICENSES|SECURITY.md|.gitignore|.gitleaksignore|.pre-commit-config.yaml|.golangci.yml|.claude/*|.github/CODEOWNERS)
       continue
       ;;
     *)

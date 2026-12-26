@@ -72,8 +72,19 @@ run_case beadshx-generated-and-native pull_request false \
 	native/go/README.md \
 	caf/workspace.cml.json \
 	caf/continuation.cml.json
+run_case beadshx-test-hx-only pull_request false \
+	test/todo_view/Main.hx
 
-# Upstream paths, mixed PRs, workflow changes, and push/merge_group must stay fail-closed.
+# Upstream paths, mixed PRs, workflow changes, and non-PR events must stay fail-closed.
+run_case upstream-test-docsync pull_request true \
+	test/docsync/foo_test.go
+run_case mixed-beadshx-test-and-docsync pull_request true \
+	test/todo_view/Main.hx \
+	test/docsync/docsync_test.go
+run_case upstream-test-conformance pull_request true \
+	test/conformance/e2e_test.go
+run_case upstream-mcp-package pull_request true \
+	integrations/beads-mcp/src/beads_mcp/server.py
 run_case mixed-beadshx-and-upstream-cmd pull_request true \
 	scripts/beadshx/test-write-roundtrip.sh \
 	cmd/bd/main.go
@@ -99,6 +110,9 @@ run_case push-always-full push true \
 	scripts/beadshx/bench-vs-upstream.py
 run_case merge-group-always-full merge_group true \
 	scripts/beadshx/bench-vs-upstream.py
+run_case workflow-dispatch-always-full workflow_dispatch true \
+	scripts/beadshx/bench-vs-upstream.py
+run_case empty-diff-fails-closed pull_request true
 
 # Missing PR bounds must fail closed to full_embedded=true.
 missing_bounds_out="$test_root/missing-bounds.out"
@@ -115,4 +129,19 @@ if [[ "$(sed -n 's/^full_embedded=//p' "$missing_bounds_out" | tail -n 1)" != "t
 	exit 1
 fi
 
-printf 'ci-embedded-tier scoping tests: PASS (16 cases)\n'
+# Diff failures must fail closed to full_embedded=true.
+diff_failed_out="$test_root/diff-failed.out"
+(
+	cd "$fixture"
+	GITHUB_EVENT_NAME=pull_request \
+		PR_BASE_SHA="$base_sha" \
+		PR_HEAD_SHA="0000000000000000000000000000000000000000" \
+		GITHUB_OUTPUT="$diff_failed_out" \
+		bash "$tier_script" >/dev/null 2>&1
+)
+if [[ "$(sed -n 's/^full_embedded=//p' "$diff_failed_out" | tail -n 1)" != "true" ]]; then
+	printf 'ci-embedded-tier diff failure did not fail closed\n' >&2
+	exit 1
+fi
+
+printf 'ci-embedded-tier scoping tests: PASS (24 cases)\n'
