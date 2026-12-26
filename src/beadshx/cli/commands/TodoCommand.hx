@@ -47,7 +47,7 @@ import beadshx.workspace.WorkspaceLocation;
 	  attributed to the active actor/owner via `EmbeddedWriteAccess.runTx` +
 	  `SqlCreateWriter.createIssueInTx`, and prints raw JSON or `Created <id>: <title>`.
 	- `bd todo done` enforces `CheckReadonly("todo done")`, performs exact
-	  lookups and unchecked closes (`force = true`) via `SqlCloseReopenWriter.closeBatchInTx`,
+	  lookups and unchecked closes via `SqlCloseReopenWriter.closeIssueUncheckedInTx`,
 	  logs per-ID errors to stderr while continuing, flushes Dolt auto-commit
 	  once when any ID closed, and always exits `0`.
 **/
@@ -218,7 +218,7 @@ final class TodoCommand implements CommandGroupSpec {
 		};
 
 		final created = switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlCreateWriter.createIssueInTx(tx, createRequest, false), "") {
+			tx -> SqlCreateWriter.createIssueInTx(tx, createRequest, false, null, false), "") {
 			case Failure(message):
 				return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('failed to create TODO: ${message}')));
 			case Success(txResult):
@@ -287,16 +287,12 @@ final class TodoCommand implements CommandGroupSpec {
 			}
 
 			final closeResult = EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-				tx -> SqlCloseReopenWriter.closeBatchInTx(tx, [{issueId: issueId, reason: reason}], currentActor, "", true, false, false), "");
+				tx -> SqlCloseReopenWriter.closeIssueUncheckedInTx(tx, issueId, reason, currentActor, "", false), "");
 			switch closeResult {
 				case Failure(message):
 					ctx.output.writeStderr('Error: failed to close ${issueId}: ${message}\n');
 					continue;
-				case Success(batchResult):
-					if (batchResult.outcomes.length > 0 && batchResult.outcomes[0].refusalKind != null) {
-						ctx.output.writeStderr('Error: failed to close ${issueId}: ${batchResult.outcomes[0].refusalMessage}\n');
-						continue;
-					}
+				case Success(_):
 					closedIds.push(issueId);
 			}
 		}

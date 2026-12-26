@@ -141,6 +141,45 @@ final class SqlCloseReopenWriter {
 	}
 
 	/**
+		Closes one issue without checked-close policy guards, savepoints, or
+		`local_metadata` dependency-coordination writes (`issueops.CloseIssueInTx`,
+		used by `EmbeddedDoltStore.CloseIssue` for `bd todo done`).
+
+		@param tx Active unit-of-work transaction.
+		@param issueId Exact issue or wisp ID to close.
+		@param reason Close reason stored on the row and `closed` audit event.
+		@param actor Actor name recorded on the `closed` audit event.
+		@param session Optional closing session identifier.
+		@param commitNow When `true`, records a Dolt commit message if the row changed.
+		@param nowOverride Optional fixed timestamp for deterministic tests.
+		@return `TxCommit` with the per-item close outcome, or `TxAbort` on missing/error.
+	**/
+	public static function closeIssueUncheckedInTx(tx:UnitOfWorkTx, issueId:String, reason:String, actor:String, session:String, commitNow:Bool,
+			?nowOverride:Time):UnitOfWorkBodyOutcome<CloseBatchItemOutcome> {
+		if (actor == "" || issueId == "")
+			return TxAbort(ValidationFailed, "validation failed: close requires actor and issue ID");
+
+		final nowTime = (nowOverride != null ? nowOverride : TimePkg.now()).utc();
+		final nowText = nowTime.format(AUX_TIME_LAYOUT);
+		final outcome = closeIssueCoreInTx(tx, issueId, reason, actor, session, 0, nowText);
+		if (outcome.refusalKind != null) {
+			return switch outcome.refusalKind {
+				case CloseNotFound:
+					TxAbort(NotFound, outcome.refusalMessage);
+				case _:
+					TxAbort(StorageError, outcome.refusalMessage);
+			};
+		}
+
+		final commitMessage = if (commitNow && outcome.changed) {
+			formatCloseBatchCommitMessage(outcome.isWisp ? [] : [issueId], outcome.isWisp ? 1 : 0);
+		} else {
+			"";
+		};
+		return TxCommit(outcome, commitMessage);
+	}
+
+	/**
 		Reopens `issueId` inside `tx` if its status belongs to the `done` category
 		(`closed` or a configured custom `done` status), leaving all other statuses
 		unchanged (`issueops.ExecuteReopen` + `ReopenIssueInTx`).
@@ -401,6 +440,11 @@ final class SqlCloseReopenWriter {
 			}
 		}
 
+		return closeIssueCoreInTx(tx, id, reason, actor, session, openChildren, nowText);
+	}
+
+	static function closeIssueCoreInTx(tx:UnitOfWorkTx, id:String, reason:String, actor:String, session:String, openChildren:Int,
+			nowText:String):CloseBatchItemOutcome {
 		final isWisp = switch lookupIsWisp(tx, id) {
 			case WispFlag(value): value;
 			case WispFlagError(message):
