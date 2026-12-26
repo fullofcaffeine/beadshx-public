@@ -1,5 +1,6 @@
 package beadshx.cli;
 
+import beadshx.cli.MigrateRules.MigrateCommandRequest;
 import beadshx.config.DatabaseVariableSelection;
 import beadshx.store.IssueListRequest;
 import beadshx.store.OptionalInt;
@@ -290,6 +291,9 @@ typedef Invocation = {
 
 	/** The `bd merge-slot acquire` and `bd merge-slot release` flags as typed. */
 	final mergeSlot:MergeSlotInvocation;
+
+	/** The `bd migrate`, `bd migrate schema`, and `bd migrate sync <branch>` arguments and flags as typed. */
+	final migrate:MigrateCommandRequest;
 }
 
 /** The `bd merge-slot acquire` and `bd merge-slot release` flags (`cmd/bd/merge_slot.go:104-107`). */

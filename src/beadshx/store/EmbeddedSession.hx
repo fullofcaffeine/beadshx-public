@@ -26,6 +26,7 @@ import beadshx.store.RemoteMigrateGate.RemoteGateRead;
 import beadshx.store.RemoteMigrateGate.RemoteGateReads;
 import beadshx.store.RemoteMigrateGate.evaluateRemoteGate;
 import beadshx.store.RemoteMigrateGate.remoteGateReadOnlyWarning;
+import beadshx.store.RemoteMigrateGate.remoteGateWorkingSetReconcileWarning;
 import beadshx.store.SchemaMigrateAccess;
 import beadshx.store.SchemaMigratePort.SchemaEnsureOutcome;
 import beadshx.store.SchemaSkew.BINARY_SCHEMA_VERSION;
@@ -34,8 +35,9 @@ import beadshx.store.SchemaSkew.SchemaSkewAbort;
 import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 import beadshx.store.SchemaSkew.SchemaSkewChecks;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
-import beadshx.store.SchemaSkew.checkSchemaCursor;
+import beadshx.store.SchemaSkew.checkSchemaCursorForIntent;
 import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
+import beadshx.store.SchemaSkew.openIntentPolicy;
 import haxe.io.Path;
 
 /** The step that failed before a read could run its body. */
@@ -271,13 +273,13 @@ final class EmbeddedSession {
 			final cursor = session.readSchemaCursor();
 			final intent = SchemaSkewBoundary.openIntent();
 			final shouldAutoMigrate = switch intent {
-				case PlainOpen | ReadOnlyCommandOpen: SchemaMigrateAccess.isAvailable() && (switch cursor {
+				case PlainOpen | ReadOnlyCommandOpen | WorkingSetReconcileOpen: SchemaMigrateAccess.isAvailable() && (switch cursor {
 						case CursorVersion(v) if (v < BINARY_SCHEMA_VERSION): true;
 						case CursorVersion(v) if (v == BINARY_SCHEMA_VERSION): session.needsIgnoredLaneHeal();
 						case CursorTableMissing(_) | CursorNoRow: true;
 						case _: false;
 					});
-				case NoEmbeddedOpen | StrictReadOnlyOpen:
+				case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen:
 					false;
 			};
 			if (shouldAutoMigrate) {
@@ -297,15 +299,15 @@ final class EmbeddedSession {
 						throw new SchemaSkewAbort(RemoteGateFailed(error));
 					case Success(SchemaEnsuredAhead(dbVer, binVer)):
 						throw new SchemaSkewAbort(DatabaseAhead(dbVer, binVer));
-					case Success(SchemaEnsuredDirtyTables(_, message)):
-						throw new SchemaSkewAbort(RemoteGateFailed('embeddeddolt: migrate: $message'));
+					case Success(SchemaEnsuredDirtyTables(tables, _)):
+						throw new SchemaSkewAbort(DirtyTablesRefusal(tables));
 					case Failure(message):
 						throw new SchemaSkewAbort(RemoteGateFailed(message));
 				}
 			}
 			if (session.openWithGate(beadsDir, cursor))
 				return EmbeddedSessionOpened(session);
-			final refusal = checkSchemaCursor(cursor);
+			final refusal = checkSchemaCursorForIntent(cursor, intent);
 			if (refusal != null) {
 				// Upstream openReadOnly ignores the errors of its cleanup here.
 				session.close();
@@ -339,8 +341,8 @@ final class EmbeddedSession {
 		// The command decides its intent from its workspace's configuration, so only a database behind the binary asks.
 		final intent = SchemaSkewBoundary.openIntent();
 		switch intent {
-			case ReadOnlyCommandOpen | PlainOpen:
-			case NoEmbeddedOpen | StrictReadOnlyOpen:
+			case ReadOnlyCommandOpen | WorkingSetReconcileOpen | PlainOpen:
+			case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen:
 				return false;
 		}
 		final gate = remoteGate(version);
@@ -350,6 +352,10 @@ final class EmbeddedSession {
 				return false;
 			case GateStops(stop) if (intent == ReadOnlyCommandOpen):
 				SchemaSkewWarning.holdGateWarning(remoteGateReadOnlyWarning(stop));
+				SchemaSkewChecks.markChecked(beadsDir);
+				return true;
+			case GateStops(stop) if (intent == WorkingSetReconcileOpen):
+				SchemaSkewWarning.holdGateWarning(remoteGateWorkingSetReconcileWarning(stop));
 				SchemaSkewChecks.markChecked(beadsDir);
 				return true;
 			case GateStops(stop):
@@ -546,7 +552,7 @@ final class EmbeddedSession {
 				case EmbeddedSessionOpened(_):
 					Success(true);
 				case EmbeddedSessionUnavailable(_, error, cleanup):
-					final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+					final schemaStep = openIntentPolicy(SchemaSkewBoundary.openIntent()).wrapsInitSchemaPrefix ? "embeddeddolt: init schema: " : "";
 					Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
 			};
 		}
@@ -555,7 +561,7 @@ final class EmbeddedSession {
 				session.close();
 				Success(true);
 			case EmbeddedSessionUnavailable(_, error, cleanup):
-				final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+				final schemaStep = openIntentPolicy(SchemaSkewBoundary.openIntent()).wrapsInitSchemaPrefix ? "embeddeddolt: init schema: " : "";
 				Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
 		};
 	}
@@ -595,8 +601,8 @@ final class EmbeddedSession {
 	**/
 	public static function openForDeferWake(beadsDir:String, selectedDatabase:String):Void {
 		switch SchemaSkewBoundary.openIntent() {
-			case StrictReadOnlyOpen | NoEmbeddedOpen:
-			case ReadOnlyCommandOpen | PlainOpen:
+			case StrictReadOnlyOpen | PreviewOpen | NoEmbeddedOpen:
+			case ReadOnlyCommandOpen | WorkingSetReconcileOpen | PlainOpen:
 				if (canReuseCached(beadsDir, null)) {
 					if (!SchemaSkewChecks.isChecked(beadsDir))
 						acquireCached(beadsDir, selectedDatabase);

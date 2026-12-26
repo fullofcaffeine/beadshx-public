@@ -1,5 +1,6 @@
 package beadshx.cli.commands;
 
+import beadshx.cli.Command;
 import beadshx.cli.InfoChanges;
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
@@ -30,12 +31,31 @@ import beadshx.workspace.WorkspaceLocation;
 	`VersionTracker`, ready for single-line registration in `DomainCommandRouter`
 	during the Wave 6 integration pass.
 **/
-final class UpgradeCommand {
+final class UpgradeCommand implements CommandGroupSpec {
 	/** Stable identifier for this command group. */
 	public final name:String = "upgrade";
 
 	/** Creates the `upgrade` command group handler. */
 	public function new() {}
+
+	/** Reports whether `command` belongs to the `upgrade` command group. */
+	public function handles(command:Command):Bool {
+		return switch command {
+			case Upgrade | UpgradeStatus | UpgradeReview | UpgradeAck: true;
+			case _: false;
+		};
+	}
+
+	/** Dispatches `bd upgrade`, `bd upgrade status`, `bd upgrade review`, or `bd upgrade ack`. */
+	public function run(ctx:CommandContext, invocation:Invocation):Int {
+		return switch invocation.command {
+			case Upgrade: runGroupHelp(ctx);
+			case UpgradeStatus: runStatus(ctx, invocation, ctx.upgradeState);
+			case UpgradeReview: runReview(ctx, invocation, ctx.upgradeState);
+			case UpgradeAck: runAck(ctx, invocation, ctx.upgradeState);
+			case _: runGroupHelp(ctx);
+		};
+	}
 
 	/**
 		Executes bare `bd upgrade` by printing the group help page and exiting `0`

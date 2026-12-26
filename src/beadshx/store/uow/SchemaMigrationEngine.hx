@@ -32,6 +32,7 @@ import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
 import beadshx.store.RemoteMigrateGate.evaluateRemoteGate;
 import beadshx.store.RemoteMigrateGate.remoteGateReadOnlyWarning;
+import beadshx.store.RemoteMigrateGate.remoteGateWorkingSetReconcileWarning;
 import beadshx.store.SchemaMigrateAccess;
 import beadshx.store.SchemaSkew.BINARY_SCHEMA_VERSION;
 import beadshx.store.SchemaSkew.EmbeddedOpenIntent;
@@ -468,6 +469,8 @@ final class SchemaMigrationEngine {
 						case GateStops(stop):
 							if (intent == ReadOnlyCommandOpen)
 								return InitWarnAndContinue(remoteGateReadOnlyWarning(stop));
+							if (intent == WorkingSetReconcileOpen)
+								return InitWarnAndContinue(remoteGateWorkingSetReconcileWarning(stop));
 							return InitRemoteGateStop(stop);
 						case GateWrites(EscapeHatchMigration):
 							final envVal = environmentValue("BD_ALLOW_REMOTE_MIGRATE");
@@ -491,6 +494,8 @@ final class SchemaMigrationEngine {
 								};
 								if (intent == ReadOnlyCommandOpen)
 									return InitWarnAndContinue(remoteGateReadOnlyWarning(adoptStop));
+								if (intent == WorkingSetReconcileOpen)
+									return InitWarnAndContinue(remoteGateWorkingSetReconcileWarning(adoptStop));
 								return InitRemoteGateStop(adoptStop);
 							}
 					}
@@ -503,7 +508,8 @@ final class SchemaMigrationEngine {
 				InitCurrent(applied, fastForwarded);
 			case MigrateUpDirtyTables(tables, message):
 				if (intent == ReadOnlyCommandOpen) InitWarnAndContinue(MigrateRules.formatDirtyTablesReadOnlyWarning(message,
-					false)); else InitDirtyTables(tables, message);
+					false)); else if (intent == WorkingSetReconcileOpen) InitWarnAndContinue(MigrateRules.formatDirtyTablesReadOnlyWarning(message,
+					true)); else InitDirtyTables(tables, message);
 			case MigrateUpFailed(message):
 				InitFailed('embeddeddolt: migrate: $message');
 		};

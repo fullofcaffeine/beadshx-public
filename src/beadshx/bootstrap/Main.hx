@@ -10,6 +10,7 @@ import beadshx.store.WindowsProcid;
 import beadshx.store.uow.EmbeddedBackupDriver;
 import beadshx.store.uow.EmbeddedDoltRemoteDriver;
 import beadshx.store.uow.EmbeddedMaintenanceDriver;
+import beadshx.store.uow.EmbeddedSchemaMigrateDriver;
 import beadshx.workspace.DarwinKernelPaths;
 import beadshx.workspace.UnixGateLocks;
 import beadshx.workspace.WindowsGateLocks;

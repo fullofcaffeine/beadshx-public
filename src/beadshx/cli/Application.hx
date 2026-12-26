@@ -263,6 +263,9 @@ import beadshx.store.SchemaSkew.SCHEMA_SKEW_ESCAPE_HINT;
 import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
 import beadshx.store.SchemaSkew.SchemaSkewRefusal;
+import beadshx.store.SchemaSkew.forcedMigratePreviewConflict;
+import beadshx.store.SchemaSkew.openIntentPolicy;
+import beadshx.store.SchemaSkew.resolveEmbeddedOpenIntent;
 import beadshx.store.SchemaSkew.schemaSkewOpenError;
 import beadshx.store.SchemaSkew.schemaSkewRefusalError;
 import beadshx.store.SchemaSkew.schemaSkewUserMessage;
@@ -320,9 +323,14 @@ import beadshx.cli.LifecycleOpsView.priorityHelp;
 import beadshx.cli.LifecycleOpsView.reclaimHelp;
 import beadshx.cli.LifecycleOpsView.undeferHelp;
 import beadshx.cli.MaintenanceView;
+import beadshx.cli.MigrateView;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.RenameView.renameHelp;
 import beadshx.cli.RenameView.renamePrefixHelp;
+import beadshx.cli.UpgradeView.upgradeAckHelp;
+import beadshx.cli.UpgradeView.upgradeGroupHelp;
+import beadshx.cli.UpgradeView.upgradeReviewHelp;
+import beadshx.cli.UpgradeView.upgradeStatusHelp;
 import beadshx.cli.TodoView.quickHelp;
 import beadshx.cli.TodoView.todoAddHelp;
 import beadshx.cli.TodoView.todoDoneHelp;
@@ -384,6 +392,8 @@ import beadshx.workspace.LegacyUpgradeGuard;
 import beadshx.workspace.LegacyUpgradeGuard.LegacyGuardOutcome;
 import beadshx.workspace.RedirectLookups;
 import beadshx.workspace.RedirectSource;
+import beadshx.workspace.VersionTracker;
+import beadshx.workspace.VersionTrackingRules.UpgradeSessionState;
 import beadshx.workspace.WorkspaceDiscovery;
 import beadshx.workspace.WorkspaceGate;
 import beadshx.workspace.WorkspaceGate.ExclusiveGateOutcome;
@@ -806,6 +816,9 @@ final class Application {
 	/** Exclusive workspace gate handle acquired for maintenance commands such as `bd backup restore`. */
 	var heldExclusiveGate:Null<WorkspaceGateHandle> = null;
 
+	/** Per-invocation CLI version-upgrade tracking state (`versionUpgradeDetected`, `previousVersion`, `upgradeAcknowledged`). */
+	final upgradeState = new UpgradeSessionState();
+
 	public function new(parser:Parser, output:OutputPort, actor:ActorPort, gitHistory:GitHistoryPort, workspace:WorkspacePort, store:ReadonlyStorePort,
 			profiler:ProfilePort, watch:WatchPort, ?lookups:RedirectLookups) {
 		this.lookups = lookups != null ? lookups : new RedirectLookups();
@@ -878,9 +891,11 @@ final class Application {
 						profiler.finish(invocation.memProfilePath);
 					code;
 				} catch (error:haxe.Exception) {
+					SchemaSkewBoundary.setForceAllowRemoteMigrate(false);
 					releaseExclusiveGate();
 					throw error;
 				};
+				SchemaSkewBoundary.setForceAllowRemoteMigrate(false);
 				releaseExclusiveGate();
 				exitCode;
 		};
@@ -896,7 +911,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Admin | Label | Events | Config | Hooks | Backup | Conflicts | Dolt | DoltRemote | Epic | MergeSlot | Rules | Vc: false;
+			case Admin | Label | Events | Config | Hooks | Backup | Conflicts | Dolt | DoltRemote | Epic | MergeSlot | Rules | Upgrade | Vc: false;
 			case _: true;
 		};
 	}
@@ -994,7 +1009,7 @@ final class Application {
 
 	/**
 		Reports whether `invocation` is a non-mutating preview invocation
-		(`--dry-run` on mutating commands, `admin reset` without `--force`, or
+		(`--dry-run`, `--inspect`, `admin reset` without `--force`, or
 		`admin compact --stats`/`--analyze` without `--dolt`) that must never
 		run post-run auto-backup, auto-push, or events-journal pruning.
 
@@ -1002,7 +1017,11 @@ final class Application {
 		@return `true` when `invocation` is a non-mutating preview.
 	**/
 	static function isPreviewInvocation(invocation:Invocation):Bool {
-		return AutoPushRules.isPreviewCommandInvocation(AutoPushRules.classifyInvocation(invocation));
+		return switch invocation.command {
+			case Migrate: invocation.migrate.dryRun || invocation.migrate.inspect;
+			case MigrateSync: invocation.migrate.dryRun;
+			case _: AutoPushRules.isPreviewCommandInvocation(AutoPushRules.classifyInvocation(invocation));
+		};
 	}
 
 	/**
@@ -1044,35 +1063,29 @@ final class Application {
 				Bootstrap | Branch | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Dolt | DoltCleanDatabases | DoltRemote |
 				DoltRemoteAdd | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush | DoltPull | DoltStatus | Types | Statuses | Sync | Config |
 				ConfigGet | ConfigValidate | ConfigDrift | Conflicts | ConflictsResolve | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd |
-				MergeSlot | MergeSlotCreate | MergeSlotCheck | MergeSlotAcquire | MergeSlotRelease | Note | Prime | Quick | Rules | RulesAudit |
-				RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Vc | VcCommit | VcMerge | VcStatus |
-				Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic | EpicStatus | EpicCloseEligible: false;
+				MergeSlot | MergeSlotCreate | MergeSlotCheck | MergeSlotAcquire | MergeSlotRelease | Migrate | MigrateSchema | MigrateSync | Note | Prime |
+				Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Upgrade | UpgradeStatus | UpgradeReview |
+				UpgradeAck | Purge | Prune | Compact | Gc | Vc | VcCommit | VcMerge | VcStatus | Snapshot | Events | Delete | Duplicate | Supersede | Link |
+				Promote | Epic | EpicStatus | EpicCloseEligible: false;
 		};
+	}
+
+	/** Reports whether `invocation` is `bd migrate --force` or `bd migrate schema --force` (`cmd/bd/main.go:313-319`). */
+	static function isForcedMigrateInvocation(invocation:Invocation):Bool {
+		return (invocation.command == Migrate || invocation.command == MigrateSchema) && invocation.migrate.force;
 	}
 
 	/**
 		How upstream's pre-run opens the embedded store (cmd/bd/store_factory.go):
-		none for a SQL server, then strict read-only mode for the bound
-		workspace, then the command's classification as a read.
+		none for a SQL server or `--global`, then preview (`--dry-run`/`--inspect`),
+		then strict read-only mode, then classified read-only commands, then plain open.
 	**/
 	function embeddedOpenIntent(invocation:Invocation):EmbeddedOpenIntent {
 		final location = boundWorkspace;
-		if (invocation.global || (location != null && (location.proxiedServer || opensServerStore(location))))
-			return NoEmbeddedOpen;
+		final isServerOrGlobal = invocation.global || (location != null && (location.proxiedServer || opensServerStore(location)));
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
-		if (strictReadonly(invocation, config))
-			return StrictReadOnlyOpen;
-		final previewDryRun = switch invocation.command {
-			case Create: invocation.create.dryRun;
-			case Import: invocation.importReq.dryRun;
-			case RulesCompact: invocation.rulesReq.dryRun;
-			case Delete: invocation.deleteReq.dryRun;
-			case EpicCloseEligible: invocation.epicReq.dryRun;
-			case RenamePrefix: invocation.renamePrefix.dryRun;
-			case Purge | Prune | Compact | Gc | AdminCleanup | AdminCompact: invocation.maintenance.dryRun;
-			case _: false;
-		};
-		return (isReadOnlyCommand(invocation.command) || previewDryRun) ? ReadOnlyCommandOpen : PlainOpen;
+		return resolveEmbeddedOpenIntent(isServerOrGlobal, strictReadonly(invocation, config), isPreviewInvocation(invocation),
+			isReadOnlyCommand(invocation.command), invocation.command == DoltCommit || invocation.command == VcCommit);
 	}
 
 	static function usesStore(command:Command):Bool {
@@ -1082,13 +1095,14 @@ final class Application {
 				DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Branch | Comments | CommentsAdd |
 				ConflictsList | ConflictsShow | ConflictsResolve | History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
 				DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | EventsTail | EventsExport |
-				LabelAdd | LabelRemove | LabelList | LabelListAll | List | MergeSlotCreate | MergeSlotCheck | MergeSlotAcquire | MergeSlotRelease | Note |
-				Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | VcStatus | VcCommit | VcMerge | Types | Statuses | Sync |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact |
-				Gc | Snapshot | Delete | Duplicate | Supersede | Link | Promote | EpicStatus | EpicCloseEligible: true;
+				LabelAdd | LabelRemove | LabelList | LabelListAll | List | MergeSlotCreate | MergeSlotCheck | MergeSlotAcquire | MergeSlotRelease | Migrate |
+				MigrateSchema | MigrateSync | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | UpgradeStatus |
+				UpgradeReview | UpgradeAck | VcStatus | VcCommit | VcMerge | Types | Statuses | Sync | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
+				ConfigDrift | Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact | Gc | Snapshot | Delete | Duplicate | Supersede | Link |
+				Promote | EpicStatus | EpicCloseEligible: true;
 			case RootHelp | Admin | Version | Where | Label | Events | Config | Conflicts | Context | Doctor | Dolt | DoltCleanDatabases | DoltRemote |
 				DoltShow | DoltStatus | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap | Backup | MergeSlot | Prime | Rules |
-				Epic | Vc: false;
+				Epic | Upgrade | Vc: false;
 		};
 	}
 
@@ -1202,6 +1216,9 @@ final class Application {
 			case MergeSlotCheck: "check";
 			case MergeSlotAcquire: "acquire";
 			case MergeSlotRelease: "release";
+			case Migrate: "migrate";
+			case MigrateSchema: "schema";
+			case MigrateSync: "sync";
 			case Note: "note";
 			case Prime: "prime";
 			case Quick: "q";
@@ -1222,6 +1239,10 @@ final class Application {
 			case Gc: "gc";
 			case AdminCleanup: "cleanup";
 			case AdminCompact: "compact";
+			case Upgrade: "upgrade";
+			case UpgradeStatus: "status";
+			case UpgradeReview: "review";
+			case UpgradeAck: "ack";
 			case Vc: "vc";
 			case VcCommit: "commit";
 			case VcMerge: "merge";
@@ -1285,9 +1306,14 @@ final class Application {
 			case MergeSlotCheck: "merge-slot check";
 			case MergeSlotAcquire: "merge-slot acquire";
 			case MergeSlotRelease: "merge-slot release";
+			case MigrateSchema: "migrate schema";
+			case MigrateSync: "migrate sync";
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
+			case UpgradeStatus: "upgrade status";
+			case UpgradeReview: "upgrade review";
+			case UpgradeAck: "upgrade ack";
 			case RulesAudit: "rules audit";
 			case RulesCompact: "rules compact";
 			case EpicStatus: "epic status";
@@ -1300,13 +1326,15 @@ final class Application {
 			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Diff | Doctor | Dolt | Duplicates | FindDuplicates | Ready | Priority |
 				Reclaim | Rename | RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | Delete | Duplicate | Supersede | Link |
 				Promote | Epic | Graph | Blocked | Bootstrap | Branch | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types |
-				Statuses | Sync | Config | Conflicts | Context | Label | List | MergeSlot | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer |
-				Update | Purge | Prune | Compact | Gc | Vc | Snapshot | RootHelp | Version | Where:
+				Statuses | Sync | Config | Conflicts | Context | Label | List | MergeSlot | Migrate | Note | Prime | Quick | Rules | Show | Todo | Unclaim |
+				Undefer | Update | Upgrade | Purge | Prune | Compact | Gc | Vc | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
 
 	function runInvocation(invocation:Invocation):Int {
+		upgradeState.reset();
+		SchemaSkewBoundary.setForceAllowRemoteMigrate(false);
 		// Upstream's pre-run turns colors off for --no-color first (applyNoColorFlag).
 		if (invocation.noColor)
 			colors = false;
@@ -1463,8 +1491,9 @@ final class Application {
 				Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush |
 				DoltPull | DoltShow | DoltStatus | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export | FindDuplicates | Gc | Hooks |
 				HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Link | MergeSlot | MergeSlotCreate | MergeSlotCheck |
-				MergeSlotAcquire | MergeSlotRelease | Note | Prime | Priority | Promote | Prune | Purge | Quick | Reclaim | Rename | RenamePrefix | Rules |
-				RulesAudit | RulesCompact | Supersede | Sync | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Vc | VcCommit | VcMerge | VcStatus:
+				MergeSlotAcquire | MergeSlotRelease | Migrate | MigrateSchema | MigrateSync | Note | Prime | Priority | Promote | Prune | Purge | Quick |
+				Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Sync | Todo | TodoAdd | TodoList | TodoDone | Unclaim |
+				Undefer | Upgrade | UpgradeStatus | UpgradeReview | UpgradeAck | Vc | VcCommit | VcMerge | VcStatus:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -5849,6 +5878,7 @@ final class Application {
 								case Refused(diagnostic): return runFailure(invocation.output, diagnostic);
 								case Accepted:
 							}
+							autoMigrateOnVersionBumpIfNeeded(invocation, location, config);
 							// Upstream checks the workspace identity right after its store open, before warnMultipleDatabases.
 							final identityRefusal = workspaceIdentityRefusal(invocation, location);
 							if (identityRefusal != null)
@@ -6713,7 +6743,8 @@ final class Application {
 				case ReadHere(value): LookupHere(value);
 				case ReadElsewhere: LookupElsewhere;
 			},
-			runRoutedLookupRefusal: runRoutedLookupRefusal
+			runRoutedLookupRefusal: runRoutedLookupRefusal,
+			upgradeState: upgradeState
 		};
 	}
 
@@ -7746,6 +7777,7 @@ final class Application {
 		}
 
 		// Upstream's ready body (cmd/bd/ready.go:239-279) and its proxied twin style these as below.
+		maybeShowUpgradeNotification(location);
 		final styles = terminalStyles();
 		if (result.page.items.length == 0) {
 			output.writeStdout(result.hasOpenIssues ? '\n${styles.renderWarn("✨")} No ready work found (all issues have blocking dependencies)\n\n' : '\n${styles.renderPass("✨")} No open issues\n\n');
@@ -8138,6 +8170,7 @@ final class Application {
 									output.writeStdout(appendSkipLabelsFooter("", true));
 								return 0;
 							}
+							maybeShowUpgradeNotification(boundWorkspace);
 							output.writeStdout(invocation.agentMode ? renderListAgent(page) : renderListFlat(page, invocation.listLong, skipLabels,
 								invocation.listRequest.brief, terminalStyles()));
 						case Json:
@@ -10615,9 +10648,10 @@ final class Application {
 				}
 			case ToolchainPinMismatch(_, _, _) | ToolchainPinInvalid(_, _):
 				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, true)));
-			case DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateFailed(_):
-				final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
-				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, strictReadonly(invocation, config))));
+			case DirtyTablesRefusal(_) | TeamServerNoSchema(_) | TeamServerBehind(_, _, _) | DatabaseBehind(_, _) | ForwardCheckFailed(_) |
+				BehindCheckFailed(_) | RemoteGateFailed(_):
+				final strictOpen = !openIntentPolicy(embeddedOpenIntent(invocation)).wrapsInitSchemaPrefix;
+				writeDiagnostic(invocation.output, schemaOpenRefusal(schemaSkewOpenError(refusal, strictOpen)));
 		};
 	}
 
@@ -10640,8 +10674,8 @@ final class Application {
 	/** Whether upstream's open runs the remote-migrate gate: an embedded open without strict read-only mode. */
 	static function opensWithGate(intent:EmbeddedOpenIntent):Bool {
 		return switch intent {
-			case ReadOnlyCommandOpen | PlainOpen: true;
-			case NoEmbeddedOpen | StrictReadOnlyOpen: false;
+			case ReadOnlyCommandOpen | WorkingSetReconcileOpen | PlainOpen: true;
+			case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen: false;
 		};
 	}
 
@@ -10804,9 +10838,14 @@ final class Application {
 		if (strictRefusal != null)
 			return Refused(strictRefusal);
 		trackVersionLookup(invocation, location, config);
+		final previewConflict = forcedMigratePreviewConflict(isForcedMigrateInvocation(invocation), invocation.migrate.dryRun, invocation.migrate.inspect);
+		if (previewConflict != null)
+			return Refused(handleError(UsageFlagConflict, CauseMessage(previewConflict)));
+		SchemaSkewBoundary.setForceAllowRemoteMigrate(isForcedMigrateInvocation(invocation));
 		final selection = validateSelectedStore(invocation, location, config);
 		if (!selection.match(Accepted) || !findsDatabase(invocation, location))
 			return selection;
+		autoMigrateOnVersionBumpIfNeeded(invocation, location, config);
 		// Upstream checks the workspace identity right after its store open (cmd/bd/main.go:1664), before warnMultipleDatabases.
 		final identityRefusal = workspaceIdentityRefusal(invocation, location);
 		if (identityRefusal != null)
@@ -10852,8 +10891,8 @@ final class Application {
 			return null;
 		// Only the embedded open of a command outside readOnlyCommands, without strict read-only mode or --global, checks.
 		switch embeddedOpenIntent(invocation) {
-			case PlainOpen:
-			case NoEmbeddedOpen | StrictReadOnlyOpen | ReadOnlyCommandOpen:
+			case PlainOpen | WorkingSetReconcileOpen:
+			case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen | ReadOnlyCommandOpen:
 				return null;
 		}
 		final configProjectId = switch readMetadataFields(location.path) {
@@ -10915,8 +10954,29 @@ final class Application {
 		for the workspace.
 	**/
 	function trackVersionLookup(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Void {
-		if (findsDatabase(invocation, location) && !strictReadonly(invocation, config))
+		final isStrict = strictReadonly(invocation, config);
+		if (findsDatabase(invocation, location) && !isStrict) {
 			lookups.findBeadsDir();
+			VersionTracker.trackLocalVersion(location.path, InfoChanges.currentVersion, isPreviewInvocation(invocation), false, upgradeState);
+		}
+	}
+
+	/**
+		Runs best-effort `local_metadata` version reconciliation (`bd_version` /
+		`bd_version_max`) after a `.local_version` bump is detected in pre-run
+		(`cmd/bd/main.go:1420-1422`), skipped under strict read-only or preview mode.
+	**/
+	function autoMigrateOnVersionBumpIfNeeded(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Void {
+		VersionTracker.autoMigrateOnVersionBump(location.path, selectedDatabaseName(invocation, location), InfoChanges.currentVersion, upgradeState,
+			strictReadonly(invocation, config), isPreviewInvocation(invocation), opensServerStore(location) || invocation.global, location.proxiedServer,
+			line -> debugLog(line));
+	}
+
+	/** Prints the one-shot CLI upgrade notification on human `bd list` (flat) and `bd ready` views. */
+	function maybeShowUpgradeNotification(location:Null<WorkspaceLocation>):Void {
+		final notice = upgradeState.consumeNotification(InfoChanges.currentVersion, location != null && opensServerStore(location));
+		if (notice != null)
+			output.writeStdout(notice);
 	}
 
 	/** validateStoreSelection's checks after the workspace gates, with `config` loaded for the workspace. */
@@ -11690,6 +11750,9 @@ final class Application {
 			case MergeSlotCheck: MergeSlotView.mergeSlotCheckHelp(upstreamGlobalFlags());
 			case MergeSlotAcquire: MergeSlotView.mergeSlotAcquireHelp(upstreamGlobalFlags());
 			case MergeSlotRelease: MergeSlotView.mergeSlotReleaseHelp(upstreamGlobalFlags());
+			case Migrate: MigrateView.migrateHelp(upstreamGlobalFlags());
+			case MigrateSchema: MigrateView.migrateSchemaHelp(upstreamGlobalFlags());
+			case MigrateSync: MigrateView.migrateSyncHelp(upstreamGlobalFlags());
 			case Note: noteHelp(upstreamGlobalFlags());
 			case Quick: quickHelp(upstreamGlobalFlags());
 			case Show: showHelp();
@@ -11706,6 +11769,10 @@ final class Application {
 			case Gc: MaintenanceView.gcHelp(upstreamGlobalFlags());
 			case AdminCleanup: MaintenanceView.adminCleanupHelp(upstreamGlobalFlags());
 			case AdminCompact: MaintenanceView.adminCompactHelp(upstreamGlobalFlags());
+			case Upgrade: upgradeGroupHelp(upstreamGlobalFlags());
+			case UpgradeStatus: upgradeStatusHelp(upstreamGlobalFlags());
+			case UpgradeReview: upgradeReviewHelp(upstreamGlobalFlags());
+			case UpgradeAck: upgradeAckHelp(upstreamGlobalFlags());
 			case Vc: VcView.vcGroupHelp(upstreamGlobalFlags());
 			case VcCommit: VcView.vcCommitHelp(upstreamGlobalFlags());
 			case VcMerge: VcView.vcMergeHelp(upstreamGlobalFlags());

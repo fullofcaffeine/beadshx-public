@@ -31,29 +31,22 @@ final class MigrateCommand implements CommandGroupSpec {
 	/** Creates the `migrate` command group handler. */
 	public function new() {}
 
-	/**
-		Reports whether `command` belongs to the `migrate` command group.
-		Integration pass wires `Migrate | MigrateSchema | MigrateSync => true`.
-	**/
+	/** Reports whether `command` belongs to the `migrate` command group. */
 	public function handles(command:Command):Bool {
-		// Integration wiring:
-		// return switch command { case Migrate | MigrateSchema | MigrateSync: true; case _: false; };
-		return false;
+		return switch command {
+			case Command.Migrate | Command.MigrateSchema | Command.MigrateSync: true;
+			case _: false;
+		};
 	}
 
-	/**
-		Dispatches `bd migrate`, `bd migrate schema`, or `bd migrate sync <branch>`.
-		Integration pass routes `invocation.command` and `invocation.migrate` into `runDispatch`.
-	**/
+	/** Dispatches `bd migrate`, `bd migrate schema`, or `bd migrate sync <branch>`. */
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
-		// Integration wiring:
-		// final kind = switch invocation.command {
-		//     case MigrateSchema: MigrateSchema;
-		//     case MigrateSync: MigrateSync;
-		//     case _: MigrateRoot;
-		// };
-		// return runDispatch(ctx, invocation, kind, invocation.migrate);
-		return runDispatch(ctx, invocation, MigrateRoot, MigrateRules.defaultRequest());
+		final kind:MigrateCommandKind = switch invocation.command {
+			case Command.MigrateSchema: MigrateCommandKind.MigrateSchema;
+			case Command.MigrateSync: MigrateCommandKind.MigrateSync;
+			case _: MigrateCommandKind.MigrateRoot;
+		};
+		return runDispatch(ctx, invocation, kind, invocation.migrate);
 	}
 
 	/**

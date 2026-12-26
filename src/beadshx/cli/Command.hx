@@ -108,6 +108,9 @@ enum Command {
 	MergeSlotCheck;
 	MergeSlotAcquire;
 	MergeSlotRelease;
+	Migrate;
+	MigrateSchema;
+	MigrateSync;
 	Note;
 	Prime;
 	Quick;
@@ -128,6 +131,10 @@ enum Command {
 	Gc;
 	AdminCleanup;
 	AdminCompact;
+	Upgrade;
+	UpgradeStatus;
+	UpgradeReview;
+	UpgradeAck;
 	Vc;
 	VcCommit;
 	VcMerge;

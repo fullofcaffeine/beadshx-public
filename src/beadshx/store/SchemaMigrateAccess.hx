@@ -4,6 +4,7 @@ import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
 import beadshx.store.SchemaMigratePort.MigrateMetadataSnapshot;
 import beadshx.store.SchemaMigratePort.SchemaEnsureOutcome;
 import beadshx.store.SchemaSkew.EmbeddedOpenIntent;
+import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 
 /**
 	Platform selection and in-process force-override state for embedded Dolt
@@ -17,13 +18,6 @@ import beadshx.store.SchemaSkew.EmbeddedOpenIntent;
 final class SchemaMigrateAccess {
 	static var implementation:SchemaMigratePort = new UnavailableSchemaMigrator();
 
-	/**
-		Process-local programmatic override for `bd migrate --force` and
-		`bd migrate schema --force` (`schema.SetForceAllowRemoteMigrate`).
-		Never exported into environment variables so child processes cannot inherit it.
-	**/
-	static var forceAllowRemoteMigrate:Bool = false;
-
 	/** Installs the platform-specific `SchemaMigratePort` implementation. */
 	public static function install(value:SchemaMigratePort):Bool {
 		implementation = value;
@@ -35,14 +29,20 @@ final class SchemaMigrateAccess {
 		return implementation.isAvailable();
 	}
 
-	/** Sets or clears the in-process `--force` remote-migrate gate override. */
+	/**
+		Sets or clears the in-process `--force` remote-migrate gate override,
+		delegating to `SchemaSkewBoundary` as the single source of truth.
+	**/
 	public static function setForceAllowRemoteMigrate(enabled:Bool):Void {
-		forceAllowRemoteMigrate = enabled;
+		SchemaSkewBoundary.setForceAllowRemoteMigrate(enabled);
 	}
 
-	/** Reports whether the in-process `--force` remote-migrate gate override is active. */
+	/**
+		Reports whether the in-process `--force` remote-migrate gate override is active,
+		delegating to `SchemaSkewBoundary` as the single source of truth.
+	**/
 	public static function isForceAllowRemoteMigrate():Bool {
-		return forceAllowRemoteMigrate;
+		return SchemaSkewBoundary.isForceAllowRemoteMigrate();
 	}
 
 	/** Reconciles the embedded Dolt database schema during store open (`embeddeddolt.initSchema`). */
