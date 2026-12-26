@@ -277,6 +277,12 @@ import beadshx.cli.ClaimView.renderReadyClaimEmptyHuman;
 import beadshx.cli.ClaimView.renderReadyClaimHuman;
 import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
+import beadshx.cli.AutoBackupRunner;
+import beadshx.cli.BackupView.backupGroupHelp;
+import beadshx.cli.BackupView.backupInitHelp;
+import beadshx.cli.BackupView.backupRemoveHelp;
+import beadshx.cli.BackupView.backupStatusHelp;
+import beadshx.cli.BackupView.backupSyncHelp;
 import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
 import beadshx.cli.HooksView.hooksInstallHelp;
@@ -846,7 +852,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Label | Events | Config | Hooks: false;
+			case Label | Events | Config | Hooks | Backup: false;
 			case _: true;
 		};
 	}
@@ -905,9 +911,10 @@ final class Application {
 		help command is named `help`, which is not a read-only command.
 	**/
 	function postRunLookups(invocation:Invocation):Void {
-		if (lookups.followsNothing() && !debugLogging)
-			return;
 		final location = boundWorkspace;
+		final canAutoBackup = location != null && !location.proxiedServer && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped;
+		if (!canAutoBackup && lookups.followsNothing() && !debugLogging)
+			return;
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
 		if (strictReadonly(invocation, config))
 			return;
@@ -916,11 +923,18 @@ final class Application {
 			final gitHook = environmentValue("BD_GIT_HOOK") == "1";
 			if (gitHook)
 				debugLog("backup: skipping — running as git hook\n");
-			else if (config.source("backup.enabled") == DefaultSource
-				&& !config.sharedServerMode()
-				&& (location == null || !opensServerStore(location)))
-				lookups.getRepoContext();
-			if (invocation.helpCommand || !isReadOnlyCommand(invocation.command)) {
+			else {
+				final defaultSource = config.source("backup.enabled") == DefaultSource;
+				final serverMode = config.sharedServerMode() || (location != null && opensServerStore(location));
+				if (defaultSource && !serverMode && (!lookups.followsNothing() || debugLogging))
+					lookups.getRepoContext();
+				if (location != null && canAutoBackup && !serverMode) {
+					final databaseName = invocation.databaseName == "" ? location.databaseName : invocation.databaseName;
+					AutoBackupRunner.maybeRun(location.path, databaseName, invocation.directory, config, invocation.quiet, invocation.output == Json,
+						text -> output.writeStderr(text), text -> debugLog(text));
+				}
+			}
+			if (debugLogging && (invocation.helpCommand || !isReadOnlyCommand(invocation.command))) {
 				if (gitHook)
 					debugLog("auto-export: skipping — running as git hook\n");
 				if (invocation.sandbox && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped)
@@ -929,7 +943,7 @@ final class Application {
 					debugLog("dolt auto-push: skipped (dolt.local-only=true)\n");
 			}
 		}
-		if (invocation.helpCommand || prunesEventsJournal(invocation))
+		if ((!lookups.followsNothing() || debugLogging) && (invocation.helpCommand || prunesEventsJournal(invocation)))
 			lookups.findBeadsDir();
 	}
 
@@ -954,11 +968,11 @@ final class Application {
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				HooksList | EventsTail | EventsExport | Export | TodoList: true;
+				HooksList | EventsTail | EventsExport | Export | TodoList | Backup: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
-				Bootstrap | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll |
-				CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
+				Bootstrap | BackupInit | BackupSync | BackupRemove | BackupStatus | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
+				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -982,10 +996,11 @@ final class Application {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
-				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import |
-				Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap: false;
+				BackupInit | BackupSync | BackupRemove | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List |
+				Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow |
+				ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
+			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap |
+				Backup: false;
 		};
 	}
 
@@ -1031,6 +1046,11 @@ final class Application {
 			case HooksRun: "run";
 			case Import: "import";
 			case Init: "init";
+			case Backup: "backup";
+			case BackupInit: "init";
+			case BackupSync: "sync";
+			case BackupRemove: "remove";
+			case BackupStatus: "status";
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
@@ -1082,6 +1102,10 @@ final class Application {
 			case HooksUninstall: "hooks uninstall";
 			case HooksList: "hooks list";
 			case HooksRun: "hooks run";
+			case BackupInit: "backup init";
+			case BackupSync: "backup sync";
+			case BackupRemove: "backup remove";
+			case BackupStatus: "backup status";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
 			case ConfigGet: "config get";
@@ -1097,8 +1121,8 @@ final class Application {
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Bootstrap |
-				Comments | History | Hooks | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo |
-				Unclaim | Update | Snapshot | RootHelp | Version | Where:
+				Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show |
+				Todo | Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1255,8 +1279,8 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Bootstrap | Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Quick | Todo | TodoAdd |
-				TodoList | TodoDone | Unclaim:
+			case Backup | BackupInit | BackupSync | BackupRemove | BackupStatus | Bootstrap | Export | Hooks | HooksInstall | HooksUninstall | HooksList |
+				HooksRun | Import | Init | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11380,6 +11404,11 @@ final class Application {
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Import: importHelp(upstreamGlobalFlags());
 			case Init: InitView.initHelp(upstreamGlobalFlags());
+			case Backup: backupGroupHelp(upstreamGlobalFlags());
+			case BackupInit: backupInitHelp(upstreamGlobalFlags());
+			case BackupSync: backupSyncHelp(upstreamGlobalFlags());
+			case BackupRemove: backupRemoveHelp(upstreamGlobalFlags());
+			case BackupStatus: backupStatusHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());

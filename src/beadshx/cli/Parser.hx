@@ -300,6 +300,16 @@ final class Parser {
 					&& !(positional.length > 1
 						&& (positional[1] == "run" || positional[1] == "install" || positional[1] == "uninstall" || positional[1] == "list"))):
 				GroupUsageFailure(diagnostic, Command.Hooks);
+			// `bd backup` and its `init`/`sync`/`remove` subcommands have no SilenceUsage; `status` does.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "backup"):
+				final sub = positional.length > 1 ? positional[1] : "";
+				switch sub {
+					case "init" | "add": GroupUsageFailure(diagnostic, Command.BackupInit);
+					case "sync": GroupUsageFailure(diagnostic, Command.BackupSync);
+					case "remove" | "rm": GroupUsageFailure(diagnostic, Command.BackupRemove);
+					case "status" | "restore": UsageFailure(diagnostic);
+					case _: GroupUsageFailure(diagnostic, Command.Backup);
+				};
 			case result: result;
 		};
 	}
@@ -3793,7 +3803,8 @@ final class Parser {
 					dryRun: false,
 					yes: false,
 					nonInteractive: false
-				}
+				},
+				backupPath: ""
 			});
 		}
 		var helpCommand = false;
@@ -4378,8 +4389,10 @@ final class Parser {
 					dryRun: bootstrapDryRun,
 					yes: bootstrapYes,
 					nonInteractive: bootstrapNonInteractive
-				}
-			});
+				},
+				backupPath: name == "backup"
+				&& positional.length > 2
+				&& (positional[1] == "init" || positional[1] == "add") ? positional[2] : ""});
 		}
 		if (name == "version")
 			return parsedCommand(Command.Version);
@@ -4565,6 +4578,27 @@ final class Parser {
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Hooks);
+			}
+		}
+		if (name == "backup") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "init" | "add":
+					if (!showHelp && positional.length != 3)
+						return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 2}')),
+							Command.BackupInit);
+					return parsedCommand(Command.BackupInit);
+				case "sync":
+					return parsedCommand(Command.BackupSync);
+				case "remove" | "rm":
+					return parsedCommand(Command.BackupRemove);
+				case "status":
+					return parsedCommand(Command.BackupStatus);
+				case "restore":
+					return unavailableUsage("backup restore is not available yet in this build");
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Backup);
 			}
 		}
 		if (name == "list") {
@@ -5085,7 +5119,8 @@ final class Parser {
 				&& name != "unclaim"
 				&& name != "update"
 				&& !hooksInstall
-				&& name != "init";
+				&& name != "init"
+				&& !(name == "backup" && subcommand == "restore");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";

@@ -40,6 +40,11 @@ enum Command {
 	HooksRun;
 	Import;
 	Init;
+	Backup;
+	BackupInit;
+	BackupSync;
+	BackupRemove;
+	BackupStatus;
 	Events;
 	EventsTail;
 	EventsExport;

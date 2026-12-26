@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 237 |
-| partial | 65 |
+| not_started | 232 |
+| partial | 70 |
 | implemented | 3 |
 
 ### Requirement state
@@ -171,6 +171,11 @@ Commands that `bdhx` runs (partial or implemented) with a profile whose
 verification is unknown or blocked:
 
 - `cmd:bd`: `portable-nocgo`
+- `cmd:bd/backup`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/backup/init`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/backup/remove`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/backup/status`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/backup/sync`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/blocked`: `portable-nocgo`
 - `cmd:bd/bootstrap`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/children`: `portable-nocgo`
@@ -373,12 +378,12 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/audit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/audit/label` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/audit/record` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/backup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/backup/init` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/backup/remove` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/backup` | no | haxe | partial | D1 | unknown | unknown | 0 |
+| `cmd:bd/backup/init` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/backup/remove` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/backup/restore` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/backup/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/backup/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/backup/status` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/backup/sync` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/batch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (27 scenarios) | 17 |
 | `cmd:bd/bootstrap` | no | haxe | partial | D1 | unknown | unknown | 0 |

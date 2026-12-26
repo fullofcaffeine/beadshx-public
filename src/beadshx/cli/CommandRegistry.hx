@@ -32,6 +32,11 @@ typedef CommandExtension = {
 	no path here. Keep each table in byte order.
 **/
 final OWNED_COMMANDS:Array<String> = [
+	"backup",
+	"backup init",
+	"backup remove",
+	"backup status",
+	"backup sync",
 	"blocked",
 	"bootstrap",
 	"children",
@@ -103,8 +108,10 @@ final OWNED_COMMANDS:Array<String> = [
 
 /** The upstream aliases of owned commands. */
 final COMMAND_ALIASES:Array<CommandAlias> = [
+	{name: "add", command: "backup init"},
 	{name: "done", command: "close"},
 	{name: "new", command: "create"},
+	{name: "rm", command: "backup remove"},
 	{name: "rm", command: "dep remove"},
 	{name: "stats", command: "status"},
 	{name: "view", command: "show"}

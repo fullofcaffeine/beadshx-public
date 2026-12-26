@@ -12,6 +12,7 @@ import beadshx.cli.Invocation;
 **/
 final class DomainCommandRouter {
 	static final GROUPS:Array<CommandGroupSpec> = [
+		new BackupCommand(),
 		new BootstrapCommand(),
 		new ExportCommand(),
 		new HooksCommand(),
