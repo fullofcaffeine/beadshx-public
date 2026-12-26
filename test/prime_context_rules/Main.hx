@@ -55,6 +55,7 @@ import beadshx.cli.RulesView.rulesCompactHelp;
 import beadshx.cli.RulesView.rulesGroupHelp;
 import beadshx.store.PrimeMemoryAccess;
 import beadshx.store.PrimeMemoryAccess.PrimeMemoryReadOutcome;
+import beadshx.store.JsonValue;
 import haxe.Json;
 import haxe.io.Bytes;
 
@@ -355,8 +356,8 @@ class Main {
 		assertContains(hook, '"hookEventName":"SessionStart"', "hookEventName is SessionStart");
 		assertContains(hook, '\\u003cworld\\u003e \\u0026 friends', "hook JSON escapes HTML chars like Go encoding/json");
 		assertNotContains(hook, "schema_version", "hook JSON omits schema_version");
-		final decoded:Dynamic = Json.parse(hook);
-		assertEqual(decoded.hookSpecificOutput.additionalContext, "hello <world> & friends", "hook JSON round-trips cleanly");
+		assertTrue(JsonValue.parse(hook, "hook").match(Success(_)), "hook JSON is valid JSON");
+		assertContains(hook, '"additionalContext":"hello \\u003cworld\\u003e \\u0026 friends"', "hook JSON encodes additionalContext");
 
 		assertTrue(isMcpActiveFromSettingsJson('{"mcpServers":{"beads":{"command":"bd"}}}'), "detects exact beads key");
 		assertTrue(isMcpActiveFromSettingsJson('{"mcpServers":{"My-Beads-Server":{}}}'), "detects case-insensitive substring");
@@ -437,9 +438,8 @@ class Main {
 		assertTrue(envelopeJson.indexOf('"bd_version"') < envelopeJson.indexOf('"schema_version"'), "envelope places schema_version last");
 
 		final errJson = renderContextErrorJson("cannot resolve repo context: no .beads directory found");
-		final parsedErr:Dynamic = Json.parse(errJson);
-		assertEqual(parsedErr.error, "cannot resolve repo context: no .beads directory found", "context error JSON message");
-		assertEqual(parsedErr.schema_version, 1, "context error JSON schema_version");
+		assertEqual(JsonValue.rawTopLevelString(errJson, "error"), "cannot resolve repo context: no .beads directory found", "context error JSON message");
+		assertContains(errJson, '"schema_version": 1', "context error JSON schema_version");
 	}
 
 	static function testRulesParsing():Void {
@@ -561,9 +561,9 @@ class Main {
 		assertContains(human, "Contradictions:\n", "audit human contradictions section");
 
 		final auditJson = renderRulesAuditJson(audit, false);
-		final parsedAudit:Dynamic = Json.parse(auditJson);
-		assertEqual(parsedAudit.total_rules, 2, "audit JSON total_rules");
-		assertEqual(parsedAudit.schema_version, 1, "audit JSON schema_version");
+		assertTrue(JsonValue.parse(auditJson, "audit").match(Success(_)), "audit JSON is valid JSON");
+		assertContains(auditJson, '"total_rules": 2', "audit JSON total_rules");
+		assertContains(auditJson, '"schema_version": 1', "audit JSON schema_version");
 
 		final table = renderTabwriterTable([["  Rule A", "Rule B", "Tension"], ["  a.md", "b.md", "conflict"]], 2, 2);
 		assertContains(table, "  Rule A  Rule B  Tension\n", "tabwriter pads columns with 2 spaces");
@@ -589,11 +589,10 @@ class Main {
 		assertContains(groupHuman, "Created git.md, deleted 2 source files.\n", "group live footer");
 
 		final groupJson = renderRulesCompactGroupJson("git", "# Git\n", 2, true, false);
-		final parsedGroup:Dynamic = Json.parse(groupJson);
-		assertEqual(parsedGroup.group, "git", "group JSON label");
-		assertEqual(parsedGroup.dry_run, true, "group JSON dry_run");
-		assertEqual(parsedGroup.rules, 2, "group JSON rules count");
-		assertEqual(parsedGroup.schema_version, 1, "group JSON schema_version");
+		assertEqual(JsonValue.rawTopLevelString(groupJson, "group"), "git", "group JSON label");
+		assertContains(groupJson, '"dry_run": true', "group JSON dry_run");
+		assertContains(groupJson, '"rules": 2', "group JSON rules count");
+		assertContains(groupJson, '"schema_version": 1', "group JSON schema_version");
 	}
 
 	static function testHelpPages():Void {

@@ -1,5 +1,6 @@
 package beadshx.cli;
 
+import beadshx.cli.InitRunner;
 import beadshx.cli.RulesAnalyzer.AuditResult;
 import beadshx.cli.RulesAnalyzer.RuleFile;
 import beadshx.cli.RulesAnalyzer.auditParsedRules;
@@ -7,8 +8,8 @@ import beadshx.cli.RulesAnalyzer.emptyMissingDirAuditResult;
 import beadshx.cli.RulesAnalyzer.parseRuleContent;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
-import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.store.AtomicFileWriter;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.StoreResult;
 
@@ -98,10 +99,20 @@ final class RulesRunner {
 		@return `null` on success, or error text on write failure.
 	**/
 	public static function writeMergedRule(displayPath:String, directory:String, outName:String, content:String):Null<String> {
+		if (!isSafeRuleFileName(outName))
+			return 'invalid rule filename: ${outName}';
 		final fsDir = resolveFsPath(displayPath, directory);
+		final dirRefusal = InitRunner.refuseSymlink(fsDir);
+		if (dirRefusal != null)
+			return dirRefusal;
 		final outFsPath = FilepathPkg.join(fsDir, outName);
-		final err = OsPkg.writeFile(outFsPath, BytesPkg.newBufferString(content).bytes(), FsPkg.fileMode(RULE_FILE_MODE));
-		return err == null ? null : err.text();
+		final targetRefusal = InitRunner.refuseSymlink(outFsPath);
+		if (targetRefusal != null)
+			return targetRefusal;
+		return switch AtomicFileWriter.writeString(outFsPath, content, RULE_FILE_MODE) {
+			case AtomicWritten: null;
+			case AtomicCreateFailed(message) | AtomicWriteFailed(message) | AtomicFinalizeFailed(message): message;
+		};
 	}
 
 	/**
@@ -113,8 +124,20 @@ final class RulesRunner {
 		@param fileName Source rule filename.
 	**/
 	public static function removeRuleFile(displayPath:String, directory:String, fileName:String):Void {
+		if (!isSafeRuleFileName(fileName))
+			return;
 		final fsDir = resolveFsPath(displayPath, directory);
-		OsPkg.remove(FilepathPkg.join(fsDir, fileName));
+		if (InitRunner.refuseSymlink(fsDir) != null)
+			return;
+		final targetPath = FilepathPkg.join(fsDir, fileName);
+		if (InitRunner.refuseSymlink(targetPath) != null)
+			return;
+		OsPkg.remove(targetPath);
+	}
+
+	/** Rejects empty filenames, path separators, and parent-directory segments. */
+	static function isSafeRuleFileName(name:String):Bool {
+		return name != "" && name != "." && name != ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
 	}
 
 	/** Joins `displayPath` and `fileName` using Go's `filepath.Join` for exact diagnostics. */

@@ -3,6 +3,7 @@ package beadshx.cli;
 import beadshx.config.ConfigKeys.ConfigSetting;
 import beadshx.relation.DependencyRead.compareUtf8;
 import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.store.JsonValue;
 import haxe.Json;
 import haxe.io.Bytes;
 
@@ -636,17 +637,29 @@ function renderPrimeHookJson(content:String):String {
 	@param rawJson Contents of `~/.claude/settings.json`.
 	@return `true` if a beads MCP server entry is present, `false` otherwise.
 **/
+private final MCP_SETTINGS_STRUCT:GoJsonStruct = {
+	packageName: "main",
+	name: "claudeSettings",
+	fields: [{tag: "mcpServers", kind: GoObjectField("map[string]interface{}")}]
+};
+
 function isMcpActiveFromSettingsJson(rawJson:String):Bool {
 	if (rawJson == "")
 		return false;
-	final parsed:Dynamic = try Json.parse(rawJson) catch (_:haxe.Exception) return false;
-	if (parsed == null || !Reflect.isObject(parsed) || Std.isOfType(parsed, Array))
+	final serversRaw = switch decodeGoStruct(rawJson, MCP_SETTINGS_STRUCT) {
+		case GoJsonDecoded(fields): fields.get("mcpServers");
+		case GoJsonFailed(_) | GoJsonUnsupported: null;
+	};
+	if (serversRaw == null)
 		return false;
-	final servers:Dynamic = Reflect.field(parsed, "mcpServers");
-	if (servers == null || !Reflect.isObject(servers) || Std.isOfType(servers, Array))
-		return false;
-	for (key in Reflect.fields(servers)) {
-		if (key.toLowerCase().indexOf("beads") >= 0)
+	final validated = switch JsonValue.parse(serversRaw, "mcpServers") {
+		case Success(v): v;
+		case Failure(_): return false;
+	};
+	for (line in validated.renderHumanLines()) {
+		final trimmed = StringTools.ltrim(line);
+		final colonIdx = trimmed.indexOf(":");
+		if (colonIdx > 0 && trimmed.substr(0, colonIdx).toLowerCase().indexOf("beads") >= 0)
 			return true;
 	}
 	return false;

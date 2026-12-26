@@ -145,16 +145,10 @@ class Main {
 		assertEquals('{\n  "count": 0,\n  "reclaimed": null,\n  "schema_version": 1,\n  "scoped": true\n}\n', emptyScopedJson, "reclaim empty scoped JSON");
 
 		final populatedJson = renderReclaimJson([{id: "bd-1", previousOwner: "alice"}, {id: "bd-2", previousOwner: "bob"}], true);
-		final parsed:Dynamic = Json.parse(populatedJson);
-		assertEquals(2, parsed.count, "reclaim JSON count");
-		assertEquals(true, parsed.scoped, "reclaim JSON scoped");
-		assertEquals(1, parsed.schema_version, "reclaim JSON schema_version");
-		final arr:Array<Dynamic> = parsed.reclaimed;
-		assertEquals(2, arr.length, "reclaim JSON array length");
-		assertEquals("bd-1", arr[0].id, "reclaim JSON entry 0 id");
-		assertEquals("alice", arr[0].previous_owner, "reclaim JSON entry 0 owner");
-		assertEquals("bd-2", arr[1].id, "reclaim JSON entry 1 id");
-		assertEquals("bob", arr[1].previous_owner, "reclaim JSON entry 1 owner");
+		final expectedPopulated = '{\n' + '  "count": 2,\n' + '  "reclaimed": [\n' + '    {\n' + '      "id": "bd-1",\n'
+			+ '      "previous_owner": "alice"\n' + '    },\n' + '    {\n' + '      "id": "bd-2",\n' + '      "previous_owner": "bob"\n' + '    }\n'
+			+ '  ],\n' + '  "schema_version": 1,\n' + '  "scoped": true\n' + '}\n';
+		assertEquals(expectedPopulated, populatedJson, "reclaim populated JSON exact shape");
 	}
 
 	static function testValidationContracts():Void {

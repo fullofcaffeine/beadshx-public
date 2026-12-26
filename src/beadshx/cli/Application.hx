@@ -996,6 +996,11 @@ final class Application {
 			case Create: invocation.create.dryRun;
 			case Import: invocation.importReq.dryRun;
 			case AdminReset: !invocation.resetForce;
+			case RulesCompact: invocation.rulesReq.dryRun;
+			case Delete: invocation.deleteReq.dryRun;
+			case EpicCloseEligible: invocation.epicReq.dryRun;
+			case RenamePrefix: invocation.renamePrefix.dryRun;
+			case Duplicates: invocation.duplicates.dryRun;
 			case _: false;
 		};
 	}
@@ -6082,7 +6087,7 @@ final class Application {
 		final file = invocation.depWrite.file;
 		final content = try {
 			file == "-" ? Sys.stdin().readAll().toString() : sys.io.File.getContent(file);
-		} catch (e:Dynamic) {
+		} catch (e:haxe.Exception) {
 			return runFailure(invocation.output, untypedErrorRespectJson('open dependency file: $e'));
 		};
 
