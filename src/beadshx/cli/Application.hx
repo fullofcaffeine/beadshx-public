@@ -956,9 +956,9 @@ final class Application {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				HooksList | EventsTail | EventsExport | Export | TodoList: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Types |
-				Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick |
-				Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
+				Bootstrap | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll |
+				CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -985,7 +985,7 @@ final class Application {
 				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
 				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import |
 				Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun: false;
+			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap: false;
 		};
 	}
 
@@ -1020,6 +1020,7 @@ final class Application {
 			case GraphCheck: "check";
 			case Graph: "graph";
 			case Blocked: "blocked";
+			case Bootstrap: "bootstrap";
 			case Comments: "comments";
 			case CommentsAdd: "add";
 			case History: "history";
@@ -1029,6 +1030,7 @@ final class Application {
 			case HooksList: "list";
 			case HooksRun: "run";
 			case Import: "import";
+			case Init: "init";
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
@@ -1094,9 +1096,9 @@ final class Application {
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
-			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Hooks | Import | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo | Unclaim | Update |
-				Snapshot | RootHelp | Version | Where:
+			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Bootstrap |
+				Comments | History | Hooks | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo |
+				Unclaim | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1253,7 +1255,8 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Bootstrap | Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Quick | Todo | TodoAdd |
+				TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11364,6 +11367,7 @@ final class Application {
 			case GraphCheck: basicCommandHelp("Check dependency graph integrity", "graph check", "");
 			case Graph: graphHelp();
 			case Blocked: basicCommandHelp("Show blocked issues", "blocked", "      --parent string   Filter to descendants of this bead/epic\n");
+			case Bootstrap: InitView.bootstrapHelp(upstreamGlobalFlags());
 			case Comments: commentsHelp();
 			case CommentsAdd: commentsAddHelp();
 			case Close: closeHelp();
@@ -11375,6 +11379,7 @@ final class Application {
 			case HooksList: hooksListHelp(upstreamGlobalFlags());
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Import: importHelp(upstreamGlobalFlags());
+			case Init: InitView.initHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());

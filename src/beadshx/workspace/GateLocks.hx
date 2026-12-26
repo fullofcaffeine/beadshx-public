@@ -37,6 +37,13 @@ enum GateLockAttempt {
 **/
 interface GateLockPort {
 	function tryShared(path:String):GateLockAttempt;
+
+	/**
+		Creates or opens `path` (`O_CREAT|O_RDWR`, mode `0600`) and takes a
+		non-blocking exclusive advisory lock (`LOCK_EX|LOCK_NB` on Unix,
+		`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY` on Windows).
+	**/
+	function tryExclusive(path:String):GateLockAttempt;
 }
 
 /**
@@ -57,6 +64,11 @@ final class GateLockAccess {
 	public static function tryShared(path:String):GateLockAttempt {
 		return implementation.tryShared(path);
 	}
+
+	/** Tries to acquire an exclusive non-blocking advisory lock on `path`, creating it (`0600`) if absent. */
+	public static function tryExclusive(path:String):GateLockAttempt {
+		return implementation.tryExclusive(path);
+	}
 }
 
 /** Platforms without an installed implementation, which take no lock. */
@@ -64,6 +76,10 @@ private final class UnsupportedGateLocks implements GateLockPort {
 	public function new() {}
 
 	public function tryShared(path:String):GateLockAttempt {
+		return GateLockUnsupported;
+	}
+
+	public function tryExclusive(path:String):GateLockAttempt {
 		return GateLockUnsupported;
 	}
 }

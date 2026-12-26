@@ -94,6 +94,48 @@ extern class WriteTx extends Tx {
 	private function execNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):WriteExecResult;
 }
 
+/** Typed `(*sql.Conn, error)` carrier for `(*sql.DB).Conn` inside the unit of work. */
+@:goNative
+final class WriteConnResult {
+	public final conn:WriteConn;
+	public final error:go.NativeError;
+
+	public function new(conn:WriteConn, error:go.NativeError) {
+		this.conn = conn;
+		this.error = error;
+	}
+}
+
+/**
+	Pinned write-capable `database/sql.Conn` handle, reachable only inside
+	`beadshx.store.uow`. Used by `EmbeddedInitDriver` to keep `USE`, session
+	variables, and multi-statement schema migrations on one physical connection.
+**/
+@:go.import("database/sql")
+@:go.package("sql")
+@:go.name("Conn")
+@:go.struct
+@:goNative
+@:allow(beadshx.store.uow)
+extern class WriteConn {
+	public function new();
+
+	@:go.tupleReturn
+	@:go.name("BeginTx")
+	private function beginWriteTx(context:Context, options:TxOptions):WriteBeginTxResult;
+
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
+
+	@:go.name("Close")
+	private function closeNative():go.NativeError;
+}
+
 /**
 	Write-capable `database/sql.DB` handle, reachable only inside `beadshx.store.uow`.
 	Used by `EmbeddedWriteSession` (`USE`, `SET @@<db>_head_ref`, `BeginTx`) and
@@ -128,6 +170,10 @@ extern class WriteDB {
 	@:go.tupleReturn
 	@:go.name("BeginTx")
 	private function beginWriteTx(context:Context, options:TxOptions):WriteBeginTxResult;
+
+	@:go.tupleReturn
+	@:go.name("Conn")
+	private function connNativeContext(context:Context):WriteConnResult;
 
 	@:go.tupleReturn
 	@:go.name("ExecContext")

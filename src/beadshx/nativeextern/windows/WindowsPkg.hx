@@ -16,11 +16,14 @@ package beadshx.nativeextern.windows;
 @:goNative
 extern class WindowsPkg {
 	@:go.name("O_RDONLY") public static var oRdonly(default, never):Int;
+	@:go.name("O_RDWR") public static var oRdwr(default, never):Int;
+	@:go.name("O_CREAT") public static var oCreat(default, never):Int;
 
 	/** Without it `windows.Open` makes the handle inheritable; Go's `os.OpenFile` always passes it. */
 	@:go.name("O_CLOEXEC") public static var oCloexec(default, never):Int;
 
 	@:go.name("LOCKFILE_FAIL_IMMEDIATELY") public static var lockfileFailImmediately(default, never):go.NativeUint32;
+	@:go.name("LOCKFILE_EXCLUSIVE_LOCK") public static var lockfileExclusiveLock(default, never):go.NativeUint32;
 
 	/** The `syscall.Errno` that `LockFileEx` returns while another process holds a conflicting lock. */
 	@:go.name("ERROR_LOCK_VIOLATION") public static var errorLockViolation(default, never):go.NativeError;

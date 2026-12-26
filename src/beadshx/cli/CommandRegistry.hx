@@ -33,6 +33,7 @@ typedef CommandExtension = {
 **/
 final OWNED_COMMANDS:Array<String> = [
 	"blocked",
+	"bootstrap",
 	"children",
 	"close",
 	"comments",
@@ -70,6 +71,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"hooks uninstall",
 	"import",
 	"info",
+	"init",
 	"label",
 	"label add",
 	"label list",

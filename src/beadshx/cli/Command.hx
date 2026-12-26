@@ -29,6 +29,7 @@ enum Command {
 	GraphCheck;
 	Graph;
 	Blocked;
+	Bootstrap;
 	Comments;
 	CommentsAdd;
 	History;
@@ -38,6 +39,7 @@ enum Command {
 	HooksList;
 	HooksRun;
 	Import;
+	Init;
 	Events;
 	EventsTail;
 	EventsExport;

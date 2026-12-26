@@ -34,6 +34,23 @@ final class UnixGateLocks implements GateLockPort {
 		UnixPkg.close(descriptor);
 		return Errors.matches(lockError, UnixPkg.ewouldblock) ? GateLockBusy : GateLockFailed(lockError.text());
 	}
+
+	/**
+		Acquires a non-blocking exclusive Unix `flock(fd, LOCK_EX|LOCK_NB)` on
+		`path`, creating the gate file (`0600`) if it does not yet exist.
+	**/
+	public function tryExclusive(path:String):GateLockAttempt {
+		final opened = UnixPkg.open(path, UnixPkg.oCreat | UnixPkg.oRdwr | UnixPkg.oCloexec, go.NativeUint32.fromInt(0x180));
+		final openError = opened.value2;
+		if (openError != null)
+			return GateLockOpenFailed(openError.text());
+		final descriptor = opened.value1;
+		final lockError = UnixPkg.flock(descriptor, UnixPkg.lockEx | UnixPkg.lockNb);
+		if (lockError == null)
+			return GateLockHeld(new UnixGateLock(descriptor));
+		UnixPkg.close(descriptor);
+		return Errors.matches(lockError, UnixPkg.ewouldblock) ? GateLockBusy : GateLockFailed(lockError.text());
+	}
 }
 
 /** A held `flock` on one open descriptor. */

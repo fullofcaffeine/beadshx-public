@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 239 |
-| partial | 63 |
+| not_started | 237 |
+| partial | 65 |
 | implemented | 3 |
 
 ### Requirement state
@@ -172,6 +172,7 @@ verification is unknown or blocked:
 
 - `cmd:bd`: `portable-nocgo`
 - `cmd:bd/blocked`: `portable-nocgo`
+- `cmd:bd/bootstrap`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/children`: `portable-nocgo`
 - `cmd:bd/close`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/comments`: `portable-nocgo`
@@ -209,6 +210,7 @@ verification is unknown or blocked:
 - `cmd:bd/hooks/uninstall`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/import`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/info`: `portable-nocgo`
+- `cmd:bd/init`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/label`: `portable-nocgo`
 - `cmd:bd/label/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/label/list`: `portable-nocgo`
@@ -379,7 +381,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/backup/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/batch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/blocked` | no | haxe | partial | D0 | unknown | pass, sampled (27 scenarios) | 17 |
-| `cmd:bd/bootstrap` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/bootstrap` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/branch` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/children` | no | haxe | partial | D0 | unknown | pass, sampled (34 scenarios) | 23 |
 | `cmd:bd/close` | no | haxe | partial | D0 | unknown | unknown | 0 |
@@ -507,7 +509,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/human/stats` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/import` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/info` | no | haxe | partial | D0 | unknown | pass, sampled (119 scenarios) | 20 |
-| `cmd:bd/init` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/init` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/init-safety` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/jira` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/jira/pull` | no | haxe | not_started | D2 | unknown | unknown | 0 |

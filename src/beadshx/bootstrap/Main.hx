@@ -3,6 +3,7 @@ package beadshx.bootstrap;
 import beadshx.store.DarwinProcid;
 import beadshx.store.EmbeddedCgoStore;
 import beadshx.store.EmbeddedStoreAccess;
+import beadshx.store.uow.EmbeddedInitDriver;
 import beadshx.store.LinuxProcid;
 import beadshx.store.WindowsProcid;
 import beadshx.workspace.DarwinKernelPaths;

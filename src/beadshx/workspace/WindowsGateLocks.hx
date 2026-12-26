@@ -41,6 +41,25 @@ final class WindowsGateLocks implements GateLockPort {
 		return Errors.matches(lockError, WindowsPkg.errorLockViolation)
 			|| Errors.matches(lockError, SyscallPkg.ewouldblock) ? GateLockBusy : GateLockFailed(lockError.text());
 	}
+
+	/**
+		Acquires a non-blocking exclusive Windows `LockFileEx` lock on `path`,
+		creating the gate file (`0600`) if it does not yet exist.
+	**/
+	public function tryExclusive(path:String):GateLockAttempt {
+		final opened = WindowsPkg.open(path, WindowsPkg.oCreat | WindowsPkg.oRdwr | WindowsPkg.oCloexec, go.NativeUint32.fromInt(0x180));
+		final openError = opened.value2;
+		if (openError != null)
+			return GateLockOpenFailed(openError.text());
+		final handle = opened.value1;
+		final exclusiveFlags = go.NativeUint32.fromInt(go.NativeUint32.toInt(WindowsPkg.lockfileExclusiveLock) | go.NativeUint32.toInt(WindowsPkg.lockfileFailImmediately));
+		final lockError = WindowsPkg.lockFileEx(handle, exclusiveFlags, go.NativeUint32.fromInt(0), MathPkg.maxUint32, MathPkg.maxUint32, new Overlapped());
+		if (lockError == null)
+			return GateLockHeld(new WindowsGateLock(handle));
+		WindowsPkg.closeHandle(handle);
+		return Errors.matches(lockError, WindowsPkg.errorLockViolation)
+			|| Errors.matches(lockError, SyscallPkg.ewouldblock) ? GateLockBusy : GateLockFailed(lockError.text());
+	}
 }
 
 /** A held `LockFileEx` lock on one open handle. */

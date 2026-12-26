@@ -49,6 +49,13 @@ extern class OsPkg {
 	/** `os.TempDir`: TMPDIR on Unix, or `/tmp` when it is empty. */
 	@:go.name("TempDir") public static function tempDir():String;
 
+	/** `os.Getwd`: returns a rooted path name corresponding to the current directory. */
+	@:go.tupleReturn
+	@:go.name("Getwd") public static function getwd():PathResult;
+
+	/** `os.Getpid`: returns the process id of the caller. */
+	@:go.name("Getpid") public static function getpid():Int;
+
 	@:go.tupleReturn
 	@:go.name("UserHomeDir") public static function userHomeDir():PathResult;
 
@@ -85,6 +92,10 @@ extern class OsPkg {
 	@:go.valueArgs("2")
 	@:go.name("WriteFile") public static function writeFile(name:String, data:go.NativeSlice<go.NativeByte>, perm:FileMode):Null<go.NativeError>;
 
+	/** `os.Chmod`: changes the mode of the named file to `mode`. */
+	@:go.valueArgs("1")
+	@:go.name("Chmod") public static function chmod(name:String, mode:FileMode):Null<go.NativeError>;
+
 	/** `os.Chtimes`: changes access and modification times of the named file. */
 	@:go.valueArgs("1,2")
 	@:go.name("Chtimes") public static function chtimes(name:String, atime:Time, mtime:Time):Null<go.NativeError>;
@@ -105,6 +116,9 @@ extern class OsPkg {
 	@:go.name("Interrupt") public static var interrupt(default, never):Signal;
 
 	@:go.name("IsNotExist") public static function isNotExist(error:go.NativeError):Bool;
+
+	/** `os.IsPermission`: reports whether `error` indicates that permission is denied. */
+	@:go.name("IsPermission") public static function isPermission(error:go.NativeError):Bool;
 
 	/** On Unix this always succeeds without touching the process; `Process.signal` then probes it. */
 	@:go.tupleReturn
