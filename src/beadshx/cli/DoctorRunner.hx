@@ -2,6 +2,7 @@ package beadshx.cli;
 
 import beadshx.cli.DoctorRules.ArtifactFinding;
 import beadshx.cli.DoctorRules.ArtifactReport;
+import beadshx.config.ConfigProbes;
 import beadshx.config.ConfigShow.readLegacyConfigFields;
 import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.config.LayeredConfig;
@@ -10,6 +11,7 @@ import beadshx.git.GoGitHistory;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.StoreResult;
 import beadshx.workspace.BeadsDirSearch;
@@ -263,6 +265,73 @@ final class DoctorRunner {
 	/** Opens a bounded git history reader at `repoPath` for `conventions.orphans`, or `null` outside git. */
 	public static function openGitHistoryForPath(repoPath:String):Null<GitRepositoryHistory> {
 		return new GoGitHistory().openRepository(repoPath);
+	}
+
+	/**
+		Reports whether `beadsDir` contains an existing Dolt database directory
+		(honoring `dolt_data_dir` in `metadata.json`), matching `fix.hasDoltDir`
+		(`cmd/bd/doctor/fix/artifacts.go:94-97`).
+
+		@param beadsDir Resolved `.beads` directory path.
+		@return `true` when the configured Dolt directory exists on disk.
+	**/
+	public static function hasDoltDir(beadsDir:String):Bool {
+		final doltDir = switch readMetadataFields(beadsDir) {
+			case MetadataFields(fields): ConfigProbes.doltDirectory(beadsDir, fields);
+			case _: FilepathPkg.join(beadsDir, "dolt");
+		};
+		return isExistingDir(doltDir);
+	}
+
+	/**
+		Reports whether the workspace at `absPath` is configured in stealth
+		(`no-git-ops`) mode (`isStealthRepo`, `cmd/bd/doctor_fix.go:278`).
+
+		@param absPath Absolute target workspace path.
+		@return `true` when `no-git-ops` is enabled in workspace config.
+	**/
+	public static function isStealthRepo(absPath:String):Bool {
+		final beadsDir = resolveBeadsDirForRepo(absPath);
+		if (!isExistingDir(beadsDir))
+			return false;
+		return LayeredConfig.forWorkspace(beadsDir).getBool("no-git-ops");
+	}
+
+	/**
+		Returns the current UTC timestamp formatted in RFC 3339 for `--json` and
+		`--output` diagnostic reports (`cmd/bd/doctor.go:308`).
+
+		@return UTC RFC 3339 timestamp string.
+	**/
+	public static function nowUtcRfc3339():String {
+		return TimePkg.now().utc().format("2006-01-02T15:04:05Z07:00");
+	}
+
+	/**
+		Returns the normalized host OS label for `platform.os_arch` in `--json`
+		and `--output` diagnostics (`cmd/bd/doctor/perf.go:29`).
+
+		@return Platform string such as `"darwin"` / `"linux"` / `"windows"`.
+	**/
+	public static function platformOsArch():String {
+		return switch Sys.systemName() {
+			case "Mac": "darwin";
+			case "Linux": "linux";
+			case "Windows": "windows";
+			case other: other.toLowerCase();
+		};
+	}
+
+	/**
+		Resolves the target file path for `.beads/pollution-backup.jsonl`,
+		honoring `-C`/`--directory` when supplied.
+
+		@param directory Global `-C`/`--directory` flag value, or `""`.
+		@return Path to write `pollution-backup.jsonl`.
+	**/
+	public static function resolvePollutionBackupPath(directory:String):String {
+		final trimmed = goTrimSpace(directory);
+		return trimmed != "" ? FilepathPkg.join(trimmed, ".beads", "pollution-backup.jsonl") : ".beads/pollution-backup.jsonl";
 	}
 
 	/** Recursive directory walker matching `filepath.Walk` in `ScanForArtifacts`. */

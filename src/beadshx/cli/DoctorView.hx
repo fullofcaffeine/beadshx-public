@@ -382,10 +382,11 @@ final class DoctorView {
 		`writeRenderedJsonStdout`.
 
 		@param report Scanned classic artifact report.
+		@param alwaysDetailed When `true` (post-`--clean` re-scan), emits all summary keys even if `totalCount == 0` with `"findings": null`.
 		@return Pretty-printed JSON object in Go alphabetical map key order with `"schema_version": 1`.
 	**/
-	public static function renderArtifactsJson(report:ArtifactReport):String {
-		if (report.totalCount == 0) {
+	public static function renderArtifactsJson(report:ArtifactReport, alwaysDetailed:Bool = false):String {
+		if (report.totalCount == 0 && !alwaysDetailed) {
 			return renderCatalogJson(JsonObject([field("schema_version", JsonNumber("1")), field("total_count", JsonNumber("0"))]));
 		}
 		final findings = new Array<CatalogJson>();
@@ -399,9 +400,10 @@ final class DoctorView {
 				]));
 			}
 		}
+		final encodedFindings:CatalogJson = findings.length == 0 ? JsonNumber("null") : JsonList(findings);
 		return renderCatalogJson(JsonObject([
 			field("cruft_beads_dirs", JsonNumber('${report.cruftBeadsDirs.length}')),
-			field("findings", JsonList(findings)),
+			field("findings", encodedFindings),
 			field("redirect_issues", JsonNumber('${report.redirectIssues.length}')),
 			field("safe_delete_count", JsonNumber('${report.safeDeleteCount}')),
 			field("schema_version", JsonNumber("1")),
@@ -501,13 +503,14 @@ final class DoctorView {
 	}
 
 	/**
-		Renders human-readable output for `bd doctor --check=pollution` in
-		read-only mode (`cmd/bd/doctor_pollution.go:39-111`).
+		Renders human-readable output for `bd doctor --check=pollution`
+		(`cmd/bd/doctor_pollution.go:39-111`).
 
 		@param results Flagged pollution findings.
+		@param showCleanHint Whether to append the `--clean` hint (true in read-only mode, false when `--clean` is active).
 		@return Complete stdout text ending with `\n`.
 	**/
-	public static function renderPollutionHuman(results:Array<PollutionResult>):String {
+	public static function renderPollutionHuman(results:Array<PollutionResult>, showCleanHint:Bool = true):String {
 		if (results.length == 0)
 			return "No test pollution detected!\n";
 		final split = DoctorRules.splitPollutionByConfidence(results);
@@ -531,7 +534,8 @@ final class DoctorView {
 			}
 			out.add('  (Total: ${split.medium.length} issues)\n\n');
 		}
-		out.add("Run 'bd doctor --check=pollution --clean' to delete these issues (with confirmation).\n");
+		if (showCleanHint)
+			out.add("Run 'bd doctor --check=pollution --clean' to delete these issues (with confirmation).\n");
 		return out.toString();
 	}
 

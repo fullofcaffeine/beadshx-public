@@ -123,7 +123,7 @@ typedef DoctorRouteInput = {
 	final migration:String;
 }
 
-/** Execution route decided by `DoctorRules.resolveRoute`. */
+/** Execution route decided by `DoctorRules.resolveRoute` (Slice 1 compatibility contract). */
 enum DoctorRoute {
 	RouteProxiedUnsupported;
 	RouteOrchestratorFixRefusal;
@@ -135,6 +135,24 @@ enum DoctorRoute {
 	RoutePollution(clean:Bool, yes:Bool);
 	RouteUnknownCheck(name:String);
 	RouteInvalidMigration(phase:String);
+}
+
+/** Full execution route decided by `DoctorRules.resolveExecutionRoute` (Slice 2). */
+enum DoctorExecutionRoute {
+	ExecProxiedUnsupported;
+	ExecOrchestratorFixRefusal;
+	ExecCheckHealth;
+	ExecEmbeddedUnsupported(commandLabel:String);
+	ExecArtifacts(clean:Bool, yes:Bool);
+	ExecConventions;
+	ExecPollution(clean:Bool, yes:Bool);
+	ExecValidate;
+	ExecDeep;
+	ExecServerHealth;
+	ExecFullDiagnostics;
+	ExecServerUnavailable(featureLabel:String);
+	ExecUnknownCheck(name:String);
+	ExecInvalidMigration(phase:String);
 }
 
 /**
@@ -230,6 +248,50 @@ final class DoctorRules {
 			};
 		}
 		return RouteServerSlice2Unavailable("doctor");
+	}
+
+	/**
+		Decides the full Slice 2 `bd doctor` execution route matching
+		`cmd/bd/doctor.go:221-298`, preserving the exact embedded-mode unsupported
+		gate (`code: "embedded_unsupported"`, exit 0) while dispatching server-mode
+		`--check=validate`, `--deep`, `--server`, and full `bd doctor` (`--fix`,
+		`--dry-run`, `--agent`, `--output`).
+
+		@param input Parsed flags and resolved workspace mode facts.
+		@return Exact `DoctorExecutionRoute` to execute.
+	**/
+	public static function resolveExecutionRoute(input:DoctorRouteInput):DoctorExecutionRoute {
+		if (input.proxiedServer)
+			return ExecProxiedUnsupported;
+		if (input.fix && input.orchestratorRoot)
+			return ExecOrchestratorFixRefusal;
+		if (input.checkHealth)
+			return ExecCheckHealth;
+		if (input.perf)
+			return input.embeddedMode ? ExecEmbeddedUnsupported("doctor --perf") : ExecServerUnavailable("doctor --perf");
+		if (input.checkFlag != "") {
+			return switch validateCheckFlag(input.checkFlag) {
+				case CheckValid(CheckArtifacts): ExecArtifacts(input.clean, input.yes);
+				case CheckValid(CheckConventions): ExecConventions;
+				case CheckValid(CheckPollution): ExecPollution(input.clean, input.yes);
+				case CheckValid(CheckValidate):
+					input.embeddedMode ? ExecEmbeddedUnsupported("doctor --check=validate") : ExecValidate;
+				case CheckUnknown(raw): ExecUnknownCheck(raw);
+			};
+		}
+		if (input.embeddedMode)
+			return ExecEmbeddedUnsupported("doctor");
+		if (input.deep)
+			return ExecDeep;
+		if (input.server)
+			return ExecServerHealth;
+		if (input.migration != "") {
+			return switch validateMigrationPhase(input.migration) {
+				case MigrationPhaseInvalid(raw): ExecInvalidMigration(raw);
+				case MigrationPhaseValid(phase): ExecServerUnavailable('doctor --migration=${phase}');
+			};
+		}
+		return ExecFullDiagnostics;
 	}
 
 	/**

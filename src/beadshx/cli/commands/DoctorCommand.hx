@@ -1,12 +1,17 @@
 package beadshx.cli.commands;
 
 import beadshx.cli.Command;
+import beadshx.cli.DoctorFixRules;
+import beadshx.cli.DoctorFixRunner;
 import beadshx.cli.DoctorRules;
 import beadshx.cli.DoctorRules.ConventionsLintInput;
 import beadshx.cli.DoctorRules.DoctorCheck;
 import beadshx.cli.DoctorRules.DoctorOrphanCandidate;
 import beadshx.cli.DoctorRules.PollutionIssueInput;
 import beadshx.cli.DoctorRunner;
+import beadshx.cli.DoctorServerChecks;
+import beadshx.cli.DoctorServerView;
+import beadshx.cli.DoctorServerView.DoctorDiagnosticResult;
 import beadshx.cli.DoctorView;
 import beadshx.cli.InfoChanges;
 import beadshx.cli.Invocation;
@@ -15,6 +20,7 @@ import beadshx.config.LayeredConfig;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.DiagnosticCode;
+import beadshx.store.IssueListItem;
 import beadshx.store.IssueListRequest;
 import beadshx.store.IssueQueryPort;
 import beadshx.store.IssueSearchResult.SearchFollowUps;
@@ -82,10 +88,10 @@ final class DoctorCommand implements CommandGroupSpec {
 				return ctx.runFailure(Human, handleError(StorageConfigUnreadable, CauseMessage(message)));
 		}
 
-		// 3. Detect storage mode & route (`doctor.go:221-295`).
+		// 3. Detect storage mode & route (`doctor.go:221-298`).
 		final storageMode = DoctorRunner.detectStorageMode(invocation.directory, invocation.databasePath);
 		final orchestratorRoot = req.fix && DoctorRunner.isOrchestratorRoot(absPath);
-		final route = DoctorRules.resolveRoute({
+		final route = DoctorRules.resolveExecutionRoute({
 			proxiedServer: storageMode.proxiedServer,
 			embeddedMode: storageMode.embeddedMode,
 			orchestratorRoot: orchestratorRoot,
@@ -101,33 +107,41 @@ final class DoctorCommand implements CommandGroupSpec {
 		});
 
 		return switch route {
-			case RouteProxiedUnsupported:
+			case ExecProxiedUnsupported:
 				ctx.output.writeStderr(DoctorView.renderProxiedServerUnsupportedNote());
 				0;
-			case RouteOrchestratorFixRefusal:
+			case ExecOrchestratorFixRefusal:
 				ctx.output.writeStderr(DoctorView.renderErrorWithHintStderr("refusing to run 'bd doctor --fix' at orchestrator workspace root",
 					"Run the orchestrator's doctor command from workspace root, or run 'bd doctor --fix' inside a specific project clone", jsonMode, envelope));
 				1;
-			case RouteCheckHealth:
-				runCheckHealth(ctx, invocation, absPath);
-			case RouteEmbeddedUnsupported(commandLabel):
+			case ExecCheckHealth:
+				runCheckHealth(ctx, invocation, absPath, storageMode.embeddedMode);
+			case ExecEmbeddedUnsupported(commandLabel):
 				emitEmbeddedUnsupported(ctx, commandLabel, jsonMode || req.agent, envelope);
 				0;
-			case RouteUnknownCheck(raw):
+			case ExecUnknownCheck(raw):
 				ctx.output.writeStderr(DoctorView.renderErrorWithHintStderr('unknown check ${DoctorRules.goQuotePure(raw)}',
 					"Available checks: artifacts, conventions, pollution, validate", jsonMode, envelope));
 				1;
-			case RouteInvalidMigration(phase):
+			case ExecInvalidMigration(phase):
 				ctx.runFailure(Human,
 					handleError(UsageInvalidFlagValue, CauseMessage('invalid migration phase ${DoctorRules.goQuotePure(phase)} (use \'pre\' or \'post\')')));
-			case RouteServerSlice2Unavailable(featureLabel):
+			case ExecServerUnavailable(featureLabel):
 				ctx.runFailure(invocation.output, ctx.unavailableInBuild('${featureLabel} is not available yet for server-mode workspaces in this build'));
-			case RouteArtifacts(clean, _):
-				runArtifactsCheck(ctx, invocation, absPath, clean);
-			case RouteConventions:
+			case ExecArtifacts(clean, yes):
+				runArtifactsCheck(ctx, invocation, absPath, clean, yes);
+			case ExecConventions:
 				runConventionsCheck(ctx, invocation, absPath);
-			case RoutePollution(clean, _):
-				runPollutionCheck(ctx, invocation, clean);
+			case ExecPollution(clean, yes):
+				runPollutionCheck(ctx, invocation, clean, yes);
+			case ExecValidate:
+				runValidateCheck(ctx, invocation, absPath);
+			case ExecDeep:
+				runDeepValidation(ctx, invocation, absPath);
+			case ExecServerHealth:
+				runServerHealth(ctx, invocation, absPath);
+			case ExecFullDiagnostics:
+				runFullDiagnostics(ctx, invocation, absPath);
 		};
 	}
 
@@ -140,25 +154,36 @@ final class DoctorCommand implements CommandGroupSpec {
 	}
 
 	/**
-		Executes `bd doctor --check-health` using the hook-only fallback
+		Executes `bd doctor --check-health` using the hook-only fallback in
+		embedded mode and adding server-mode version/hint lookup when configured
 		(`cmd/bd/doctor_health.go:21-78`, `cmd/bd/doctor/quick.go:15-74`).
 	**/
-	function runCheckHealth(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+	function runCheckHealth(ctx:CommandContext, invocation:Invocation, absPath:String, embeddedMode:Bool):Int {
 		if (!DoctorRunner.hasBeadsDirForRepo(absPath))
 			return 0;
-		final issue = DoctorRunner.checkHooksQuick(invocation.directory, InfoChanges.currentVersion);
-		if (issue == "")
+		final issues = new Array<String>();
+		if (!embeddedMode) {
+			final extras = DoctorServerChecks.checkHealthServerExtras(DoctorRunner.resolveBeadsDirForRepo(absPath), InfoChanges.currentVersion);
+			if (extras.suppressed)
+				return 0;
+			if (extras.versionIssue != "")
+				issues.push(extras.versionIssue);
+		}
+		final hookIssue = DoctorRunner.checkHooksQuick(invocation.directory, InfoChanges.currentVersion);
+		if (hookIssue != "")
+			issues.push(hookIssue);
+		if (issues.length == 0)
 			return 0;
-		ctx.output.writeStderr(DoctorView.renderCheckHealthHint([issue]));
+		ctx.output.writeStderr(DoctorView.renderCheckHealthHint(issues));
 		return 1;
 	}
 
 	/**
-		Executes read-only `bd doctor --check=artifacts` (`cmd/bd/doctor_artifacts.go`).
-		Fails closed honestly if `--clean` is requested when deletable artifacts exist.
+		Executes `bd doctor --check=artifacts [--clean] [--yes]`
+		(`cmd/bd/doctor_artifacts.go:14-130`, `cmd/bd/doctor/fix/artifacts.go`).
 	**/
-	function runArtifactsCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool):Int {
-		final report = switch DoctorRunner.scanForArtifacts(absPath) {
+	function runArtifactsCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool):Int {
+		var report = switch DoctorRunner.scanForArtifacts(absPath) {
 			case Failure(message):
 				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('scanning artifacts: ${message}')));
 			case Success(value):
@@ -167,18 +192,48 @@ final class DoctorCommand implements CommandGroupSpec {
 
 		if (report.totalCount == 0) {
 			if (invocation.output == Json)
-				return ctx.writeRenderedJsonStdout(Success(DoctorView.renderArtifactsJson(report)));
+				return ctx.writeRenderedJsonStdout(Success(DoctorView.renderArtifactsJson(report, false)));
 			ctx.output.writeStdout(DoctorView.renderArtifactsHuman(report, ctx.terminalStyles()));
 			return 0;
 		}
 
-		if (clean && report.safeDeleteCount > 0)
-			return ctx.runFailure(invocation.output, ctx.unavailableInBuild("doctor --check=artifacts --clean is not available yet in this build"));
+		if (invocation.output == Json) {
+			// GH#2438: --json + --clean skips interactive prompt, cleans safe artifacts, then re-scans.
+			if (clean && report.safeDeleteCount > 0) {
+				switch DoctorFixRunner.cleanClassicArtifacts(absPath, ctx.output.writeStdout) {
+					case Failure(message):
+						return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('during cleanup: ${message}')));
+					case Success(_):
+				}
+				report = switch DoctorRunner.scanForArtifacts(absPath) {
+					case Failure(message):
+						return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('re-scanning artifacts: ${message}')));
+					case Success(value):
+						value;
+				};
+			}
+			return ctx.writeRenderedJsonStdout(Success(DoctorView.renderArtifactsJson(report, true)));
+		}
 
-		if (invocation.output == Json)
-			return ctx.writeRenderedJsonStdout(Success(DoctorView.renderArtifactsJson(report)));
 		ctx.output.writeStdout(DoctorView.renderArtifactsHuman(report, ctx.terminalStyles(), clean));
-		return 0;
+		if (!clean || report.safeDeleteCount == 0)
+			return 0;
+
+		if (!yes) {
+			ctx.output.writeStdout(DoctorServerView.renderArtifactsCleanPrompt(report.safeDeleteCount));
+			final response = DoctorFixRunner.readLineFromStdin();
+			if (response == null || !DoctorFixRules.isConfirmCleanAccepted(response)) {
+				ctx.output.writeStdout("Canceled.\n");
+				return 0;
+			}
+		}
+
+		return switch DoctorFixRunner.cleanClassicArtifacts(absPath, ctx.output.writeStdout) {
+			case Failure(message):
+				ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('during cleanup: ${message}')));
+			case Success(_):
+				0;
+		};
 	}
 
 	/**
@@ -293,11 +348,15 @@ final class DoctorCommand implements CommandGroupSpec {
 	}
 
 	/**
-		Executes read-only `bd doctor --check=pollution` (`cmd/bd/doctor_pollution.go`,
-		`cmd/bd/detect_pollution.go`). Fails closed honestly if `--clean` is requested
-		when polluted issues are found.
+		Executes `bd doctor --check=pollution [--clean] [--yes]`
+		(`cmd/bd/doctor_pollution.go:16-142`, `cmd/bd/detect_pollution.go`).
+
+		Preserves upstream's JSON quirk: `--json` returns immediately BEFORE
+		cleaning even when `--clean` is passed. In human mode with `--clean`,
+		prompts `[y/N]` unless `--yes`, backs up detected issues to
+		`.beads/pollution-backup.jsonl`, and deletes via `EmbeddedWriteAccess.runTx`.
 	**/
-	function runPollutionCheck(ctx:CommandContext, invocation:Invocation, clean:Bool):Int {
+	function runPollutionCheck(ctx:CommandContext, invocation:Invocation, clean:Bool, yes:Bool):Int {
 		if (DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
 			return ctx.runFailure(Human,
 				handleError(NotFoundWorkspace, CauseMessage("no beads database found.\nHint: run 'bd init' to create a database in the current directory")));
@@ -322,17 +381,20 @@ final class DoctorCommand implements CommandGroupSpec {
 					page.items;
 			};
 
-			final inputs:Array<PollutionIssueInput> = [
-				for (item in allIssues)
-					{
-						id: item.id,
-						title: item.title,
-						description: item.description,
-						createdAt: item.createdAt
-					}
-			];
+			final byId = new Map<String, IssueListItem>();
+			final inputs = new Array<PollutionIssueInput>();
+			for (item in allIssues) {
+				byId.set(item.id, item);
+				inputs.push({
+					id: item.id,
+					title: item.title,
+					description: item.description,
+					createdAt: item.createdAt
+				});
+			}
 			final polluted = DoctorRules.detectTestPollution(inputs);
 
+			// Upstream quirk (`cmd/bd/doctor_pollution.go:62-81`): --json returns without cleaning.
 			if (invocation.output == Json)
 				return ctx.writeRenderedJsonStdout(Success(DoctorView.renderPollutionJson(polluted)));
 
@@ -341,12 +403,152 @@ final class DoctorCommand implements CommandGroupSpec {
 				return 0;
 			}
 
-			if (clean)
-				return ctx.runFailure(invocation.output, ctx.unavailableInBuild("doctor --check=pollution --clean is not available yet in this build"));
+			ctx.output.writeStdout(DoctorView.renderPollutionHuman(polluted, !clean));
+			if (!clean)
+				return 0;
 
-			ctx.output.writeStdout(DoctorView.renderPollutionHuman(polluted));
+			if (!yes) {
+				ctx.output.writeStdout(DoctorServerView.renderPollutionCleanPrompt(polluted.length));
+				final response = DoctorFixRunner.readLineFromStdin();
+				if (response == null || !DoctorFixRules.isConfirmCleanAccepted(response)) {
+					ctx.output.writeStdout("Canceled.\n");
+					return 0;
+				}
+			}
+
+			final backupDisplayPath = ".beads/pollution-backup.jsonl";
+			final backupDiskPath = DoctorRunner.resolvePollutionBackupPath(invocation.directory);
+			final pollutedItems = new Array<IssueListItem>();
+			final pollutedIds = new Array<String>();
+			for (entry in polluted) {
+				pollutedIds.push(entry.id);
+				final item = byId.get(entry.id);
+				if (item != null)
+					pollutedItems.push(item);
+			}
+
+			switch DoctorFixRunner.backupPollutedIssues(backupDiskPath, pollutedItems) {
+				case Failure(message):
+					return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('backing up issues: ${message}')));
+				case Success(_):
+			}
+			ctx.output.writeStdout('Backed up ${polluted.length} issues to ${backupDisplayPath}\n');
+			ctx.output.writeStdout('\nDeleting ${polluted.length} issues...\n');
+
+			if (location.proxiedServer || ctx.opensServerStore(location)) {
+				return ctx.runFailure(Human,
+					ctx.unavailableInBuild("doctor --check=pollution --clean deletion requires embedded Dolt or writable server transport"));
+			}
+			final cfg = LayeredConfig.forWorkspace(location.path);
+			final commitNow = ctx.shouldAutoCommitEmbedded(invocation, cfg);
+			final deleted = DoctorFixRunner.deletePollutedIssuesEmbedded(location.path, location.databaseName, pollutedIds, commitNow, ctx.output.writeStderr);
+			ctx.output.writeStdout(DoctorServerView.renderPollutionCleanSummary(deleted, backupDisplayPath, ctx.terminalStyles()));
 			return 0;
 		});
+	}
+
+	/** Executes server-mode `bd doctor --server` (`cmd/bd/doctor_health.go:104-123`). */
+	function runServerHealth(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+		final result = DoctorServerChecks.runServerHealthChecks(absPath);
+		if (invocation.output == Json)
+			ctx.output.writeStdout(DoctorServerView.renderServerHealthJson(result));
+		else
+			ctx.output.writeStdout(DoctorServerView.renderServerHealthHuman(result, ctx.terminalStyles()));
+		return result.overallOk ? 0 : 1;
+	}
+
+	/** Executes server-mode `bd doctor --check=validate [--fix]` (`cmd/bd/doctor_validate.go`). */
+	function runValidateCheck(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+		final req = invocation.doctorReq;
+		var entries = DoctorServerChecks.collectValidateChecks(absPath, req.orchestrator, req.orchestratorDuplicatesThreshold);
+		if (req.fix) {
+			DoctorFixRunner.applyValidateFixes(absPath, entries, req.yes, req.verbose, ctx.output, ctx.terminalStyles());
+			entries = DoctorServerChecks.collectValidateChecks(absPath, req.orchestrator, req.orchestratorDuplicatesThreshold);
+		}
+		final overallOk = DoctorServerView.validateOverallOk(entries);
+		if (invocation.output == Json) {
+			final writeRc = ctx.writeRenderedJsonStdout(Success(DoctorServerView.renderValidateJson(absPath, entries, ctx.output.usesJsonEnvelope())));
+			if (writeRc != 0)
+				return writeRc;
+			return overallOk ? 0 : 1;
+		}
+		ctx.output.writeStdout(DoctorServerView.renderValidateHuman(entries, ctx.terminalStyles(), req.fix));
+		return overallOk ? 0 : 1;
+	}
+
+	/** Executes server-mode `bd doctor --deep` (`cmd/bd/doctor_health.go:81-101`). */
+	function runDeepValidation(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+		ctx.output.writeStdout(DoctorServerView.renderDeepValidationBanner());
+		final result = DoctorServerChecks.runDeepValidation(absPath);
+		if (invocation.output == Json)
+			ctx.output.writeStdout(DoctorServerView.renderDeepValidationJson(result));
+		else
+			ctx.output.writeStdout(DoctorServerView.renderDeepValidationHuman(result));
+		return result.overallOk ? 0 : 1;
+	}
+
+	/**
+		Executes full server-mode `bd doctor [--dry-run] [--fix] [--output <file>] [--agent]`
+		(`cmd/bd/doctor.go:297-339`).
+	**/
+	function runFullDiagnostics(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+		final req = invocation.doctorReq;
+		final jsonMode = invocation.output == Json;
+		final skipNetwork = jsonMode || !ctx.output.isStdoutTerminal();
+		var result:DoctorDiagnosticResult = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork);
+
+		if (req.dryRun) {
+			ctx.output.writeStdout(DoctorFixRules.renderDryRunPlan(result.checks, ctx.terminalStyles()));
+		} else if (req.fix) {
+			DoctorFixRunner.applyFixes(absPath, result.checks, {
+				yes: req.yes,
+				interactive: req.interactive,
+				verbose: req.verbose,
+				fixChildParent: req.fixChildParent
+			}, ctx.output, ctx.terminalStyles());
+			ctx.output.writeStdout("\nVerifying fixes...\n");
+			result = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork);
+		}
+
+		if (req.outputPath != "" || jsonMode) {
+			result = {
+				path: result.path,
+				checks: result.checks,
+				overallOk: result.overallOk,
+				cliVersion: result.cliVersion,
+				timestamp: DoctorRunner.nowUtcRfc3339(),
+				platform: DoctorServerChecks.collectPlatformInfo(absPath),
+				suppressedCount: result.suppressedCount
+			};
+		}
+
+		if (req.outputPath != "") {
+			switch DoctorServerChecks.exportDiagnosticsFile(req.outputPath, DoctorServerView.renderDoctorExportJson(result)) {
+				case Failure(message):
+					return ctx.runFailure(Human, handleError(StorageWriteFailed, CauseMessage('failed to export diagnostics: ${message}')));
+				case Success(_):
+					ctx.output.writeStdout('✓ Diagnostics exported to ${req.outputPath}\n');
+			}
+		}
+
+		if (req.agent) {
+			final agentResult = DoctorServerView.buildAgentResult(result);
+			if (jsonMode) {
+				final rc = ctx.writeRenderedJsonStdout(Success(DoctorServerView.renderAgentResultJson(agentResult, ctx.output.usesJsonEnvelope())));
+				if (rc != 0)
+					return rc;
+			} else {
+				ctx.output.writeStdout(DoctorServerView.renderAgentDiagnosticsHuman(agentResult));
+			}
+		} else if (jsonMode) {
+			final rc = ctx.writeRenderedJsonStdout(Success(DoctorServerView.renderDoctorResultJson(result, ctx.output.usesJsonEnvelope())));
+			if (rc != 0)
+				return rc;
+		} else if (req.outputPath == "") {
+			ctx.output.writeStdout(DoctorServerView.renderDoctorHuman(result, req.verbose, ctx.terminalStyles()));
+		}
+
+		return result.overallOk ? 0 : 1;
 	}
 
 	/** Builds a clean `IssueListRequest` for doctor's unfiltered / status-only `SearchIssues` reads. */
