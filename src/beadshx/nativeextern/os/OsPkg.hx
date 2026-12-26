@@ -109,9 +109,6 @@ extern class OsPkg {
 	/** `os.RemoveAll`: removes `path` and any children it contains. */
 	@:go.name("RemoveAll") public static function removeAll(path:String):Null<go.NativeError>;
 
-	/** `os.Getpid`: returns the process ID of the caller. */
-	@:go.name("Getpid") public static function getpid():Int;
-
 	@:go.tupleReturn
 	@:go.name("Hostname") public static function hostname():PathResult;
 
