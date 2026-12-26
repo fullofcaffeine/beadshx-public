@@ -1,0 +1,751 @@
+import beadshx.cli.ServeRules.ERR_DOLT_KILLALL_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_DOLT_SET_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_DOLT_START_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_DOLT_STOP_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_DOLT_TEST_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_SERVE_EMBEDDED;
+import beadshx.cli.ServeRules.ERR_SERVE_READONLY;
+import beadshx.cli.ServeRules.buildHostPolicy;
+import beadshx.cli.ServeRules.checkProjectStamp;
+import beadshx.cli.ServeRules.constantTimeEqualStrings;
+import beadshx.cli.ServeRules.decodeCursorToken;
+import beadshx.cli.ServeRules.doltKillallHelp;
+import beadshx.cli.ServeRules.doltSetHelp;
+import beadshx.cli.ServeRules.doltStartHelp;
+import beadshx.cli.ServeRules.doltStopHelp;
+import beadshx.cli.ServeRules.doltTestHelp;
+import beadshx.cli.ServeRules.encodeCursorToken;
+import beadshx.cli.ServeRules.extractBearerCredential;
+import beadshx.cli.ServeRules.firstUnknownQueryParam;
+import beadshx.cli.ServeRules.hashTokenLinesSha256;
+import beadshx.cli.ServeRules.hostOnly;
+import beadshx.cli.ServeRules.hostPolicyAllows;
+import beadshx.cli.ServeRules.ipEquals;
+import beadshx.cli.ServeRules.isJsonContentType;
+import beadshx.cli.ServeRules.parseCustomMethodSegment;
+import beadshx.cli.ServeRules.parseNumericIp;
+import beadshx.cli.ServeRules.parseRawQueryString;
+import beadshx.cli.ServeRules.parseTokenLines;
+import beadshx.cli.ServeRules.problemAlreadyClaimed;
+import beadshx.cli.ServeRules.problemBusy;
+import beadshx.cli.ServeRules.problemDbUnavailable;
+import beadshx.cli.ServeRules.problemUnauthenticated;
+import beadshx.cli.ServeRules.renderContextJson;
+import beadshx.cli.ServeRules.renderHealthJson;
+import beadshx.cli.ServeRules.renderPostureWarning;
+import beadshx.cli.ServeRules.renderServeProblemJson;
+import beadshx.cli.ServeRules.serveHelp;
+import beadshx.cli.ServeRules.slice1Capabilities;
+import beadshx.cli.ServeRules.splitHostPortPure;
+import beadshx.cli.ServeRules.validateAllowedHost;
+import beadshx.cli.ServeRules.validateAuthPosture;
+import beadshx.cli.ServeRules.validateBindAddr;
+import beadshx.cli.ServeRules.validateClaimActorProblem;
+import beadshx.cli.ServeRules.validateIssuePathId;
+import beadshx.cli.ServeRules.verifyBearerTokenAgainstDigests;
+import beadshx.cli.TerminalStyles;
+import beadshx.cli.commands.DoltServerCommand;
+import beadshx.cli.commands.ServeCommand;
+import beadshx.store.DoltServerLifecycle;
+import beadshx.store.ProxiedControlClient;
+import beadshx.store.WriteTransportAccess;
+import haxe.Json;
+
+private final class PlainTextStyle implements TextStyle {
+	public function new() {}
+
+	public function render(text:String):String {
+		return text;
+	}
+}
+
+/**
+	Target-neutral `--interp` verification suite for Wave 7 Slice 3
+	(`beadshx-m13-03`): `ServeRules`, `ServeCommand`, `DoltServerLifecycle`,
+	`ProxiedControlClient`, `WriteTransportAccess`, and `DoltServerCommand`.
+**/
+final class Main {
+	static var assertions = 0;
+
+	/** Runs all Wave 7 Slice 3 pure unit assertions and reports the exact count. */
+	public static function main():Void {
+		testSplitHostPortAndNumericIp();
+		testValidateBindAddr();
+		testValidateAuthPosture();
+		testValidateAllowedHost();
+		testBearerTokensAndTimingSafeCheck();
+		testHostPolicyAndDnsRebinding();
+		testProjectStampAndCapabilities();
+		testClaimActorAndPathAndContentType();
+		testCursorAndQueryParsing();
+		testServeJsonAndProblemRendering();
+		testHelpPagesAndRefusalConstants();
+		testDoltServerLifecyclePureRules();
+		testProxiedControlClientPureRules();
+		testWriteTransportClassification();
+		testServeAndDoltServerCommands();
+		Sys.println('serve_and_dolt_server --interp tests: PASS ($assertions assertions)');
+	}
+
+	static function assertTrue(cond:Bool, label:String):Void {
+		assertions++;
+		if (!cond)
+			throw 'ASSERTION FAILED: $label';
+	}
+
+	static function assertEq<T>(actual:T, expected:T, label:String):Void {
+		assertions++;
+		if (actual != expected)
+			throw 'ASSERTION FAILED ($label): expected <$expected>, got <$actual>';
+	}
+
+	static function assertContains(haystack:String, needle:String, label:String):Void {
+		assertions++;
+		if (haystack == null || haystack.indexOf(needle) < 0)
+			throw 'ASSERTION FAILED ($label): expected "$haystack" to contain "$needle"';
+	}
+
+	static function testSplitHostPortAndNumericIp():Void {
+		switch splitHostPortPure("127.0.0.1:8080") {
+			case Success(pair):
+				assertEq(pair.host, "127.0.0.1", "split ipv4 host");
+				assertEq(pair.portStr, "8080", "split ipv4 port");
+			case Failure(err):
+				throw 'unexpected failure: $err';
+		}
+		switch splitHostPortPure("[::1]:0") {
+			case Success(pair):
+				assertEq(pair.host, "::1", "split ipv6 host");
+				assertEq(pair.portStr, "0", "split ipv6 port");
+			case Failure(err):
+				throw 'unexpected failure: $err';
+		}
+		assertTrue(splitHostPortPure("/tmp/beads.sock").match(Failure(_)), "unix socket rejected");
+		assertTrue(splitHostPortPure("127.0.0.1").match(Failure(_)), "missing port rejected");
+		assertTrue(splitHostPortPure("::1:8080").match(Failure(_)), "unbracketed ipv6 rejected");
+		assertTrue(splitHostPortPure("[::1:8080").match(Failure(_)), "unclosed bracket rejected");
+
+		final v4Loop = parseNumericIp("127.0.0.1");
+		assertTrue(v4Loop != null && !v4Loop.isV6 && v4Loop.isLoopback && !v4Loop.isUnspecified, "127.0.0.1");
+		final v4AltLoop = parseNumericIp("127.10.20.30");
+		assertTrue(v4AltLoop != null && v4AltLoop.isLoopback, "127.10.20.30 loopback");
+		final v4Any = parseNumericIp("0.0.0.0");
+		assertTrue(v4Any != null && v4Any.isUnspecified && !v4Any.isLoopback, "0.0.0.0 unspecified");
+		assertTrue(parseNumericIp("0127.0.0.1") == null, "leading zero ipv4 rejected");
+		assertTrue(parseNumericIp("256.0.0.1") == null, "octet >255 rejected");
+		assertTrue(parseNumericIp("localhost") == null, "localhost not numeric ip");
+
+		final v6Loop = parseNumericIp("::1");
+		final v6LoopFull = parseNumericIp("0:0:0:0:0:0:0:1");
+		assertTrue(v6Loop != null && v6Loop.isV6 && v6Loop.isLoopback && !v6Loop.isUnspecified, "::1");
+		assertTrue(v6LoopFull != null && ipEquals(v6Loop, v6LoopFull), "::1 canonical equality");
+		assertEq(v6LoopFull.canonical, "::1", "::1 RFC5952 formatting");
+
+		final v6Any = parseNumericIp("::");
+		assertTrue(v6Any != null && v6Any.isUnspecified && !v6Any.isLoopback, ":: unspecified");
+		final v4Mapped = parseNumericIp("::ffff:127.0.0.1");
+		assertTrue(v4Mapped != null && v4Mapped.isV6 && !v4Mapped.isLoopback, "::ffff:127.0.0.1 matches Go netip IsLoopback=false");
+		assertTrue(parseNumericIp("fe80::1%eth0") == null, "zone id rejected");
+	}
+
+	static function testValidateBindAddr():Void {
+		switch validateBindAddr("127.0.0.1:0", false) {
+			case Success(v):
+				assertEq(v.port, 0, "ephemeral port 0 allowed");
+				assertEq(v.ip.canonical, "127.0.0.1", "bind canonical ip");
+			case Failure(err):
+				throw 'unexpected failure: $err';
+		}
+		assertTrue(validateBindAddr("[::1]:65535", false).match(Success(_)), "ipv6 loopback port 65535 allowed");
+		switch validateBindAddr("localhost:8080", false) {
+			case Failure(err):
+				assertContains(err, "host must be a numeric IP literal, not a name — use 127.0.0.1 rather than localhost", "localhost error wording");
+			case Success(_):
+				throw "expected localhost refusal";
+		}
+		switch validateBindAddr("/var/run/bd.sock", false) {
+			case Failure(err):
+				assertContains(err, "unix sockets are not supported", "unix socket refusal wording");
+			case Success(_):
+				throw "expected unix socket refusal";
+		}
+		switch validateBindAddr("127.0.0.1:65536", false) {
+			case Failure(err):
+				assertContains(err, "port must be a number from 0 to 65535", "port overflow refusal");
+			case Success(_):
+				throw "expected port overflow refusal";
+		}
+		switch validateBindAddr("127.0.0.1:-1", false) {
+			case Failure(err):
+				assertContains(err, "port must be a number from 0 to 65535", "negative port refusal");
+			case Success(_):
+				throw "expected negative port refusal";
+		}
+		switch validateBindAddr("0.0.0.0:8080", false) {
+			case Failure(err):
+				assertContains(err, "binds beyond loopback, which requires --allow-non-loopback", "non-loopback refusal");
+			case Success(_):
+				throw "expected non-loopback refusal";
+		}
+		assertTrue(validateBindAddr("0.0.0.0:8080", true).match(Success(_)), "0.0.0.0 allowed with allowNonLoopback");
+		assertTrue(validateBindAddr("192.168.1.25:9090", true).match(Success(_)), "LAN ipv4 allowed with allowNonLoopback");
+	}
+
+	static function testValidateAuthPosture():Void {
+		// All 8 boolean combinations of (allowNonLoopback, hasTokenFile, insecureNoAuth)
+		assertTrue(validateAuthPosture(false, false, false).match(Success(_)), "loopback no-auth ok");
+		assertTrue(validateAuthPosture(false, true, false).match(Success(_)), "loopback with token file ok");
+		switch validateAuthPosture(false, false, true) {
+			case Failure(err):
+				assertContains(err, "applies only to a bind beyond loopback", "insecure on loopback refused");
+			case Success(_):
+				throw "expected failure";
+		}
+		switch validateAuthPosture(false, true, true) {
+			case Failure(err):
+				assertContains(err, "contradicts --auth-token-file", "contradictory flags refused");
+			case Success(_):
+				throw "expected failure";
+		}
+		switch validateAuthPosture(true, false, false) {
+			case Failure(err):
+				assertContains(err, "--allow-non-loopback requires --auth-token-file", "non-loopback without auth refused");
+			case Success(_):
+				throw "expected failure";
+		}
+		assertTrue(validateAuthPosture(true, true, false).match(Success(_)), "non-loopback with token file ok");
+		assertTrue(validateAuthPosture(true, false, true).match(Success(_)), "non-loopback with insecure-no-auth ok");
+		switch validateAuthPosture(true, true, true) {
+			case Failure(err):
+				assertContains(err, "contradicts --auth-token-file", "non-loopback both token+insecure refused");
+			case Success(_):
+				throw "expected failure";
+		}
+	}
+
+	static function testValidateAllowedHost():Void {
+		assertTrue(validateAllowedHost("bd-myproject.beads.svc.cluster.local").match(Success(_)), "service DNS name allowed");
+		assertTrue(validateAllowedHost("10.0.0.5").match(Success(_)), "ipv4 allowed");
+		assertTrue(validateAllowedHost("2001:db8::1").match(Success(_)), "bare ipv6 allowed");
+		assertTrue(validateAllowedHost("[2001:db8::1]").match(Success(_)), "bracketed ipv6 allowed");
+		switch validateAllowedHost("   ") {
+			case Failure(err):
+				assertContains(err, "--allowed-host is empty", "empty allowed-host");
+			case Success(_):
+				throw "expected empty refusal";
+		}
+		switch validateAllowedHost("bad host.local") {
+			case Failure(err):
+				assertContains(err, "contains whitespace", "whitespace allowed-host");
+			case Success(_):
+				throw "expected whitespace refusal";
+		}
+		switch validateAllowedHost("http://example.com") {
+			case Failure(err):
+				assertContains(err, "looks like a URL", "URL scheme refused");
+			case Success(_):
+				throw "expected url refusal";
+		}
+		switch validateAllowedHost("user@example.com") {
+			case Failure(err):
+				assertContains(err, "looks like a URL", "userinfo @ refused");
+			case Success(_):
+				throw "expected @ refusal";
+		}
+		switch validateAllowedHost("service.local:8080") {
+			case Failure(err):
+				assertContains(err, "carries a port", "port in allowed-host refused");
+			case Success(_):
+				throw "expected port refusal";
+		}
+	}
+
+	static function testBearerTokensAndTimingSafeCheck():Void {
+		final content = "\n  alpha-token \r\n#hash-prefixed-token\n\n  beta-token\n";
+		final lines = parseTokenLines(content);
+		assertEq(lines.length, 3, "three non-empty lines parsed");
+		assertEq(lines[0], "alpha-token", "first line trimmed");
+		assertEq(lines[1], "#hash-prefixed-token", "leading # preserved as token");
+		assertEq(lines[2], "beta-token", "third line trimmed");
+
+		final digests = hashTokenLinesSha256(content);
+		assertEq(digests.length, 3, "three sha256 digests");
+		assertEq(digests[0].length, 64, "sha256 hex length");
+		assertTrue(verifyBearerTokenAgainstDigests("alpha-token", digests), "matches first token");
+		assertTrue(verifyBearerTokenAgainstDigests("#hash-prefixed-token", digests), "matches # token");
+		assertTrue(verifyBearerTokenAgainstDigests("beta-token", digests), "matches rotated token");
+		assertTrue(!verifyBearerTokenAgainstDigests("gamma-token", digests), "rejects unknown token");
+		assertTrue(!verifyBearerTokenAgainstDigests("", digests), "rejects empty token");
+		assertTrue(!verifyBearerTokenAgainstDigests("alpha-token", []), "rejects empty digest list");
+
+		assertTrue(constantTimeEqualStrings("abcdef", "abcdef"), "ct eq true");
+		assertTrue(!constantTimeEqualStrings("abcdef", "abcdeg"), "ct eq diff last byte");
+		assertTrue(!constantTimeEqualStrings("abc", "abcd"), "ct eq diff length");
+
+		assertEq(extractBearerCredential("Bearer my-secret"), "my-secret", "standard Bearer");
+		assertEq(extractBearerCredential("bearer my-secret"), "my-secret", "lowercase bearer");
+		assertTrue(extractBearerCredential("Basic abc") == null, "Basic rejected");
+		assertTrue(extractBearerCredential("Bearer ") == null, "empty Bearer rejected");
+		assertTrue(extractBearerCredential("Bearer a b") == null, "space in credential rejected");
+		assertTrue(extractBearerCredential("") == null, "empty header rejected");
+	}
+
+	static function testHostPolicyAndDnsRebinding():Void {
+		assertEq(hostOnly("LocalHost:8080"), "localhost", "hostOnly strips port and lowercases");
+		assertEq(hostOnly("[::1]:9090"), "::1", "hostOnly strips ipv6 brackets and port");
+		assertEq(hostOnly("[2001:DB8::1]"), "2001:db8::1", "hostOnly strips ipv6 brackets without port");
+
+		final bindLoop = switch validateBindAddr("127.0.0.2:8080", false) {
+			case Success(v): v;
+			case Failure(e): throw e;
+		};
+		final policyLoop = buildHostPolicy(bindLoop, ["bd.svc.cluster.local"]);
+		assertTrue(hostPolicyAllows(policyLoop, "127.0.0.1:8080"), "127.0.0.1 allowed");
+		assertTrue(hostPolicyAllows(policyLoop, "[::1]:8080"), "::1 allowed");
+		assertTrue(hostPolicyAllows(policyLoop, "localhost:8080"), "localhost allowed");
+		assertTrue(hostPolicyAllows(policyLoop, "127.0.0.2:8080"), "bind alt loopback allowed");
+		assertTrue(hostPolicyAllows(policyLoop, "BD.SVC.CLUSTER.LOCAL:80"), "allowed-host case-insensitive exact match");
+		assertTrue(!hostPolicyAllows(policyLoop, "sub.bd.svc.cluster.local"), "no wildcard subdomain matching");
+		assertTrue(!hostPolicyAllows(policyLoop, "evil.example:8080"), "DNS rebinding host rejected");
+		assertTrue(!hostPolicyAllows(policyLoop, "10.0.0.5:8080"), "unlisted IP rejected on specific bind");
+
+		final bindAny = switch validateBindAddr("0.0.0.0:8080", true) {
+			case Success(v): v;
+			case Failure(e): throw e;
+		};
+		final policyAny = buildHostPolicy(bindAny, []);
+		assertTrue(policyAny.allowAnyIp, "0.0.0.0 enables any-ip");
+		assertContains(policyAny.label, "any-ip", "label includes any-ip");
+		assertTrue(hostPolicyAllows(policyAny, "10.20.30.40:8080"), "wildcard bind allows any numeric IP");
+		assertTrue(!hostPolicyAllows(policyAny, "attacker.example:8080"), "wildcard bind still blocks unknown DNS name");
+	}
+
+	static function testProjectStampAndCapabilities():Void {
+		assertTrue(checkProjectStamp("", "proj-1", "req-1").match(ProjectStampAllowed), "absent Bd-Project-Id allowed");
+		assertTrue(checkProjectStamp("proj-1", "proj-1", "req-1").match(ProjectStampAllowed), "matching Bd-Project-Id allowed");
+		switch checkProjectStamp("proj-other", "proj-1", "req-42") {
+			case ProjectStampRejected(problem):
+				assertEq(problem.status, 400, "mismatch status 400");
+				assertEq(problem.code, "invalid_argument", "mismatch code");
+				assertEq(problem.param, "Bd-Project-Id", "mismatch param");
+				assertEq(problem.reason, "project_mismatch", "mismatch reason");
+				assertEq(problem.serverProjectId, "proj-1", "mismatch server_project_id");
+				assertContains(problem.detail, 'project "proj-other"', "mismatch detail");
+			case ProjectStampAllowed:
+				throw "expected project mismatch";
+		}
+		assertTrue(checkProjectStamp("proj-any", "", "req-2").match(ProjectStampRejected(_)), "non-empty stamp rejected when server has no project id");
+
+		final caps = slice1Capabilities();
+		assertEq(caps.length, 5, "Slice 1 advertises exactly 5 capabilities");
+		assertEq(caps.join(","), "issues.claim,issues.get,issues.list,project.enforce,ready.list", "exact sorted capabilities array");
+	}
+
+	static function testClaimActorAndPathAndContentType():Void {
+		final ok = validateClaimActorProblem("  worker-7  ", "r1");
+		assertTrue(ok.problem == null, "valid actor accepted");
+		assertEq(ok.trimmed, "worker-7", "actor trimmed");
+
+		final empty = validateClaimActorProblem("   \t ", "r1");
+		assertTrue(empty.problem != null, "whitespace actor rejected");
+		assertEq(empty.problem.detail, "`actor` is empty after trimming", "empty actor detail");
+
+		final longAscii = [for (_ in 0...257) "a"].join("");
+		final tooLong = validateClaimActorProblem(longAscii, "r1");
+		assertTrue(tooLong.problem != null, ">256 byte actor rejected");
+		assertContains(tooLong.problem.detail, "257 bytes; the limit is 256", "byte limit detail");
+
+		final exact256Ascii = [for (_ in 0...256) "a"].join("");
+		final tooManyChars = validateClaimActorProblem(exact256Ascii, "r1");
+		assertTrue(tooManyChars.problem != null, "256-char actor hits VARCHAR(255) cap");
+		assertContains(tooManyChars.problem.detail, "256 characters; storage holds at most 255", "char limit detail");
+
+		final withNewline = validateClaimActorProblem("alice\nbd: forged", "r1");
+		assertTrue(withNewline.problem != null
+			&& withNewline.problem.detail == "`actor` must not contain control characters", "C0 newline rejected");
+		final withNel = validateClaimActorProblem("alice\u0085mallory", "r1");
+		assertTrue(withNel.problem != null, "C1 NEL U+0085 rejected");
+		final withLineSep = validateClaimActorProblem("alice\u2028mallory", "r1");
+		assertTrue(withLineSep.problem != null, "U+2028 line separator rejected");
+
+		assertTrue(validateIssuePathId("bd-123"), "normal issue id valid");
+		assertTrue(!validateIssuePathId(""), "empty issue id invalid");
+		assertTrue(!validateIssuePathId("bd-1\n2"), "control char in id invalid");
+		assertTrue(!validateIssuePathId(exact256Ascii), "256-char id invalid");
+
+		assertTrue(parseCustomMethodSegment("bd-42:claim").match(CustomMethodClaim("bd-42")), ":claim parsed");
+		assertTrue(parseCustomMethodSegment(":claim").match(CustomMethodUnrouted), "empty id :claim unrouted");
+		assertTrue(parseCustomMethodSegment("bd-42:close").match(CustomMethodUnrouted), "unimplemented suffix unrouted in Slice 1");
+		assertTrue(parseCustomMethodSegment(exact256Ascii + ":claim").match(CustomMethodInvalidId), "overlong id :claim -> invalid id 404");
+
+		assertTrue(isJsonContentType("application/json"), "plain application/json");
+		assertTrue(isJsonContentType("Application/JSON; charset=utf-8"), "case + charset json");
+		assertTrue(!isJsonContentType("text/plain"), "text/plain rejected");
+		assertTrue(!isJsonContentType("application/x-www-form-urlencoded"), "form content-type rejected");
+		assertTrue(!isJsonContentType(""), "empty content-type rejected");
+	}
+
+	static function testCursorAndQueryParsing():Void {
+		final tok = encodeCursorToken("2026-04-01T12:00:00Z", "bd-99");
+		assertTrue(StringTools.startsWith(tok, "v1."), "cursor starts with v1.");
+		final dec = decodeCursorToken(tok);
+		assertTrue(dec != null, "cursor round-trip decodes");
+		assertEq(dec.createdAt, "2026-04-01T12:00:00Z", "cursor timestamp");
+		assertEq(dec.id, "bd-99", "cursor id");
+		assertTrue(decodeCursorToken("v2." + tok.substr(3)) == null, "wrong cursor version rejected");
+		assertTrue(decodeCursorToken("v1.!!!invalid!!!") == null, "bad base64 cursor rejected");
+		assertTrue(decodeCursorToken("") == null, "empty cursor rejected");
+
+		final q = parseRawQueryString("status=open&label=a+b&label=c%2Fd&z=1&a=2");
+		assertEq(q.get("status")[0], "open", "query status");
+		assertEq(q.get("label").length, 2, "repeated query param");
+		assertEq(q.get("label")[0], "a b", "+ decoded to space");
+		assertEq(q.get("label")[1], "c/d", "%2F decoded");
+		assertEq(firstUnknownQueryParam(q, ["status", "label"]), "a", "deterministic lexicographically first unknown param");
+		assertTrue(firstUnknownQueryParam(q, ["status", "label", "a", "z"]) == null, "all params known");
+
+		final qEmptyKey = parseRawQueryString("=1");
+		assertEq(firstUnknownQueryParam(qEmptyKey, []), "", "empty key ?=1 reported as empty string");
+	}
+
+	static function testServeJsonAndProblemRendering():Void {
+		assertEq(renderHealthJson(), '{"status":"ok"}\n', "health json");
+		final ctxJson = renderContextJson({
+			bdVersion: "1.2.1",
+			backend: "dolt",
+			doltMode: "server",
+			database: "beads",
+			beadsDir: "/repo/.beads",
+			repoRoot: "/repo",
+			projectId: "p-1",
+			schemaVersion: 1,
+			capabilities: slice1Capabilities()
+		});
+		final ctxObj:Dynamic = Json.parse(ctxJson);
+		assertEq(Reflect.field(ctxObj, "api_version"), "v0", "context api_version");
+		assertEq(Reflect.field(ctxObj, "schema_version"), 1, "context schema_version");
+		assertEq(Reflect.field(ctxObj, "project_id"), "p-1", "context project_id");
+		assertEq((Reflect.field(ctxObj, "capabilities") : Array<Dynamic>).length, 5, "context capabilities count");
+
+		final unauth = problemUnauthenticated("req-u");
+		assertEq(unauth.wwwAuthenticate, "Bearer", "401 WWW-Authenticate");
+		final unauthObj:Dynamic = Json.parse(renderServeProblemJson(unauth));
+		assertEq(Reflect.field(unauthObj, "status"), 401, "401 status");
+		assertEq(Reflect.field(unauthObj, "code"), "unauthenticated", "401 code");
+		assertEq(Reflect.field(unauthObj, "detail"), "missing or invalid bearer token", "401 detail");
+
+		final busy = problemBusy("req-b");
+		assertEq(busy.retryAfterSeconds, 1, "503 busy Retry-After");
+		final dbDown = problemDbUnavailable("req-d");
+		assertEq(dbDown.retryAfterSeconds, 5, "503 db_unavailable Retry-After");
+
+		final claimed = problemAlreadyClaimed("already claimed by alice", "alice", "req-c");
+		final claimedObj:Dynamic = Json.parse(renderServeProblemJson(claimed));
+		assertEq(Reflect.field(claimedObj, "status"), 409, "409 status");
+		assertEq(Reflect.field(claimedObj, "code"), "already_claimed", "409 code");
+		assertEq(Reflect.field(claimedObj, "assignee"), "alice", "409 assignee");
+
+		assertTrue(renderPostureWarning("127.0.0.1:8080", false, false, false) == null, "loopback has no warning");
+		assertContains(renderPostureWarning("0.0.0.0:8080", true, true, false), "NO TLS", "non-loopback bearer warning");
+		assertContains(renderPostureWarning("0.0.0.0:8080", true, false, true), "--insecure-no-auth binds 0.0.0.0:8080 beyond loopback",
+			"non-loopback insecure warning");
+	}
+
+	static function testHelpPagesAndRefusalConstants():Void {
+		assertEq(ERR_SERVE_EMBEDDED,
+			'operation "serve" not supported by the embedded-dolt backend: bd serve requires a Dolt SQL server; this workspace uses embedded Dolt',
+			"exact serve embedded refusal");
+		assertContains(ERR_SERVE_READONLY, "bd serve is unavailable under strict readonly (--readonly, or readonly in config)", "exact serve readonly refusal");
+		assertEq(ERR_DOLT_START_EMBEDDED, "'bd dolt start' is not supported in embedded mode (no Dolt server)", "dolt start embedded");
+		assertEq(ERR_DOLT_STOP_EMBEDDED, "'bd dolt stop' is not supported in embedded mode (no Dolt server)", "dolt stop embedded");
+		assertEq(ERR_DOLT_TEST_EMBEDDED, "'bd dolt test' is not supported in embedded mode (no Dolt server)", "dolt test embedded");
+		assertEq(ERR_DOLT_SET_EMBEDDED, "'bd dolt set' is not supported in embedded mode (no Dolt server)", "dolt set embedded");
+		assertEq(ERR_DOLT_KILLALL_EMBEDDED, "'bd dolt killall' is not supported in embedded mode (no Dolt server)", "dolt killall embedded");
+
+		final gf = "Global Flags:\n      --json   Output in JSON format\n";
+		assertContains(serveHelp(gf), "bd serve [flags]", "serveHelp usage");
+		assertContains(serveHelp(gf), "--allow-non-loopback", "serveHelp flags");
+		assertContains(doltStartHelp(gf), "bd dolt start [flags]", "doltStartHelp usage");
+		assertContains(doltStopHelp(gf), "bd dolt stop [flags]", "doltStopHelp usage");
+		assertContains(doltStopHelp(gf), "--force", "doltStopHelp force flag");
+		assertContains(doltTestHelp(gf), "bd dolt test [flags]", "doltTestHelp usage");
+		assertContains(doltSetHelp(gf), "bd dolt set <key> <value> [flags]", "doltSetHelp usage");
+		assertContains(doltSetHelp(gf), "--update-config", "doltSetHelp update-config flag");
+		assertContains(doltKillallHelp(gf), "bd dolt killall [flags]", "doltKillallHelp usage");
+	}
+
+	static function testDoltServerLifecyclePureRules():Void {
+		final isAbs = (p:String) -> StringTools.startsWith(p, "/");
+		// GH#3545 host ownership checks
+		assertTrue(DoltServerLifecycle.validateStartHostOwnership("127.0.0.1", false) == null, "start local 127.0.0.1");
+		assertTrue(DoltServerLifecycle.validateStartHostOwnership("localhost", false) == null, "start localhost");
+		assertTrue(DoltServerLifecycle.validateStartHostOwnership("::1", false) == null, "start ::1");
+		assertTrue(DoltServerLifecycle.validateStartHostOwnership("db.remote.internal", true) == null, "start proxied bypasses remote check");
+		assertContains(DoltServerLifecycle.validateStartHostOwnership("192.168.1.50", false),
+			"the configured Dolt server host is remote (192.168.1.50); 'bd dolt start' only manages a local server.", "start remote host refused");
+		assertContains(DoltServerLifecycle.validateStopHostOwnership("db.remote.internal", false),
+			"the configured Dolt server host is remote (db.remote.internal); 'bd dolt stop' only manages a local server.", "stop remote host refused");
+
+		// dolt set key/value validation
+		switch DoltServerLifecycle.validateDoltSetKeyValue("mode", "embedded", true, "beads", isAbs) {
+			case DoltSetInvalid(msg):
+				assertEq(msg, "mode is not yet configurable; embedded mode is coming soon", "mode refusal");
+			case _:
+				throw "expected mode refusal";
+		}
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("database", "", true, "beads", isAbs).match(DoltSetInvalid("database name cannot be empty")),
+			"empty database refused");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("database", "myproj", true, "beads", isAbs)
+			.match(DoltSetValid("dolt.database", "myproj", false, null)),
+			"valid database");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("host", "", true, "beads", isAbs).match(DoltSetInvalid("host cannot be empty")),
+			"empty host refused");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("host", "10.0.0.9", true, "beads", isAbs)
+			.match(DoltSetValid("dolt.host", "10.0.0.9", false, null)),
+			"valid host");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("port", "0", true, "beads", isAbs)
+			.match(DoltSetInvalid("port must be a valid port number (1-65535)")),
+			"port 0 refused");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("port", "70000", true, "beads", isAbs)
+			.match(DoltSetInvalid("port must be a valid port number (1-65535)")),
+			"port 70000 refused");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("port", "3307", true, "beads", isAbs).match(DoltSetValid("dolt.port", "3307", false, null)),
+			"valid port");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("socket", "", true, "beads", isAbs).match(DoltSetValid("dolt.socket", "", false, null)),
+			"empty socket clears");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("user", "", true, "beads", isAbs).match(DoltSetInvalid("user cannot be empty")),
+			"empty user refused");
+		switch DoltServerLifecycle.validateDoltSetKeyValue("data-dir", "/abs/dolt", true, "mydb", isAbs) {
+			case DoltSetSilentStderr(stderr):
+				assertContains(stderr, "setting data-dir in server mode is not supported (GH#2438)", "GH#2438 server-mode refusal");
+				assertContains(stderr, "'mydb'", "GH#2438 names current database");
+			case _:
+				throw "expected GH#2438 silent stderr";
+		}
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("data-dir", "relative/dir", false, "mydb", isAbs)
+			.match(DoltSetInvalid("data-dir must be an absolute path")),
+			"relative data-dir refused");
+		switch DoltServerLifecycle.validateDoltSetKeyValue("data-dir", "/var/lib/dolt", false, "mydb", isAbs) {
+			case DoltSetValid("dolt.data-dir", "/var/lib/dolt", false, note):
+				assertContains(note, "export BEADS_DOLT_DATA_DIR=/var/lib/dolt", "GH#2251 persistence note");
+			case _:
+				throw "expected valid abs data-dir with note";
+		}
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("shared-server", "TRUE", true, "beads", isAbs)
+			.match(DoltSetValid("dolt.shared-server", "true", true, null)),
+			"shared-server normalized lowercase");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("shared-server", "maybe", true, "beads", isAbs)
+			.match(DoltSetInvalid("shared-server must be 'true' or 'false'")),
+			"invalid shared-server");
+		switch DoltServerLifecycle.validateDoltSetKeyValue("password", "secret", true, "beads", isAbs) {
+			case DoltSetSilentStderr(stderr):
+				assertContains(stderr, "unknown key 'password'", "password rejected as unknown key");
+				assertContains(stderr, "Valid keys: database, host, port, socket, user, data-dir, shared-server", "lists valid keys");
+			case _:
+				throw "expected unknown key stderr";
+		}
+
+		// Metadata mutation + JSON rendering + audit log
+		final meta = new Map<String, String>();
+		meta.set("backend", "dolt");
+		meta.set("dolt_mode", "server");
+		final updated = DoltServerLifecycle.applyDoltSetToMetadata(meta, "port", "3308");
+		assertEq(updated.get("dolt_server_port"), "3308", "metadata port updated");
+		final renderedMeta = DoltServerLifecycle.renderMetadataJsonFromFields(updated);
+		final metaObj:Dynamic = Json.parse(renderedMeta);
+		assertEq(Reflect.field(metaObj, "dolt_server_port"), 3308, "metadata port serialized as int");
+		final auditLine = DoltServerLifecycle.formatDoltConfigAuditEntry("2026-04-01T00:00:00Z", "alice", "port", "3308", "/repo/.beads");
+		assertContains(auditLine, "2026-04-01T00:00:00Z", "audit timestamp");
+		assertContains(auditLine, "actor=alice", "audit actor");
+		assertContains(auditLine, "key=port", "audit key");
+
+		// Process table parsing & orphan PID selection
+		final psOut = [
+			"  101 S  dolt sql-server -H 127.0.0.1 -P 3307",
+			"  202 Z  dolt sql-server -H 127.0.0.1 -P 3308",
+			"  303 S  dolt status",
+			"  404 S+ /usr/local/bin/dolt sql-server -H 127.0.0.1 -P 3309"
+		].join("\n");
+		final pids = DoltServerLifecycle.parseDoltProcessPids(psOut);
+		assertEq(pids.length, 2, "skips zombie and non-sql-server processes");
+		assertEq(pids[0], 101, "first live dolt sql-server pid");
+		assertEq(pids[1], 404, "second live dolt sql-server pid");
+
+		final orphans = DoltServerLifecycle.selectOrphanDoltPids([101, 404, 505, 606], 505, 101, pid -> pid == 404);
+		assertEq(orphans.length, 1, "only orphan in owned dir selected");
+		assertEq(orphans[0], 404, "orphan pid 404");
+
+		final args = DoltServerLifecycle.buildDoltServerArgs("127.0.0.1", 3307, true, "/tmp/prof");
+		assertEq(args.join(" "), "sql-server -H 127.0.0.1 -P 3307 --loglevel=debug --prof cpu --prof-path /tmp/prof", "debug args");
+		assertEq(DoltServerLifecycle.parsePidFileText(" 4242 \n"), 4242, "parsePidFileText");
+		assertEq(DoltServerLifecycle.parsePortFileText("3307\n"), 3307, "parsePortFileText");
+		assertTrue(DoltServerLifecycle.lsofOutputMatchesDir("p404\nfcwd\nn/repo/.beads/dolt\n", "/repo/.beads/dolt"), "lsof cwd match");
+		assertTrue(!DoltServerLifecycle.lsofOutputMatchesDir("p404\nfcwd\nn/other/.beads/dolt\n", "/repo/.beads/dolt"), "lsof other repo preserved");
+		assertTrue(DoltServerLifecycle.portSourceLabels().length >= 3, "port source labels non-empty");
+	}
+
+	static function testProxiedControlClientPureRules():Void {
+		assertTrue(ProxiedControlClient.canForceStopUnverified(ProxiedUnverifiable("legacy pidfile")), "unverifiable is force-stop eligible");
+		assertTrue(!ProxiedControlClient.canForceStopUnverified(ProxiedStopped), "stopped not force-stop eligible");
+		assertTrue(!ProxiedControlClient.canForceStopUnverified(ProxiedFailed("EPERM")), "generic failure not force-stop eligible");
+
+		assertEq(ProxiedControlClient.normalizeForceStopExecutable("/usr/local/bin/bd"), "bd", "normalize unix bd path");
+		assertEq(ProxiedControlClient.normalizeForceStopExecutable("C:\\bin\\dolt.exe"), "dolt", "normalize windows dolt.exe");
+		assertTrue(ProxiedControlClient.isAllowedForceStopExecutable("bd"), "bd allowed");
+		assertTrue(ProxiedControlClient.isAllowedForceStopExecutable("dolt"), "dolt allowed");
+		assertTrue(!ProxiedControlClient.isAllowedForceStopExecutable("python3"), "python3 refused");
+
+		final identLine = ProxiedControlClient.formatControlIdentLine("sec", "deadbeef");
+		assertEq(identLine, "IDENT sec deadbeef\n", "IDENT wire line");
+		final shutdownLine = ProxiedControlClient.formatControlShutdownLine("sec", "cafebabe");
+		assertEq(shutdownLine, "SHUTDOWN sec cafebabe\n", "SHUTDOWN wire line");
+		assertEq(ProxiedControlClient.quarantineRecordName("proxy.pid", 1700000000), "proxy.pid.stale-1700000000", "quarantine filename");
+		final paths = ProxiedControlClient.controlFilePaths("/root", (a, b) -> '$a/$b');
+		assertTrue(paths.length >= 2, "controlFilePaths returns expected records");
+	}
+
+	static function testWriteTransportClassification():Void {
+		assertEq(WriteTransportAccess.classifyMode(false, false), TransportEmbedded, "embedded mode");
+		assertEq(WriteTransportAccess.classifyMode(true, false), TransportDirectServer, "direct server mode");
+		assertEq(WriteTransportAccess.classifyMode(false, true), TransportProxiedServer, "proxied server mode");
+		assertEq(WriteTransportAccess.modeLabel(TransportEmbedded), "embedded", "embedded label");
+		assertEq(WriteTransportAccess.modeLabel(TransportDirectServer), "direct-server", "direct-server label");
+		assertEq(WriteTransportAccess.modeLabel(TransportProxiedServer), "proxied-server", "proxied-server label");
+		assertTrue(!WriteTransportAccess.usesSqlServer(TransportEmbedded), "embedded usesSqlServer=false");
+		assertTrue(WriteTransportAccess.usesSqlServer(TransportDirectServer), "direct usesSqlServer=true");
+		assertTrue(WriteTransportAccess.usesSqlServer(TransportProxiedServer), "proxied usesSqlServer=true");
+	}
+
+	static function testServeAndDoltServerCommands():Void {
+		// ServeCommand pure validation
+		final defReq = ServeCommand.defaultInvocation();
+		switch ServeCommand.validateServeInvocation(defReq, true, "") {
+			case Failure(err):
+				assertEq(err, ERR_SERVE_READONLY, "ServeCommand readonly refusal");
+			case Success(_):
+				throw "expected readonly refusal";
+		}
+		switch ServeCommand.validateServeInvocation(defReq, false, "/etc/beads/tokens") {
+			case Success(plan):
+				assertEq(plan.bind.raw, "127.0.0.1:0", "default bind addr");
+				assertEq(plan.effectiveTokenFile, "/etc/beads/tokens", "BEADS_SERVE_TOKEN_FILE fallback");
+				assertTrue(plan.postureWarning == null, "loopback no posture warning");
+			case Failure(err):
+				throw 'unexpected failure: $err';
+		}
+		assertEq(ServeCommand.resolveEffectiveTokenFile("", true, "/env/tok"), "", "explicit empty flag overrides env");
+
+		final nonLoopReq:ServeInvocation = {
+			addr: "0.0.0.0:9000",
+			allowNonLoopback: true,
+			authTokenFile: "/run/secrets/tok",
+			authTokenFileExplicit: true,
+			insecureNoAuth: false,
+			allowedHosts: ["bd.internal"]
+		};
+		switch ServeCommand.validateServeInvocation(nonLoopReq, false, "") {
+			case Success(plan):
+				assertContains(plan.postureWarning, "NO TLS", "non-loopback warning attached");
+				assertEq(plan.allowedHosts.length, 1, "allowed host preserved");
+			case Failure(err):
+				throw 'unexpected failure: $err';
+		}
+
+		// DoltServerCommand embedded refusals + human & JSON renderers
+		assertEq(DoltServerCommand.embeddedRefusal(DoltStart), ERR_DOLT_START_EMBEDDED, "DoltStart refusal");
+		assertEq(DoltServerCommand.embeddedRefusal(DoltStop), ERR_DOLT_STOP_EMBEDDED, "DoltStop refusal");
+		assertEq(DoltServerCommand.embeddedRefusal(DoltTest), ERR_DOLT_TEST_EMBEDDED, "DoltTest refusal");
+		assertEq(DoltServerCommand.embeddedRefusal(DoltSet), ERR_DOLT_SET_EMBEDDED, "DoltSet refusal");
+		assertEq(DoltServerCommand.embeddedRefusal(DoltKillall), ERR_DOLT_KILLALL_EMBEDDED, "DoltKillall refusal");
+
+		final startText = DoltServerCommand.renderDoltStartHuman({
+			running: true,
+			pid: 9001,
+			port: 3307,
+			dataDir: "/repo/.beads/dolt",
+			logPath: "/repo/.beads/dolt-server.log",
+			sharedServer: true,
+			debugMode: true,
+			profileDir: "/repo/.beads/profiles"
+		});
+		assertContains(startText, "Dolt server started (PID 9001, port 3307)", "start PID/port line");
+		assertContains(startText, "Mode: shared server", "start shared mode");
+		assertContains(startText, "Debug: on (loglevel=debug, --prof cpu)", "start debug line");
+
+		final normalStop = DoltServerCommand.buildNormalStopResult(false, true);
+		assertEq(DoltServerCommand.renderDoltStopHuman(normalStop), "Dolt server stopped.\n", "normal stop human");
+		final normalStopObj:Dynamic = Json.parse(DoltServerCommand.renderDoltStopJson(normalStop));
+		assertEq(Reflect.field(normalStopObj, "stopped"), true, "normal stop json stopped");
+		assertEq(Reflect.field(normalStopObj, "verified"), true, "normal stop json verified");
+
+		final forcedStop = DoltServerCommand.buildForcedStopResult("legacy pidfile", {
+			recordFound: true,
+			recordPath: "/root/proxy.pid",
+			lockWasHeld: true,
+			pid: 777,
+			executable: "python3",
+			processWasGone: false,
+			signalSent: false,
+			quarantinedPath: "",
+			backend: {
+				recordFound: true,
+				recordPath: "/root/dolt.pid",
+				lockWasHeld: false,
+				pid: 888,
+				executable: "dolt",
+				processWasGone: true,
+				signalSent: false,
+				quarantinedPath: "/root/dolt.pid.stale-100"
+			}
+		}, "refused to signal non-bd/dolt process");
+		final forcedHuman = DoltServerCommand.renderDoltStopHuman(forcedStop);
+		assertContains(forcedHuman, "Verified shutdown refused: legacy pidfile", "forced human verified error");
+		assertContains(forcedHuman, "Force stop refused; the recorded process was left alone.", "forced human refused");
+		assertContains(forcedHuman, "Executable: python3 (not bd/dolt)", "forced human exe mismatch");
+		assertContains(forcedHuman, "Backend record quarantined: /root/dolt.pid.stale-100", "forced human backend quarantine");
+
+		final forcedJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltStopJson(forcedStop, true));
+		assertEq(Reflect.field(forcedJsonObj, "schema_version"), 1, "stop json envelope schema_version");
+		final forcedData:Dynamic = Reflect.field(forcedJsonObj, "data");
+		assertEq(Reflect.field(forcedData, "stopped"), false, "forced refused stopped=false");
+		assertEq(Reflect.field(forcedData, "executable_verified"), false, "forced refused executable_verified=false");
+		assertEq(Reflect.field(forcedData, "process_left_alone"), true, "forced refused process_left_alone=true");
+
+		final styles = TerminalStyles.plain(_ -> new PlainTextStyle());
+		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, true, styles), "✓ Connection successful", "test human pass");
+		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, false, styles), "Start the server with: bd dolt start", "test human fail");
+		final testJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltTestJson("127.0.0.1", 3307, true));
+		assertEq(Reflect.field(testJsonObj, "connection_ok"), true, "test json ok");
+		assertEq(Reflect.field(testJsonObj, "port"), 3307, "test json port");
+
+		final setApplied:DoltSetApplyResult = {
+			key: "port",
+			value: "3308",
+			location: "metadata.json",
+			yamlKey: "dolt.port",
+			yamlUpdated: true,
+			yamlWarning: null,
+			noteStderr: null
+		};
+		final setHuman = DoltServerCommand.renderDoltSetHuman(setApplied, styles);
+		assertContains(setHuman, "Set port = 3308 (in metadata.json)", "set human metadata");
+		assertContains(setHuman, "Set dolt.port = 3308 (in config.yaml)", "set human config.yaml");
+		final setJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltSetJson(setApplied));
+		assertEq(Reflect.field(setJsonObj, "config_yaml_updated"), true, "set json config_yaml_updated");
+		assertEq(Reflect.field(setJsonObj, "location"), "metadata.json", "set json location");
+
+		final sharedOnHuman = DoltServerCommand.renderDoltSetHuman({
+			key: "shared-server",
+			value: "true",
+			location: "config.yaml",
+			yamlKey: "dolt.shared-server",
+			yamlUpdated: true,
+			yamlWarning: null,
+			noteStderr: null
+		}, styles);
+		assertContains(sharedOnHuman, "Shared server mode enabled.", "shared-server true human");
+
+		assertEq(DoltServerCommand.renderDoltKillallHuman([]), "No orphan dolt servers found.\n", "killall empty");
+		assertEq(DoltServerCommand.renderDoltKillallHuman([111, 222]), "Killed 2 orphan dolt server(s): [111 222]\n", "killall multiple");
+	}
+}
