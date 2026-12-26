@@ -15,7 +15,6 @@ import beadshx.cli.ImportView.renderImportOutcomeHuman;
 import beadshx.cli.Invocation;
 import beadshx.config.LayeredConfig;
 import beadshx.config.LayeredConfig.goQuote;
-import beadshx.relation.RelatedIssue;
 import beadshx.store.EmbeddedStoreAccess;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.ImportRules;
@@ -23,6 +22,7 @@ import beadshx.store.ImportRules.ImportAssembledOutcome;
 import beadshx.store.ImportRules.ImportChangePlan;
 import beadshx.store.ImportRules.ImportIssue;
 import beadshx.store.ImportRules.LocalIssueComparable;
+import beadshx.store.IssueListItem;
 import beadshx.store.IssueQueryPort;
 import beadshx.store.OptionalInt;
 import beadshx.store.OptionalIssueInteger;
@@ -444,29 +444,34 @@ final class ImportCommand implements CommandGroupSpec {
 	static function loadLocalIssuesMap(query:IssueQueryPort, beadsDir:String, databaseName:String, issues:Array<ImportIssue>,
 			global:Bool):StoreResult<Map<String, LocalIssueComparable>> {
 		final seen = new Map<String, Bool>();
-		final ids = new Array<String>();
+		var wantedCount = 0;
 		for (issue in issues) {
 			if (issue.id != "" && !seen.exists(issue.id)) {
 				seen.set(issue.id, true);
-				ids.push(issue.id);
+				wantedCount++;
 			}
 		}
 		final result = new Map<String, LocalIssueComparable>();
-		if (ids.length == 0)
+		if (wantedCount == 0)
 			return Success(result);
 
-		return switch query.graphIssues(beadsDir, databaseName, ids, global) {
+		final loaded = EmbeddedStoreAccess.queryCandidates(beadsDir, databaseName);
+		if (loaded == null)
+			return Failure("embedded dolt store unavailable in this build");
+		return switch loaded {
 			case Failure(message):
 				Failure(message);
 			case Success(rows):
-				for (row in rows)
-					result.set(row.id, toLocalComparable(row));
+				for (row in rows) {
+					if (seen.exists(row.id))
+						result.set(row.id, toLocalComparable(row));
+				}
 				Success(result);
 		};
 	}
 
-	/** Projects one stored `RelatedIssue` into the pure 13-field `LocalIssueComparable` record. */
-	static function toLocalComparable(row:RelatedIssue):LocalIssueComparable {
+	/** Projects one stored `IssueListItem` into the pure 13-field `LocalIssueComparable` record. */
+	static function toLocalComparable(row:IssueListItem):LocalIssueComparable {
 		final parsedPriority = Std.parseInt(row.priority.wireValue());
 		final estimated:OptionalInt = switch row.estimatedMinutes {
 			case IntegerAbsent: IntAbsent;

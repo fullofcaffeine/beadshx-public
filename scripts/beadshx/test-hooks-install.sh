@@ -19,7 +19,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-hooks-install.XXXXXX")"
+fixture_root="$(mktemp -d "${TMPDIR:-/tmp}"/beadshx-hooks-install.XXXXXX)"
+fixture_root="${fixture_root//\/\//\/}"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT BD_JSON_ENVELOPE
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
 unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES
@@ -84,7 +85,7 @@ path = Path(sys.argv[1])
 left_root = sys.argv[2]
 right_root = sys.argv[3]
 text = path.read_text(encoding="utf-8")
-for root in (os.path.realpath(left_root), left_root, os.path.realpath(right_root), right_root):
+for root in (os.path.realpath(left_root), os.path.normpath(left_root), left_root, os.path.realpath(right_root), os.path.normpath(right_root), right_root):
     if root:
         text = text.replace(root, "<REPO>")
 path.write_text(text, encoding="utf-8")
@@ -404,34 +405,39 @@ compare_exact "worktree-list" "$wt_link_left" "$wt_link_right" hooks list --json
 compare_exact "worktree-uninstall" "$wt_link_left" "$wt_link_right" hooks uninstall
 [[ ! -e "$wt_main_right/.git/hooks/pre-commit" ]] || fail "worktree uninstall did not remove shared pre-commit hook"
 
-# 11. -C <target> isolation: install/list/uninstall target without mutating caller repo.
-dc_caller_left="$fixture_root/dc-caller-left"
+# 11. -C <target> isolation: bdhx -C <target> installs/lists/uninstalls target
+# without mutating caller repo, matching bd-upstream run inside <target>
+# (upstream -C sets BEADS_DIR without chdir, so hooks uses cwd there).
 dc_caller_right="$fixture_root/dc-caller-right"
 dc_target_left="$fixture_root/dc-target-left"
 dc_target_right="$fixture_root/dc-target-right"
-init_isolated_repo "$dc_caller_left"
 init_isolated_repo "$dc_caller_right"
 init_isolated_repo "$dc_target_left"
 init_isolated_repo "$dc_target_right"
+init_minimal_beads_workspace "$dc_target_left"
+init_minimal_beads_workspace "$dc_target_right"
 
-run_capture "$dc_caller_left" "$fixture_root/dc-install.left.out" "$fixture_root/dc-install.left.err" "$fixture_root/dc-install.left.rc" \
-	"$upstream_bin" -C "$dc_target_left" hooks install --json
+run_capture "$dc_target_left" "$fixture_root/dc-install.left.out" "$fixture_root/dc-install.left.err" "$fixture_root/dc-install.left.rc" \
+	"$upstream_bin" hooks install --json
 run_capture "$dc_caller_right" "$fixture_root/dc-install.right.out" "$fixture_root/dc-install.right.err" "$fixture_root/dc-install.right.rc" \
 	"$bdhx_bin" -C "$dc_target_right" hooks install --json
+[[ "$(cat "$fixture_root/dc-install.left.rc")" == "0" && "$(cat "$fixture_root/dc-install.right.rc")" == "0" ]] || fail "-C hooks install exited non-zero"
 diff -u "$fixture_root/dc-install.left.out" "$fixture_root/dc-install.right.out" || fail "-C hooks install JSON mismatch"
 compare_hook_files "dash-c-install" "$dc_target_left/.git/hooks" "$dc_target_right/.git/hooks"
 [[ ! -e "$dc_caller_right/.git/hooks/pre-commit" ]] || fail "-C hooks install mutated caller repo"
 
-run_capture "$dc_caller_left" "$fixture_root/dc-list.left.out" "$fixture_root/dc-list.left.err" "$fixture_root/dc-list.left.rc" \
-	"$upstream_bin" -C "$dc_target_left" hooks list --json
+run_capture "$dc_target_left" "$fixture_root/dc-list.left.out" "$fixture_root/dc-list.left.err" "$fixture_root/dc-list.left.rc" \
+	"$upstream_bin" hooks list --json
 run_capture "$dc_caller_right" "$fixture_root/dc-list.right.out" "$fixture_root/dc-list.right.err" "$fixture_root/dc-list.right.rc" \
 	"$bdhx_bin" -C "$dc_target_right" hooks list --json
+[[ "$(cat "$fixture_root/dc-list.left.rc")" == "0" && "$(cat "$fixture_root/dc-list.right.rc")" == "0" ]] || fail "-C hooks list exited non-zero"
 diff -u "$fixture_root/dc-list.left.out" "$fixture_root/dc-list.right.out" || fail "-C hooks list JSON mismatch"
 
-run_capture "$dc_caller_left" "$fixture_root/dc-uninstall.left.out" "$fixture_root/dc-uninstall.left.err" "$fixture_root/dc-uninstall.left.rc" \
-	"$upstream_bin" -C "$dc_target_left" hooks uninstall --json
+run_capture "$dc_target_left" "$fixture_root/dc-uninstall.left.out" "$fixture_root/dc-uninstall.left.err" "$fixture_root/dc-uninstall.left.rc" \
+	"$upstream_bin" hooks uninstall --json
 run_capture "$dc_caller_right" "$fixture_root/dc-uninstall.right.out" "$fixture_root/dc-uninstall.right.err" "$fixture_root/dc-uninstall.right.rc" \
 	"$bdhx_bin" -C "$dc_target_right" hooks uninstall --json
+[[ "$(cat "$fixture_root/dc-uninstall.left.rc")" == "0" && "$(cat "$fixture_root/dc-uninstall.right.rc")" == "0" ]] || fail "-C hooks uninstall exited non-zero"
 diff -u "$fixture_root/dc-uninstall.left.out" "$fixture_root/dc-uninstall.right.out" || fail "-C hooks uninstall JSON mismatch"
 [[ ! -e "$dc_target_right/.git/hooks/pre-commit" ]] || fail "-C hooks uninstall did not remove target hook"
 
