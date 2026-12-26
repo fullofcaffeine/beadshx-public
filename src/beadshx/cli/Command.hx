@@ -14,9 +14,13 @@ enum Command {
 	Count;
 	Create;
 	Defer;
+	Duplicates;
+	FindDuplicates;
 	Ready;
 	Priority;
 	Reclaim;
+	Rename;
+	RenamePrefix;
 	Reopen;
 	Search;
 	Query;

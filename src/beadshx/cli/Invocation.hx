@@ -257,6 +257,18 @@ typedef Invocation = {
 
 	/** The `bd epic status` and `bd epic close-eligible` flags as typed. */
 	final epicReq:EpicInvocation;
+
+	/** The `bd rename <old-id> <new-id>` arguments as typed. */
+	final rename:RenameInvocation;
+
+	/** The `bd rename-prefix <new-prefix>` arguments and flags as typed. */
+	final renamePrefix:RenamePrefixInvocation;
+
+	/** The `bd duplicates` flags as typed. */
+	final duplicates:DuplicatesInvocation;
+
+	/** The `bd find-duplicates` (alias `find-dups`) flags as typed. */
+	final findDuplicates:FindDuplicatesInvocation;
 }
 
 /** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */
@@ -288,6 +300,37 @@ typedef EpicInvocation = {
 	final eligibleOnly:Bool;
 	final dryRun:Bool;
 	final reason:String;
+}
+
+/** The `bd rename <old-id> <new-id>` arguments as typed (`cmd/bd/rename.go`). */
+typedef RenameInvocation = {
+	final oldId:String;
+	final newId:String;
+}
+
+/** The `bd rename-prefix <new-prefix>` arguments and flags as typed (`cmd/bd/rename_prefix.go`). */
+typedef RenamePrefixInvocation = {
+	final newPrefix:String;
+	final dryRun:Bool;
+	final repair:Bool;
+}
+
+/** The `bd duplicates` flags as typed (`cmd/bd/duplicates.go`). */
+typedef DuplicatesInvocation = {
+	final autoMerge:Bool;
+	final dryRun:Bool;
+}
+
+/** The `bd find-duplicates` flags as typed (`cmd/bd/find_duplicates.go`). */
+typedef FindDuplicatesInvocation = {
+	final method:String;
+	final threshold:Float;
+	final status:String;
+	final limit:Int;
+	final model:String;
+	final maxRows:OptionalInt;
+	final maxRowsSource:String;
+	final maxRowsWarning:String;
 }
 
 /** The `bd init` flags as typed (`cmd/bd/init.go`). */

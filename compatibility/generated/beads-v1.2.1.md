@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 211 |
-| partial | 91 |
+| not_started | 207 |
+| partial | 95 |
 | implemented | 3 |
 
 ### Requirement state
@@ -207,6 +207,7 @@ verification is unknown or blocked:
 - `cmd:bd/dep/tree`: `portable-nocgo`
 - `cmd:bd/dep/unrelate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicate`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/duplicates`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic/close-eligible`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic/status`: `portable-nocgo`, `release-cgo`
@@ -215,6 +216,7 @@ verification is unknown or blocked:
 - `cmd:bd/events/prune`: `portable-nocgo`
 - `cmd:bd/events/tail`: `portable-nocgo`
 - `cmd:bd/export`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/find-duplicates`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/graph`: `portable-nocgo`
 - `cmd:bd/graph/check`: `portable-nocgo`
 - `cmd:bd/help`: `portable-nocgo`
@@ -244,6 +246,8 @@ verification is unknown or blocked:
 - `cmd:bd/query`: `portable-nocgo`
 - `cmd:bd/ready`: `portable-nocgo`
 - `cmd:bd/reclaim`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/rename`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/rename-prefix`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/reopen`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/rules`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/rules/audit`: `portable-nocgo`, `release-cgo`
@@ -473,7 +477,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dolt/stop` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/test` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/duplicate` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/duplicates` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/duplicates` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/edit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/epic` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/epic/close-eligible` | no | haxe | partial | D2 | unknown | unknown | 0 |
@@ -489,7 +493,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/federation/remove-peer` | no | haxe | not_started | D2 | n/a | unknown | 0 |
 | `cmd:bd/federation/status` | no | haxe | not_started | D2 | n/a | unknown | 0 |
 | `cmd:bd/federation/sync` | no | haxe | not_started | D2 | n/a | unknown | 0 |
-| `cmd:bd/find-duplicates` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/find-duplicates` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/flatten` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/forget` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/formula` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -631,8 +635,8 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/reclaim` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/recompute-blocked` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/remember` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/rename` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/rename-prefix` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/rename` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/rename-prefix` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/reopen` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/repo` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/repo/add` | no | haxe | not_started | D2 | unknown | unknown | 0 |

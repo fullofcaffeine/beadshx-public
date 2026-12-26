@@ -234,6 +234,8 @@ private enum ExpectedValue {
 	SupersedeWith;
 	PromoteReason;
 	EpicReason;
+	FindDuplicatesMethod;
+	FindDuplicatesModel;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -823,6 +825,13 @@ final class Parser {
 		final rulesGroup = new Array<String>();
 		var rulesAuto = false;
 		var rulesDryRun = false;
+		var renamePrefixDryRun = false;
+		var renamePrefixRepair = false;
+		var duplicatesAutoMerge = false;
+		var duplicatesDryRun = false;
+		var findDuplicatesMethod = "mechanical";
+		var findDuplicatesThreshold = 0.5;
+		var findDuplicatesModel = "";
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -1343,6 +1352,10 @@ final class Parser {
 						promoteReason = argument;
 					case EpicReason:
 						epicReason = argument;
+					case FindDuplicatesMethod:
+						findDuplicatesMethod = argument;
+					case FindDuplicatesModel:
+						findDuplicatesModel = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1856,8 +1869,20 @@ final class Parser {
 					initProxiedServerFlagUsed = flag;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--method=")) {
+				useCommandFlag("--method");
+				findDuplicatesMethod = argument.substr(9);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--model=")) {
+				useCommandFlag("--model");
+				findDuplicatesModel = argument.substr(8);
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--silent=")
 				|| StringTools.startsWith(argument, "--dry-run=")
+				|| StringTools.startsWith(argument, "--repair=")
+				|| StringTools.startsWith(argument, "--auto-merge=")
 				|| StringTools.startsWith(argument, "--force=")
 				|| StringTools.startsWith(argument, "--validate=")
 				|| StringTools.startsWith(argument, "--no-inherit-labels=")
@@ -1925,6 +1950,12 @@ final class Parser {
 						rulesDryRun = enabled;
 						deleteDryRun = enabled;
 						epicDryRun = enabled;
+						renamePrefixDryRun = enabled;
+						duplicatesDryRun = enabled;
+					case "--repair":
+						renamePrefixRepair = enabled;
+					case "--auto-merge":
+						duplicatesAutoMerge = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -2838,6 +2869,20 @@ final class Parser {
 					rulesDryRun = true;
 					deleteDryRun = true;
 					epicDryRun = true;
+					renamePrefixDryRun = true;
+					duplicatesDryRun = true;
+				case "--repair":
+					useCommandFlag(argument);
+					renamePrefixRepair = true;
+				case "--auto-merge":
+					useCommandFlag(argument);
+					duplicatesAutoMerge = true;
+				case "--method":
+					useCommandFlag(argument);
+					expectedValue = FindDuplicatesMethod;
+				case "--model":
+					useCommandFlag(argument);
+					expectedValue = FindDuplicatesModel;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -3543,6 +3588,7 @@ final class Parser {
 								return message;
 							case Float64Accepted(value):
 								rulesThreshold = value;
+								findDuplicatesThreshold = value;
 						}
 				}
 			return null;
@@ -4260,6 +4306,19 @@ final class Parser {
 					eligibleOnly: false,
 					dryRun: false,
 					reason: "All children completed"
+				},
+				rename: {oldId: "", newId: ""},
+				renamePrefix: {newPrefix: "", dryRun: false, repair: false},
+				duplicates: {autoMerge: false, dryRun: false},
+				findDuplicates: {
+					method: "mechanical",
+					threshold: 0.5,
+					status: "",
+					limit: 50,
+					model: "",
+					maxRows: IntAbsent,
+					maxRowsSource: "",
+					maxRowsWarning: ""
 				}
 			});
 		}
@@ -4435,7 +4494,7 @@ final class Parser {
 			return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
 		if (graphView && !showHelp && positional.length > 2)
 			return usageFailure('accepts between 0 and 1 arg(s), received ${positional.length - 1}');
-		if ((depTree || graphView) && !showHelp) {
+		if ((depTree || graphView || name == "find-duplicates" || name == "find-dups") && !showHelp) {
 			switch listMaxRows {
 				case IntPresent(_):
 				case IntAbsent:
@@ -4925,6 +4984,31 @@ final class Parser {
 					eligibleOnly: epicEligibleOnly,
 					dryRun: epicDryRun,
 					reason: epicReason
+				},
+				rename: {
+					oldId: name == "rename" && positional.length > 1 ? positional[1] : "",
+					newId: name == "rename" && positional.length > 2 ? positional[2] : ""},
+				renamePrefix: {
+					newPrefix: name == "rename-prefix" && positional.length > 1 ? positional[1] : "",
+					dryRun: renamePrefixDryRun,
+					repair: renamePrefixRepair
+				},
+				duplicates: {
+					autoMerge: duplicatesAutoMerge,
+					dryRun: duplicatesDryRun
+				},
+				findDuplicates: {
+					method: findDuplicatesMethod,
+					threshold: findDuplicatesThreshold,
+					status: listStatus,
+					limit: switch listLimit {
+						case IntAbsent: 50;
+						case IntPresent(value): value;
+					},
+					model: findDuplicatesModel,
+					maxRows: listMaxRows,
+					maxRowsSource: listMaxRowsSource,
+					maxRowsWarning: deferredMaxRowsWarning
 				}
 			});
 		}
@@ -5276,6 +5360,20 @@ final class Parser {
 				case _: parsedCommand(Command.Epic);
 			};
 		}
+		if (name == "rename") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Rename);
+		}
+		if (name == "rename-prefix") {
+			if (!showHelp && positional.length != 2)
+				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.RenamePrefix);
+		}
+		if (name == "duplicates")
+			return parsedCommand(Command.Duplicates);
+		if (name == "find-duplicates" || name == "find-dups")
+			return parsedCommand(Command.FindDuplicates);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -5443,11 +5541,14 @@ final class Parser {
 		final command = path.length > 0 ? path[0] : "";
 		final subcommand = path.length > 1 ? path[1] : "";
 		final name:Null<String> = switch [flag, command] {
-			case [LimitFlag, "list" | "ready" | "search" | "query" | "stale"]: "-n, --limit";
+			case [
+				LimitFlag,
+				"list" | "ready" | "search" | "query" | "stale" | "find-duplicates" | "find-dups"
+			]: "-n, --limit";
 			// `bd history` declares --limit without the -n shorthand.
 			case [LimitFlag, "history"]: "--limit";
 			case [OffsetFlag, "list" | "ready" | "query"]: "--offset";
-			case [MaxRowsFlag, "list" | "ready"]: "--max-rows";
+			case [MaxRowsFlag, "list" | "ready" | "find-duplicates" | "find-dups"]: "--max-rows";
 			case [MaxRowsFlag, "graph"] if (subcommand != "check"): "--max-rows";
 			case [MaxRowsFlag, "dep"] if (subcommand == "tree"): "--max-rows";
 			case [PriorityFlag, "ready" | "count"]: "-p, --priority";
@@ -5788,8 +5889,13 @@ final class Parser {
 				&& name != "import"
 				&& name != "bootstrap"
 				&& name != "delete"
+				&& name != "rename-prefix"
+				&& name != "duplicates"
 				&& !(name == "rules" && subcommand == "compact")
 				&& !(name == "epic" && subcommand == "close-eligible");
+			case "--repair": name != "rename-prefix";
+			case "--auto-merge": name != "duplicates";
+			case "--method" | "--model": name != "find-duplicates" && name != "find-dups";
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
@@ -5825,7 +5931,7 @@ final class Parser {
 			case "--stealth": name != "init" && name != "prime";
 			case "--full" | "--mcp" | "--export" | "--memories-only" | "--hook-json" | "--max-memories" | "--max-memory-chars": name != "prime";
 			case "--path": !(name == "rules" && (subcommand == "audit" || subcommand == "compact"));
-			case "--threshold": !(name == "rules" && subcommand == "audit");
+			case "--threshold": !(name == "rules" && subcommand == "audit") && name != "find-duplicates" && name != "find-dups";
 			case "--group" | "--auto": !(name == "rules" && subcommand == "compact");
 			case "--prefix" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" | "--agents-file" | "--role" |
 				"--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" | "--contributor" | "--team" |
@@ -5868,7 +5974,9 @@ final class Parser {
 				&& !(name == "todo" && subcommand == "add" && (typed == "--priority" || typed == "-p"))
 				&& !(name == "todo" && subcommand == "list" && typed == "--all")
 				&& !(name == "init" && typed == "-p")
-				&& !(name == "reclaim" && isReclaimScopeFlag(typed));
+				&& !(name == "reclaim" && isReclaimScopeFlag(typed))
+				&& !((name == "find-duplicates" || name == "find-dups")
+					&& (typed == "--status" || typed == "-s" || typed == "--limit" || typed == "-n" || typed == "--max-rows"));
 		};
 	}
 
