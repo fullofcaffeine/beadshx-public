@@ -617,8 +617,9 @@ final class InitRunner {
 		Computes the repository fingerprint (`internal/beads/fingerprint.go:ComputeRepoIDForPath`).
 
 		Hashes the canonicalized `remote.origin.url` when available, or the
-		cleaned main repository root path otherwise, returning the first 16
-		bytes (32 lowercase hex characters) of SHA-256.
+		symlink-resolved main repository root path otherwise (using
+		`--git-common-dir` so worktrees match the main checkout), returning the
+		first 16 bytes (32 lowercase hex characters) of SHA-256.
 
 		@param directory Optional `-C` directory override.
 		@return 32-character hex fingerprint, or `""` outside a git repository.
@@ -630,31 +631,69 @@ final class InitRunner {
 			if (canonical != "")
 				return Sha256.make(Bytes.ofString(canonical)).toHex().substr(0, 32);
 		}
-		final root = gitRepoRoot(directory);
+		final root = mainRepoRootForPath(directory);
 		if (root == "")
 			return "";
-		final normalized = StringTools.replace(FilepathPkg.clean(root), "\\", "/");
-		return Sha256.make(Bytes.ofString(normalized)).toHex().substr(0, 32);
+		return Sha256.make(Bytes.ofString(normalizedRepoPath(root))).toHex().substr(0, 32);
 	}
 
 	/**
-		Computes the per-clone fingerprint (`internal/beads/fingerprint.go:GetCloneID`).
+		Computes the per-clone fingerprint (`internal/beads/fingerprint.go:GetCloneIDForPath`).
 
-		Hashes `<hostname>:<canonicalRepoRoot>` and returns the first 16 bytes
-		(32 lowercase hex characters) of SHA-256.
+		Hashes `<hostname>:<normalizedMainRepoRoot>` and returns the first 8 bytes
+		(16 lowercase hex characters) of SHA-256.
 
 		@param directory Optional `-C` directory override.
-		@return 32-character hex clone identifier, or `""` on error.
+		@return 16-character hex clone identifier, or `""` outside a git repository.
 	**/
 	public static function computeCloneId(directory:String):String {
 		final hostRes = OsPkg.hostname();
-		final hostname = hostRes.value2 == null ? hostRes.value1 : "";
-		final root = gitRepoRoot(directory);
-		final basePath = root != "" ? root : effectiveWorkDir(directory);
-		if (basePath == "")
+		if (hostRes.value2 != null)
 			return "";
-		final normalized = StringTools.replace(FilepathPkg.clean(basePath), "\\", "/");
-		return Sha256.make(Bytes.ofString('$hostname:$normalized')).toHex().substr(0, 32);
+		final hostname = hostRes.value1;
+		final root = mainRepoRootForPath(directory);
+		if (root == "")
+			return "";
+		final normalized = normalizedRepoPath(root);
+		return Sha256.make(Bytes.ofString('$hostname:$normalized')).toHex().substr(0, 16);
+	}
+
+	/**
+		Returns the main repository root (parent of `--git-common-dir` in a linked
+		worktree, or `--show-toplevel` in a normal repo), mirroring
+		`internal/beads/fingerprint.go:mainRepoRootForPath`.
+	**/
+	static function mainRepoRootForPath(directory:String):String {
+		final res = gitCmd(directory, ["rev-parse", "--show-toplevel", "--git-common-dir"]).output();
+		if (res.value2 != null)
+			return "";
+		final lines = goTrimSpace(BytesPkg.newBuffer(res.value1).stringValue()).split("\n");
+		if (lines.length < 2)
+			return "";
+		final toplevel = goTrimSpace(lines[0]);
+		final commonRaw = goTrimSpace(lines[1]);
+		final absTopRes = FilepathPkg.abs(toplevel);
+		final absTop = absTopRes.value2 == null ? absTopRes.value1 : toplevel;
+		final workDir = effectiveWorkDir(directory);
+		final commonJoined = FilepathPkg.isAbs(commonRaw) ? commonRaw : (workDir != "" ? FilepathPkg.join(workDir, commonRaw) : commonRaw);
+		final absCommonRes = FilepathPkg.abs(commonJoined);
+		if (absCommonRes.value2 != null)
+			return absTop;
+		final absCommon = absCommonRes.value1;
+		final absGitDir = FilepathPkg.join(absTop, ".git");
+		return absCommon != absGitDir ? FilepathPkg.dir(absCommon) : absTop;
+	}
+
+	/**
+		Normalizes a repository root path with `Abs` + `EvalSymlinks` + slash
+		separators (`internal/beads/fingerprint.go:normalizedRepoPath`).
+	**/
+	static function normalizedRepoPath(repoPath:String):String {
+		final absRes = FilepathPkg.abs(repoPath);
+		final absPath = absRes.value2 == null ? absRes.value1 : repoPath;
+		final evalRes = FilepathPkg.evalSymlinks(absPath);
+		final resolved = evalRes.value2 == null ? evalRes.value1 : absPath;
+		return StringTools.replace(resolved, "\\", "/");
 	}
 
 	/**
