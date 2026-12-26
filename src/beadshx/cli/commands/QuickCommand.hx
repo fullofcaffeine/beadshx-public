@@ -167,16 +167,17 @@ final class QuickCommand implements CommandGroupSpec {
 		};
 
 		final created = switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> switch SqlCreateWriter.createIssueInTx(tx, createRequest, false) {
+			tx -> switch SqlCreateWriter.createIssueInTx(tx, createRequest, false, null, false) {
 				case TxCommit(txResult, _):
 					// Mirrors upstream createIssueWithDeps (cmd/bd/create_atomic.go:60-65):
-					// with --parent, commit atomically inside the transaction as "bd: create <id>";
+					// with --parent, commit atomically inside RunInTransaction as "bd: create <id>"
+					// (default beads <beads@local> author via null commitAuthor);
 					// without --parent, leave the working set for post-run auto-commit ("bd: q (auto-commit) by <actor>").
 					final txCommitMsg = (commitNow && req.parentId != "" && tx.hasVersionedDirtyTables()) ? 'bd: create ${txResult.issue.id}' : "";
 					TxCommit(txResult, txCommitMsg);
 				case TxAbort(kind, message):
 					TxAbort(kind, message);
-			}, "") {
+			}, null) {
 			case Failure(message):
 				return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage(message)));
 			case Success(txResult):

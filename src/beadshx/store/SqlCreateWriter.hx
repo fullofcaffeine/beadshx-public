@@ -89,9 +89,19 @@ final class SqlCreateWriter {
 	/**
 		Creates a single issue and all requested create-time edges (`--parent`,
 		`--deps`, `--waits-for`) atomically inside `tx`.
+
+		@param tx Active unit-of-work transaction.
+		@param request Issue payload, dependencies, and config fallbacks.
+		@param commitNow When `true`, records a Dolt commit message if versioned tables changed.
+		@param nowOverride Optional fixed timestamp for deterministic tests.
+		@param createOnly When `true` (default, matching `issueops.ExecuteCreate`),
+			writes the `local_metadata` `issue-create/v1/<shard>` coordination key and
+			checks cross-table ID occupancy before insert; pass `false` for
+			`EmbeddedDoltStore.CreateIssue` parity (`bd q`, `bd todo add`).
+		@return `TxCommit` with the hydrated created issue, or `TxAbort` on failure.
 	**/
-	public static function createIssueInTx(tx:UnitOfWorkTx, request:CreateIssueRequest, commitNow:Bool,
-			?nowOverride:Time):UnitOfWorkBodyOutcome<CreateIssueTxResult> {
+	public static function createIssueInTx(tx:UnitOfWorkTx, request:CreateIssueRequest, commitNow:Bool, ?nowOverride:Time,
+			createOnly:Bool = true):UnitOfWorkBodyOutcome<CreateIssueTxResult> {
 		if (request.actor == "")
 			return TxAbort(ValidationFailed, "validation failed: create: actor and issue are required");
 		final actorLenErr = CreateRules.checkFieldLen("actor", request.actor);
@@ -168,9 +178,11 @@ final class SqlCreateWriter {
 			}
 		}
 
-		final availErr = ensureIssueIdAvailableInTx(tx, assignedId, now);
-		if (availErr != null)
-			return TxAbort(availErr.kind, availErr.message);
+		if (createOnly) {
+			final availErr = ensureIssueIdAvailableInTx(tx, assignedId, now);
+			if (availErr != null)
+				return TxAbort(availErr.kind, availErr.message);
+		}
 
 		final effectiveInput = withNormalizedDefaults(issue, status, issueType, ephemeral, assignedId);
 		final createdAtText = now.format(AUX_TIME_LAYOUT);
