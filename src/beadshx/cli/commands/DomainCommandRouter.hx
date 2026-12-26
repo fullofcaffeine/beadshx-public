@@ -17,6 +17,7 @@ final class DomainCommandRouter {
 		new ContextCommand(),
 		new DeleteCommand(),
 		new DoctorCommand(),
+		new DoltCommand(),
 		new DuplicatesCommand(),
 		new ExportCommand(),
 		new HierarchyOpsCommand(),

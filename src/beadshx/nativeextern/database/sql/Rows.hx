@@ -12,6 +12,11 @@ extern class Rows {
 	@:go.name("Next")
 	public function next():Bool;
 
+	/** Returns the column names for the active result set (`(*sql.Rows).Columns`). */
+	@:go.tupleReturn
+	@:go.name("Columns")
+	public function columnsNative():RowsColumnsResult;
+
 	/** Advances to the next result set returned by a multi-statement or stored-procedure query. */
 	@:go.name("NextResultSet")
 	public function nextResultSet():Bool;

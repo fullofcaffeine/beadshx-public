@@ -1,0 +1,353 @@
+package beadshx.store;
+
+import beadshx.config.ConfigShow.WorkspaceMetadataFields;
+import beadshx.config.ConfigShow.readMetadataFields;
+import beadshx.nativeextern.bytes.BytesPkg;
+import beadshx.nativeextern.context.ContextPkg;
+import beadshx.nativeextern.exec.ExecPkg;
+import beadshx.nativeextern.filepath.FilepathPkg;
+import beadshx.nativeextern.net.NetPkg;
+import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.time.TimePkg;
+import beadshx.remote.DoltRemoteRules;
+import beadshx.remote.DoltRemoteRules.RemoteEntry;
+import beadshx.remote.DoltRemoteRules.RepoStateParseResult;
+import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
+import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.workspace.BeadsDirSearch;
+
+/**
+	Metadata values resolved for `bd dolt show` and `bd dolt status` without
+	opening a Dolt SQL store (`cmd/bd/dolt.go:1904-2003, 1065-1118`).
+**/
+typedef DoltWorkspaceMetadata = {
+	final backend:String;
+	final database:String;
+	final doltMode:String;
+	final host:String;
+	final port:Int;
+	final user:String;
+	final tls:Bool;
+	final proxiedServer:Bool;
+}
+
+/**
+	Confined `@:goNative` OS, filesystem, git, and network helpers for `bd dolt`
+	commands (`cmd/bd/dolt.go`, `cmd/bd/dolt_remote_guard.go`,
+	`cmd/bd/sync_remote.go`, `internal/config/yaml_config.go`).
+
+	Why: isolates filesystem probes (`.dolt/repo_state.json`, `.beads/config.yaml`,
+	`dolt-server.port`), git subprocess calls (`git remote get-url origin`,
+	`git rev-parse --git-dir`, committing `.beads/config.yaml`), and TCP server
+	probes from pure rules in `DoltRemoteRules.hx` and pure views in `DoltView.hx`.
+**/
+@:goNative
+final class DoltRemoteRuntime {
+	/** Mode `0o644` for `.beads/config.yaml` writes. */
+	static inline final CONFIG_YAML_MODE = 420;
+
+	/**
+		Resolves the active `.beads` directory for no-DB `bd dolt` commands,
+		honoring `-C` (`directoryFlag`) and `BEADS_DIR` (`selectedDoltBeadsDir`,
+		`cmd/bd/dolt.go:1828-1841`).
+	**/
+	public static function resolveDoltBeadsDir(directoryFlag:String):String {
+		final trimmed = goTrimSpace(directoryFlag);
+		if (trimmed != "") {
+			final abs = FilepathPkg.abs(trimmed);
+			return BeadsDirSearch.findBeadsDirFrom(abs.value2 == null ? abs.value1 : trimmed);
+		}
+		return BeadsDirSearch.findBeadsDir();
+	}
+
+	/**
+		Reads `<beadsDir>/metadata.json` for `bd dolt show` and `bd dolt status`.
+	**/
+	public static function loadWorkspaceMetadata(beadsDir:String):StoreResult<DoltWorkspaceMetadata> {
+		return switch readMetadataFields(beadsDir) {
+			case MetadataAbsent:
+				Success(defaultMetadata());
+			case MetadataFieldsUndecodable(error):
+				Failure('loading config: ${error}');
+			case MetadataFieldsUnsupported:
+				Failure("loading config: unsupported metadata.json structure");
+			case MetadataFieldsLegacyOnly:
+				Success(defaultMetadata());
+			case MetadataFields(fields):
+				final rawBackend = fieldOr(fields, "backend", "");
+				final backend = rawBackend == "" ? "dolt" : rawBackend;
+				final rawDb = fieldOr(fields, "dolt_database", "");
+				final database = rawDb == "" ? "beads" : rawDb;
+				final rawMode = fieldOr(fields, "dolt_mode", "");
+				final doltMode = rawMode == "" ? "embedded" : rawMode;
+				final rawHost = fieldOr(fields, "dolt_server_host", "");
+				final host = rawHost == "" ? "127.0.0.1" : rawHost;
+				final portVal = Std.parseInt(fieldOr(fields, "dolt_server_port", "0"));
+				final port = portVal != null && portVal > 0 ? portVal : 0;
+				final rawUser = fieldOr(fields, "dolt_server_user", "");
+				final user = rawUser == "" ? "root" : rawUser;
+				final tls = fieldOr(fields, "dolt_server_tls", "false") == "true";
+				final proxied = doltMode == "proxied-server";
+				Success({
+					backend: backend,
+					database: database,
+					doltMode: doltMode,
+					host: host,
+					port: port,
+					user: user,
+					tls: tls,
+					proxiedServer: proxied
+				});
+		};
+	}
+
+	/**
+		Reads persisted Dolt remotes from `<dir>/.dolt/repo_state.json`
+		(`doltutil.PersistedRemotes`, GH#2118 / GH#4619).
+	**/
+	public static function readPersistedRemotes(dir:String):StoreResult<Array<RemoteEntry>> {
+		final statePath = FilepathPkg.join(dir, ".dolt", "repo_state.json");
+		final read = OsPkg.readFile(statePath);
+		final readErr = read.value2;
+		if (readErr != null) {
+			if (OsPkg.isNotExist(readErr))
+				return Success([]);
+			return Failure(readErr.text());
+		}
+		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		return switch DoltRemoteRules.parseRepoStateRemotesJson(raw) {
+			case RepoStateParsed(remotes): Success(remotes);
+			case RepoStateParseError(message): Failure(message);
+		};
+	}
+
+	/**
+		Reports whether any persisted Dolt remote exists on disk in the active
+		mode's `.dolt/repo_state.json` (GH#2118 cold-start guard).
+	**/
+	public static function hasPersistedRemote(beadsDir:String, databaseName:String, embedded:Bool):Bool {
+		final remotes = persistedRemotesForMode(beadsDir, databaseName, embedded, null);
+		return remotes.length > 0;
+	}
+
+	/**
+		Resolves persisted remotes for `bd dolt show` or `ensureDoltRemote`
+		cold-start recovery (`resolveDoltShowRemotes`, `cmd/bd/dolt.go:1857-1902`).
+
+		Probes ONLY the active mode's candidate directories (`embeddeddolt` +
+		`embeddeddolt/<db>` in embedded mode; `dolt` + `dolt/<db>` in server mode);
+		the first existing `.dolt/repo_state.json` is authoritative even when its
+		remotes list is empty. Corrupt/unreadable files emit a warning via
+		`warnStderr` instead of silently returning none.
+	**/
+	public static function persistedRemotesForMode(beadsDir:String, databaseName:String, embedded:Bool, warnStderr:Null<String->Void>):Array<RemoteEntry> {
+		if (beadsDir == "")
+			return [];
+		final baseDir = FilepathPkg.join(beadsDir, embedded ? "embeddeddolt" : "dolt");
+		final candidates = [baseDir];
+		if (databaseName != "")
+			candidates.push(FilepathPkg.join(baseDir, databaseName));
+
+		for (dir in candidates) {
+			final statePath = FilepathPkg.join(dir, ".dolt", "repo_state.json");
+			final st = OsPkg.stat(statePath);
+			if (st.value2 != null)
+				continue;
+			return switch readPersistedRemotes(dir) {
+				case Success(remotes):
+					remotes;
+				case Failure(err):
+					if (warnStderr != null)
+						warnStderr('could not read remotes from ${statePath}: ${err}');
+					[];
+			};
+		}
+		return [];
+	}
+
+	/**
+		Reads the git `origin` remote URL for the active repository via
+		`git remote get-url origin`, returning `null` if unavailable or unset
+		(`gitOriginGetURL`, `cmd/bd/dolt_remote_guard.go`).
+	**/
+	public static function gitOriginGetUrl(workDir:String):Null<String> {
+		final ctxRes = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
+		final cmd = ExecPkg.commandContext(ctxRes.context, "git", "remote", "get-url", "origin");
+		if (goTrimSpace(workDir) != "")
+			cmd.dir = goTrimSpace(workDir);
+		final out = cmd.output();
+		ctxRes.cancel();
+		if (out.value2 != null)
+			return null;
+		final url = goTrimSpace(BytesPkg.newBuffer(out.value1).stringValue());
+		return url == "" ? null : url;
+	}
+
+	/**
+		Reports whether `workDir` (or CWD when empty) is inside a git repository
+		(`isGitRepo`, `cmd/bd/dolt.go:1644,1758`).
+	**/
+	public static function isGitRepo(workDir:String):Bool {
+		final ctxRes = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
+		final cmd = ExecPkg.commandContext(ctxRes.context, "git", "rev-parse", "--git-dir");
+		if (goTrimSpace(workDir) != "")
+			cmd.dir = goTrimSpace(workDir);
+		final out = cmd.output();
+		ctxRes.cancel();
+		return out.value2 == null;
+	}
+
+	/**
+		Writes or updates `key: value` in `<beadsDir>/config.yaml` atomically
+		(`config.SetYamlConfigInDir`, `internal/config/yaml_config.go`).
+		Returns `null` on success or an error message on failure.
+	**/
+	public static function setYamlConfigInDir(beadsDir:String, key:String, value:String):Null<String> {
+		final configPath = FilepathPkg.join(beadsDir, "config.yaml");
+		var content = "";
+		final read = OsPkg.readFile(configPath);
+		if (read.value2 == null) {
+			content = BytesPkg.newBuffer(read.value1).stringValue();
+		} else if (!OsPkg.isNotExist(read.value2)) {
+			return 'read config.yaml: ${read.value2.text()}';
+		}
+		final updated = DoltRemoteRules.updateYamlKeyPure(content, key, value);
+		return writeFileAtomic(configPath, updated);
+	}
+
+	/**
+		Comments out `key` in `<beadsDir>/config.yaml` atomically
+		(`config.UnsetYamlConfig`, `internal/config/yaml_config.go`).
+		Returns `null` on success or an error message on failure.
+	**/
+	public static function unsetYamlConfigInDir(beadsDir:String, key:String):Null<String> {
+		final configPath = FilepathPkg.join(beadsDir, "config.yaml");
+		final read = OsPkg.readFile(configPath);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return null;
+			return 'read config.yaml: ${read.value2.text()}';
+		}
+		final content = BytesPkg.newBuffer(read.value1).stringValue();
+		final updated = DoltRemoteRules.commentOutYamlKeyPure(content, key);
+		return writeFileAtomic(configPath, updated);
+	}
+
+	/**
+		Best-effort stages and commits `<beadsDir>/config.yaml` in git when it is
+		not gitignored (`commitBeadsConfig`, `cmd/bd/sync_remote.go`).
+	**/
+	public static function commitBeadsConfig(beadsDir:String, workDir:String, message:String):Void {
+		final repoDir = goTrimSpace(workDir) != "" ? goTrimSpace(workDir) : FilepathPkg.dir(beadsDir);
+		final configPath = FilepathPkg.join(beadsDir, "config.yaml");
+
+		// Skip if config.yaml is gitignored so we never force-add ignored files.
+		final ignCtx = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
+		final ignCmd = ExecPkg.commandContext(ignCtx.context, "git", "check-ignore", "-q", configPath);
+		ignCmd.dir = repoDir;
+		final ignErr = ignCmd.runNative();
+		ignCtx.cancel();
+		if (ignErr == null)
+			return;
+
+		final addCtx = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
+		final addCmd = ExecPkg.commandContext(addCtx.context, "git", "add", configPath);
+		addCmd.dir = repoDir;
+		final addErr = addCmd.runNative();
+		addCtx.cancel();
+		if (addErr != null)
+			return;
+
+		final commitCtx = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("10s").value1);
+		final commitCmd = ExecPkg.commandContext(commitCtx.context, "git", "commit", "-m", message, "--", configPath);
+		commitCmd.dir = repoDir;
+		commitCmd.runNative();
+		commitCtx.cancel();
+	}
+
+	/** Reports whether `path` exists on disk and is a directory. */
+	public static function isDirectory(path:String):Bool {
+		final st = OsPkg.stat(path);
+		return st.value2 == null && st.value1 != null && st.value1.isDir();
+	}
+
+	/**
+		Performs a bounded TCP dial check against `host:port` for read-only
+		`bd dolt show` server reachability diagnostics.
+	**/
+	public static function probeServerTcp(host:String, port:Int):Bool {
+		if (host == "" || port <= 0)
+			return false;
+		final addr = NetPkg.joinHostPort(host, Std.string(port));
+		final timeout = TimePkg.parseDuration("3s").value1;
+		final dialed = NetPkg.dialTimeout("tcp", addr, timeout);
+		if (dialed.value2 != null || dialed.value1 == null)
+			return false;
+		dialed.value1.close();
+		return true;
+	}
+
+	/**
+		Resolves the effective Dolt server port following `doltserver.DefaultConfig`
+		precedence (env `BEADS_DOLT_SERVER_PORT` > `.beads/dolt-server.port` >
+		`config.yaml` `dolt.port` > deprecated `metadata.json` `dolt_server_port`).
+	**/
+	public static function resolveServerPort(beadsDir:String, metaPort:Int, yamlPort:String):Int {
+		final envPort = goTrimSpace(OsPkg.getenv("BEADS_DOLT_SERVER_PORT"));
+		if (envPort != "") {
+			final parsed = Std.parseInt(envPort);
+			if (parsed != null && parsed > 0)
+				return parsed;
+		}
+		final portFile = FilepathPkg.join(beadsDir, "dolt-server.port");
+		final read = OsPkg.readFile(portFile);
+		if (read.value2 == null) {
+			final parsed = Std.parseInt(goTrimSpace(BytesPkg.newBuffer(read.value1).stringValue()));
+			if (parsed != null && parsed > 0)
+				return parsed;
+		}
+		if (goTrimSpace(yamlPort) != "") {
+			final parsed = Std.parseInt(goTrimSpace(yamlPort));
+			if (parsed != null && parsed > 0)
+				return parsed;
+		}
+		if (metaPort > 0)
+			return metaPort;
+		return 0;
+	}
+
+	/** Returns the process environment variable value or `null` when unset. */
+	public static function envValue(name:String):Null<String> {
+		return Sys.getEnv(name);
+	}
+
+	/** Joins path segments using Go's OS-native separator (`filepath.Join`). */
+	public static function joinPath(base:String, child:String):String {
+		return FilepathPkg.join(base, child);
+	}
+
+	static function writeFileAtomic(targetPath:String, content:String):Null<String> {
+		return switch AtomicFileWriter.writeString(targetPath, content, CONFIG_YAML_MODE) {
+			case AtomicWritten: null;
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): msg;
+		};
+	}
+
+	static function defaultMetadata():DoltWorkspaceMetadata {
+		return {
+			backend: "dolt",
+			database: "beads",
+			doltMode: "embedded",
+			host: "127.0.0.1",
+			port: 0,
+			user: "root",
+			tls: false,
+			proxiedServer: false
+		};
+	}
+
+	static function fieldOr(fields:Map<String, String>, key:String, fallback:String):String {
+		final v = fields.get(key);
+		return v != null ? v : fallback;
+	}
+}

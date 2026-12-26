@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 200 |
-| partial | 102 |
+| not_started | 190 |
+| partial | 112 |
 | implemented | 3 |
 
 ### Requirement state
@@ -210,6 +210,16 @@ verification is unknown or blocked:
 - `cmd:bd/dep/tree`: `portable-nocgo`
 - `cmd:bd/dep/unrelate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/doctor`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/commit`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/pull`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/push`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/remote`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/remote/add`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/remote/list`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/remote/remove`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/show`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/status`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicates`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic`: `portable-nocgo`, `release-cgo`
@@ -466,21 +476,21 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dep/unrelate` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/diff` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/doctor` | no | haxe | partial | D1 | unknown | unknown | 0 |
-| `cmd:bd/dolt` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/clean-databases` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/commit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/commit` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/killall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/pull` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/push` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/remote` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/remote/add` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/remote/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/remote/remove` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/pull` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/push` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/remote` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/remote/add` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/remote/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/remote/remove` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote/reset-data` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/set` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/show` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/show` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/start` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/status` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/stop` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/test` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/duplicate` | no | haxe | partial | D2 | unknown | unknown | 0 |

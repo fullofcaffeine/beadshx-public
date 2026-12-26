@@ -65,6 +65,16 @@ enum Command {
 	BackupRemove;
 	BackupRestore;
 	BackupStatus;
+	Dolt;
+	DoltRemote;
+	DoltRemoteAdd;
+	DoltRemoteList;
+	DoltRemoteRemove;
+	DoltCommit;
+	DoltPush;
+	DoltPull;
+	DoltShow;
+	DoltStatus;
 	Events;
 	EventsTail;
 	EventsExport;

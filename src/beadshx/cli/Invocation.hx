@@ -275,6 +275,22 @@ typedef Invocation = {
 
 	/** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`). */
 	final doctorReq:DoctorInvocation;
+
+	/** The `bd dolt` subcommand arguments and flags as typed. */
+	final doltReq:DoltInvocation;
+}
+
+/** The `bd dolt` subcommand arguments and flags (`cmd/bd/dolt.go`). */
+typedef DoltInvocation = {
+	final message:String;
+	final force:Bool;
+	final remote:String;
+	final yes:Bool;
+	final noAdopt:Bool;
+	final strategy:String;
+	final allowGitOrigin:Bool;
+	final remoteName:String;
+	final remoteUrl:String;
 }
 
 /** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`, `cmd/bd/doctor_pollution.go`). */
