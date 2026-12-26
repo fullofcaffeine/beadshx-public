@@ -239,6 +239,12 @@ typedef Invocation = {
 
 	/** The `bd admin reset --force` flag as typed. */
 	final resetForce:Bool;
+
+	/** The `bd prime` flags as typed (`cmd/bd/prime.go`). */
+	final primeReq:PrimeInvocation;
+
+	/** The `bd rules audit` and `bd rules compact` flags as typed (`cmd/bd/rules.go`). */
+	final rulesReq:RulesInvocation;
 }
 
 /** The `bd init` flags as typed (`cmd/bd/init.go`). */
@@ -287,6 +293,30 @@ typedef BootstrapInvocation = {
 	final dryRun:Bool;
 	final yes:Bool;
 	final nonInteractive:Bool;
+}
+
+/** The `bd prime` flags as typed (`cmd/bd/prime.go:218-228`). */
+typedef PrimeInvocation = {
+	final full:Bool;
+	final mcp:Bool;
+	final stealth:Bool;
+	final exportMode:Bool;
+	final memoriesOnly:Bool;
+	final noMemories:Bool;
+	final hookJson:Bool;
+	final maxMemories:Int;
+	final maxMemoriesSet:Bool;
+	final maxMemoryChars:Int;
+	final maxMemoryCharsSet:Bool;
+}
+
+/** The `bd rules audit` and `bd rules compact` flags as typed (`cmd/bd/rules.go:654-663`). */
+typedef RulesInvocation = {
+	final path:String;
+	final threshold:Float;
+	final group:Array<String>;
+	final auto:Bool;
+	final dryRun:Bool;
 }
 
 /** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */

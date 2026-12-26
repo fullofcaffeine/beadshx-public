@@ -14,14 +14,17 @@ final class DomainCommandRouter {
 	static final GROUPS:Array<CommandGroupSpec> = [
 		new BackupCommand(),
 		new BootstrapCommand(),
+		new ContextCommand(),
 		new ExportCommand(),
 		new HooksCommand(),
 		new ImportCommand(),
 		new InitCommand(),
 		new LifecycleOpsCommand(),
 		new NoteCommand(),
+		new PrimeCommand(),
 		new QuickCommand(),
 		new ResetCommand(),
+		new RulesCommand(),
 		new TodoCommand(),
 		new UnclaimCommand()
 	];

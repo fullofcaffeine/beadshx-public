@@ -22,6 +22,12 @@ enum DurationFlagValue {
 	DurationRejected(message:String);
 }
 
+/** A float64 flag value, or pflag's message for a value that the flag rejects. */
+enum Float64FlagValue {
+	Float64Accepted(value:Float);
+	Float64Rejected(message:String);
+}
+
 /**
 	Why: cobra parses the flags with pflag before any pre-run, so a value that a
 	typed flag rejects fails first, with pflag's text, also with `--json`.
@@ -68,6 +74,14 @@ final class PflagValue {
 		if (parsed.value2 != null)
 			return DurationRejected(invalidArgument(flagName, raw, parsed.value2.toString()));
 		return DurationAccepted(parsed.value1.toString(), parsed.value1.seconds() < 0);
+	}
+
+	/** A float64 flag. */
+	public static function parseFloat64(flagName:String, raw:String):Float64FlagValue {
+		final parsed = StrconvPkg.parseFloat(raw, 64);
+		if (parsed.value2 != null)
+			return Float64Rejected(invalidArgument(flagName, raw, parsed.value2.toString()));
+		return Float64Accepted(parsed.value1);
 	}
 
 	/**

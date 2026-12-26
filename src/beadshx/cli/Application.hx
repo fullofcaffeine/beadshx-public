@@ -93,6 +93,11 @@ import beadshx.cli.ConfigView.renderConfigListText;
 import beadshx.cli.ConfigView.configShowHelp;
 import beadshx.cli.ConfigView.configDriftHelp;
 import beadshx.cli.ConfigView.configValidateHelp;
+import beadshx.cli.ContextView.contextHelp;
+import beadshx.cli.PrimeRenderer.primeHelp;
+import beadshx.cli.RulesView.rulesAuditHelp;
+import beadshx.cli.RulesView.rulesCompactHelp;
+import beadshx.cli.RulesView.rulesGroupHelp;
 import beadshx.config.ConfigDrift.DriftItem;
 import beadshx.config.ConfigDrift.DriftStatus;
 import beadshx.config.ConfigDrift.HookStatus;
@@ -999,13 +1004,13 @@ final class Application {
 	/** Upstream isReadOnlyCommand (cmd/bd/main.go:155-179): the command is in readOnlyCommands by cobra's leaf name. */
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
-			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
+			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | Context | LabelList |
 				HooksList | EventsTail | EventsExport | Export | TodoList | Backup: true;
 			case RootHelp | Admin | AdminReset | Assign | Version | Where | Info | Status | Stale | Orphans | Children | Create | Defer | Close | Priority |
 				Reclaim | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks |
 				HooksInstall | HooksUninstall | HooksRun | Import | Init | Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
 				Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note |
-				Quick | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Snapshot | Events: false;
+				Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -1023,7 +1028,8 @@ final class Application {
 			return StrictReadOnlyOpen;
 		return (isReadOnlyCommand(invocation.command)
 			|| (invocation.command == Import && invocation.importReq.dryRun)
-			|| (invocation.command == Create && invocation.create.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
+			|| (invocation.command == Create && invocation.create.dryRun)
+			|| (invocation.command == RulesCompact && invocation.rulesReq.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
 	}
 
 	static function usesStore(command:Command):Bool {
@@ -1032,9 +1038,10 @@ final class Application {
 				Orphans | Children | Close | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph |
 				Blocked | Comments | CommentsAdd | History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | EventsTail |
 				EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone |
-				Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
-			case RootHelp | Admin | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init |
-				Bootstrap | Backup: false;
+				Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import |
+				RulesAudit | RulesCompact | Snapshot: true;
+			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun |
+				Init | Bootstrap | Backup | Prime | Rules: false;
 		};
 	}
 
@@ -1104,6 +1111,7 @@ final class Application {
 			case ConfigShow: "show";
 			case ConfigValidate: "validate";
 			case ConfigDrift: "drift";
+			case Context: "context";
 			case Label: "label";
 			case LabelAdd: "add";
 			case LabelRemove: "remove";
@@ -1111,7 +1119,11 @@ final class Application {
 			case LabelListAll: "list-all";
 			case List: "list";
 			case Note: "note";
+			case Prime: "prime";
 			case Quick: "q";
+			case Rules: "rules";
+			case RulesAudit: "audit";
+			case RulesCompact: "compact";
 			case Show: "show";
 			case Todo: "todo";
 			case TodoAdd: "add";
@@ -1164,9 +1176,12 @@ final class Application {
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
+			case RulesAudit: "rules audit";
+			case RulesCompact: "rules compact";
 			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Ready | Priority | Reclaim | Reopen | Search | Query | Stale | Orphans |
 				Children | Close | Graph | Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses |
-				Config | Label | List | Note | Quick | Show | Todo | Unclaim | Undefer | Update | Snapshot | RootHelp | Version | Where:
+				Config | Context | Label | List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Snapshot | RootHelp | Version |
+				Where:
 				commandName(command);
 		};
 	}
@@ -1323,9 +1338,9 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Admin | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Defer | Export |
-				Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Priority | Quick | Reclaim | Todo | TodoAdd | TodoList |
-				TodoDone | Unclaim | Undefer:
+			case Admin | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Context | Defer |
+				Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Prime | Priority | Quick | Reclaim | Rules |
+				RulesAudit | RulesCompact | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -1882,7 +1897,9 @@ final class Application {
 		--dolt-auto-commit value stops `where` before its body.
 	**/
 	function noStoreInitializations(invocation:Invocation):Int {
-		return invocation.command == Where && !invocation.helpCommand && noStoreAutoCommit.match(ChecksPassed) ? 2 : 1;
+		return (invocation.command == Where || invocation.command == Context)
+			&& !invocation.helpCommand
+			&& noStoreAutoCommit.match(ChecksPassed) ? 2 : 1;
 	}
 
 	/**
@@ -2057,7 +2074,7 @@ final class Application {
 			return MetadataUnread;
 		return switch invocation.command {
 			case RootHelp | Version: MetadataWarnsOnly;
-			case Where | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
+			case Where | Context | Prime | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
 			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
 		};
@@ -11498,6 +11515,11 @@ final class Application {
 			case ConfigShow: configShowHelp(upstreamGlobalFlags());
 			case ConfigValidate: configValidateHelp(upstreamGlobalFlags());
 			case ConfigDrift: configDriftHelp(upstreamGlobalFlags());
+			case Context: contextHelp(upstreamGlobalFlags());
+			case Prime: primeHelp(upstreamGlobalFlags());
+			case Rules: rulesGroupHelp(upstreamGlobalFlags());
+			case RulesAudit: rulesAuditHelp(upstreamGlobalFlags());
+			case RulesCompact: rulesCompactHelp(upstreamGlobalFlags());
 			case LabelAdd: labelSubcommandHelp("Add labels to issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label add bd-123 label1,label2",
 					"add [issue-id...] [label[,label...]]", "add");
 			case LabelRemove: labelSubcommandHelp("Remove labels from issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label remove bd-123 label1,label2",

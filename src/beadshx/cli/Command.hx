@@ -64,6 +64,7 @@ enum Command {
 	ConfigShow;
 	ConfigValidate;
 	ConfigDrift;
+	Context;
 	Label;
 	LabelAdd;
 	LabelRemove;
@@ -71,7 +72,11 @@ enum Command {
 	LabelListAll;
 	List;
 	Note;
+	Prime;
 	Quick;
+	Rules;
+	RulesAudit;
+	RulesCompact;
 	Show;
 	Todo;
 	TodoAdd;

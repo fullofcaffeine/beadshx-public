@@ -1,0 +1,4 @@
+-cp src
+-cp test/prime_context_rules
+-main Main
+--interp

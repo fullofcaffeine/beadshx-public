@@ -10,6 +10,10 @@ extern class StrconvPkg {
 	@:go.tupleReturn
 	@:go.name("ParseInt") public static function parseInt(value:String, base:Int, bitSize:Int):ParseIntResult;
 
+	/** pflag parses float64 flags with `ParseFloat(value, 64)`; its error text is the flag message tail. */
+	@:go.tupleReturn
+	@:go.name("ParseFloat") public static function parseFloat(value:String, bitSize:Int):ParseFloatResult;
+
 	/** Go's `Atoi`, which reads a decimal int with an optional sign. */
 	@:go.tupleReturn
 	@:go.name("Atoi") public static function atoi(value:String):AtoiResult;

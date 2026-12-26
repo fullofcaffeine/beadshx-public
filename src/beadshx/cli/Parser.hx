@@ -22,15 +22,18 @@ import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
 import beadshx.cli.Invocation.InitInvocation;
 import beadshx.cli.Invocation.NoteInvocation;
+import beadshx.cli.Invocation.PrimeInvocation;
 import beadshx.cli.Invocation.PriorityInvocation;
 import beadshx.cli.Invocation.QuickInvocation;
 import beadshx.cli.Invocation.ReclaimInvocation;
+import beadshx.cli.Invocation.RulesInvocation;
 import beadshx.cli.Invocation.TodoInvocation;
 import beadshx.cli.Invocation.UnclaimInvocation;
 import beadshx.cli.Invocation.UndeferInvocation;
 import beadshx.cli.Invocation.UpdateInvocation;
 import beadshx.cli.NoteView.validateNoteTargetId;
 import beadshx.cli.PflagValue.DurationFlagValue;
+import beadshx.cli.PflagValue.Float64FlagValue;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
 import beadshx.store.ReclaimRules;
@@ -81,6 +84,8 @@ private enum IntegerFlag {
 	MaxDepthFlag;
 	EstimateFlag;
 	ServerPortFlag;
+	PrimeMaxMemoriesFlag;
+	PrimeMaxMemoryCharsFlag;
 }
 
 private enum ExpectedValue {
@@ -221,6 +226,9 @@ private enum ExpectedValue {
 	ReclaimLabel(typed:String);
 	ReclaimLabelAny;
 	ReclaimExcludeLabel;
+	RulesPath;
+	RulesThreshold;
+	RulesGroup;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -236,6 +244,9 @@ private enum FlagCheck {
 
 	/** An int flag's value, which pflag parses with the flag of the command found. */
 	IntegerArgument(flag:IntegerFlag, raw:String);
+
+	/** A float64 flag's value (`--threshold` on `bd rules audit`). */
+	Float64Argument(raw:String);
 
 	/** An error on every command: a flag that no command has, or a flag with no value after it. */
 	FlagFailure(message:String);
@@ -332,6 +343,12 @@ final class Parser {
 					case "status": UsageFailure(diagnostic);
 					case _: GroupUsageFailure(diagnostic, Command.Backup);
 				};
+			// `bd rules` has no SilenceUsage, unlike `rules audit` and `rules compact`.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "rules"
+					&& !(positional.length > 1 && (positional[1] == "audit" || positional[1] == "compact"))):
+				GroupUsageFailure(diagnostic, Command.Rules);
 			case result: result;
 		};
 	}
@@ -763,6 +780,22 @@ final class Parser {
 		var bootstrapDryRun = false;
 		var bootstrapYes = false;
 		var bootstrapNonInteractive = false;
+		var primeFull = false;
+		var primeMcp = false;
+		var primeStealth = false;
+		var primeExport = false;
+		var primeMemoriesOnly = false;
+		var primeNoMemories = false;
+		var primeHookJson = false;
+		var primeMaxMemories = 0;
+		var primeMaxMemoriesSet = false;
+		var primeMaxMemoryChars = 0;
+		var primeMaxMemoryCharsSet = false;
+		var rulesPath = ".claude/rules/";
+		var rulesThreshold:Float = 0.6;
+		final rulesGroup = new Array<String>();
+		var rulesAuto = false;
+		var rulesDryRun = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -817,6 +850,12 @@ final class Parser {
 						case ServerPortFlag:
 							initServerPort = value;
 							initServerPortSet = true;
+						case PrimeMaxMemoriesFlag:
+							primeMaxMemories = value;
+							primeMaxMemoriesSet = true;
+						case PrimeMaxMemoryCharsFlag:
+							primeMaxMemoryChars = value;
+							primeMaxMemoryCharsSet = true;
 					}
 			}
 			return null;
@@ -1256,6 +1295,12 @@ final class Parser {
 					case ReclaimExcludeLabel:
 						reclaimExcludeLabelsSet = true;
 						appendReclaimSlice("--exclude-label", "--exclude-label", reclaimExcludeLabels, argument);
+					case RulesPath:
+						rulesPath = argument;
+					case RulesThreshold:
+						flagUses.push({typed: "--threshold", argument: flagArgument, check: Float64Argument(argument)});
+					case RulesGroup:
+						addCommaSeparated(rulesGroup, argument);
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1786,7 +1831,13 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls=")
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls-skip-verify=")
 				|| StringTools.startsWith(argument, "--yes=")
-				|| StringTools.startsWith(argument, "--any-replica=")) {
+				|| StringTools.startsWith(argument, "--any-replica=")
+				|| StringTools.startsWith(argument, "--full=")
+				|| StringTools.startsWith(argument, "--mcp=")
+				|| StringTools.startsWith(argument, "--export=")
+				|| StringTools.startsWith(argument, "--memories-only=")
+				|| StringTools.startsWith(argument, "--hook-json=")
+				|| StringTools.startsWith(argument, "--auto=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1809,6 +1860,7 @@ final class Parser {
 						createDryRun = enabled;
 						importDryRun = enabled;
 						bootstrapDryRun = enabled;
+						rulesDryRun = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -1823,6 +1875,19 @@ final class Parser {
 						resetForce = enabled;
 					case "--stealth":
 						initStealth = enabled;
+						primeStealth = enabled;
+					case "--full":
+						primeFull = enabled;
+					case "--mcp":
+						primeMcp = enabled;
+					case "--export":
+						primeExport = enabled;
+					case "--memories-only":
+						primeMemoriesOnly = enabled;
+					case "--hook-json":
+						primeHookJson = enabled;
+					case "--auto":
+						rulesAuto = enabled;
 					case "--setup-exclude":
 						initSetupExclude = enabled;
 					case "--skip-hooks":
@@ -2462,8 +2527,35 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--no-memories=")) {
 				useCommandFlag("--no-memories");
 				final value = booleanValue("--no-memories", argument.substr(14));
-				if (value != null)
+				if (value != null) {
 					exportNoMemories = value;
+					primeNoMemories = value;
+				}
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--max-memories=")) {
+				useCommandFlag("--max-memories");
+				readIntegerValue(PrimeMaxMemoriesFlag, "--max-memories", argument.substr(15));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--max-memory-chars=")) {
+				useCommandFlag("--max-memory-chars");
+				readIntegerValue(PrimeMaxMemoryCharsFlag, "--max-memory-chars", argument.substr(19));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--path=")) {
+				useCommandFlag("--path");
+				rulesPath = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--threshold=")) {
+				useCommandFlag("--threshold");
+				flagUses.push({typed: "--threshold", argument: flagArgument, check: Float64Argument(argument.substr(12))});
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--group=")) {
+				useCommandFlag("--group");
+				addCommaSeparated(rulesGroup, argument.substr(8));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--input=")) {
@@ -2670,6 +2762,7 @@ final class Parser {
 					createDryRun = true;
 					importDryRun = true;
 					bootstrapDryRun = true;
+					rulesDryRun = true;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -3128,6 +3221,7 @@ final class Parser {
 				case "--no-memories":
 					useCommandFlag(argument);
 					exportNoMemories = true;
+					primeNoMemories = true;
 				case "--exclude-owner":
 					useCommandFlag(argument);
 					expectedValue = ExportExcludeOwner;
@@ -3146,6 +3240,40 @@ final class Parser {
 				case "--stealth":
 					useCommandFlag(argument);
 					initStealth = true;
+					primeStealth = true;
+				case "--full":
+					useCommandFlag(argument);
+					primeFull = true;
+				case "--mcp":
+					useCommandFlag(argument);
+					primeMcp = true;
+				case "--export":
+					useCommandFlag(argument);
+					primeExport = true;
+				case "--memories-only":
+					useCommandFlag(argument);
+					primeMemoriesOnly = true;
+				case "--hook-json":
+					useCommandFlag(argument);
+					primeHookJson = true;
+				case "--max-memories":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(PrimeMaxMemoriesFlag, argument);
+				case "--max-memory-chars":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(PrimeMaxMemoryCharsFlag, argument);
+				case "--path":
+					useCommandFlag(argument);
+					expectedValue = RulesPath;
+				case "--threshold":
+					useCommandFlag(argument);
+					expectedValue = RulesThreshold;
+				case "--group":
+					useCommandFlag(argument);
+					expectedValue = RulesGroup;
+				case "--auto":
+					useCommandFlag(argument);
+					rulesAuto = true;
 				case "--setup-exclude":
 					useCommandFlag(argument);
 					initSetupExclude = true;
@@ -3307,6 +3435,13 @@ final class Parser {
 						final failure = applyIntegerValue(use.typed == "-d" && depTree ? MaxDepthFlag : flag, use.typed, raw, flagPath);
 						if (failure != null)
 							return failure;
+					case Float64Argument(raw):
+						switch PflagValue.parseFloat64(use.typed, raw) {
+							case Float64Rejected(message):
+								return message;
+							case Float64Accepted(value):
+								rulesThreshold = value;
+						}
 				}
 			return null;
 		}
@@ -3327,7 +3462,7 @@ final class Parser {
 		// workspace's .beads/.env, which comes before any setting or variable is read below.
 		// `where`, `version`, `help`, `hooks` and the root skip upstream's store setup.
 		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help"
-			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap";
+			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap" || positional[0] == "prime" || positional[0] == "context";
 		final variableUse = skipsStore ? BeforeWorkspace : WithoutWorkspace;
 		final databaseVariable = environment.selectWorkspace({directory: directory, databasePath: databasePath}, variableUse);
 		// A path from BEADS_DB or BD_DB selects the workspace from here on, as if --db had named it.
@@ -3980,7 +4115,27 @@ final class Parser {
 				},
 				backupPath: "",
 				backupRestoreForce: false,
-				resetForce: false
+				resetForce: false,
+				primeReq: {
+					full: false,
+					mcp: false,
+					stealth: false,
+					exportMode: false,
+					memoriesOnly: false,
+					noMemories: false,
+					hookJson: false,
+					maxMemories: 0,
+					maxMemoriesSet: false,
+					maxMemoryChars: 0,
+					maxMemoryCharsSet: false
+				},
+				rulesReq: {
+					path: ".claude/rules/",
+					threshold: 0.6,
+					group: [],
+					auto: false,
+					dryRun: false
+				}
 			});
 		}
 		var helpCommand = false;
@@ -4602,7 +4757,28 @@ final class Parser {
 				&& positional.length > 2
 				&& (positional[1] == "init" || positional[1] == "add" || positional[1] == "restore") ? positional[2] : "",
 				backupRestoreForce: name == "backup" && positional.length > 1 && positional[1] == "restore" ? backupRestoreForce : false,
-				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false});
+				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false,
+				primeReq: {
+					full: primeFull,
+					mcp: primeMcp,
+					stealth: primeStealth,
+					exportMode: primeExport,
+					memoriesOnly: primeMemoriesOnly,
+					noMemories: primeNoMemories,
+					hookJson: primeHookJson,
+					maxMemories: primeMaxMemories,
+					maxMemoriesSet: primeMaxMemoriesSet,
+					maxMemoryChars: primeMaxMemoryChars,
+					maxMemoryCharsSet: primeMaxMemoryCharsSet
+				},
+				rulesReq: {
+					path: rulesPath,
+					threshold: rulesThreshold,
+					group: rulesGroup,
+					auto: rulesAuto,
+					dryRun: rulesDryRun
+				}
+			});
 		}
 		if (name == "version")
 			return parsedCommand(Command.Version);
@@ -4905,6 +5081,21 @@ final class Parser {
 			return parsedCommand(Command.Init);
 		if (name == "bootstrap")
 			return parsedCommand(Command.Bootstrap);
+		if (name == "prime")
+			return parsedCommand(Command.Prime);
+		if (name == "context")
+			return parsedCommand(Command.Context);
+		if (name == "rules") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "audit":
+					return parsedCommand(Command.RulesAudit);
+				case "compact":
+					return parsedCommand(Command.RulesCompact);
+				case _:
+					return parsedCommand(Command.Rules);
+			}
+		}
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -5087,6 +5278,8 @@ final class Parser {
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
 			case [EstimateFlag, "create" | "new" | "update"]: "-e, --estimate";
 			case [ServerPortFlag, "init"]: "--server-port";
+			case [PrimeMaxMemoriesFlag, "prime"]: "--max-memories";
+			case [PrimeMaxMemoryCharsFlag, "prime"]: "--max-memory-chars";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -5396,7 +5589,7 @@ final class Parser {
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
-			case "--dry-run": !isCreate && name != "import" && name != "bootstrap";
+			case "--dry-run": !isCreate && name != "import" && name != "bootstrap" && !(name == "rules" && subcommand == "compact");
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
@@ -5424,20 +5617,25 @@ final class Parser {
 			case "--if-status": name != "update";
 			case "-r" if (name == "unclaim"): false;
 			case "--claim": name != "ready" && name != "update";
-			case "--output" | "-o" | "--scrub" | "--include-memories" | "--no-memories" | "--exclude-owner": name != "export";
+			case "--output" | "-o" | "--scrub" | "--include-memories" | "--exclude-owner": name != "export";
+			case "--no-memories": name != "export" && name != "prime";
 			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
 			case "--non-interactive": name != "init" && name != "bootstrap";
 			case "--yes" | "-y": name != "bootstrap";
-			case "--prefix" | "--stealth" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" |
-				"--agents-file" | "--role" | "--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" |
-				"--contributor" | "--team" | "--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" |
-				"--server-tls" | "--shared-server" | "--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" |
-				"--mysql-url" | "--mysql-database" | "--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" |
-				"--proxied-server-root-path" | "--proxied-server-port" | "--proxied-server-idle-timeout" | "--proxied-server-external-host" |
-				"--proxied-server-external-port" | "--proxied-server-external-socket-path" | "--proxied-server-external-user" |
-				"--proxied-server-external-tls" | "--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" |
-				"--proxied-server-external-tls-key-path" | "--proxied-server-external-tls-server-name" | "--proxied-server-external-tls-skip-verify" |
-				"--proxied-server-external-keep-alive":
+			case "--stealth": name != "init" && name != "prime";
+			case "--full" | "--mcp" | "--export" | "--memories-only" | "--hook-json" | "--max-memories" | "--max-memory-chars": name != "prime";
+			case "--path": !(name == "rules" && (subcommand == "audit" || subcommand == "compact"));
+			case "--threshold": !(name == "rules" && subcommand == "audit");
+			case "--group" | "--auto": !(name == "rules" && subcommand == "compact");
+			case "--prefix" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" | "--agents-file" | "--role" |
+				"--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" | "--contributor" | "--team" |
+				"--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" | "--server-tls" | "--shared-server" |
+				"--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" | "--mysql-url" | "--mysql-database" |
+				"--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" | "--proxied-server-root-path" | "--proxied-server-port" |
+				"--proxied-server-idle-timeout" | "--proxied-server-external-host" | "--proxied-server-external-port" |
+				"--proxied-server-external-socket-path" | "--proxied-server-external-user" | "--proxied-server-external-tls" |
+				"--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" | "--proxied-server-external-tls-key-path" |
+				"--proxied-server-external-tls-server-name" | "--proxied-server-external-tls-skip-verify" | "--proxied-server-external-keep-alive":
 				name != "init";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
