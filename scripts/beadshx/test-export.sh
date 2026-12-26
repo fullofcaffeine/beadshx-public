@@ -256,7 +256,9 @@ compare_normalized_error() {
 	if [[ "$lrc" != "$rrc" ]]; then
 		fail "$name exit code mismatch: upstream=$lrc bdhx=$rrc"
 	fi
-	if ! diff -u "$fixture_root/$name.left.out" "$fixture_root/$name.right.out"; then
+	if ! diff -u \
+		<(sed -E 's/\.~out\.jsonl\.[0-9]+/.~out.jsonl.<RAND>/g' "$fixture_root/$name.left.out") \
+		<(sed -E 's/\.~out\.jsonl\.[0-9]+/.~out.jsonl.<RAND>/g' "$fixture_root/$name.right.out"); then
 		fail "$name stdout mismatch"
 	fi
 	if ! diff -u \
