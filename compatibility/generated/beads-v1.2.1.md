@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 201 |
-| partial | 101 |
+| not_started | 200 |
+| partial | 102 |
 | implemented | 3 |
 
 ### Requirement state
@@ -209,6 +209,7 @@ verification is unknown or blocked:
 - `cmd:bd/dep/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dep/tree`: `portable-nocgo`
 - `cmd:bd/dep/unrelate`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/doctor`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicates`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic`: `portable-nocgo`, `release-cgo`
@@ -464,7 +465,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dep/tree` | no | haxe | partial | D2 | unknown | pass, sampled (102 scenarios) | 21 |
 | `cmd:bd/dep/unrelate` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/diff` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/doctor` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/doctor` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/dolt` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/clean-databases` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/commit` | no | haxe | not_started | D2 | unknown | unknown | 0 |

@@ -44,6 +44,7 @@ enum Command {
 	DepList;
 	DepCycles;
 	DepTree;
+	Doctor;
 	GraphCheck;
 	Graph;
 	Blocked;

@@ -14,6 +14,7 @@ import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DeferInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
+import beadshx.cli.Invocation.DoctorInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
 import beadshx.cli.Invocation.HooksInstallInvocation;
 import beadshx.cli.Invocation.HooksRunInvocation;
@@ -90,6 +91,7 @@ private enum IntegerFlag {
 	TierFlag;
 	BatchSizeFlag;
 	WorkersFlag;
+	DoctorDuplicatesThresholdFlag;
 }
 
 private enum ExpectedValue {
@@ -241,6 +243,9 @@ private enum ExpectedValue {
 	FindDuplicatesModel;
 	MaintenancePattern;
 	MaintenanceSummary;
+	DoctorMigration;
+	DoctorOutput;
+	DoctorCheck;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -858,6 +863,23 @@ final class Parser {
 		var maintenanceApply = false;
 		var maintenanceAuto = false;
 		var maintenanceSummary = "";
+		var doctorFix = false;
+		var doctorYes = false;
+		var doctorInteractive = false;
+		var doctorDryRun = false;
+		var doctorFixChildParent = false;
+		var doctorVerbose = false;
+		var doctorOrchestrator = false;
+		var doctorDuplicatesThreshold = 1000;
+		var doctorServer = false;
+		var doctorMigration = "";
+		var doctorAgent = false;
+		var doctorPerf = false;
+		var doctorCheckHealth = false;
+		var doctorOutput = "";
+		var doctorCheck = "";
+		var doctorClean = false;
+		var doctorDeep = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -931,6 +953,8 @@ final class Parser {
 							maintenanceBatchSize = value;
 						case WorkersFlag:
 							maintenanceWorkers = value;
+						case DoctorDuplicatesThresholdFlag:
+							doctorDuplicatesThreshold = value;
 					}
 			}
 			return null;
@@ -958,13 +982,19 @@ final class Parser {
 				case "q":
 					quiet = enabled;
 				case "v":
-					verbose = enabled;
+					if (positional.length > 0 && positional[0] == "doctor")
+						doctorVerbose = enabled;
+					else
+						verbose = enabled;
 				case "a":
 					listAll = enabled;
 				case "h":
 					showHelp = enabled;
+				case "i":
+					doctorInteractive = enabled;
 				case "y":
 					bootstrapYes = enabled;
+					doctorYes = enabled;
 				case _:
 			}
 		}
@@ -998,6 +1028,7 @@ final class Parser {
 		final epicCommand = commandIndex >= 0 && args[commandIndex] == "epic";
 		final epicSubcommand = epicCommand ? searchTodoSubcommand(args, commandIndex) : "";
 		final epicCloseEligibleCommand = epicCommand && epicSubcommand == "close-eligible";
+		final doctorCommand = commandIndex >= 0 && args[commandIndex] == "doctor";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1398,6 +1429,12 @@ final class Parser {
 						maintenancePattern = argument;
 					case MaintenanceSummary:
 						maintenanceSummary = argument;
+					case DoctorMigration:
+						doctorMigration = argument;
+					case DoctorOutput:
+						doctorOutput = argument;
+					case DoctorCheck:
+						doctorCheck = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1409,7 +1446,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand) {
+					updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1437,7 +1474,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1544,8 +1581,10 @@ final class Parser {
 					orphansDetails = value;
 				else if (flag == "--sections")
 					typesSections = value;
-				else
+				else {
 					orphansFix = value;
+					doctorFix = value;
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--id=")) {
@@ -1898,6 +1937,21 @@ final class Parser {
 				readIntegerValue(ServerPortFlag, "--server-port", argument.substr(14));
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--orchestrator-duplicates-threshold=")) {
+				useCommandFlag("--orchestrator-duplicates-threshold");
+				readIntegerValue(DoctorDuplicatesThresholdFlag, "--orchestrator-duplicates-threshold", argument.substr(36));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--migration=")) {
+				useCommandFlag("--migration");
+				doctorMigration = argument.substr(12);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--check=")) {
+				useCommandFlag("--check");
+				doctorCheck = argument.substr(8);
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--server-socket=")) {
 				useCommandFlag("--server-socket");
 				initServerSocket = argument.substr(16);
@@ -2003,7 +2057,15 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--dolt=")
 				|| StringTools.startsWith(argument, "--stats=")
 				|| StringTools.startsWith(argument, "--analyze=")
-				|| StringTools.startsWith(argument, "--apply=")) {
+				|| StringTools.startsWith(argument, "--apply=")
+				|| StringTools.startsWith(argument, "--interactive=")
+				|| StringTools.startsWith(argument, "--fix-child-parent=")
+				|| StringTools.startsWith(argument, "--orchestrator=")
+				|| StringTools.startsWith(argument, "--agent=")
+				|| StringTools.startsWith(argument, "--perf=")
+				|| StringTools.startsWith(argument, "--check-health=")
+				|| StringTools.startsWith(argument, "--clean=")
+				|| StringTools.startsWith(argument, "--deep=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -2032,6 +2094,7 @@ final class Parser {
 						renamePrefixDryRun = enabled;
 						duplicatesDryRun = enabled;
 						maintenanceDryRun = enabled;
+						doctorDryRun = enabled;
 					case "--repair":
 						renamePrefixRepair = enabled;
 					case "--auto-merge":
@@ -2094,6 +2157,7 @@ final class Parser {
 						initTeam = enabled;
 					case "--server":
 						initServer = enabled;
+						doctorServer = enabled;
 					case "--server-tls":
 						initServerTls = enabled;
 					case "--shared-server":
@@ -2111,8 +2175,25 @@ final class Parser {
 							initProxiedServerFlagUsed = flag;
 					case "--yes":
 						bootstrapYes = enabled;
+						doctorYes = enabled;
 					case "--any-replica":
 						reclaimAnyReplica = enabled;
+					case "--interactive":
+						doctorInteractive = enabled;
+					case "--fix-child-parent":
+						doctorFixChildParent = enabled;
+					case "--orchestrator":
+						doctorOrchestrator = enabled;
+					case "--agent":
+						doctorAgent = enabled;
+					case "--perf":
+						doctorPerf = enabled;
+					case "--check-health":
+						doctorCheckHealth = enabled;
+					case "--clean":
+						doctorClean = enabled;
+					case "--deep":
+						doctorDeep = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -2699,7 +2780,10 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--output=")) {
 				useCommandFlag("--output");
-				exportOutput = argument.substr(9);
+				if (doctorCommand)
+					doctorOutput = argument.substr(9);
+				else
+					exportOutput = argument.substr(9);
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--exclude-owner=")) {
@@ -2779,6 +2863,8 @@ final class Parser {
 				if (value != null) {
 					if (exportCommand)
 						exportVerbose = value;
+					else if (doctorCommand)
+						doctorVerbose = value;
 					else
 						verbose = value;
 				}
@@ -2965,6 +3051,7 @@ final class Parser {
 					renamePrefixDryRun = true;
 					duplicatesDryRun = true;
 					maintenanceDryRun = true;
+					doctorDryRun = true;
 				case "--repair":
 					useCommandFlag(argument);
 					renamePrefixRepair = true;
@@ -3403,6 +3490,8 @@ final class Parser {
 						closeForce = true;
 						deleteForce = true;
 						maintenanceForce = true;
+						if (argument == "--fix")
+							doctorFix = true;
 					}
 				case "--author":
 					useCommandFlag(argument);
@@ -3490,7 +3579,7 @@ final class Parser {
 					sandbox = true;
 				case "--output" | "-o":
 					useCommandFlag(argument);
-					expectedValue = ExportOutput;
+					expectedValue = doctorCommand ? DoctorOutput : ExportOutput;
 				case "--scrub":
 					useCommandFlag(argument);
 					exportScrub = true;
@@ -3504,9 +3593,48 @@ final class Parser {
 				case "--exclude-owner":
 					useCommandFlag(argument);
 					expectedValue = ExportExcludeOwner;
-				case "--input" | "-i":
+				case "--input":
 					useCommandFlag(argument);
 					expectedValue = ImportInput;
+				case "-i":
+					useCommandFlag(argument);
+					if (doctorCommand)
+						doctorInteractive = true;
+					else
+						expectedValue = ImportInput;
+				case "--interactive":
+					useCommandFlag(argument);
+					doctorInteractive = true;
+				case "--fix-child-parent":
+					useCommandFlag(argument);
+					doctorFixChildParent = true;
+				case "--orchestrator":
+					useCommandFlag(argument);
+					doctorOrchestrator = true;
+				case "--orchestrator-duplicates-threshold":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(DoctorDuplicatesThresholdFlag, argument);
+				case "--migration":
+					useCommandFlag(argument);
+					expectedValue = DoctorMigration;
+				case "--agent":
+					useCommandFlag(argument);
+					doctorAgent = true;
+				case "--perf":
+					useCommandFlag(argument);
+					doctorPerf = true;
+				case "--check-health":
+					useCommandFlag(argument);
+					doctorCheckHealth = true;
+				case "--check":
+					useCommandFlag(argument);
+					expectedValue = DoctorCheck;
+				case "--clean":
+					useCommandFlag(argument);
+					doctorClean = true;
+				case "--deep":
+					useCommandFlag(argument);
+					doctorDeep = true;
 				case "--dedup":
 					useCommandFlag(argument);
 					importDedup = true;
@@ -3605,6 +3733,7 @@ final class Parser {
 				case "--server":
 					useCommandFlag(argument);
 					initServer = true;
+					doctorServer = true;
 				case "--server-host":
 					useCommandFlag(argument);
 					expectedValue = InitServerHost;
@@ -3652,14 +3781,19 @@ final class Parser {
 				case "--yes" | "-y":
 					useCommandFlag(argument);
 					bootstrapYes = true;
+					doctorYes = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
+					else if (doctorCommand)
+						doctorVerbose = true;
 					else
 						verbose = true;
 				case "-v":
 					if (exportCommand)
 						flagUses.push({typed: "-v", argument: flagArgument, check: FlagFailure(unknownFlag("-v", flagArgument))});
+					else if (doctorCommand)
+						doctorVerbose = true;
 					else
 						verbose = true;
 				case "--version" | "-V":
@@ -3743,9 +3877,10 @@ final class Parser {
 
 		// Cobra reports the flag errors above before upstream's pre-run loads the selected
 		// workspace's .beads/.env, which comes before any setting or variable is read below.
-		// `where`, `version`, `help`, `hooks` and the root skip upstream's store setup.
+		// `where`, `version`, `help`, `doctor`, `hooks`, `init`, `bootstrap` and the root skip upstream's store setup.
 		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help"
-			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap" || positional[0] == "prime" || positional[0] == "context";
+			|| positional[0] == "doctor" || positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap" || positional[0] == "prime"
+			|| positional[0] == "context";
 		final variableUse = skipsStore ? BeforeWorkspace : WithoutWorkspace;
 		final databaseVariable = environment.selectWorkspace({directory: directory, databasePath: databasePath}, variableUse);
 		// A path from BEADS_DB or BD_DB selects the workspace from here on, as if --db had named it.
@@ -4479,6 +4614,26 @@ final class Parser {
 					auto: false,
 					summary: "",
 					limit: 0
+				},
+				doctorReq: {
+					pathArg: "",
+					fix: false,
+					yes: false,
+					interactive: false,
+					dryRun: false,
+					fixChildParent: false,
+					verbose: false,
+					orchestrator: false,
+					orchestratorDuplicatesThreshold: 1000,
+					server: false,
+					migration: "",
+					agent: false,
+					perf: false,
+					checkHealth: false,
+					outputPath: "",
+					checkFlag: "",
+					clean: false,
+					deep: false
 				}
 			});
 		}
@@ -5200,6 +5355,26 @@ final class Parser {
 						case IntPresent(value): value;
 						case IntAbsent: 0;
 					}
+				},
+				doctorReq: {
+					pathArg: name == "doctor" && positional.length > 1 ? positional[1] : "",
+					fix: doctorFix,
+					yes: doctorYes,
+					interactive: doctorInteractive,
+					dryRun: doctorDryRun,
+					fixChildParent: doctorFixChildParent,
+					verbose: doctorVerbose,
+					orchestrator: doctorOrchestrator,
+					orchestratorDuplicatesThreshold: doctorDuplicatesThreshold,
+					server: doctorServer,
+					migration: doctorMigration,
+					agent: doctorAgent,
+					perf: doctorPerf,
+					checkHealth: doctorCheckHealth,
+					outputPath: doctorOutput,
+					checkFlag: doctorCheck,
+					clean: doctorClean,
+					deep: doctorDeep
 				}
 			});
 		}
@@ -5575,6 +5750,8 @@ final class Parser {
 			return parsedCommand(Command.Compact);
 		if (name == "gc")
 			return parsedCommand(Command.Gc);
+		if (name == "doctor")
+			return parsedCommand(Command.Doctor);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -5769,6 +5946,7 @@ final class Parser {
 			case [TierFlag, "admin"] if (subcommand == "compact"): "--tier";
 			case [BatchSizeFlag, "admin"] if (subcommand == "compact"): "--batch-size";
 			case [WorkersFlag, "admin"] if (subcommand == "compact"): "--workers";
+			case [DoctorDuplicatesThresholdFlag, "doctor"]: "--orchestrator-duplicates-threshold";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -5806,7 +5984,9 @@ final class Parser {
 						|| path[0] == "gc"
 						|| (path[0] == "admin" && path.length > 1 && path[1] == "cleanup"))):
 				"-f, --force";
+			case "--fix" if (path.length > 0 && path[0] == "doctor"): "--fix";
 			case "--fix" | "-f": "-f, --fix";
+			case "--interactive" | "-i" if (path.length > 0 && path[0] == "doctor"): "-i, --interactive";
 			case "--verbose" if (path.length > 0 && path[0] == "export"): "--verbose";
 			case "--verbose" | "-v": "-v, --verbose";
 			case "--quiet" | "-q": "-q, --quiet";
@@ -5947,16 +6127,17 @@ final class Parser {
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool, reasonShorthandValue:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool, reasonShorthandValue:Bool,
+			doctorCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
 			case "e": (createCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "r": (closeOrReopenCommand || unclaimCommand || reasonShorthandValue) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
-			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
-			case "i": importCommand ? ValueShorthand : UnknownShorthand;
-			case "y": bootstrapCommand ? BooleanShorthand : UnknownShorthand;
+			case "o": (exportCommand || doctorCommand) ? ValueShorthand : UnknownShorthand;
+			case "i": importCommand ? ValueShorthand : (doctorCommand ? BooleanShorthand : UnknownShorthand);
+			case "y": (bootstrapCommand || doctorCommand) ? BooleanShorthand : UnknownShorthand;
 			case "v": exportCommand ? UnknownShorthand : BooleanShorthand;
 			case "h" | "u" | "w" | "q" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
@@ -5977,7 +6158,7 @@ final class Parser {
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
 			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool,
-			reasonShorthandValue:Bool):Array<ArgumentToken> {
+			reasonShorthandValue:Bool, doctorCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -5986,7 +6167,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand, importCommand, bootstrapCommand, reasonShorthandValue) {
+				updateCommand, exportCommand, importCommand, bootstrapCommand, reasonShorthandValue, doctorCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -6056,7 +6237,8 @@ final class Parser {
 			case "--days": name != "stale" && name != "compact";
 			// -d is --description in `create`/`update`/`todo add`, --days in `stale`, and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
-			case "--details" | "--fix": name != "orphans";
+			case "--details": name != "orphans";
+			case "--fix": name != "orphans" && name != "doctor";
 			case "-f":
 				name != "orphans"
 				&& !(name == "comments" && subcommand == "add")
@@ -6127,6 +6309,7 @@ final class Parser {
 				!isCreate
 				&& name != "import"
 				&& name != "bootstrap"
+				&& name != "doctor"
 				&& name != "delete"
 				&& name != "rename-prefix"
 				&& name != "duplicates"
@@ -6175,11 +6358,17 @@ final class Parser {
 			case "--if-status": name != "update";
 			case "-r" if (name == "unclaim"): false;
 			case "--claim": name != "ready" && name != "update";
-			case "--output" | "-o" | "--scrub" | "--include-memories" | "--exclude-owner": name != "export";
+			case "--output" | "-o": name != "export" && name != "doctor";
+			case "--scrub" | "--include-memories" | "--exclude-owner": name != "export";
 			case "--no-memories": name != "export" && name != "prime";
-			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
+			case "-i": name != "import" && name != "doctor";
+			case "--input" | "--dedup" | "--allow-stale": name != "import";
 			case "--non-interactive": name != "init" && name != "bootstrap";
-			case "--yes" | "-y": name != "bootstrap";
+			case "--yes" | "-y": name != "bootstrap" && name != "doctor";
+			case "--server": name != "init" && name != "doctor";
+			case "--interactive" | "--fix-child-parent" | "--orchestrator" | "--orchestrator-duplicates-threshold" | "--migration" | "--agent" | "--perf" |
+				"--check-health" | "--check" | "--clean" | "--deep":
+				name != "doctor";
 			case "--stealth": name != "init" && name != "prime";
 			case "--full" | "--mcp" | "--export" | "--memories-only" | "--hook-json" | "--max-memories" | "--max-memory-chars": name != "prime";
 			case "--path": !(name == "rules" && (subcommand == "audit" || subcommand == "compact"));
@@ -6187,9 +6376,9 @@ final class Parser {
 			case "--group": !(name == "rules" && subcommand == "compact");
 			case "--prefix" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" | "--agents-file" | "--role" |
 				"--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" | "--contributor" | "--team" |
-				"--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" | "--server-tls" | "--shared-server" |
-				"--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" | "--mysql-url" | "--mysql-database" |
-				"--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" | "--proxied-server-root-path" | "--proxied-server-port" |
+				"--remote" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" | "--server-tls" | "--shared-server" | "--external" |
+				"--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" | "--mysql-url" | "--mysql-database" | "--sqlite-path" |
+				"--proxied-server-config-path" | "--proxied-server-log-path" | "--proxied-server-root-path" | "--proxied-server-port" |
 				"--proxied-server-idle-timeout" | "--proxied-server-external-host" | "--proxied-server-external-port" |
 				"--proxied-server-external-socket-path" | "--proxied-server-external-user" | "--proxied-server-external-tls" |
 				"--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" | "--proxied-server-external-tls-key-path" |

@@ -272,6 +272,31 @@ typedef Invocation = {
 
 	/** The `bd purge` / `prune` / `compact` / `gc` / `admin cleanup` / `admin compact` flags as typed. */
 	final maintenance:MaintenanceInvocation;
+
+	/** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`). */
+	final doctorReq:DoctorInvocation;
+}
+
+/** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`, `cmd/bd/doctor_pollution.go`). */
+typedef DoctorInvocation = {
+	final pathArg:String;
+	final fix:Bool;
+	final yes:Bool;
+	final interactive:Bool;
+	final dryRun:Bool;
+	final fixChildParent:Bool;
+	final verbose:Bool;
+	final orchestrator:Bool;
+	final orchestratorDuplicatesThreshold:Int;
+	final server:Bool;
+	final migration:String;
+	final agent:Bool;
+	final perf:Bool;
+	final checkHealth:Bool;
+	final outputPath:String;
+	final checkFlag:String;
+	final clean:Bool;
+	final deep:Bool;
 }
 
 /** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */

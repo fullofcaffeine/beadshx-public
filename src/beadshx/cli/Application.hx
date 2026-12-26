@@ -1027,11 +1027,11 @@ final class Application {
 				HooksList | EventsTail | EventsExport | Export | TodoList | Backup | Duplicates: true;
 			case RootHelp | Admin | AdminCleanup | AdminCompact | AdminReset | Assign | Version | Where | Info | Status | Stale | Orphans | Children |
 				Create | Defer | FindDuplicates | Close | Priority | Reclaim | Rename | RenamePrefix | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate |
-				DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init | Bootstrap |
-				BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift |
-				Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd |
-				TodoDone | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote |
-				Epic | EpicStatus | EpicCloseEligible: false;
+				DepBlocks | DepCycles | DepTree | Doctor | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
+				Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet | ConfigValidate |
+				ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit | RulesCompact | Todo |
+				TodoAdd | TodoDone | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Snapshot | Events | Delete | Duplicate | Supersede | Link |
+				Promote | Epic | EpicStatus | EpicCloseEligible: false;
 		};
 	}
 
@@ -1069,8 +1069,8 @@ final class Application {
 				List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList |
 				ConfigShow | ConfigValidate | ConfigDrift | Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact | Gc | Snapshot | Delete |
 				Duplicate | Supersede | Link | Promote | EpicStatus | EpicCloseEligible: true;
-			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun |
-				Init | Bootstrap | Backup | Prime | Rules | Epic: false;
+			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Doctor | Hooks | HooksInstall | HooksUninstall | HooksList |
+				HooksRun | Init | Bootstrap | Backup | Prime | Rules | Epic: false;
 		};
 	}
 
@@ -1120,6 +1120,7 @@ final class Application {
 			case DepList: "list";
 			case DepCycles: "cycles";
 			case DepTree: "tree";
+			case Doctor: "doctor";
 			case GraphCheck: "check";
 			case Graph: "graph";
 			case Blocked: "blocked";
@@ -1229,7 +1230,7 @@ final class Application {
 			case EpicCloseEligible: "epic close-eligible";
 			case AdminCleanup: "admin cleanup";
 			case AdminCompact: "admin compact";
-			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Duplicates | FindDuplicates | Ready | Priority | Reclaim | Rename |
+			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Doctor | Duplicates | FindDuplicates | Ready | Priority | Reclaim | Rename |
 				RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | Delete | Duplicate | Supersede | Link | Promote | Epic | Graph |
 				Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Context | Label |
 				List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Snapshot | RootHelp |
@@ -1391,10 +1392,10 @@ final class Application {
 			case Show:
 				runShow(invocation);
 			case Admin | AdminCleanup | AdminCompact | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
-				Bootstrap | Compact | Context | Defer | Delete | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export | FindDuplicates |
-				Gc | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Link | Note | Prime | Priority | Promote | Prune | Purge |
-				Quick | Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Todo | TodoAdd | TodoList | TodoDone | Unclaim |
-				Undefer:
+				Bootstrap | Compact | Context | Defer | Delete | Doctor | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export |
+				FindDuplicates | Gc | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Link | Note | Prime | Priority |
+				Promote | Prune | Purge | Quick | Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Todo | TodoAdd |
+				TodoList | TodoDone | Unclaim | Undefer:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -2127,7 +2128,7 @@ final class Application {
 		if (invocation.showHelp)
 			return MetadataUnread;
 		return switch invocation.command {
-			case RootHelp | Version: MetadataWarnsOnly;
+			case RootHelp | Version | Doctor: MetadataWarnsOnly;
 			case Where | Context | Prime | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
 			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
@@ -11532,6 +11533,7 @@ final class Application {
 			case DepList: depListHelp();
 			case DepCycles: basicCommandHelp("Detect dependency cycles", "dep cycles", "");
 			case DepTree: depTreeHelp();
+			case Doctor: DoctorView.doctorHelp(upstreamGlobalFlags());
 			case GraphCheck: basicCommandHelp("Check dependency graph integrity", "graph check", "");
 			case Graph: graphHelp();
 			case Blocked: basicCommandHelp("Show blocked issues", "blocked", "      --parent string   Filter to descendants of this bead/epic\n");

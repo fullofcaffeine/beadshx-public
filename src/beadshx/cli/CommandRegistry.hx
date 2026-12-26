@@ -70,6 +70,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"dep remove",
 	"dep tree",
 	"dep unrelate",
+	"doctor",
 	"duplicate",
 	"duplicates",
 	"epic",
