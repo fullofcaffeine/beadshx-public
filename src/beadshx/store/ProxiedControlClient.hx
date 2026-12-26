@@ -458,7 +458,7 @@ final class ProxiedControlClient {
 				};
 		}
 
-		final finish = (rec:ProxiedForceStopRecord, err:Null<String>) -> {
+		final finish = function(rec:ProxiedForceStopRecord, err:Null<String>):{final record:ProxiedForceStopRecord; final error:Null<String>;} {
 			if (heldLock != null)
 				heldLock.release();
 			return {record: rec, error: err};
@@ -546,7 +546,7 @@ final class ProxiedControlClient {
 				signalSent: false,
 				quarantinedPath: ""
 			},
-				'proxy.ForceStopUnverified: inspect executable for pid ${pf.pid}: ${commRes.value2.text()}');
+				'proxy.ForceStopUnverified: inspect executable for pid ${pf.pid}: ${commRes.value2.message}');
 		}
 		final exe = normalizeForceStopExecutable(BytesPkg.newBuffer(commRes.value1).stringValue());
 		if (!isAllowedForceStopExecutable(exe)) {

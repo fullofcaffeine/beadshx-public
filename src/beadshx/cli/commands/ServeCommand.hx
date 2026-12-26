@@ -13,6 +13,8 @@ import beadshx.cli.ServeRules.validateBindAddr;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.StoreResult;
 #if (go || go_output)
+import beadshx.cli.Command;
+import beadshx.cli.InfoChanges;
 import beadshx.cli.Invocation;
 import beadshx.cli.ServeHttpServer;
 import beadshx.config.ConfigShow.readMetadataFields;
@@ -52,7 +54,24 @@ typedef ServeValidatedPlan = {
 	pure flag/posture validation (`--interp` testable) and the full Go-native
 	server launch entrypoint.
 **/
-final class ServeCommand {
+final class ServeCommand #if (go || go_output) implements CommandGroupSpec #end {
+	#if (go || go_output)
+	public final name:String = "serve";
+
+	/** Creates the `bd serve` command group handler. */
+	public function new() {}
+
+	/** Reports whether `command` is `bd serve`. */
+	public function handles(command:Command):Bool {
+		return command == Serve;
+	}
+
+	/** Dispatches `bd serve` using the parsed `ServeInvocation` and build version. */
+	public function run(ctx:CommandContext, invocation:Invocation):Int {
+		return runServe(ctx, invocation, invocation.serveReq, InfoChanges.currentVersion);
+	}
+	#end
+
 	/** Default `bd version` string reported in `GET /v0/beads/context` when unset. */
 	public static inline final DEFAULT_BD_VERSION = "1.2.1";
 

@@ -16,16 +16,20 @@ import beadshx.store.DoltServerLifecycle.DoltServerState;
 import beadshx.store.DoltServerLifecycle.DoltSetApplyResult;
 import beadshx.store.ProxiedControlClient;
 import beadshx.store.ProxiedControlClient.ProxiedForceStopReport;
-import haxe.Json;
+import haxe.Json as HaxeJson;
 #if (go || go_output)
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
 import beadshx.config.ConfigShow.readMetadataFields;
+import beadshx.config.LayeredConfig;
 import beadshx.config.LayeredConfig.environmentValue;
+import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.handleError;
+import beadshx.diagnostic.DiagnosticCode;
+import beadshx.store.DoltRemoteRuntime;
 import beadshx.store.DoltServerLifecycle.DoltSetApplyOutcome;
 import beadshx.store.ProxiedControlClient.ProxiedShutdownOutcome;
 import beadshx.store.ServerOpen;
-import beadshx.workspace.WorkspaceLocation;
 #end
 
 /** Server-lifecycle `bd dolt` subcommands owned by Wave 7 Slice 3 (`beadshx-m13-03`). */
@@ -261,11 +265,11 @@ final class DoltServerCommand {
 		if (result.verified != null)
 			fields.push('"verified":${result.verified ? "true" : "false"}');
 		if (result.verifiedShutdownError != "")
-			fields.push('"verified_shutdown_error":${Json.stringify(result.verifiedShutdownError)}');
+			fields.push('"verified_shutdown_error":${HaxeJson.stringify(result.verifiedShutdownError)}');
 		if (result.recordFound)
 			fields.push('"record_found":true');
 		if (result.recordPath != "")
-			fields.push('"record_path":${Json.stringify(result.recordPath)}');
+			fields.push('"record_path":${HaxeJson.stringify(result.recordPath)}');
 		if (result.recordLeftAlone)
 			fields.push('"record_left_alone":true');
 		if (result.lockWasHeld)
@@ -273,7 +277,7 @@ final class DoltServerCommand {
 		if (result.pid != 0)
 			fields.push('"pid":${result.pid}');
 		if (result.executable != "")
-			fields.push('"executable":${Json.stringify(result.executable)}');
+			fields.push('"executable":${HaxeJson.stringify(result.executable)}');
 		if (result.executableVerified != null)
 			fields.push('"executable_verified":${result.executableVerified ? "true" : "false"}');
 		if (result.processWasGone)
@@ -283,11 +287,11 @@ final class DoltServerCommand {
 		if (result.processLeftAlone)
 			fields.push('"process_left_alone":true');
 		if (result.quarantinedPath != "")
-			fields.push('"quarantined_path":${Json.stringify(result.quarantinedPath)}');
+			fields.push('"quarantined_path":${HaxeJson.stringify(result.quarantinedPath)}');
 		if (result.backend != null)
 			fields.push('"backend":${renderStopBackendJson(result.backend)}');
 		if (result.error != "")
-			fields.push('"error":${Json.stringify(result.error)}');
+			fields.push('"error":${HaxeJson.stringify(result.error)}');
 		final core = fields.join(",");
 		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
 	}
@@ -307,7 +311,7 @@ final class DoltServerCommand {
 
 	/** Renders JSON stdout for `bd dolt test --json` (`cmd/bd/dolt.go:2186-2190`). */
 	public static function renderDoltTestJson(host:String, port:Int, ok:Bool, envelope:Bool = false):String {
-		final core = '"connection_ok":${ok ? "true" : "false"},"host":${Json.stringify(host)},"port":$port';
+		final core = '"connection_ok":${ok ? "true" : "false"},"host":${HaxeJson.stringify(host)},"port":$port';
 		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
 	}
 
@@ -337,9 +341,9 @@ final class DoltServerCommand {
 		final fields = new Array<String>();
 		if (applied.yamlUpdated && applied.location == "metadata.json")
 			fields.push('"config_yaml_updated":true');
-		fields.push('"key":${Json.stringify(applied.key)}');
-		fields.push('"location":${Json.stringify(applied.location)}');
-		fields.push('"value":${Json.stringify(applied.value)}');
+		fields.push('"key":${HaxeJson.stringify(applied.key)}');
+		fields.push('"location":${HaxeJson.stringify(applied.location)}');
+		fields.push('"value":${HaxeJson.stringify(applied.value)}');
 		final core = fields.join(",");
 		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
 	}
@@ -357,42 +361,67 @@ final class DoltServerCommand {
 		if (b.recordFound)
 			fields.push('"record_found":true');
 		if (b.recordPath != "")
-			fields.push('"record_path":${Json.stringify(b.recordPath)}');
+			fields.push('"record_path":${HaxeJson.stringify(b.recordPath)}');
 		if (b.lockWasHeld)
 			fields.push('"lock_was_held":true');
 		if (b.pid != 0)
 			fields.push('"pid":${b.pid}');
 		if (b.executable != "")
-			fields.push('"executable":${Json.stringify(b.executable)}');
+			fields.push('"executable":${HaxeJson.stringify(b.executable)}');
 		if (b.processWasGone)
 			fields.push('"process_was_gone":true');
 		if (b.signalSent)
 			fields.push('"signal_sent":true');
 		if (b.quarantinedPath != "")
-			fields.push('"quarantined_path":${Json.stringify(b.quarantinedPath)}');
+			fields.push('"quarantined_path":${HaxeJson.stringify(b.quarantinedPath)}');
 		return '{${fields.join(",")}}';
 	}
 
 	#if (go || go_output)
 	/**
-		Executes `bd dolt start|stop|test|set|killall` inside the workspace
-		lifecycle (invoked by `DomainCommandRouter` once wired in integration).
+		Executes `bd dolt start|stop|test|set|killall` without opening a Dolt
+		SQL store (`cmd/bd/main.go` `noDbCommands`, `cmd/bd/dolt.go`), so
+		`start`, `stop`, `test`, `set`, and `killall` work even when the server
+		is not running yet.
 	**/
 	public static function runDoltServer(ctx:CommandContext, invocation:Invocation, req:DoltServerInvocation):Int {
-		return ctx.withIssueQuery(invocation, (_, location) -> runWithWorkspace(ctx, invocation, location, req));
-	}
+		final beadsDir = DoltRemoteRuntime.resolveDoltBeadsDir(invocation.directory);
+		if (req.subcommand == DoltKillall) {
+			var usesSqlServer = false;
+			if (beadsDir != "") {
+				final meta = switch DoltRemoteRuntime.loadWorkspaceMetadata(beadsDir) {
+					case Failure(err):
+						return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(err)));
+					case Success(m): m;
+				};
+				usesSqlServer = meta.doltMode == "server" || meta.proxiedServer || LayeredConfig.forWorkspace(beadsDir).sharedServerMode();
+			} else {
+				usesSqlServer = LayeredConfig.atStartup().sharedServerMode();
+			}
+			if (!usesSqlServer)
+				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(embeddedRefusal(DoltKillall)));
+			return runKillall(ctx, invocation, beadsDir);
+		}
 
-	static function runWithWorkspace(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation, req:DoltServerInvocation):Int {
-		final usesSqlServer = location.proxiedServer || ctx.opensServerStore(location);
+		if (beadsDir == "")
+			return ctx.runFailure(invocation.output, handleError(NotFoundWorkspace, CauseMessage("no beads database found")));
+
+		final meta = switch DoltRemoteRuntime.loadWorkspaceMetadata(beadsDir) {
+			case Failure(err):
+				return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(err)));
+			case Success(m): m;
+		};
+		final config = LayeredConfig.forWorkspace(beadsDir);
+		final usesSqlServer = meta.doltMode == "server" || meta.proxiedServer || config.sharedServerMode();
 		if (!usesSqlServer)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(embeddedRefusal(req.subcommand)));
 
 		return switch req.subcommand {
-			case DoltStart: runStart(ctx, invocation, location);
-			case DoltStop: runStop(ctx, invocation, location, req.force);
-			case DoltTest: runTest(ctx, invocation, location);
-			case DoltSet: runSet(ctx, invocation, location, req.setKey, req.setValue, req.updateConfig);
-			case DoltKillall: runKillall(ctx, invocation, location);
+			case DoltStart: runStart(ctx, invocation, beadsDir, meta.proxiedServer);
+			case DoltStop: runStop(ctx, invocation, beadsDir, meta.proxiedServer, req.force);
+			case DoltTest: runTest(ctx, invocation, beadsDir);
+			case DoltSet: runSet(ctx, invocation, beadsDir, req.setKey, req.setValue, req.updateConfig);
+			case DoltKillall: runKillall(ctx, invocation, beadsDir);
 		};
 	}
 
@@ -420,13 +449,13 @@ final class DoltServerCommand {
 		};
 	}
 
-	static function runStart(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
-		final host = resolveConfiguredHost(location.path);
-		final hostErr = DoltServerLifecycle.validateStartHostOwnership(host, location.proxiedServer);
+	static function runStart(ctx:CommandContext, invocation:Invocation, beadsDir:String, proxiedServer:Bool):Int {
+		final host = resolveConfiguredHost(beadsDir);
+		final hostErr = DoltServerLifecycle.validateStartHostOwnership(host, proxiedServer);
 		if (hostErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(hostErr));
 
-		return switch DoltServerLifecycle.startServer(location.path) {
+		return switch DoltServerLifecycle.startServer(beadsDir) {
 			case Failure(err):
 				if (err.indexOf("already running") >= 0) {
 					ctx.output.writeStdout('$err\n');
@@ -439,17 +468,17 @@ final class DoltServerCommand {
 		};
 	}
 
-	static function runStop(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation, force:Bool):Int {
-		final host = resolveConfiguredHost(location.path);
-		final hostErr = DoltServerLifecycle.validateStopHostOwnership(host, location.proxiedServer);
+	static function runStop(ctx:CommandContext, invocation:Invocation, beadsDir:String, proxiedServer:Bool, force:Bool):Int {
+		final host = resolveConfiguredHost(beadsDir);
+		final hostErr = DoltServerLifecycle.validateStopHostOwnership(host, proxiedServer);
 		if (hostErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(hostErr));
 
 		final jsonMode = invocation.output == Json;
 		final envelope = ctx.output.usesJsonEnvelope();
 
-		if (location.proxiedServer) {
-			final rootDir = switch ProxiedControlClient.resolveRootPath(location.path) {
+		if (proxiedServer) {
+			final rootDir = switch ProxiedControlClient.resolveRootPath(beadsDir) {
 				case Failure(err):
 					return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
 				case Success(v): v;
@@ -468,7 +497,7 @@ final class DoltServerCommand {
 			};
 		}
 
-		final stopErr = DoltServerLifecycle.stopServer(location.path, force, warn -> ctx.output.writeStderr(warn));
+		final stopErr = DoltServerLifecycle.stopServer(beadsDir, force, warn -> ctx.output.writeStderr(warn));
 		if (stopErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(stopErr));
 		return emitStopResult(ctx, buildNormalStopResult(force, null), jsonMode, envelope);
@@ -485,11 +514,11 @@ final class DoltServerCommand {
 		return 0;
 	}
 
-	static function runTest(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
-		final host = resolveConfiguredHost(location.path);
-		final port = switch ServerOpen.checkWorkspace(location.path, {readOnly: true, disableAutoStart: true, emitWarningsOnReachable: false}) {
+	static function runTest(ctx:CommandContext, invocation:Invocation, beadsDir:String):Int {
+		final host = resolveConfiguredHost(beadsDir);
+		final port = switch ServerOpen.checkWorkspace(beadsDir, {readOnly: true, disableAutoStart: true, emitWarningsOnReachable: false}) {
 			case ServerOpenReachable(resolved): resolved.port;
-			case ServerOpenFailed(_): resolveConfiguredPort(location.path);
+			case ServerOpenFailed(_): resolveConfiguredPort(beadsDir);
 		};
 		final ok = DoltServerLifecycle.testConnection(host, port);
 		if (invocation.output == Json) {
@@ -500,9 +529,9 @@ final class DoltServerCommand {
 		return ok ? 0 : 1;
 	}
 
-	static function runSet(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation, key:String, value:String, updateConfig:Bool):Int {
+	static function runSet(ctx:CommandContext, invocation:Invocation, beadsDir:String, key:String, value:String, updateConfig:Bool):Int {
 		final currentActor = ctx.actor.resolve(invocation.actor);
-		return switch DoltServerLifecycle.applySetConfig(location.path, key, value, updateConfig, currentActor) {
+		return switch DoltServerLifecycle.applySetConfig(beadsDir, key, value, updateConfig, currentActor) {
 			case DoltSetFailed(err):
 				ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
 			case DoltSetFailedSilent(stderrText):
@@ -520,8 +549,8 @@ final class DoltServerCommand {
 		};
 	}
 
-	static function runKillall(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
-		return switch DoltServerLifecycle.killStaleServers(location.path) {
+	static function runKillall(ctx:CommandContext, invocation:Invocation, beadsDir:String):Int {
+		return switch DoltServerLifecycle.killStaleServers(beadsDir) {
 			case Failure(err):
 				ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
 			case Success(killed):

@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.cli.MigrateRules.MigrateCommandRequest;
+import beadshx.cli.commands.ServeCommand.ServeInvocation;
 import beadshx.config.DatabaseVariableSelection;
 import beadshx.store.IssueListRequest;
 import beadshx.store.OptionalInt;
@@ -294,6 +295,9 @@ typedef Invocation = {
 
 	/** The `bd migrate`, `bd migrate schema`, and `bd migrate sync <branch>` arguments and flags as typed. */
 	final migrate:MigrateCommandRequest;
+
+	/** The `bd serve` flags as typed (`cmd/bd/serve.go`). */
+	final serveReq:ServeInvocation;
 }
 
 /** The `bd merge-slot acquire` and `bd merge-slot release` flags (`cmd/bd/merge_slot.go:104-107`). */
@@ -348,6 +352,9 @@ typedef DoltInvocation = {
 	final purgeDropped:Bool;
 	final remoteName:String;
 	final remoteUrl:String;
+	final setKey:String;
+	final setValue:String;
+	final updateConfig:Bool;
 }
 
 /** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`, `cmd/bd/doctor_pollution.go`). */

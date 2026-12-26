@@ -88,6 +88,7 @@ import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import go.Go;
 import go.NativeChan;
 import go.Select;
+import haxe.Int64;
 import haxe.Json;
 
 /** Runtime configuration passed from `ServeCommand` to `ServeHttpServer.listenAndServe`. */
@@ -130,16 +131,16 @@ private final class TokenFileVerifier {
 	final path:String;
 	var digests:Array<String>;
 	var lastCheck:Time;
-	var lastModUnix:go.NativeInt64;
-	var lastSize:go.NativeInt64;
+	var lastModText:String;
+	var lastSizeText:String;
 	final logWarn:String->Void;
 
-	function new(path:String, initialDigests:Array<String>, modUnix:go.NativeInt64, size:go.NativeInt64, logWarn:String->Void) {
+	function new(path:String, initialDigests:Array<String>, modText:String, sizeText:String, logWarn:String->Void) {
 		this.path = path;
 		this.digests = initialDigests;
 		this.lastCheck = TimePkg.now();
-		this.lastModUnix = modUnix;
-		this.lastSize = size;
+		this.lastModText = modText;
+		this.lastSizeText = sizeText;
 		this.logWarn = logWarn;
 	}
 
@@ -150,7 +151,7 @@ private final class TokenFileVerifier {
 			case Success(loaded):
 				if (loaded.digests.length == 0)
 					return Failure('--auth-token-file "${path}" contains no tokens (expected one token per non-empty line)');
-				Success(new TokenFileVerifier(path, loaded.digests, loaded.modUnix, loaded.size, logWarn));
+				Success(new TokenFileVerifier(path, loaded.digests, loaded.modText, loaded.sizeText, logWarn));
 		};
 	}
 
@@ -174,9 +175,9 @@ private final class TokenFileVerifier {
 			logWarn('bd serve: token-file reload warning: stat failed; keeping previous token set\n');
 			return;
 		}
-		final curSize = stat.value1.size();
-		final curMod = stat.value1.modTime().unix();
-		if (curSize == lastSize && curMod == lastModUnix)
+		final curSizeText = StrconvPkg.formatInt(stat.value1.size(), 10);
+		final curModText = StrconvPkg.formatInt(stat.value1.modTime().unix(), 10);
+		if (curSizeText == lastSizeText && curModText == lastModText)
 			return;
 		switch readTokenFile(path) {
 			case Failure(err):
@@ -187,29 +188,28 @@ private final class TokenFileVerifier {
 					return;
 				}
 				digests = loaded.digests;
-				lastModUnix = loaded.modUnix;
-				lastSize = loaded.size;
+				lastModText = loaded.modText;
+				lastSizeText = loaded.sizeText;
 		}
 	}
 
-	static function readTokenFile(path:String):StoreResult<{digests:Array<String>, modUnix:go.NativeInt64, size:go.NativeInt64}> {
+	static function readTokenFile(path:String):StoreResult<{digests:Array<String>, modText:String, sizeText:String}> {
 		final stat = OsPkg.stat(path);
 		if (stat.value2 != null || stat.value1 == null)
 			return Failure('open auth token file "${path}": ${stat.value2 != null ? stat.value2.text() : "not found"}');
 		if (stat.value1.isDir())
 			return Failure('auth token file "${path}" is a directory');
-		final fileSize = stat.value1.size();
-		final maxSize = StrconvPkg.parseInt(Std.string(SERVE_MAX_TOKEN_FILE_BYTES), 10, 64).value1;
-		if (fileSize > maxSize)
+		final sizeText = StrconvPkg.formatInt(stat.value1.size(), 10);
+		if (Int64.compare(Int64.parseString(sizeText), Int64.ofInt(SERVE_MAX_TOKEN_FILE_BYTES)) > 0)
 			return Failure('auth token file "${path}" exceeds maximum size of ${SERVE_MAX_TOKEN_FILE_BYTES} bytes');
 		final read = OsPkg.readFile(path);
 		if (read.value2 != null)
 			return Failure('read auth token file "${path}": ${read.value2.text()}');
-		final content = BytesPkg.toString(read.value1);
+		final content = BytesPkg.newBuffer(read.value1).stringValue();
 		return Success({
 			digests: hashTokenLinesSha256(content),
-			modUnix: stat.value1.modTime().unix(),
-			size: fileSize
+			modText: StrconvPkg.formatInt(stat.value1.modTime().unix(), 10),
+			sizeText: sizeText
 		});
 	}
 }
@@ -353,8 +353,8 @@ final class ServeHttpServer {
 			Select.run(recvDiscard(signals, () -> {
 				writeStderr("bd serve: shutting down...\n");
 				final drain = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("20s").value1);
-				final shutdownErr = server.shutdown(drain.value1);
-				drain.value2();
+				final shutdownErr = server.shutdown(drain.context);
+				drain.cancel();
 				if (shutdownErr != null)
 					server.close();
 			}), recvDiscard(done, () -> {}));
@@ -362,10 +362,10 @@ final class ServeHttpServer {
 
 		final serveErr = server.serve(listener);
 		SignalPkg.stop(signals);
-		Select.run(send(done, 1, () -> {}), defaultCase(() -> {}));
+		Select.run(send(done, 1, () -> {}), onDefault(() -> {}));
 		closePools(readSession, writePool);
 
-		if (serveErr != null && !Errors.isError(serveErr, HttpPkg.errServerClosed))
+		if (serveErr != null && !Errors.matches(serveErr, HttpPkg.errServerClosed))
 			return Failure('http serve failed: ${serveErr.text()}');
 		return Success(true);
 	}
@@ -927,7 +927,7 @@ final class ServeHttpServer {
 			writeProblem(w, problemInvalidArgument(null, "invalid_value", "request body must be a JSON object", reqId));
 			return;
 		}
-		final rawBody = BytesPkg.toString(readRes.value1);
+		final rawBody = BytesPkg.newBuffer(readRes.value1).stringValue();
 		if (rawBody.length > SERVE_MAX_JSON_BODY_BYTES) {
 			writeProblem(w, problemInvalidArgument(null, "invalid_value", 'request body is larger than $SERVE_MAX_JSON_BODY_BYTES bytes', reqId));
 			return;
@@ -975,11 +975,11 @@ final class ServeHttpServer {
 		};
 
 		switch txResult {
-			case UowCommitted(res):
+			case UoWCommitted(res, _, _):
 				final alreadyClaimed = !res.changed;
 				final body = '{"issue":${encodeIssueListItemJson(res.issue)},"already_claimed":${alreadyClaimed ? "true" : "false"}}\n';
 				writeJsonBody(w, 200, body);
-			case UowFailed(failure):
+			case UoWFailed(failure):
 				switch failure.kind {
 					case NotFound:
 						writeProblem(w, problemNotFound(reqId));
@@ -1044,7 +1044,7 @@ final class ServeHttpServer {
 		var acquired = false;
 		Select.run(send(semaphore, 1, () -> {
 			acquired = true;
-		}), defaultCase(() -> {
+		}), onDefault(() -> {
 			acquired = false;
 		}));
 		if (!acquired) {
@@ -1054,17 +1054,17 @@ final class ServeHttpServer {
 		try {
 			body();
 		} catch (e:haxe.Exception) {
-			Select.run(recvDiscard(semaphore, () -> {}), defaultCase(() -> {}));
+			Select.run(recvDiscard(semaphore, () -> {}), onDefault(() -> {}));
 			writeProblem(w, problemInternal(reqId));
 			return;
 		}
-		Select.run(recvDiscard(semaphore, () -> {}), defaultCase(() -> {}));
+		Select.run(recvDiscard(semaphore, () -> {}), onDefault(() -> {}));
 	}
 
 	static function writeJsonBody(w:ResponseWriter, status:Int, body:String):Void {
 		w.header().set("Content-Type", SERVE_CONTENT_TYPE_JSON);
 		w.writeHeader(status);
-		w.write(BytesPkg.fromString(body));
+		w.write(BytesPkg.newBufferString(body).bytes());
 	}
 
 	static function writeProblem(w:ResponseWriter, problem:ServeProblem):Void {
@@ -1074,7 +1074,7 @@ final class ServeHttpServer {
 		if (problem.retryAfterSeconds != null && problem.retryAfterSeconds > 0)
 			w.header().set("Retry-After", Std.string(problem.retryAfterSeconds));
 		w.writeHeader(problem.status);
-		w.write(BytesPkg.fromString(renderServeProblemJson(problem)));
+		w.write(BytesPkg.newBufferString(renderServeProblemJson(problem)).bytes());
 	}
 
 	static function writeReadFailure(w:ResponseWriter, message:String, reqId:String):Void {

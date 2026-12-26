@@ -23,6 +23,7 @@ enum Command {
 	RenamePrefix;
 	Reopen;
 	Search;
+	Serve;
 	Query;
 	Stale;
 	Orphans;
@@ -75,10 +76,15 @@ enum Command {
 	DoltRemoteRemove;
 	DoltRemoteResetData;
 	DoltCommit;
+	DoltKillall;
 	DoltPush;
 	DoltPull;
+	DoltSet;
 	DoltShow;
+	DoltStart;
 	DoltStatus;
+	DoltStop;
+	DoltTest;
 	Events;
 	EventsTail;
 	EventsExport;

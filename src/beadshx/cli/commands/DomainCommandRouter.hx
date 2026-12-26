@@ -40,6 +40,7 @@ final class DomainCommandRouter {
 		new RenameCommand(),
 		new ResetCommand(),
 		new RulesCommand(),
+		new ServeCommand(),
 		new SyncCommand(),
 		new TodoCommand(),
 		new UnclaimCommand(),

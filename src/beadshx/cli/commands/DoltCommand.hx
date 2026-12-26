@@ -2,6 +2,7 @@ package beadshx.cli.commands;
 
 import beadshx.cli.Command;
 import beadshx.cli.DoltView;
+import beadshx.cli.commands.DoltServerCommand.DoltServerSubcommand;
 import beadshx.cli.InitRunner;
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
@@ -47,15 +48,16 @@ final class DoltCommand implements CommandGroupSpec {
 	/** Reports whether `command` belongs to the `dolt` command group. */
 	public function handles(command:Command):Bool {
 		return switch command {
-			case Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush |
-				DoltPull | DoltShow | DoltStatus: true;
+			case Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltKillall |
+				DoltPush | DoltPull | DoltSet | DoltShow | DoltStart | DoltStatus | DoltStop | DoltTest: true;
 			case _: false;
 		};
 	}
 
 	/**
 		Dispatches `bd dolt` group help, no-DB diagnostics (`show`, `status`,
-		`clean-databases`), or store-opening version-control/remote subcommands
+		`clean-databases`), server lifecycle commands (`start`, `stop`, `test`,
+		`set`, `killall`), or store-opening version-control/remote subcommands
 		(`commit`, `push`, `pull`, `remote add/list/remove/reset-data`).
 	**/
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
@@ -72,6 +74,21 @@ final class DoltCommand implements CommandGroupSpec {
 				runShow(ctx, invocation);
 			case DoltStatus:
 				runStatus(ctx, invocation);
+			case DoltStart | DoltStop | DoltTest | DoltSet | DoltKillall:
+				final subcommand:DoltServerSubcommand = switch invocation.command {
+					case DoltStart: DoltStart;
+					case DoltStop: DoltStop;
+					case DoltTest: DoltTest;
+					case DoltSet: DoltSet;
+					case _: DoltKillall;
+				};
+				DoltServerCommand.runDoltServer(ctx, invocation, {
+					subcommand: subcommand,
+					force: invocation.doltReq.force,
+					setKey: invocation.doltReq.setKey,
+					setValue: invocation.doltReq.setValue,
+					updateConfig: invocation.doltReq.updateConfig
+				});
 			case DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData:
 				runWithStore(ctx, invocation);
 			case _:
