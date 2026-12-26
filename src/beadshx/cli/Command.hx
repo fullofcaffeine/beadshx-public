@@ -97,6 +97,12 @@ enum Command {
 	Unclaim;
 	Undefer;
 	Update;
+	Purge;
+	Prune;
+	Compact;
+	Gc;
+	AdminCleanup;
+	AdminCompact;
 
 	/** The hidden BeadsHX snapshot extension (BHX-M08-09); upstream has no such command. */
 	Snapshot;

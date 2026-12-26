@@ -69,6 +69,7 @@ run_command() {
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/todo_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/export_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/import_rules/compile.hxml) &&
+			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/maintenance_rules/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/hooks_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/init_rules/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/backup_view/compile.hxml) &&
@@ -142,6 +143,9 @@ run_command() {
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-rename-duplicates.sh" \
+				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
+				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
+			"$repository_root/scripts/beadshx/test-maintenance.sh" \
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			(cd "$repository_root" && {

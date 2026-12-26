@@ -269,6 +269,9 @@ typedef Invocation = {
 
 	/** The `bd find-duplicates` (alias `find-dups`) flags as typed. */
 	final findDuplicates:FindDuplicatesInvocation;
+
+	/** The `bd purge` / `prune` / `compact` / `gc` / `admin cleanup` / `admin compact` flags as typed. */
+	final maintenance:MaintenanceInvocation;
 }
 
 /** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */
@@ -403,6 +406,33 @@ typedef RulesInvocation = {
 	final group:Array<String>;
 	final auto:Bool;
 	final dryRun:Bool;
+}
+
+/** Parsed options for deterministic maintenance and GC commands (`cmd/bd/purge.go`, `prune.go`, `compact_dolt.go`, `gc.go`, `cleanup.go`, `compact.go`). */
+typedef MaintenanceInvocation = {
+	final force:Bool;
+	final dryRun:Bool;
+	final olderThanText:String;
+	final olderThanDays:Int;
+	final pattern:String;
+	final ignoreReferences:Bool;
+	final days:Int;
+	final skipDecay:Bool;
+	final skipDolt:Bool;
+	final cascade:Bool;
+	final ephemeral:Bool;
+	final dolt:Bool;
+	final tier:Int;
+	final all:Bool;
+	final id:String;
+	final batchSize:Int;
+	final workers:Int;
+	final stats:Bool;
+	final analyze:Bool;
+	final apply:Bool;
+	final auto:Bool;
+	final summary:String;
+	final limit:Int;
 }
 
 /** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */

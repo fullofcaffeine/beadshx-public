@@ -33,6 +33,8 @@ typedef CommandExtension = {
 **/
 final OWNED_COMMANDS:Array<String> = [
 	"admin",
+	"admin cleanup",
+	"admin compact",
 	"admin reset",
 	"assign",
 	"backup",
@@ -48,6 +50,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"comments",
 	"comments add",
 	"comments list",
+	"compact",
 	"config",
 	"config drift",
 	"config get",
@@ -78,6 +81,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"events tail",
 	"export",
 	"find-duplicates",
+	"gc",
 	"graph",
 	"graph check",
 	"help",
@@ -103,6 +107,8 @@ final OWNED_COMMANDS:Array<String> = [
 	"prime",
 	"priority",
 	"promote",
+	"prune",
+	"purge",
 	"q",
 	"query",
 	"ready",

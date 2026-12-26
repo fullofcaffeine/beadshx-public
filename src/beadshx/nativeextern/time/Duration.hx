@@ -13,6 +13,10 @@ extern class Duration {
 	@:go.name("Seconds")
 	public function seconds():Float;
 
+	/** `Duration.Milliseconds`: returns the duration as an integer millisecond count. */
+	@:go.name("Milliseconds")
+	public function milliseconds():go.NativeInt64;
+
 	/** `Duration.Round`: rounds the duration to the nearest multiple of `unit`. */
 	@:go.valueArgs("0")
 	@:go.valueReturn

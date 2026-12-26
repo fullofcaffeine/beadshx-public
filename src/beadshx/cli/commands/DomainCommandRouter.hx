@@ -23,6 +23,7 @@ final class DomainCommandRouter {
 		new ImportCommand(),
 		new InitCommand(),
 		new LifecycleOpsCommand(),
+		new MaintenanceCommand(),
 		new NoteCommand(),
 		new PrimeCommand(),
 		new QuickCommand(),

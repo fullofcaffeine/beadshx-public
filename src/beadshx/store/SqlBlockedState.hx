@@ -458,6 +458,69 @@ final class SqlBlockedState {
 		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
 	}
 
+	/**
+		Computes surviving durable and ephemeral IDs whose `is_blocked` may
+		change after deleting `deletedIssues` and `deletedWisps`
+		(`issueops.AffectedByDeletionInTx`, `blocked_state.go:594-653`).
+
+		Must be called BEFORE deleting the rows so incoming edges and
+		parent-child relationships can still be queried.
+	**/
+	public static function affectedByDeletionInTx(tx:UnitOfWorkTx, deletedIssues:Array<String>, deletedWisps:Array<String>):AffectedBlockedLookup {
+		if (deletedIssues.length == 0 && deletedWisps.length == 0)
+			return AffectedFound({issueIds: [], wispIds: []});
+
+		final issueSeen = new Map<String, Bool>();
+		final wispSeen = new Map<String, Bool>();
+		for (id in deletedIssues)
+			issueSeen.set(id, true);
+		for (id in deletedWisps)
+			wispSeen.set(id, true);
+
+		final issueSeed = new Array<String>();
+		final wispSeed = new Array<String>();
+
+		final err1 = loadBlockingDependersForIdsInTx(tx, "depends_on_issue_id", deletedIssues, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err1 != null)
+			return AffectedError(err1);
+		final err2 = loadBlockingDependersForIdsInTx(tx, "depends_on_wisp_id", deletedWisps, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err2 != null)
+			return AffectedError(err2);
+
+		final err3 = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_issue_id", deletedIssues, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err3 != null)
+			return AffectedError(err3);
+		final err4 = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_wisp_id", deletedWisps, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err4 != null)
+			return AffectedError(err4);
+
+		for (id in deletedIssues) {
+			final err = loadWaitersWhoseSpawnerIsParentOfInTx(tx, id, false, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return AffectedError(err);
+		}
+		for (id in deletedWisps) {
+			final err = loadWaitersWhoseSpawnerIsParentOfInTx(tx, id, true, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return AffectedError(err);
+		}
+
+		final childErr1 = appendChildrenInTx(tx, "dependencies", "depends_on_issue_id", deletedIssues, issueSeen, issueSeed);
+		if (childErr1 != null)
+			return AffectedError(childErr1);
+		final childErr2 = appendChildrenInTx(tx, "wisp_dependencies", "depends_on_issue_id", deletedIssues, wispSeen, wispSeed);
+		if (childErr2 != null)
+			return AffectedError(childErr2);
+		final childErr3 = appendChildrenInTx(tx, "dependencies", "depends_on_wisp_id", deletedWisps, issueSeen, issueSeed);
+		if (childErr3 != null)
+			return AffectedError(childErr3);
+		final childErr4 = appendChildrenInTx(tx, "wisp_dependencies", "depends_on_wisp_id", deletedWisps, wispSeen, wispSeed);
+		if (childErr4 != null)
+			return AffectedError(childErr4);
+
+		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
+	}
+
 	/** Monotonically marks `is_blocked = 1` across `affected` until fixpoint (`issueops.MarkIsBlockedInTx`). */
 	public static function markIsBlockedInTx(tx:UnitOfWorkTx, affected:AffectedBlockedIds):BlockedUpdateOutcome {
 		if (affected.issueIds.length == 0 && affected.wispIds.length == 0)

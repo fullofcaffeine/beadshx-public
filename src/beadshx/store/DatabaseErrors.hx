@@ -40,4 +40,21 @@ final class DatabaseErrors {
 			return matchedError.value.number == 1049;
 		return error.text().toLowerCase().indexOf("error 1049") >= 0;
 	}
+
+	/**
+		Matches upstream `dberrors.IsDuplicateKey`: MySQL duplicate-key error codes
+		`1062` / `1586` (authoritative when present) or matching text patterns.
+	**/
+	public static function isDuplicateKey(error:go.NativeError):Bool {
+		if (error == null)
+			return false;
+		final matchedError:ErrorMatch<MySqlError> = Errors.asType(error);
+		if (matchedError.matched)
+			return matchedError.value.number == 1062 || matchedError.value.number == 1586;
+		final message = error.text().toLowerCase();
+		return message.indexOf("error 1062") >= 0
+			|| message.indexOf("error 1586") >= 0
+			|| message.indexOf("duplicate primary key") >= 0
+			|| message.indexOf("duplicate entry") >= 0;
+	}
 }

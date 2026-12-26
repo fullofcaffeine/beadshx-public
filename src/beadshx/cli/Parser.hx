@@ -86,6 +86,10 @@ private enum IntegerFlag {
 	ServerPortFlag;
 	PrimeMaxMemoriesFlag;
 	PrimeMaxMemoryCharsFlag;
+	OlderThanFlag;
+	TierFlag;
+	BatchSizeFlag;
+	WorkersFlag;
 }
 
 private enum ExpectedValue {
@@ -220,7 +224,6 @@ private enum ExpectedValue {
 	InitProxiedServerFlag(flagName:String);
 	DeferUntil;
 	DeferReason;
-	ReclaimOlderThan;
 	ReclaimId;
 	ReclaimAssignee(typed:String);
 	ReclaimLabel(typed:String);
@@ -236,6 +239,8 @@ private enum ExpectedValue {
 	EpicReason;
 	FindDuplicatesMethod;
 	FindDuplicatesModel;
+	MaintenancePattern;
+	MaintenanceSummary;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -333,7 +338,7 @@ final class Parser {
 					&& !(positional.length > 1
 						&& (positional[1] == "run" || positional[1] == "install" || positional[1] == "uninstall" || positional[1] == "list"))):
 				GroupUsageFailure(diagnostic, Command.Hooks);
-			// `bd admin` has no SilenceUsage, unlike `admin reset`; every usage failure on `admin` is a flag error.
+			// `bd admin` has no SilenceUsage, unlike its subcommands; every usage failure on `admin` is a flag error.
 			case UsageFailure(diagnostic)
 				if (positional.length > 0
 					&& positional[0] == "admin"
@@ -739,14 +744,15 @@ final class Parser {
 					rejectValue(typed, PflagValue.invalidArgument(pflagDisplay, raw, cause));
 			}
 		}
-		function applyReclaimOlderThan(raw:String):Void {
-			switch PflagValue.parseDuration("--older-than", raw) {
+		function applyReclaimOlderThan(raw:String):Null<String> {
+			return switch PflagValue.parseDuration("--older-than", raw) {
 				case DurationAccepted(canonical, negative):
 					reclaimOlderThanCanonical = canonical;
 					reclaimOlderThanNegative = negative;
+					null;
 				case DurationRejected(message):
-					rejectValue("--older-than", message);
-			}
+					message;
+			};
 		}
 		var noteStdin = false;
 		var noteStdinSet = false;
@@ -832,6 +838,26 @@ final class Parser {
 		var findDuplicatesMethod = "mechanical";
 		var findDuplicatesThreshold = 0.5;
 		var findDuplicatesModel = "";
+		var maintenanceForce = false;
+		var maintenanceDryRun = false;
+		var maintenanceOlderThanText = "";
+		var maintenanceOlderThanDays = IntAbsent;
+		var maintenancePattern = "";
+		var maintenanceIgnoreReferences = false;
+		var maintenanceDays = 30;
+		var maintenanceSkipDecay = false;
+		var maintenanceSkipDolt = false;
+		var maintenanceCascade = false;
+		var maintenanceEphemeral = false;
+		var maintenanceDolt = false;
+		var maintenanceTier = 1;
+		var maintenanceBatchSize = 10;
+		var maintenanceWorkers = 5;
+		var maintenanceStats = false;
+		var maintenanceAnalyze = false;
+		var maintenanceApply = false;
+		var maintenanceAuto = false;
+		var maintenanceSummary = "";
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -852,6 +878,10 @@ final class Parser {
 						listPriorityMinRaw = raw;
 					case PriorityMaxFlag:
 						listPriorityMaxRaw = raw;
+					case OlderThanFlag:
+						if (path.length > 0 && path[0] == "reclaim")
+							return applyReclaimOlderThan(raw);
+						maintenanceOlderThanText = raw;
 					case _:
 				}
 				return null;
@@ -877,6 +907,7 @@ final class Parser {
 							listPriorityMax = IntPresent(value);
 						case DaysFlag:
 							staleDays = value;
+							maintenanceDays = value;
 						case MaxDepthFlag:
 							depTreeMaxDepth = value;
 						case EstimateFlag:
@@ -892,6 +923,14 @@ final class Parser {
 						case PrimeMaxMemoryCharsFlag:
 							primeMaxMemoryChars = value;
 							primeMaxMemoryCharsSet = true;
+						case OlderThanFlag:
+							maintenanceOlderThanDays = IntPresent(value);
+						case TierFlag:
+							maintenanceTier = value;
+						case BatchSizeFlag:
+							maintenanceBatchSize = value;
+						case WorkersFlag:
+							maintenanceWorkers = value;
 					}
 			}
 			return null;
@@ -913,6 +952,7 @@ final class Parser {
 					orphansFix = enabled;
 					closeForce = enabled;
 					deleteForce = enabled;
+					maintenanceForce = enabled;
 				case "V":
 					versionFlag = enabled;
 				case "q":
@@ -1320,8 +1360,6 @@ final class Parser {
 					case DeferReason:
 						deferReason = argument;
 						deferReasonSet = true;
-					case ReclaimOlderThan:
-						applyReclaimOlderThan(argument);
 					case ReclaimId:
 						reclaimIdsSet = true;
 						appendReclaimSlice("--id", "--id", reclaimIds, argument);
@@ -1356,6 +1394,10 @@ final class Parser {
 						findDuplicatesMethod = argument;
 					case FindDuplicatesModel:
 						findDuplicatesModel = argument;
+					case MaintenancePattern:
+						maintenancePattern = argument;
+					case MaintenanceSummary:
+						maintenanceSummary = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1446,6 +1488,36 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--days=")) {
 				useCommandFlag("--days");
 				readIntegerValue(DaysFlag, "--days", argument.substr(7));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--older-than=")) {
+				useCommandFlag("--older-than");
+				readIntegerValue(OlderThanFlag, "--older-than", argument.substr(13));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--pattern=")) {
+				useCommandFlag("--pattern");
+				maintenancePattern = argument.substr(10);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--tier=")) {
+				useCommandFlag("--tier");
+				readIntegerValue(TierFlag, "--tier", argument.substr(7));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--batch-size=")) {
+				useCommandFlag("--batch-size");
+				readIntegerValue(BatchSizeFlag, "--batch-size", argument.substr(13));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--workers=")) {
+				useCommandFlag("--workers");
+				readIntegerValue(WorkersFlag, "--workers", argument.substr(10));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--summary=")) {
+				useCommandFlag("--summary");
+				maintenanceSummary = argument.substr(10);
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--direction=")) {
@@ -1924,7 +1996,14 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--hook-json=")
 				|| StringTools.startsWith(argument, "--auto=")
 				|| StringTools.startsWith(argument, "--cascade=")
-				|| StringTools.startsWith(argument, "--eligible-only=")) {
+				|| StringTools.startsWith(argument, "--eligible-only=")
+				|| StringTools.startsWith(argument, "--ignore-references=")
+				|| StringTools.startsWith(argument, "--skip-decay=")
+				|| StringTools.startsWith(argument, "--skip-dolt=")
+				|| StringTools.startsWith(argument, "--dolt=")
+				|| StringTools.startsWith(argument, "--stats=")
+				|| StringTools.startsWith(argument, "--analyze=")
+				|| StringTools.startsWith(argument, "--apply=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1952,6 +2031,7 @@ final class Parser {
 						epicDryRun = enabled;
 						renamePrefixDryRun = enabled;
 						duplicatesDryRun = enabled;
+						maintenanceDryRun = enabled;
 					case "--repair":
 						renamePrefixRepair = enabled;
 					case "--auto-merge":
@@ -1969,8 +2049,10 @@ final class Parser {
 						backupRestoreForce = enabled;
 						resetForce = enabled;
 						deleteForce = enabled;
+						maintenanceForce = enabled;
 					case "--cascade":
 						deleteCascade = enabled;
+						maintenanceCascade = enabled;
 					case "--eligible-only":
 						epicEligibleOnly = enabled;
 					case "--stealth":
@@ -1988,6 +2070,7 @@ final class Parser {
 						primeHookJson = enabled;
 					case "--auto":
 						rulesAuto = enabled;
+						maintenanceAuto = enabled;
 					case "--setup-exclude":
 						initSetupExclude = enabled;
 					case "--skip-hooks":
@@ -2036,6 +2119,20 @@ final class Parser {
 						hooksInstallChain = enabled;
 					case "--beads":
 						hooksInstallBeads = enabled;
+					case "--ignore-references":
+						maintenanceIgnoreReferences = enabled;
+					case "--skip-decay":
+						maintenanceSkipDecay = enabled;
+					case "--skip-dolt":
+						maintenanceSkipDolt = enabled;
+					case "--dolt":
+						maintenanceDolt = enabled;
+					case "--stats":
+						maintenanceStats = enabled;
+					case "--analyze":
+						maintenanceAnalyze = enabled;
+					case "--apply":
+						maintenanceApply = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -2044,6 +2141,7 @@ final class Parser {
 					case "--ephemeral":
 						createEphemeral = enabled;
 						updateEphemeral = enabled;
+						maintenanceEphemeral = enabled;
 					case "--persistent":
 						updatePersistent = enabled;
 					case "--no-history":
@@ -2096,11 +2194,6 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--until=")) {
 				useCommandFlag("--until");
 				deferUntil = argument.substr(8);
-				continue;
-			}
-			if (StringTools.startsWith(argument, "--older-than=")) {
-				useCommandFlag("--older-than");
-				applyReclaimOlderThan(argument.substr(13));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--resolution=")) {
@@ -2871,6 +2964,7 @@ final class Parser {
 					epicDryRun = true;
 					renamePrefixDryRun = true;
 					duplicatesDryRun = true;
+					maintenanceDryRun = true;
 				case "--repair":
 					useCommandFlag(argument);
 					renamePrefixRepair = true;
@@ -2898,6 +2992,7 @@ final class Parser {
 					backupRestoreForce = true;
 					resetForce = true;
 					deleteForce = true;
+					maintenanceForce = true;
 				case "--any-replica":
 					useCommandFlag(argument);
 					reclaimAnyReplica = true;
@@ -2906,10 +3001,11 @@ final class Parser {
 					expectedValue = DeferUntil;
 				case "--older-than":
 					useCommandFlag(argument);
-					expectedValue = ReclaimOlderThan;
+					expectedValue = IntegerValue(OlderThanFlag, argument);
 				case "--cascade":
 					useCommandFlag(argument);
 					deleteCascade = true;
+					maintenanceCascade = true;
 				case "--from-file":
 					useCommandFlag(argument);
 					expectedValue = DeleteFromFile;
@@ -2931,6 +3027,46 @@ final class Parser {
 				case "--beads":
 					useCommandFlag(argument);
 					hooksInstallBeads = true;
+				case "--pattern":
+					useCommandFlag(argument);
+					expectedValue = MaintenancePattern;
+				case "--ignore-references":
+					useCommandFlag(argument);
+					maintenanceIgnoreReferences = true;
+				case "--skip-decay":
+					useCommandFlag(argument);
+					maintenanceSkipDecay = true;
+				case "--skip-dolt":
+					useCommandFlag(argument);
+					maintenanceSkipDolt = true;
+				case "--dolt":
+					useCommandFlag(argument);
+					maintenanceDolt = true;
+				case "--tier":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(TierFlag, argument);
+				case "--batch-size":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(BatchSizeFlag, argument);
+				case "--workers":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(WorkersFlag, argument);
+				case "--stats":
+					useCommandFlag(argument);
+					maintenanceStats = true;
+				case "--analyze":
+					useCommandFlag(argument);
+					maintenanceAnalyze = true;
+				case "--apply":
+					useCommandFlag(argument);
+					maintenanceApply = true;
+				case "--auto":
+					useCommandFlag(argument);
+					rulesAuto = true;
+					maintenanceAuto = true;
+				case "--summary":
+					useCommandFlag(argument);
+					expectedValue = MaintenanceSummary;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -2942,6 +3078,7 @@ final class Parser {
 					useCommandFlag(argument);
 					createEphemeral = true;
 					updateEphemeral = true;
+					maintenanceEphemeral = true;
 				case "--persistent":
 					useCommandFlag(argument);
 					updatePersistent = true;
@@ -3265,6 +3402,7 @@ final class Parser {
 						orphansFix = true;
 						closeForce = true;
 						deleteForce = true;
+						maintenanceForce = true;
 					}
 				case "--author":
 					useCommandFlag(argument);
@@ -3412,9 +3550,6 @@ final class Parser {
 				case "--group":
 					useCommandFlag(argument);
 					expectedValue = RulesGroup;
-				case "--auto":
-					useCommandFlag(argument);
-					rulesAuto = true;
 				case "--setup-exclude":
 					useCommandFlag(argument);
 					initSetupExclude = true;
@@ -4319,6 +4454,31 @@ final class Parser {
 					maxRows: IntAbsent,
 					maxRowsSource: "",
 					maxRowsWarning: ""
+				},
+				maintenance: {
+					force: false,
+					dryRun: false,
+					olderThanText: "",
+					olderThanDays: 0,
+					pattern: "",
+					ignoreReferences: false,
+					days: 30,
+					skipDecay: false,
+					skipDolt: false,
+					cascade: false,
+					ephemeral: false,
+					dolt: false,
+					tier: 1,
+					all: false,
+					id: "",
+					batchSize: 10,
+					workers: 5,
+					stats: false,
+					analyze: false,
+					apply: false,
+					auto: false,
+					summary: "",
+					limit: 0
 				}
 			});
 		}
@@ -5009,6 +5169,37 @@ final class Parser {
 					maxRows: listMaxRows,
 					maxRowsSource: listMaxRowsSource,
 					maxRowsWarning: deferredMaxRowsWarning
+				},
+				maintenance: {
+					force: maintenanceForce,
+					dryRun: maintenanceDryRun,
+					olderThanText: maintenanceOlderThanText,
+					olderThanDays: switch maintenanceOlderThanDays {
+						case IntPresent(value): value;
+						case IntAbsent: command == Command.Gc ? 90 : 0;
+					},
+					pattern: maintenancePattern,
+					ignoreReferences: maintenanceIgnoreReferences,
+					days: maintenanceDays,
+					skipDecay: maintenanceSkipDecay,
+					skipDolt: maintenanceSkipDolt,
+					cascade: maintenanceCascade,
+					ephemeral: maintenanceEphemeral,
+					dolt: maintenanceDolt,
+					tier: maintenanceTier,
+					all: listAll,
+					id: issueFlagIds.length > 0 ? issueFlagIds[issueFlagIds.length - 1] : "",
+					batchSize: maintenanceBatchSize,
+					workers: maintenanceWorkers,
+					stats: maintenanceStats,
+					analyze: maintenanceAnalyze,
+					apply: maintenanceApply,
+					auto: maintenanceAuto,
+					summary: maintenanceSummary,
+					limit: switch listLimit {
+						case IntPresent(value): value;
+						case IntAbsent: 0;
+					}
 				}
 			});
 		}
@@ -5201,10 +5392,12 @@ final class Parser {
 		if (name == "admin") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
+				case "cleanup":
+					return parsedCommand(Command.AdminCleanup);
+				case "compact":
+					return parsedCommand(Command.AdminCompact);
 				case "reset":
 					return parsedCommand(Command.AdminReset);
-				case "cleanup" | "compact":
-					return unavailableUsage('admin ${subcommand} is not available yet in this build');
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Admin);
@@ -5374,6 +5567,14 @@ final class Parser {
 			return parsedCommand(Command.Duplicates);
 		if (name == "find-duplicates" || name == "find-dups")
 			return parsedCommand(Command.FindDuplicates);
+		if (name == "purge")
+			return parsedCommand(Command.Purge);
+		if (name == "prune")
+			return parsedCommand(Command.Prune);
+		if (name == "compact")
+			return parsedCommand(Command.Compact);
+		if (name == "gc")
+			return parsedCommand(Command.Gc);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -5547,6 +5748,7 @@ final class Parser {
 			]: "-n, --limit";
 			// `bd history` declares --limit without the -n shorthand.
 			case [LimitFlag, "history"]: "--limit";
+			case [LimitFlag, "admin"] if (subcommand == "compact"): "--limit";
 			case [OffsetFlag, "list" | "ready" | "query"]: "--offset";
 			case [MaxRowsFlag, "list" | "ready" | "find-duplicates" | "find-dups"]: "--max-rows";
 			case [MaxRowsFlag, "graph"] if (subcommand != "check"): "--max-rows";
@@ -5556,11 +5758,17 @@ final class Parser {
 			case [PriorityMinFlag, "count"]: "--priority-min";
 			case [PriorityMaxFlag, "count"]: "--priority-max";
 			case [DaysFlag, "stale"]: "-d, --days";
+			case [DaysFlag, "compact"]: "--days";
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
 			case [EstimateFlag, "create" | "new" | "update"]: "-e, --estimate";
 			case [ServerPortFlag, "init"]: "--server-port";
 			case [PrimeMaxMemoriesFlag, "prime"]: "--max-memories";
 			case [PrimeMaxMemoryCharsFlag, "prime"]: "--max-memory-chars";
+			case [OlderThanFlag, "gc"]: "--older-than";
+			case [OlderThanFlag, "admin"] if (subcommand == "cleanup"): "--older-than";
+			case [TierFlag, "admin"] if (subcommand == "compact"): "--tier";
+			case [BatchSizeFlag, "admin"] if (subcommand == "compact"): "--batch-size";
+			case [WorkersFlag, "admin"] if (subcommand == "compact"): "--workers";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -5587,7 +5795,17 @@ final class Parser {
 			case "--reverse" | "-r": "-r, --reverse";
 			case "--watch" | "-w": "-w, --watch";
 			case "--unassigned" | "-u": "-u, --unassigned";
-			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done" || path[0] == "delete")): "-f, --force";
+			case "--force" | "-f"
+				if (path.length > 0
+					&& (path[0] == "close"
+						|| path[0] == "done"
+						|| path[0] == "delete"
+						|| path[0] == "purge"
+						|| path[0] == "prune"
+						|| path[0] == "compact"
+						|| path[0] == "gc"
+						|| (path[0] == "admin" && path.length > 1 && path[1] == "cleanup"))):
+				"-f, --force";
 			case "--fix" | "-f": "-f, --fix";
 			case "--verbose" if (path.length > 0 && path[0] == "export"): "--verbose";
 			case "--verbose" | "-v": "-v, --verbose";
@@ -5827,13 +6045,15 @@ final class Parser {
 			&& subcommand != "unrelate" && subcommand != "list" && subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
 		final hooksInstall = name == "hooks" && subcommand == "install";
+		final adminCleanup = name == "admin" && subcommand == "cleanup";
+		final adminCompact = name == "admin" && subcommand == "compact";
 		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
 		return switch typed {
 			case "--query": name != "search";
 			case "--parse-only": name != "query";
-			case "--days": name != "stale";
+			case "--days": name != "stale" && name != "compact";
 			// -d is --description in `create`/`update`/`todo add`, --days in `stale`, and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
@@ -5843,7 +6063,12 @@ final class Parser {
 				&& !isCreate
 				&& name != "close"
 				&& name != "done"
-				&& name != "delete";
+				&& name != "delete"
+				&& name != "purge"
+				&& name != "prune"
+				&& name != "compact"
+				&& name != "gc"
+				&& !adminCleanup;
 			case "--force":
 				!isCreate
 				&& name != "assign"
@@ -5855,12 +6080,25 @@ final class Parser {
 				&& !hooksInstall
 				&& name != "init"
 				&& !(name == "backup" && subcommand == "restore")
-				&& !(name == "admin" && subcommand == "reset");
-			case "--cascade" | "--from-file": name != "delete";
+				&& !(name == "admin" && subcommand == "reset")
+				&& name != "purge"
+				&& name != "prune"
+				&& name != "compact"
+				&& name != "gc"
+				&& !adminCleanup
+				&& !adminCompact;
+			case "--cascade": name != "delete" && !adminCleanup;
+			case "--from-file": name != "delete";
 			case "--of": name != "duplicate";
 			case "--with": name != "supersede";
 			case "--eligible-only": !(name == "epic" && subcommand == "status");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
+			case "--older-than": name != "purge" && name != "prune" && name != "gc" && !adminCleanup && name != "reclaim";
+			case "--pattern": name != "purge" && name != "prune";
+			case "--ignore-references": name != "prune";
+			case "--skip-decay" | "--skip-dolt": name != "gc";
+			case "--dolt" | "--tier" | "--batch-size" | "--workers" | "--stats" | "--analyze" | "--apply" | "--summary": !adminCompact;
+			case "--auto": !adminCompact && !(name == "rules" && subcommand == "compact");
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
@@ -5874,13 +6112,14 @@ final class Parser {
 				&& !(name == "todo" && subcommand == "done")
 				&& !(name == "epic" && subcommand == "close-eligible");
 			case "--until": name != "defer";
-			case "--older-than" | "--any-replica": name != "reclaim";
+			case "--any-replica": name != "reclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
 			case "--stdin": !isCreate && name != "update" && name != "note";
 			case "--description": !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
+			case "--ephemeral": !isCreate && name != "update" && !adminCleanup;
 			case "--body" | "--body-file" | "--description-file" | "--allow-empty-description" | "--design" | "--design-file" | "--acceptance" | "--notes" |
-				"--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" | "--no-history": !isCreate && name != "update";
+				"--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--no-history": !isCreate && name != "update";
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
@@ -5892,7 +6131,13 @@ final class Parser {
 				&& name != "rename-prefix"
 				&& name != "duplicates"
 				&& !(name == "rules" && subcommand == "compact")
-				&& !(name == "epic" && subcommand == "close-eligible");
+				&& !(name == "epic" && subcommand == "close-eligible")
+				&& name != "purge"
+				&& name != "prune"
+				&& name != "compact"
+				&& name != "gc"
+				&& !adminCleanup
+				&& !adminCompact;
 			case "--repair": name != "rename-prefix";
 			case "--auto-merge": name != "duplicates";
 			case "--method" | "--model": name != "find-duplicates" && name != "find-dups";
@@ -5911,7 +6156,14 @@ final class Parser {
 			case "--open" | "--dot" | "--html" | "--compact" | "--box": !graphView;
 			// --local-time belongs to the listing alone, not to its `list` or `add` subcommands.
 			case "--local-time": name != "comments" || subcommand == "list" || subcommand == "add";
-			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && name != "reclaim" && !isCreate;
+			case "--id":
+				name != "show"
+				&& name != "view"
+				&& name != "list"
+				&& name != "count"
+				&& name != "reclaim"
+				&& !isCreate
+				&& !adminCompact;
 			case "--no-blocked" | "--assigned" | "--no-activity": name != "status" && name != "stats";
 			// The root's own --version, which its commands do not inherit.
 			case "--version" | "-V": name != "";
@@ -5932,7 +6184,7 @@ final class Parser {
 			case "--full" | "--mcp" | "--export" | "--memories-only" | "--hook-json" | "--max-memories" | "--max-memory-chars": name != "prime";
 			case "--path": !(name == "rules" && (subcommand == "audit" || subcommand == "compact"));
 			case "--threshold": !(name == "rules" && subcommand == "audit") && name != "find-duplicates" && name != "find-dups";
-			case "--group" | "--auto": !(name == "rules" && subcommand == "compact");
+			case "--group": !(name == "rules" && subcommand == "compact");
 			case "--prefix" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" | "--agents-file" | "--role" |
 				"--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" | "--contributor" | "--team" |
 				"--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" | "--server-tls" | "--shared-server" |
@@ -5976,7 +6228,8 @@ final class Parser {
 				&& !(name == "init" && typed == "-p")
 				&& !(name == "reclaim" && isReclaimScopeFlag(typed))
 				&& !((name == "find-duplicates" || name == "find-dups")
-					&& (typed == "--status" || typed == "-s" || typed == "--limit" || typed == "-n" || typed == "--max-rows"));
+					&& (typed == "--status" || typed == "-s" || typed == "--limit" || typed == "-n" || typed == "--max-rows"))
+				&& !(adminCompact && (typed == "--all" || typed == "--limit"));
 		};
 	}
 
