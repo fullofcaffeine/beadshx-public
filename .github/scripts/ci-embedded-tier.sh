@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Decide whether CI should run the full embedded Dolt build/storage/cmd matrix.
+# Decide whether CI should run the full upstream Go / multi-OS / embedded-Dolt
+# / Nix / cross-version-smoke suites.
 #
 # Fail-closed allowlist policy (beadshx-cs4l):
-# - push, merge_group, non-PR events, missing PR bounds, diff errors, and any
-#   unrecognized/unmapped path ALWAYS fail closed to full_embedded=true.
+# - push, merge_group, workflow_dispatch, non-PR events, missing PR bounds,
+#   empty diffs, diff errors, and any unrecognized/unmapped path ALWAYS fail
+#   closed to full_embedded=true.
 # - Only explicitly allowlisted BeadsHX-only paths (gated on every PR by
-#   beadshx-bootstrap.yml) and pure docs/metadata paths skip the 44 upstream Go
-#   embedded Dolt PR Risk shards.
+#   beadshx-bootstrap.yml) and narrow non-validator metadata paths skip
+#   unchanged upstream jobs in pr.yml, pr-risk.yml, and cross-version-smoke.yml.
 
 set -euo pipefail
 
@@ -27,9 +29,14 @@ trap cleanup EXIT
 
 write_outputs() {
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    local safe_reason
+    safe_reason="${reason//$'\r'/ }"
+    safe_reason="${safe_reason//$'\n'/ }"
     {
-      echo "full_embedded=$full_embedded"
-      echo "reason=$reason"
+      # Never interpolate untrusted filenames into GITHUB_OUTPUT, and write
+      # full_embedded last so no earlier output line can shadow it.
+      printf 'reason=%s\n' "$safe_reason"
+      printf 'full_embedded=%s\n' "$full_embedded"
     } >> "$GITHUB_OUTPUT"
   fi
 }
@@ -68,7 +75,10 @@ if [ -z "$base_sha" ] || [ -z "$head_sha" ]; then
 fi
 
 diff_file="$(mktemp)"
-if ! git -c core.quotePath=false diff --name-only -z "$base_sha" "$head_sha" -- > "$diff_file"; then
+# Use --no-ext-diff --no-renames so git mv from an upstream path to an allowed
+# path always reports the upstream source path, and three-dot diff so unrelated
+# commits merged to main after PR branch creation do not perturb the PR diff.
+if ! git -c core.quotePath=false diff --no-ext-diff --no-renames --name-only -z "$base_sha...$head_sha" -- > "$diff_file"; then
   full_embedded=true
   reason="PR diff failed; defaulting to full embedded Dolt coverage"
   write_outputs
@@ -82,7 +92,8 @@ while IFS= read -r -d '' path; do
 done < "$diff_file"
 
 if [ "${#changed_paths[@]}" -eq 0 ]; then
-  reason="no changed files detected; skipping embedded Dolt matrix"
+  full_embedded=true
+  reason="no changed files detected; defaulting to full embedded Dolt coverage"
   write_outputs
   echo "$reason"
   exit 0
@@ -90,31 +101,54 @@ fi
 
 for path in "${changed_paths[@]}"; do
   case "$path" in
+    # Tighten test/*: fail closed on upstream Go test packages, any *.go file
+    # under test/, and any non-BeadsHX directory without a compile.hxml marker.
+    test/*)
+      case "$path" in
+        test/docsync|test/docsync/*|test/conformance|test/conformance/*|*.go)
+          full_embedded=true
+          reason="upstream Go test path detected; running full embedded Dolt coverage"
+          break
+          ;;
+        test/*/*.hx|test/*/compile.hxml)
+          continue
+          ;;
+        *)
+          suite_dir="${path#test/}"
+          suite_dir="${suite_dir%%/*}"
+          if [ -n "$suite_dir" ] && [ "$suite_dir" != "$path" ] && [ -f "test/$suite_dir/compile.hxml" ]; then
+            continue
+          fi
+          full_embedded=true
+          reason="unmapped test path detected; running full embedded Dolt coverage"
+          break
+          ;;
+      esac
+      ;;
     # BeadsHX-owned Haxe/Go-module/script/governance/Caf paths are gated on
     # every PR by beadshx-bootstrap.yml and never imported by upstream Go
     # cmd/bd or internal/storage/embeddeddolt.
-    src/beadshx/*|test/*|scripts/beadshx/*|generated/go/*|native/go/*|compatibility/*|upstream/*|caf/*|engdocs/beadshx/*|haxe_libraries/*|compile.bootstrap.hxml|compile.bdhx.json|beadshx-prd-sha256.txt|beadshx-complete-backlog.json|package.json|package-lock.json)
+    src/beadshx/*|scripts/beadshx/*|generated/go/*|native/go/*|compatibility/*|upstream/*|caf/*|engdocs/beadshx/*|haxe_libraries/*|compile.bootstrap.hxml|compile.bdhx.json|beadshx-prd-sha256.txt|beadshx-complete-backlog.json|package.json|package-lock.json)
       continue
       ;;
-    # Pure documentation and non-build metadata (deliberately excluding
-    # AGENTS.md, AGENT_INSTRUCTIONS.md, CONTRIBUTING.md, RELEASING.md,
-    # .buildflags, overlay.nix, .github/workflows/*, .github/scripts/*,
-    # and .github/actions/* which fall through to fail-closed full_embedded=true).
-    docs/*|engdocs/*.md|engdocs/*.mdx|README.md|CHANGELOG.md|ARTICLES.md|BENCHMARKS.md|NEWSLETTER.md|LICENSE|THIRD_PARTY_LICENSES|SECURITY.md|.gitignore|.gitleaksignore|.pre-commit-config.yaml|.golangci.yml|.claude/*|.github/CODEOWNERS|integrations/beads-mcp/*)
+    # Narrow non-build metadata that is not validated by pr.yml lint/doc-flags/
+    # doc-freshness jobs (deliberately excluding docs/*, engdocs/*.md, README.md,
+    # .golangci.yml, .pre-commit-config.yaml, AGENTS.md, AGENT_INSTRUCTIONS.md,
+    # CONTRIBUTING.md, RELEASING.md, integrations/beads-mcp/*, .buildflags,
+    # overlay.nix, and .github/{workflows,scripts,actions}/*).
+    CHANGELOG.md|ARTICLES.md|BENCHMARKS.md|NEWSLETTER.md|LICENSE|THIRD_PARTY_LICENSES|SECURITY.md|.gitignore|.gitleaksignore|.claude/*|.github/CODEOWNERS)
       continue
       ;;
     *)
       full_embedded=true
-      reason="changed $path"
+      reason="risk path detected; running full embedded Dolt coverage"
       break
       ;;
   esac
 done
 
-if [ "$full_embedded" = true ]; then
-  reason="risk path detected: $reason; running full embedded Dolt coverage"
-else
-  reason="docs/metadata/BeadsHX-only PR; skipping upstream embedded Dolt storage/cmd matrix"
+if [ "$full_embedded" = false ]; then
+  reason="BeadsHX-only PR; skipping unchanged upstream Go/OS/embedded-Dolt jobs"
 fi
 
 write_outputs
@@ -122,5 +156,5 @@ write_outputs
 echo "$reason"
 echo "Changed files:"
 for path in "${changed_paths[@]}"; do
-  printf '  %s\n' "$path"
+  printf '  %q\n' "$path"
 done
