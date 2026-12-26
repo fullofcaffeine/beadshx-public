@@ -18,6 +18,7 @@ final class DomainCommandRouter {
 		new HooksCommand(),
 		new ImportCommand(),
 		new InitCommand(),
+		new LifecycleOpsCommand(),
 		new NoteCommand(),
 		new QuickCommand(),
 		new ResetCommand(),

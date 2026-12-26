@@ -189,6 +189,21 @@ typedef Invocation = {
 	/** The `bd unclaim` arguments and flags as typed. */
 	final unclaim:UnclaimInvocation;
 
+	/** The `bd assign <id> <name>` arguments and flags as typed (beadshx-m10-01). */
+	final assign:AssignInvocation;
+
+	/** The `bd priority <id> <n>` arguments as typed (beadshx-m10-01). */
+	final priority:PriorityInvocation;
+
+	/** The `bd defer [id...]` arguments and flags as typed (beadshx-m10-01). */
+	final deferReq:DeferInvocation;
+
+	/** The `bd undefer [id...]` arguments as typed (beadshx-m10-01). */
+	final undefer:UndeferInvocation;
+
+	/** The `bd reclaim` flags as typed (beadshx-m10-01). */
+	final reclaim:ReclaimInvocation;
+
 	/** The `bd update` arguments and flags as typed. */
 	final update:UpdateInvocation;
 
@@ -343,6 +358,49 @@ typedef UnclaimInvocation = {
 	final ifAssignee:String;
 	final ifAssigneeSet:Bool;
 	final reason:String;
+}
+
+/** The `bd assign <id> <name>` arguments and flags as typed (`cmd/bd/assign.go`). */
+typedef AssignInvocation = {
+	final issueId:String;
+	final assignee:String;
+	final force:Bool;
+}
+
+/** The `bd priority <id> <n>` arguments as typed (`cmd/bd/priority.go`). */
+typedef PriorityInvocation = {
+	final issueId:String;
+	final priorityRaw:String;
+}
+
+/** The `bd defer [id...]` arguments and flags as typed (`cmd/bd/defer.go`). */
+typedef DeferInvocation = {
+	final issueIds:Array<String>;
+	final until:String;
+	final reason:String;
+	final reasonSet:Bool;
+}
+
+/** The `bd undefer [id...]` arguments as typed (`cmd/bd/undefer.go`). */
+typedef UndeferInvocation = {
+	final issueIds:Array<String>;
+}
+
+/** The `bd reclaim` flags as typed (`cmd/bd/reclaim.go`). */
+typedef ReclaimInvocation = {
+	final olderThanCanonical:String;
+	final olderThanNegative:Bool;
+	final ids:Array<String>;
+	final idsSet:Bool;
+	final assignees:Array<String>;
+	final assigneesSet:Bool;
+	final labels:Array<String>;
+	final labelsSet:Bool;
+	final labelsAny:Array<String>;
+	final labelsAnySet:Bool;
+	final excludeLabels:Array<String>;
+	final excludeLabelsSet:Bool;
+	final anyReplica:Bool;
 }
 
 /** The `bd update` arguments and flags as typed (BHX-M09-05). */

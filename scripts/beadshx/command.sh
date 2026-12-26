@@ -65,6 +65,7 @@ run_command() {
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/workspace_gate/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/toolchain_schema_pin/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/note_view/compile.hxml) &&
+			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/lifecycle_ops/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/todo_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/export_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/import_rules/compile.hxml) &&
@@ -102,6 +103,9 @@ run_command() {
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-note.sh" \
+				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
+				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
+			"$repository_root/scripts/beadshx/test-lifecycle-ops.sh" \
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-quick-todo.sh" \

@@ -294,6 +294,11 @@ import beadshx.cli.HooksView.hooksListHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
 import beadshx.cli.HooksView.hooksUninstallHelp;
 import beadshx.cli.ImportView.importHelp;
+import beadshx.cli.LifecycleOpsView.assignHelp;
+import beadshx.cli.LifecycleOpsView.deferHelp;
+import beadshx.cli.LifecycleOpsView.priorityHelp;
+import beadshx.cli.LifecycleOpsView.reclaimHelp;
+import beadshx.cli.LifecycleOpsView.undeferHelp;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.TodoView.quickHelp;
 import beadshx.cli.TodoView.todoAddHelp;
@@ -996,11 +1001,11 @@ final class Application {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
 				HooksList | EventsTail | EventsExport | Export | TodoList | Backup: true;
-			case RootHelp | Admin | AdminReset | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove |
-				DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import |
-				Init | Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone |
-				Unclaim | Update | Snapshot | Events: false;
+			case RootHelp | Admin | AdminReset | Assign | Version | Where | Info | Status | Stale | Orphans | Children | Create | Defer | Close | Priority |
+				Reclaim | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks |
+				HooksInstall | HooksUninstall | HooksRun | Import | Init | Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
+				Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note |
+				Quick | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -1023,11 +1028,11 @@ final class Application {
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case AdminReset | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd |
-				DepRemove | DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd |
-				History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove |
-				LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Update | Types | Statuses |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
+			case AdminReset | Assign | Info | Ping | Status | Count | Create | Defer | Ready | Priority | Reclaim | Reopen | Search | Query | Stale |
+				Orphans | Children | Close | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph |
+				Blocked | Comments | CommentsAdd | History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | EventsTail |
+				EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone |
+				Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
 			case RootHelp | Admin | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init |
 				Bootstrap | Backup: false;
 		};
@@ -1042,12 +1047,16 @@ final class Application {
 		return switch command {
 			case Admin: "admin";
 			case AdminReset: "reset";
+			case Assign: "assign";
 			case Info: "info";
 			case Ping: "ping";
 			case Status: "status";
 			case Count: "count";
 			case Create: "create";
+			case Defer: "defer";
 			case Ready: "ready";
+			case Priority: "priority";
+			case Reclaim: "reclaim";
 			case Reopen: "reopen";
 			case Search: "search";
 			case Query: "query";
@@ -1109,6 +1118,7 @@ final class Application {
 			case TodoList: "list";
 			case TodoDone: "done";
 			case Unclaim: "unclaim";
+			case Undefer: "undefer";
 			case Update: "update";
 			case Snapshot: "snapshot";
 			case RootHelp: "bd";
@@ -1154,9 +1164,9 @@ final class Application {
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
-			case Admin | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked |
-				Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick |
-				Show | Todo | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Ready | Priority | Reclaim | Reopen | Search | Query | Stale | Orphans |
+				Children | Close | Graph | Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses |
+				Config | Label | List | Note | Quick | Show | Todo | Unclaim | Undefer | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1313,8 +1323,9 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Admin | AdminReset | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Export | Hooks |
-				HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Admin | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Defer | Export |
+				Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Priority | Quick | Reclaim | Todo | TodoAdd | TodoList |
+				TodoDone | Unclaim | Undefer:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11462,6 +11473,10 @@ final class Application {
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Admin: adminGroupHelp(upstreamGlobalFlags());
 			case AdminReset: adminResetHelp(upstreamGlobalFlags());
+			case Assign: assignHelp(upstreamGlobalFlags());
+			case Defer: deferHelp(upstreamGlobalFlags());
+			case Priority: priorityHelp(upstreamGlobalFlags());
+			case Reclaim: reclaimHelp(upstreamGlobalFlags());
 			case Import: importHelp(upstreamGlobalFlags());
 			case Init: InitView.initHelp(upstreamGlobalFlags());
 			case Backup: backupGroupHelp(upstreamGlobalFlags());
@@ -11498,6 +11513,7 @@ final class Application {
 			case TodoList: todoListHelp(upstreamGlobalFlags());
 			case TodoDone: todoDoneHelp(upstreamGlobalFlags());
 			case Unclaim: unclaimHelp(upstreamGlobalFlags());
+			case Undefer: undeferHelp(upstreamGlobalFlags());
 			case Update: updateHelp(upstreamGlobalFlags());
 			case Snapshot: snapshotHelp();
 		};

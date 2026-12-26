@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.nativeextern.strconv.StrconvPkg;
+import beadshx.nativeextern.time.TimePkg;
 import haxe.Int64;
 
 /** An int flag value, or pflag's message for a value that the flag rejects. */
@@ -13,6 +14,12 @@ enum IntFlagValue {
 enum Int64FlagValue {
 	Int64Accepted(value:Int64);
 	Int64Rejected(message:String);
+}
+
+/** A duration flag value, or pflag's message for a value that Go's `time.ParseDuration` rejects. */
+enum DurationFlagValue {
+	DurationAccepted(canonical:String, negative:Bool);
+	DurationRejected(message:String);
 }
 
 /**
@@ -53,6 +60,14 @@ final class PflagValue {
 		if (parsed.value2 != null)
 			return Int64Rejected(invalidArgument(flagName, raw, parsed.value2.toString()));
 		return Int64Accepted(Int64.parseString(StrconvPkg.formatInt(parsed.value1, 10)));
+	}
+
+	/** A duration flag parsed with Go's `time.ParseDuration`, as pflag does. */
+	public static function parseDuration(flagName:String, raw:String):DurationFlagValue {
+		final parsed = TimePkg.parseDuration(raw);
+		if (parsed.value2 != null)
+			return DurationRejected(invalidArgument(flagName, raw, parsed.value2.toString()));
+		return DurationAccepted(parsed.value1.toString(), parsed.value1.seconds() < 0);
 	}
 
 	/**

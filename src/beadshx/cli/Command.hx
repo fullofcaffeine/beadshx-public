@@ -5,6 +5,7 @@ enum Command {
 	RootHelp;
 	Admin;
 	AdminReset;
+	Assign;
 	Version;
 	Where;
 	Info;
@@ -12,7 +13,10 @@ enum Command {
 	Status;
 	Count;
 	Create;
+	Defer;
 	Ready;
+	Priority;
+	Reclaim;
 	Reopen;
 	Search;
 	Query;
@@ -74,6 +78,7 @@ enum Command {
 	TodoList;
 	TodoDone;
 	Unclaim;
+	Undefer;
 	Update;
 
 	/** The hidden BeadsHX snapshot extension (BHX-M08-09); upstream has no such command. */

@@ -6,10 +6,12 @@ import beadshx.cli.ClaimView.UPDATE_NON_CLAIM_UNAVAILABLE;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.CreateView.resolveCreateTitle;
+import beadshx.cli.Invocation.AssignInvocation;
 import beadshx.cli.Invocation.BootstrapInvocation;
 import beadshx.cli.Invocation.CloseWriteInvocation;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.CreateInvocation;
+import beadshx.cli.Invocation.DeferInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
@@ -20,13 +22,18 @@ import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
 import beadshx.cli.Invocation.InitInvocation;
 import beadshx.cli.Invocation.NoteInvocation;
+import beadshx.cli.Invocation.PriorityInvocation;
 import beadshx.cli.Invocation.QuickInvocation;
+import beadshx.cli.Invocation.ReclaimInvocation;
 import beadshx.cli.Invocation.TodoInvocation;
 import beadshx.cli.Invocation.UnclaimInvocation;
+import beadshx.cli.Invocation.UndeferInvocation;
 import beadshx.cli.Invocation.UpdateInvocation;
 import beadshx.cli.NoteView.validateNoteTargetId;
+import beadshx.cli.PflagValue.DurationFlagValue;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
+import beadshx.store.ReclaimRules;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.LayeredConfig.goQuote;
 import beadshx.domain.IssueType.normalizeIssueTypeAlias;
@@ -206,6 +213,14 @@ private enum ExpectedValue {
 	InitServerUser;
 	InitRemovedBackendFlag(flagName:String);
 	InitProxiedServerFlag(flagName:String);
+	DeferUntil;
+	DeferReason;
+	ReclaimOlderThan;
+	ReclaimId;
+	ReclaimAssignee(typed:String);
+	ReclaimLabel(typed:String);
+	ReclaimLabelAny;
+	ReclaimExcludeLabel;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -652,6 +667,41 @@ final class Parser {
 		var claimIfStatus = "";
 		var claimIfStatusSet = false;
 		var unclaimReason = "";
+		var assignForce = false;
+		var deferUntil = "";
+		var deferReason = "";
+		var deferReasonSet = false;
+		var reclaimOlderThanCanonical = ReclaimRules.DEFAULT_OLDER_THAN;
+		var reclaimOlderThanNegative = false;
+		final reclaimIds = new Array<String>();
+		var reclaimIdsSet = false;
+		final reclaimAssignees = new Array<String>();
+		var reclaimAssigneesSet = false;
+		final reclaimLabels = new Array<String>();
+		var reclaimLabelsSet = false;
+		final reclaimLabelsAny = new Array<String>();
+		var reclaimLabelsAnySet = false;
+		final reclaimExcludeLabels = new Array<String>();
+		var reclaimExcludeLabelsSet = false;
+		var reclaimAnyReplica = false;
+		function appendReclaimSlice(typed:String, pflagDisplay:String, target:Array<String>, raw:String):Void {
+			switch ReclaimRules.parseStringSliceCsv(raw) {
+				case Success(values):
+					for (v in values)
+						target.push(v);
+				case Failure(cause):
+					rejectValue(typed, PflagValue.invalidArgument(pflagDisplay, raw, cause));
+			}
+		}
+		function applyReclaimOlderThan(raw:String):Void {
+			switch PflagValue.parseDuration("--older-than", raw) {
+				case DurationAccepted(canonical, negative):
+					reclaimOlderThanCanonical = canonical;
+					reclaimOlderThanNegative = negative;
+				case DurationRejected(message):
+					rejectValue("--older-than", message);
+			}
+		}
 		var noteStdin = false;
 		var noteStdinSet = false;
 		var noteFile = "";
@@ -826,6 +876,8 @@ final class Parser {
 		final todoDoneCommand = todoCommand && todoSubcommand == "done";
 		final importCommand = commandIndex >= 0 && args[commandIndex] == "import";
 		final bootstrapCommand = commandIndex >= 0 && args[commandIndex] == "bootstrap";
+		final deferCommand = commandIndex >= 0 && args[commandIndex] == "defer";
+		final reclaimCommand = commandIndex >= 0 && args[commandIndex] == "reclaim";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1182,6 +1234,28 @@ final class Parser {
 					case InitProxiedServerFlag(flagName):
 						if (initProxiedServerFlagUsed == "")
 							initProxiedServerFlagUsed = flagName;
+					case DeferUntil:
+						deferUntil = argument;
+					case DeferReason:
+						deferReason = argument;
+						deferReasonSet = true;
+					case ReclaimOlderThan:
+						applyReclaimOlderThan(argument);
+					case ReclaimId:
+						reclaimIdsSet = true;
+						appendReclaimSlice("--id", "--id", reclaimIds, argument);
+					case ReclaimAssignee(typed):
+						reclaimAssigneesSet = true;
+						appendReclaimSlice(typed, "-a, --assignee", reclaimAssignees, argument);
+					case ReclaimLabel(typed):
+						reclaimLabelsSet = true;
+						appendReclaimSlice(typed, "-l, --label", reclaimLabels, argument);
+					case ReclaimLabelAny:
+						reclaimLabelsAnySet = true;
+						appendReclaimSlice("--label-any", "--label-any", reclaimLabelsAny, argument);
+					case ReclaimExcludeLabel:
+						reclaimExcludeLabelsSet = true;
+						appendReclaimSlice("--exclude-label", "--exclude-label", reclaimExcludeLabels, argument);
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1304,8 +1378,13 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--id=")) {
 				useCommandFlag("--id");
-				issueFlagIds.push(argument.substr(5));
-				markCreateSingleIssueFlag("id");
+				if (reclaimCommand) {
+					reclaimIdsSet = true;
+					appendReclaimSlice("--id", "--id", reclaimIds, argument.substr(5));
+				} else {
+					issueFlagIds.push(argument.substr(5));
+					markCreateSingleIssueFlag("id");
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--status=")) {
@@ -1317,9 +1396,14 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--assignee=")) {
 				useCommandFlag("--assignee");
-				listAssignee = argument.substr(11);
-				markCreateSingleIssueFlag("assignee");
-				updateAssigneeSet = true;
+				if (reclaimCommand) {
+					reclaimAssigneesSet = true;
+					appendReclaimSlice("--assignee", "-a, --assignee", reclaimAssignees, argument.substr(11));
+				} else {
+					listAssignee = argument.substr(11);
+					markCreateSingleIssueFlag("assignee");
+					updateAssigneeSet = true;
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--type=")) {
@@ -1701,7 +1785,8 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--team-server=")
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls=")
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls-skip-verify=")
-				|| StringTools.startsWith(argument, "--yes=")) {
+				|| StringTools.startsWith(argument, "--yes=")
+				|| StringTools.startsWith(argument, "--any-replica=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1729,6 +1814,7 @@ final class Parser {
 						createForceSet = true;
 						closeForce = enabled;
 						claimForce = enabled;
+						assignForce = enabled;
 						updateForce = enabled;
 						updateForceSet = true;
 						hooksInstallForce = enabled;
@@ -1777,6 +1863,8 @@ final class Parser {
 							initProxiedServerFlagUsed = flag;
 					case "--yes":
 						bootstrapYes = enabled;
+					case "--any-replica":
+						reclaimAnyReplica = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -1823,7 +1911,10 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--reason=")) {
 				useCommandFlag("--reason");
 				final val = argument.substr(9);
-				if (unclaimCommand)
+				if (deferCommand) {
+					deferReason = val;
+					deferReasonSet = true;
+				} else if (unclaimCommand)
 					unclaimReason = val;
 				else if (todoDoneCommand)
 					todoReason = val;
@@ -1831,6 +1922,16 @@ final class Parser {
 					closeReasons.push(val);
 				else
 					reopenReason = val;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--until=")) {
+				useCommandFlag("--until");
+				deferUntil = argument.substr(8);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--older-than=")) {
+				useCommandFlag("--older-than");
+				applyReclaimOlderThan(argument.substr(13));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--resolution=")) {
@@ -1915,18 +2016,33 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--label=")) {
 				useCommandFlag("--label");
-				addCommaSeparated(listLabels, argument.substr(8));
-				markCreateSingleIssueFlag("label");
+				if (reclaimCommand) {
+					reclaimLabelsSet = true;
+					appendReclaimSlice("--label", "-l, --label", reclaimLabels, argument.substr(8));
+				} else {
+					addCommaSeparated(listLabels, argument.substr(8));
+					markCreateSingleIssueFlag("label");
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--label-any=")) {
 				useCommandFlag("--label-any");
-				addCommaSeparated(listLabelsAny, argument.substr(12));
+				if (reclaimCommand) {
+					reclaimLabelsAnySet = true;
+					appendReclaimSlice("--label-any", "--label-any", reclaimLabelsAny, argument.substr(12));
+				} else {
+					addCommaSeparated(listLabelsAny, argument.substr(12));
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--exclude-label=")) {
 				useCommandFlag("--exclude-label");
-				addCommaSeparated(listExcludeLabels, argument.substr(16));
+				if (reclaimCommand) {
+					reclaimExcludeLabelsSet = true;
+					appendReclaimSlice("--exclude-label", "--exclude-label", reclaimExcludeLabels, argument.substr(16));
+				} else {
+					addCommaSeparated(listExcludeLabels, argument.substr(16));
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--label-pattern=")) {
@@ -2429,7 +2545,7 @@ final class Parser {
 					expectedValue = MemProfile;
 				case "--id":
 					useCommandFlag(argument);
-					expectedValue = IssueID;
+					expectedValue = reclaimCommand ? ReclaimId : IssueID;
 				case "--by-status" | "--by-priority" | "--by-type" | "--by-assignee" | "--by-label":
 					useCommandFlag(argument);
 					setCountGroupFlag(argument, true);
@@ -2445,6 +2561,8 @@ final class Parser {
 						listAll = true;
 					else if (argument == "-a" && commentsAddCommand)
 						expectedValue = CommentAuthor;
+					else if (reclaimCommand)
+						expectedValue = ReclaimAssignee(argument);
 					else
 						expectedValue = ListAssignee;
 				case "--type" | "-t":
@@ -2559,12 +2677,22 @@ final class Parser {
 					closeForce = true;
 					claimForce = true;
 					claimForceSet = true;
+					assignForce = true;
 					updateForce = true;
 					updateForceSet = true;
 					hooksInstallForce = true;
 					initForce = true;
 					backupRestoreForce = true;
 					resetForce = true;
+				case "--any-replica":
+					useCommandFlag(argument);
+					reclaimAnyReplica = true;
+				case "--until":
+					useCommandFlag(argument);
+					expectedValue = DeferUntil;
+				case "--older-than":
+					useCommandFlag(argument);
+					expectedValue = ReclaimOlderThan;
 				case "--shared":
 					useCommandFlag(argument);
 					hooksInstallShared = true;
@@ -2628,16 +2756,16 @@ final class Parser {
 					expectedValue = ListSpec;
 				case "--label":
 					useCommandFlag(argument);
-					expectedValue = ListLabelAlias;
+					expectedValue = reclaimCommand ? ReclaimLabel("--label") : ListLabelAlias;
 				case "-l":
 					useCommandFlag(argument);
-					expectedValue = ListLabel;
+					expectedValue = reclaimCommand ? ReclaimLabel("-l") : ListLabel;
 				case "--label-any":
 					useCommandFlag(argument);
-					expectedValue = ListLabelAny;
+					expectedValue = reclaimCommand ? ReclaimLabelAny : ListLabelAny;
 				case "--exclude-label":
 					useCommandFlag(argument);
-					expectedValue = ListExcludeLabel;
+					expectedValue = reclaimCommand ? ReclaimExcludeLabel : ListExcludeLabel;
 				case "--label-pattern":
 					useCommandFlag(argument);
 					expectedValue = ListLabelPattern;
@@ -2785,7 +2913,7 @@ final class Parser {
 						listReverse = true;
 				case "--reason":
 					useCommandFlag(argument);
-					expectedValue = unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : CloseReason);
+					expectedValue = deferCommand ? DeferReason : (unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : CloseReason));
 				case "--resolution":
 					useCommandFlag(argument);
 					expectedValue = CloseResolution;
@@ -3733,6 +3861,39 @@ final class Parser {
 					ifAssigneeSet: false,
 					reason: ""
 				},
+				assign: {
+					issueId: "",
+					assignee: "",
+					force: false
+				},
+				priority: {
+					issueId: "",
+					priorityRaw: ""
+				},
+				deferReq: {
+					issueIds: [],
+					until: "",
+					reason: "",
+					reasonSet: false
+				},
+				undefer: {
+					issueIds: []
+				},
+				reclaim: {
+					olderThanCanonical: ReclaimRules.DEFAULT_OLDER_THAN,
+					olderThanNegative: false,
+					ids: [],
+					idsSet: false,
+					assignees: [],
+					assigneesSet: false,
+					labels: [],
+					labelsSet: false,
+					labelsAny: [],
+					labelsAnySet: false,
+					excludeLabels: [],
+					excludeLabelsSet: false,
+					anyReplica: false
+				},
 				update: makeUpdateInvocation(),
 				exportReq: {
 					outputPath: "",
@@ -4316,6 +4477,38 @@ final class Parser {
 					ifAssigneeSet: claimIfAssigneeSet,
 					reason: unclaimReason
 				},
+				assign: {
+					issueId: name == "assign" && positional.length > 1 ? positional[1] : "",
+					assignee: name == "assign" && positional.length > 2 ? positional[2] : "",
+					force: assignForce
+				},
+				priority: {
+					issueId: name == "priority" && positional.length > 1 ? positional[1] : "",
+					priorityRaw: name == "priority" && positional.length > 2 ? positional[2] : ""},
+				deferReq: {
+					issueIds: name == "defer" ? positional.slice(1) : [],
+					until: deferUntil,
+					reason: deferReason,
+					reasonSet: deferReasonSet
+				},
+				undefer: {
+					issueIds: name == "undefer" ? positional.slice(1) : []
+				},
+				reclaim: {
+					olderThanCanonical: reclaimOlderThanCanonical,
+					olderThanNegative: reclaimOlderThanNegative,
+					ids: reclaimIds,
+					idsSet: reclaimIdsSet,
+					assignees: reclaimAssignees,
+					assigneesSet: reclaimAssigneesSet,
+					labels: reclaimLabels,
+					labelsSet: reclaimLabelsSet,
+					labelsAny: reclaimLabelsAny,
+					labelsAnySet: reclaimLabelsAnySet,
+					excludeLabels: reclaimExcludeLabels,
+					excludeLabelsSet: reclaimExcludeLabelsSet,
+					anyReplica: reclaimAnyReplica
+				},
 				update: makeUpdateInvocation(),
 				exportReq: {
 					outputPath: exportOutput,
@@ -4720,6 +4913,31 @@ final class Parser {
 			if (!showHelp && claimIfAssigneeSet && claimIfAssignee == "")
 				return OutputFailure(argumentCheckOutput, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(UNCLAIM_EMPTY_IF_ASSIGNEE)));
 			return parsedCommand(Command.Unclaim);
+		}
+		if (name == "assign") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Assign);
+		}
+		if (name == "priority") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Priority);
+		}
+		if (name == "defer") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Defer);
+		}
+		if (name == "undefer") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Undefer);
+		}
+		if (name == "reclaim") {
+			if (!showHelp && positional.length > 1)
+				return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command ${goQuote(positional[1])} for "bd reclaim"')));
+			return parsedCommand(Command.Reclaim);
 		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).
 		if (name == "snapshot") {
@@ -5147,6 +5365,7 @@ final class Parser {
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
 			case "--force":
 				!isCreate
+				&& name != "assign"
 				&& name != "close"
 				&& name != "done"
 				&& name != "unclaim"
@@ -5159,7 +5378,15 @@ final class Parser {
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
-			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim" && !(name == "todo" && subcommand == "done");
+			case "--reason":
+				name != "close"
+				&& name != "done"
+				&& name != "reopen"
+				&& name != "unclaim"
+				&& name != "defer"
+				&& !(name == "todo" && subcommand == "done");
+			case "--until": name != "defer";
+			case "--older-than" | "--any-replica": name != "reclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
 			case "--stdin": !isCreate && name != "update" && name != "note";
@@ -5185,7 +5412,7 @@ final class Parser {
 			case "--open" | "--dot" | "--html" | "--compact" | "--box": !graphView;
 			// --local-time belongs to the listing alone, not to its `list` or `add` subcommands.
 			case "--local-time": name != "comments" || subcommand == "list" || subcommand == "add";
-			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && !isCreate;
+			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && name != "reclaim" && !isCreate;
 			case "--no-blocked" | "--assigned" | "--no-activity": name != "status" && name != "stats";
 			// The root's own --version, which its commands do not inherit.
 			case "--version" | "-V": name != "";
@@ -5237,7 +5464,16 @@ final class Parser {
 				&& !(name == "q" && isQuickFlag(typed))
 				&& !(name == "todo" && subcommand == "add" && (typed == "--priority" || typed == "-p"))
 				&& !(name == "todo" && subcommand == "list" && typed == "--all")
-				&& !(name == "init" && typed == "-p");
+				&& !(name == "init" && typed == "-p")
+				&& !(name == "reclaim" && isReclaimScopeFlag(typed));
+		};
+	}
+
+	/** Reports whether `flag` is one of `bd reclaim`'s shared list scope flags. */
+	static function isReclaimScopeFlag(flag:String):Bool {
+		return switch flag {
+			case "--assignee" | "-a" | "--label" | "-l" | "--label-any" | "--exclude-label": true;
+			case _: false;
 		};
 	}
 
