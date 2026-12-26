@@ -11,7 +11,15 @@ import beadshx.cli.Invocation;
 	entry in `GROUPS` without editing `Application.hx` command bodies.
 **/
 final class DomainCommandRouter {
-	static final GROUPS:Array<CommandGroupSpec> = [new ExportCommand(), new HooksCommand(), new NoteCommand(), new UnclaimCommand()];
+	static final GROUPS:Array<CommandGroupSpec> = [
+		new ExportCommand(),
+		new HooksCommand(),
+		new ImportCommand(),
+		new NoteCommand(),
+		new QuickCommand(),
+		new TodoCommand(),
+		new UnclaimCommand()
+	];
 
 	/** Dispatches `invocation` to its registered group, or returns `null` when unhandled. */
 	public static function dispatch(ctx:CommandContext, invocation:Invocation):Null<Int> {

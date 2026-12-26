@@ -33,7 +33,11 @@ enum Command {
 	CommentsAdd;
 	History;
 	Hooks;
+	HooksInstall;
+	HooksUninstall;
+	HooksList;
 	HooksRun;
+	Import;
 	Events;
 	EventsTail;
 	EventsExport;
@@ -53,7 +57,12 @@ enum Command {
 	LabelListAll;
 	List;
 	Note;
+	Quick;
 	Show;
+	Todo;
+	TodoAdd;
+	TodoList;
+	TodoDone;
 	Unclaim;
 	Update;
 

@@ -89,9 +89,19 @@ final class SqlCreateWriter {
 	/**
 		Creates a single issue and all requested create-time edges (`--parent`,
 		`--deps`, `--waits-for`) atomically inside `tx`.
+
+		@param tx Active unit-of-work transaction.
+		@param request Issue payload, dependencies, and config fallbacks.
+		@param commitNow When `true`, records a Dolt commit message if versioned tables changed.
+		@param nowOverride Optional fixed timestamp for deterministic tests.
+		@param createOnly When `true` (default, matching `issueops.ExecuteCreate`),
+			writes the `local_metadata` `issue-create/v1/<shard>` coordination key and
+			checks cross-table ID occupancy before insert; pass `false` for
+			`EmbeddedDoltStore.CreateIssue` parity (`bd q`, `bd todo add`).
+		@return `TxCommit` with the hydrated created issue, or `TxAbort` on failure.
 	**/
-	public static function createIssueInTx(tx:UnitOfWorkTx, request:CreateIssueRequest, commitNow:Bool,
-			?nowOverride:Time):UnitOfWorkBodyOutcome<CreateIssueTxResult> {
+	public static function createIssueInTx(tx:UnitOfWorkTx, request:CreateIssueRequest, commitNow:Bool, ?nowOverride:Time,
+			createOnly:Bool = true):UnitOfWorkBodyOutcome<CreateIssueTxResult> {
 		if (request.actor == "")
 			return TxAbort(ValidationFailed, "validation failed: create: actor and issue are required");
 		final actorLenErr = CreateRules.checkFieldLen("actor", request.actor);
@@ -168,9 +178,11 @@ final class SqlCreateWriter {
 			}
 		}
 
-		final availErr = ensureIssueIdAvailableInTx(tx, assignedId, now);
-		if (availErr != null)
-			return TxAbort(availErr.kind, availErr.message);
+		if (createOnly) {
+			final availErr = ensureIssueIdAvailableInTx(tx, assignedId, now);
+			if (availErr != null)
+				return TxAbort(availErr.kind, availErr.message);
+		}
 
 		final effectiveInput = withNormalizedDefaults(issue, status, issueType, ephemeral, assignedId);
 		final createdAtText = now.format(AUX_TIME_LAYOUT);
@@ -417,6 +429,116 @@ final class SqlCreateWriter {
 			fallbackMsg;
 		};
 		return TxCommit({issues: hydrated}, commitMessage);
+	}
+
+	/**
+		Loads prefix, allowed prefixes, custom statuses, and custom types inside
+		an active import transaction, reusing `loadBatchConfigInTx`.
+	**/
+	public static function loadImportBatchConfigInTx(tx:UnitOfWorkTx, yamlStatuses:Array<String>, yamlTypes:Array<String>):StoreResult<{
+		configPrefix:String,
+		allowedPrefixes:String,
+		customStatuses:Array<String>,
+		customTypes:Array<String>
+	}> {
+		return switch loadBatchConfigInTx(tx, yamlStatuses, yamlTypes, []) {
+			case ConfigLoaded(cfg):
+				Success({
+					configPrefix: cfg.configPrefix,
+					allowedPrefixes: cfg.allowedPrefixes,
+					customStatuses: cfg.customStatuses,
+					customTypes: cfg.customTypes
+				});
+			case ConfigFailed(_, message):
+				Failure(message);
+		};
+	}
+
+	/**
+		Generates a unique ID for an ID-less imported issue inside `tx`, reusing
+		`generateIssueIdInTable` (counter mode on `issues` or adaptive SHA-256 hash),
+		and reports whether `issue_counter` was modified.
+	**/
+	public static function generateImportIssueIdInTx(tx:UnitOfWorkTx, table:String, prefix:String, title:String, description:String, actor:String,
+			createdAt:Time, batchSeen:Map<String, Bool>):StoreResult<{
+			id:String,
+			counterUsed:Bool
+		}> {
+		final counterMode = table == "issues" && switch readConfigValueInTx(tx, "issue_id_mode") {
+			case ConfigValFound("counter"): true;
+			case _: false;
+		};
+		final minimalInput:CreateIssueInput = {
+			id: "",
+			title: title,
+			description: description,
+			design: "",
+			acceptanceCriteria: "",
+			notes: "",
+			specId: "",
+			status: "open",
+			priority: 0,
+			issueType: "task",
+			assignee: "",
+			owner: "",
+			estimatedMinutes: IntAbsent,
+			createdBy: "",
+			externalRef: null,
+			sourceRepo: "",
+			sourceSystem: "",
+			metadata: null,
+			labels: [],
+			ephemeral: false,
+			noHistory: false,
+			storageClass: "",
+			wispType: "",
+			molType: "",
+			eventKind: "",
+			actor: "",
+			target: "",
+			payload: "",
+			dueAt: null,
+			deferUntil: null,
+			idPrefix: "",
+			prefixOverride: ""
+		};
+		return switch generateIssueIdInTable(tx, table, prefix, minimalInput, actor, createdAt, batchSeen) {
+			case IdGenerated(generated): Success({id: generated, counterUsed: counterMode});
+			case IdGenFailed(_, message): Failure(message);
+		};
+		}
+
+	/**
+		Records a `created` audit event for a newly imported issue inside `tx`,
+		reusing `insertCreateEventInTx`.
+	**/
+	public static function recordImportCreatedEventInTx(tx:UnitOfWorkTx, eventTable:String, isWisp:Bool, issueId:String, actor:String,
+			createdAt:String):Null<String> {
+		return insertCreateEventInTx(tx, eventTable, isWisp, issueId, EVENT_CREATED, actor, "", "", null, createdAt);
+	}
+
+	/**
+		Persists imported labels via `INSERT IGNORE` and records `label_added`
+		derived events inside `tx`, returning whether any new label row was added.
+	**/
+	public static function persistImportLabelsInTx(tx:UnitOfWorkTx, labelTable:String, eventTable:String, isWisp:Bool, issueId:String, labels:Array<String>,
+			actor:String, createdAt:String):StoreResult<Bool> {
+		return switch persistLabelsInTx(tx, labelTable, eventTable, isWisp, issueId, labels, actor, createdAt) {
+			case LabelsPersisted(anyAdded): Success(anyAdded);
+			case LabelsPersistFailed(_, message): Failure(message);
+		};
+	}
+
+	/**
+		Reconciles `child_counters` / `wisp_child_counters` for hierarchical
+		imported IDs (skipping missing parents), returning whether durable
+		`child_counters` changed.
+	**/
+	public static function reconcileImportChildCountersInTx(tx:UnitOfWorkTx, candidates:Array<{id:String, isWisp:Bool}>):StoreResult<Bool> {
+		return switch reconcileChildCountersInTx(tx, candidates) {
+			case CountersReconciled(changedDurable): Success(changedDurable);
+			case CountersFailed(message): Failure(message);
+		};
 	}
 
 	static function withNormalizedDefaults(issue:CreateIssueInput, status:String, issueType:String, ephemeral:Bool, ?idOverride:String):CreateIssueInput {

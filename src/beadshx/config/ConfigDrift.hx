@@ -38,6 +38,7 @@ typedef HookStatus = {
 	final name:String;
 	final installed:Bool;
 	final version:String;
+	final isShim:Bool;
 	final outdated:Bool;
 }
 
@@ -90,12 +91,14 @@ function hookStatus(name:String, content:Null<String>, currentVersion:String):Ho
 			name: name,
 			installed: false,
 			version: "",
+			isShim: false,
 			outdated: false
 		};
 	return {
 		name: name,
 		installed: true,
 		version: found.version,
+		isShim: found.isShim,
 		outdated: !found.isShim && found.isBdHook && found.version != currentVersion};
 }
 

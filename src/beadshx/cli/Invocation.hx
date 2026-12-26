@@ -195,8 +195,29 @@ typedef Invocation = {
 	/** The `bd export` flags as typed. */
 	final exportReq:ExportInvocation;
 
+	/** The `bd import` arguments and flags as typed. */
+	final importReq:ImportInvocation;
+
 	/** The `bd hooks run <hook-name> [args...]` arguments as typed. */
 	final hooksRun:HooksRunInvocation;
+
+	/** The `bd q [title]` arguments and flags as typed. */
+	final quick:QuickInvocation;
+
+	/** The `bd todo` / `todo add` / `todo list` / `todo done` arguments and flags as typed. */
+	final todo:TodoInvocation;
+
+	/** The `bd hooks install` flags as typed. */
+	final hooksInstall:HooksInstallInvocation;
+}
+
+/** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */
+typedef ImportInvocation = {
+	final positionalArgs:Array<String>;
+	final inputPath:String;
+	final dryRun:Bool;
+	final dedup:Bool;
+	final allowStale:Bool;
 }
 
 /** The `bd export` flags as typed (`cmd/bd/export.go`). */
@@ -215,6 +236,33 @@ typedef ExportInvocation = {
 typedef HooksRunInvocation = {
 	final hookName:String;
 	final hookArgs:Array<String>;
+}
+
+/** The `bd q [title]` arguments and flags as typed (`cmd/bd/quick.go`). */
+typedef QuickInvocation = {
+	final titleArgs:Array<String>;
+	final priorityRaw:String;
+	final issueType:String;
+	final labels:Array<String>;
+	final parentId:String;
+}
+
+/** The `bd todo` / `todo add` / `todo list` / `todo done` arguments and flags as typed (`cmd/bd/todo.go`). */
+typedef TodoInvocation = {
+	final titleArgs:Array<String>;
+	final priority:Int;
+	final description:String;
+	final all:Bool;
+	final doneIds:Array<String>;
+	final reason:String;
+}
+
+/** The `bd hooks install` flags as typed (`cmd/bd/hooks.go:1897-1900`). */
+typedef HooksInstallInvocation = {
+	final force:Bool;
+	final shared:Bool;
+	final chain:Bool;
+	final beads:Bool;
 }
 
 /** The `bd note` arguments and flags as typed (BHX-M10-03). */

@@ -12,11 +12,14 @@ import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
+import beadshx.cli.Invocation.HooksInstallInvocation;
 import beadshx.cli.Invocation.HooksRunInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
 import beadshx.cli.Invocation.NoteInvocation;
+import beadshx.cli.Invocation.QuickInvocation;
+import beadshx.cli.Invocation.TodoInvocation;
 import beadshx.cli.Invocation.UnclaimInvocation;
 import beadshx.cli.Invocation.UpdateInvocation;
 import beadshx.cli.NoteView.validateNoteTargetId;
@@ -184,6 +187,9 @@ private enum ExpectedValue {
 	UpdateSession;
 	ExportOutput;
 	ExportExcludeOwner;
+	TodoDescription;
+	TodoReason;
+	ImportInput;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -622,11 +628,21 @@ final class Parser {
 		var exportNoMemories = false;
 		final exportExcludeOwners = new Array<String>();
 		var exportVerbose = false;
+		var todoDescription = "";
+		var todoReason = "";
+		var hooksInstallForce = false;
+		var hooksInstallShared = false;
+		var hooksInstallChain = false;
+		var hooksInstallBeads = false;
+		var importInput = "";
+		var importDryRun = false;
+		var importDedup = false;
+		var importAllowStale = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
-		function applyIntegerValue(flag:IntegerFlag, typed:String, raw:String):Null<String> {
-			final name = integerFlagName(flag, typed, positional);
+		function applyIntegerValue(flag:IntegerFlag, typed:String, raw:String, path:Array<String>):Null<String> {
+			final name = integerFlagName(flag, typed, path);
 			if (name == null) {
 				// A string flag of this command.
 				switch flag {
@@ -719,6 +735,11 @@ final class Parser {
 		final updateCommand = commandIndex >= 0 && args[commandIndex] == "update";
 		final noteCommand = commandIndex >= 0 && args[commandIndex] == "note";
 		final exportCommand = commandIndex >= 0 && args[commandIndex] == "export";
+		final todoCommand = commandIndex >= 0 && args[commandIndex] == "todo";
+		final todoSubcommand = todoCommand ? searchTodoSubcommand(args, commandIndex) : "";
+		final todoAddCommand = todoCommand && todoSubcommand == "add";
+		final todoDoneCommand = todoCommand && todoSubcommand == "done";
+		final importCommand = commandIndex >= 0 && args[commandIndex] == "import";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1039,6 +1060,12 @@ final class Parser {
 						exportOutput = argument;
 					case ExportExcludeOwner:
 						exportExcludeOwners.push(argument);
+					case TodoDescription:
+						todoDescription = argument;
+					case TodoReason:
+						todoReason = argument;
+					case ImportInput:
+						importInput = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1050,7 +1077,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand) {
+					updateCommand, exportCommand, importCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1078,7 +1105,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1227,6 +1254,7 @@ final class Parser {
 				markCreateSingleIssueFlag("description");
 				updateDescription = val;
 				updateDescriptionSet = true;
+				todoDescription = val;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--body=")) {
@@ -1438,7 +1466,10 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--no-history=")
 				|| StringTools.startsWith(argument, "--history=")
 				|| StringTools.startsWith(argument, "--stdin=")
-				|| StringTools.startsWith(argument, "--allow-empty-description=")) {
+				|| StringTools.startsWith(argument, "--allow-empty-description=")
+				|| StringTools.startsWith(argument, "--shared=")
+				|| StringTools.startsWith(argument, "--chain=")
+				|| StringTools.startsWith(argument, "--beads=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1459,6 +1490,7 @@ final class Parser {
 						createSilent = enabled;
 					case "--dry-run":
 						createDryRun = enabled;
+						importDryRun = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -1466,6 +1498,13 @@ final class Parser {
 						claimForce = enabled;
 						updateForce = enabled;
 						updateForceSet = true;
+						hooksInstallForce = enabled;
+					case "--shared":
+						hooksInstallShared = enabled;
+					case "--chain":
+						hooksInstallChain = enabled;
+					case "--beads":
+						hooksInstallBeads = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -1508,6 +1547,8 @@ final class Parser {
 				final val = argument.substr(9);
 				if (unclaimCommand)
 					unclaimReason = val;
+				else if (todoDoneCommand)
+					todoReason = val;
 				else if (closeCommand)
 					closeReasons.push(val);
 				else
@@ -2031,6 +2072,25 @@ final class Parser {
 					exportNoMemories = value;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--input=")) {
+				useCommandFlag("--input");
+				importInput = argument.substr(8);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--dedup=")) {
+				useCommandFlag("--dedup");
+				final value = booleanValue("--dedup", argument.substr(8));
+				if (value != null)
+					importDedup = value;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--allow-stale=")) {
+				useCommandFlag("--allow-stale");
+				final value = booleanValue("--allow-stale", argument.substr(14));
+				if (value != null)
+					importAllowStale = value;
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--verbose=")) {
 				final value = booleanValue("--verbose", argument.substr(10));
 				if (value != null) {
@@ -2129,7 +2189,7 @@ final class Parser {
 					expectedValue = CreateGraphFile;
 				case "--description":
 					useCommandFlag(argument);
-					expectedValue = updateCommand ? UpdateDescription : CreateDescription;
+					expectedValue = updateCommand ? UpdateDescription : (todoAddCommand ? TodoDescription : CreateDescription);
 				case "--body":
 					useCommandFlag(argument);
 					expectedValue = updateCommand ? UpdateBody : CreateBody;
@@ -2212,6 +2272,7 @@ final class Parser {
 				case "--dry-run":
 					useCommandFlag(argument);
 					createDryRun = true;
+					importDryRun = true;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -2221,6 +2282,16 @@ final class Parser {
 					claimForceSet = true;
 					updateForce = true;
 					updateForceSet = true;
+					hooksInstallForce = true;
+				case "--shared":
+					useCommandFlag(argument);
+					hooksInstallShared = true;
+				case "--chain":
+					useCommandFlag(argument);
+					hooksInstallChain = true;
+				case "--beads":
+					useCommandFlag(argument);
+					hooksInstallBeads = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -2337,12 +2408,14 @@ final class Parser {
 					useCommandFlag(argument);
 					queryParseOnly = true;
 				case "--days" | "-d":
-					// -d is --description on `create`/`update`, --max-depth on `dep tree`, and --days on `stale`.
+					// -d is --description on `create`/`update`/`todo add`, --max-depth on `dep tree`, and --days on `stale`.
 					useCommandFlag(argument);
 					if (argument == "-d" && createCommand)
 						expectedValue = CreateDescription;
 					else if (argument == "-d" && updateCommand)
 						expectedValue = UpdateDescription;
+					else if (argument == "-d" && todoAddCommand)
+						expectedValue = TodoDescription;
 					else
 						expectedValue = IntegerValue(DaysFlag, argument);
 				case "--acceptance-criteria":
@@ -2430,7 +2503,7 @@ final class Parser {
 						listReverse = true;
 				case "--reason":
 					useCommandFlag(argument);
-					expectedValue = unclaimCommand ? UnclaimReason : CloseReason;
+					expectedValue = unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : CloseReason);
 				case "--resolution":
 					useCommandFlag(argument);
 					expectedValue = CloseResolution;
@@ -2648,6 +2721,15 @@ final class Parser {
 				case "--exclude-owner":
 					useCommandFlag(argument);
 					expectedValue = ExportExcludeOwner;
+				case "--input" | "-i":
+					useCommandFlag(argument);
+					expectedValue = ImportInput;
+				case "--dedup":
+					useCommandFlag(argument);
+					importDedup = true;
+				case "--allow-stale":
+					useCommandFlag(argument);
+					importAllowStale = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
@@ -2685,11 +2767,12 @@ final class Parser {
 		// pflag then parses the flags with those of the command found, and stops at the first problem.
 		function firstFlagFailure():Null<String> {
 			final command = positional.length > 0 ? positional[0] : "";
+			final flagPath = (command == "todo" && todoCommand) ? (todoSubcommand == "" ? ["todo"] : ["todo", todoSubcommand]) : positional;
 			final depTree = command == "dep" && positional.length > 1 && positional[1] == "tree";
 			for (use in flagUses)
 				switch use.check {
 					case CommandFlag:
-						if (lacksCommandFlag(use.typed, positional))
+						if (lacksCommandFlag(use.typed, flagPath))
 							return unknownFlag(use.typed, use.argument);
 					case RejectedValue(message) | FlagFailure(message):
 						return message;
@@ -2703,7 +2786,7 @@ final class Parser {
 						}
 					case IntegerArgument(flag, raw):
 						// -d is --max-depth in `dep tree` and --days elsewhere.
-						final failure = applyIntegerValue(use.typed == "-d" && depTree ? MaxDepthFlag : flag, use.typed, raw);
+						final failure = applyIntegerValue(use.typed == "-d" && depTree ? MaxDepthFlag : flag, use.typed, raw, flagPath);
 						if (failure != null)
 							return failure;
 				}
@@ -3271,7 +3354,35 @@ final class Parser {
 					excludeOwners: [],
 					verbose: false
 				},
-				hooksRun: {hookName: "", hookArgs: []}
+				importReq: {
+					positionalArgs: [],
+					inputPath: "",
+					dryRun: false,
+					dedup: false,
+					allowStale: false
+				},
+				hooksRun: {hookName: "", hookArgs: []},
+				quick: {
+					titleArgs: [],
+					priorityRaw: "2",
+					issueType: "task",
+					labels: [],
+					parentId: ""
+				},
+				todo: {
+					titleArgs: [],
+					priority: 2,
+					description: "",
+					all: false,
+					doneIds: [],
+					reason: ""
+				},
+				hooksInstall: {
+					force: false,
+					shared: false,
+					chain: false,
+					beads: false
+				}
 			});
 		}
 		var helpCommand = false;
@@ -3779,9 +3890,40 @@ final class Parser {
 					excludeOwners: exportExcludeOwners,
 					verbose: exportVerbose
 				},
+				importReq: {
+					positionalArgs: name == "import" ? positional.slice(1) : [],
+					inputPath: importInput,
+					dryRun: importDryRun,
+					dedup: importDedup,
+					allowStale: importAllowStale
+				},
 				hooksRun: {
 					hookName: name == "hooks" && positional.length > 2 && positional[1] == "run" ? positional[2] : "",
-					hookArgs: name == "hooks" && positional.length > 3 && positional[1] == "run" ? positional.slice(3) : []}
+					hookArgs: name == "hooks" && positional.length > 3 && positional[1] == "run" ? positional.slice(3) : []},
+				quick: {
+					titleArgs: name == "q" && positional.length > 1 ? positional.slice(1) : [],
+					priorityRaw: listPriorityRaw != null ? listPriorityRaw : "2",
+					issueType: typeFlag != "" ? typeFlag : "task",
+					labels: listLabels,
+					parentId: listParent
+				},
+				todo: {
+					titleArgs: name == "todo" && positional.length > 2 && positional[1] == "add" ? positional.slice(2) : [],
+					priority: switch listPriority {
+						case IntPresent(value): value;
+						case IntAbsent: 2;
+					},
+					description: todoDescription,
+					all: listAll,
+					doneIds: name == "todo" && positional.length > 2 && positional[1] == "done" ? positional.slice(2) : [],
+					reason: todoReason
+				},
+				hooksInstall: {
+					force: hooksInstallForce,
+					shared: hooksInstallShared,
+					chain: hooksInstallChain,
+					beads: hooksInstallBeads
+				}
 			});
 		}
 		if (name == "version")
@@ -3955,12 +4097,16 @@ final class Parser {
 		if (name == "hooks") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
+				case "install":
+					return parsedCommand(Command.HooksInstall);
+				case "uninstall":
+					return parsedCommand(Command.HooksUninstall);
+				case "list":
+					return parsedCommand(Command.HooksList);
 				case "run":
 					if (!showHelp && positional.length < 3)
 						return usageFailure("requires at least 1 arg(s), only received 0");
 					return parsedCommand(Command.HooksRun);
-				case "install" | "uninstall" | "list":
-					return unavailableUsage('hooks ${subcommand} is not available yet in this build');
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Hooks);
@@ -4016,6 +4162,30 @@ final class Parser {
 		}
 		if (name == "export")
 			return parsedCommand(Command.Export);
+		if (name == "q") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Quick);
+		}
+		if (name == "todo") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "add":
+					if (!showHelp && positional.length < 3)
+						return usageFailure("requires at least 1 arg(s), only received 0");
+					return parsedCommand(Command.TodoAdd);
+				case "list":
+					return parsedCommand(Command.TodoList);
+				case "done":
+					if (!showHelp && positional.length < 3)
+						return usageFailure("requires at least 1 arg(s), only received 0");
+					return parsedCommand(Command.TodoDone);
+				case _:
+					return parsedCommand(Command.Todo);
+			}
+		}
+		if (name == "import")
+			return parsedCommand(Command.Import);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -4166,6 +4336,7 @@ final class Parser {
 			case [MaxRowsFlag, "graph"] if (subcommand != "check"): "--max-rows";
 			case [MaxRowsFlag, "dep"] if (subcommand == "tree"): "--max-rows";
 			case [PriorityFlag, "ready" | "count"]: "-p, --priority";
+			case [PriorityFlag, "todo"] if (subcommand == "add"): "-p, --priority";
 			case [PriorityMinFlag, "count"]: "--priority-min";
 			case [PriorityMaxFlag, "count"]: "--priority-max";
 			case [DaysFlag, "stale"]: "-d, --days";
@@ -4300,14 +4471,45 @@ final class Parser {
 		return "";
 	}
 
+	/**
+		Cobra's second-level `stripFlags` when `args[commandIndex] == "todo"`:
+		removes `args[commandIndex]`, skips root bool flags, consumes the next
+		argument after any `searchTakesValue` flag (including unknown flags such
+		as `--all`, matching Cobra's `todo --all list` behavior), stops at `--`,
+		and returns the first remaining positional token (`"add"`, `"list"`, or
+		`"done"`), or `""`.
+	**/
+	static function searchTodoSubcommand(args:Array<String>, commandIndex:Int):String {
+		final remaining = new Array<String>();
+		for (i in 0...args.length)
+			if (i != commandIndex)
+				remaining.push(args[i]);
+		var index = 0;
+		while (index < remaining.length) {
+			final argument = remaining[index];
+			index++;
+			if (argument == "--")
+				return "";
+			if (searchTakesValue(argument)) {
+				if (remaining.length - index <= 1)
+					return "";
+				index++;
+				continue;
+			}
+			if (argument != "" && !StringTools.startsWith(argument, "-"))
+				return argument;
+		}
+		return "";
+	}
+
 	/** An argument that pflag reads as a group of shorthands, such as `-tbug`, `-rn1` or `-r=false`. */
 	static function isShorthandGroup(argument:String):Bool {
 		return argument.length > 2 && argument.charAt(0) == "-" && argument.charAt(1) != "-";
 	}
 
-	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -v is unknown on export (shadowed by local --verbose). */
+	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
@@ -4315,6 +4517,7 @@ final class Parser {
 			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
+			case "i": importCommand ? ValueShorthand : UnknownShorthand;
 			case "v": exportCommand ? UnknownShorthand : BooleanShorthand;
 			case "h" | "u" | "w" | "q" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
@@ -4334,7 +4537,7 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -4343,7 +4546,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand) {
+				updateCommand, exportCommand, importCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -4401,6 +4604,7 @@ final class Parser {
 		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "relate"
 			&& subcommand != "unrelate" && subcommand != "list" && subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
+		final hooksInstall = name == "hooks" && subcommand == "install";
 		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
@@ -4408,25 +4612,28 @@ final class Parser {
 			case "--query": name != "search";
 			case "--parse-only": name != "query";
 			case "--days": name != "stale";
-			// -d is --description in `create`/`update`, --days in `stale`, and --max-depth in `dep tree`.
-			case "-d": name != "stale" && !depTree && !isCreate && name != "update";
+			// -d is --description in `create`/`update`/`todo add`, --days in `stale`, and --max-depth in `dep tree`.
+			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
-			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update";
+			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update" && !hooksInstall;
+			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
-			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim";
+			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim" && !(name == "todo" && subcommand == "done");
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
 			case "--stdin": !isCreate && name != "update" && name != "note";
-			case "--description" | "--body" | "--body-file" | "--description-file" | "--allow-empty-description" | "--design" | "--design-file" |
-				"--acceptance" | "--notes" | "--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" |
-				"--no-history": !isCreate && name != "update";
+			case "--description": !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
+			case "--body" | "--body-file" | "--description-file" | "--allow-empty-description" | "--design" | "--design-file" | "--acceptance" | "--notes" |
+				"--append-notes" | "--spec-id" | "--estimate" | "-e" | "--due" | "--defer" | "--metadata" | "--ephemeral" | "--no-history": !isCreate && name != "update";
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
-			case "--graph" | "--labels" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
-				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--dry-run" | "--validate" | "--no-inherit-labels": !isCreate;
+			case "--labels": !isCreate && name != "q";
+			case "--dry-run": !isCreate && name != "import";
+			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
+				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
 			case "--source": !(name == "config" && subcommand == "show");
 			case "--events": name != "history";
@@ -4453,6 +4660,7 @@ final class Parser {
 			case "-r" if (name == "unclaim"): false;
 			case "--claim": name != "ready" && name != "update";
 			case "--output" | "-o" | "--scrub" | "--include-memories" | "--no-memories" | "--exclude-owner": name != "export";
+			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
 			case _:
@@ -4474,7 +4682,18 @@ final class Parser {
 				&& !((name == "close" || name == "done" || name == "reopen") && typed == "-r")
 				&& !(name == "update" && isUpdateFlag(typed))
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"))
-				&& !(name == "export" && (typed == "--all" || typed == "--include-infra"));
+				&& !(name == "export" && (typed == "--all" || typed == "--include-infra"))
+				&& !(name == "q" && isQuickFlag(typed))
+				&& !(name == "todo" && subcommand == "add" && (typed == "--priority" || typed == "-p"))
+				&& !(name == "todo" && subcommand == "list" && typed == "--all");
+		};
+	}
+
+	/** Reports whether `flag` is one of `bd q`'s shared list/create flags (`--label` is deliberately excluded). */
+	static function isQuickFlag(flag:String):Bool {
+		return switch flag {
+			case "--priority" | "-p" | "--type" | "-t" | "-l" | "--parent": true;
+			case _: false;
 		};
 	}
 

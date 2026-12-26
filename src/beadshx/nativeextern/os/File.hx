@@ -17,6 +17,10 @@ extern class File {
 	/** `(*os.File).Name`: returns the name of the file as presented to Open or CreateTemp. */
 	@:go.name("Name") public function name():String;
 
+	/** `(*os.File).Stat`: returns the `FileInfo` structure describing the open file. */
+	@:go.tupleReturn
+	@:go.name("Stat") public function stat():StatResult;
+
 	/** `(*os.File).Chmod`: changes the mode of the file to `mode`. */
 	@:go.valueArgs("0")
 	@:go.name("Chmod") public function chmod(mode:FileMode):Null<go.NativeError>;

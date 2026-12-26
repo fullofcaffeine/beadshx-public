@@ -279,8 +279,17 @@ import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
 import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
+import beadshx.cli.HooksView.hooksInstallHelp;
+import beadshx.cli.HooksView.hooksListHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
+import beadshx.cli.HooksView.hooksUninstallHelp;
+import beadshx.cli.ImportView.importHelp;
 import beadshx.cli.NoteView.noteHelp;
+import beadshx.cli.TodoView.quickHelp;
+import beadshx.cli.TodoView.todoAddHelp;
+import beadshx.cli.TodoView.todoDoneHelp;
+import beadshx.cli.TodoView.todoHelp;
+import beadshx.cli.TodoView.todoListHelp;
 import beadshx.cli.LabelsView.LABEL_ADD_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_LIST_ALL_ROUTE_UNAVAILABLE;
 import beadshx.cli.LabelsView.LABEL_REMOVE_ROUTE_UNAVAILABLE;
@@ -920,7 +929,7 @@ final class Application {
 					debugLog("dolt auto-push: skipped (dolt.local-only=true)\n");
 			}
 		}
-		if (invocation.helpCommand || prunesEventsJournal(invocation.command))
+		if (invocation.helpCommand || prunesEventsJournal(invocation))
 			lookups.findBeadsDir();
 	}
 
@@ -928,20 +937,28 @@ final class Application {
 		Upstream shouldAutoPruneEventsJournal (cmd/bd/events_journal.go:145-156)
 		for a command that may run maintenance: not one of upstream's read-only
 		commands by cobra's leaf name (readOnlyCommands, cmd/bd/main.go:155-172),
-		and not under `bd events`.
+		not a preview (`--dry-run`) invocation, and not under `bd events`.
 	**/
-	static function prunesEventsJournal(command:Command):Bool {
-		return command != Events && !isReadOnlyCommand(command);
+	static function prunesEventsJournal(invocation:Invocation):Bool {
+		final command = invocation.command;
+		if (command == Events || isReadOnlyCommand(command))
+			return false;
+		if (command == Import && invocation.importReq.dryRun)
+			return false;
+		if (command == Create && invocation.create.dryRun)
+			return false;
+		return true;
 	}
 
 	/** Upstream isReadOnlyCommand (cmd/bd/main.go:155-179): the command is in readOnlyCommands by cobra's leaf name. */
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				EventsTail | EventsExport | Export: true;
+				HooksList | EventsTail | EventsExport | Export | TodoList: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksRun | Types | Statuses | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Unclaim | Update | Snapshot | Events: false;
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Types |
+				Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick |
+				Todo | TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -957,16 +974,18 @@ final class Application {
 		final config = location != null ? LayeredConfig.forWorkspace(location.path) : LayeredConfig.atStartup();
 		if (strictReadonly(invocation, config))
 			return StrictReadOnlyOpen;
-		return isReadOnlyCommand(invocation.command) ? ReadOnlyCommandOpen : PlainOpen;
+		return (isReadOnlyCommand(invocation.command)
+			|| (invocation.command == Import && invocation.importReq.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
 	}
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove |
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
-				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Show | Unclaim | Update | Types | Statuses |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksRun: false;
+				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
+				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import |
+				Snapshot: true;
+			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun: false;
 		};
 	}
 
@@ -1005,7 +1024,11 @@ final class Application {
 			case CommentsAdd: "add";
 			case History: "history";
 			case Hooks: "hooks";
+			case HooksInstall: "install";
+			case HooksUninstall: "uninstall";
+			case HooksList: "list";
 			case HooksRun: "run";
+			case Import: "import";
 			case Events: "events";
 			case EventsTail: "tail";
 			case EventsExport: "export";
@@ -1025,7 +1048,12 @@ final class Application {
 			case LabelListAll: "list-all";
 			case List: "list";
 			case Note: "note";
+			case Quick: "q";
 			case Show: "show";
+			case Todo: "todo";
+			case TodoAdd: "add";
+			case TodoList: "list";
+			case TodoDone: "done";
 			case Unclaim: "unclaim";
 			case Update: "update";
 			case Snapshot: "snapshot";
@@ -1048,6 +1076,9 @@ final class Application {
 			case DepTree: "dep tree";
 			case GraphCheck: "graph check";
 			case CommentsAdd: "comments add";
+			case HooksInstall: "hooks install";
+			case HooksUninstall: "hooks uninstall";
+			case HooksList: "hooks list";
 			case HooksRun: "hooks run";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
@@ -1060,9 +1091,12 @@ final class Application {
 			case LabelRemove: "label remove";
 			case LabelList: "label list";
 			case LabelListAll: "label list-all";
+			case TodoAdd: "todo add";
+			case TodoList: "todo list";
+			case TodoDone: "todo done";
 			case Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked | Comments |
-				History | Hooks | Events | Export | Types | Statuses | Config | Label | List | Note | Show | Unclaim | Update | Snapshot | RootHelp |
-				Version | Where:
+				History | Hooks | Import | Events | Export | Types | Statuses | Config | Label | List | Note | Quick | Show | Todo | Unclaim | Update |
+				Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1219,7 +1253,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Hooks | HooksRun | Note | Unclaim:
+			case Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -1951,7 +1985,7 @@ final class Application {
 			return MetadataUnread;
 		return switch invocation.command {
 			case RootHelp | Version: MetadataWarnsOnly;
-			case Where | HooksRun: MetadataStopsCommand(false);
+			case Where | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
 			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
 		};
@@ -11336,7 +11370,11 @@ final class Application {
 			case Reopen: reopenHelp();
 			case History: historyHelp();
 			case Hooks: hooksGroupHelp(upstreamGlobalFlags());
+			case HooksInstall: hooksInstallHelp(upstreamGlobalFlags());
+			case HooksUninstall: hooksUninstallHelp(upstreamGlobalFlags());
+			case HooksList: hooksListHelp(upstreamGlobalFlags());
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
+			case Import: importHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());
 			case EventsExport: eventsExportHelp(upstreamGlobalFlags());
@@ -11358,7 +11396,12 @@ final class Application {
 			case LabelListAll: labelSubcommandHelp("List all unique labels in the database", "list-all", "list-all");
 			case List: listHelp();
 			case Note: noteHelp(upstreamGlobalFlags());
+			case Quick: quickHelp(upstreamGlobalFlags());
 			case Show: showHelp();
+			case Todo: todoHelp(upstreamGlobalFlags());
+			case TodoAdd: todoAddHelp(upstreamGlobalFlags());
+			case TodoList: todoListHelp(upstreamGlobalFlags());
+			case TodoDone: todoDoneHelp(upstreamGlobalFlags());
 			case Unclaim: unclaimHelp(upstreamGlobalFlags());
 			case Update: updateHelp(upstreamGlobalFlags());
 			case Snapshot: snapshotHelp();
