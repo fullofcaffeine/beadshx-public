@@ -546,6 +546,45 @@ class Main {
 		assertEquals(0, stripped.comments.length, "deferred copy strips comments");
 		assertEquals(plan.deferred[0].deps.length, stripped.dependencies.length, "deferred copy carries deferred deps");
 
+		// ID-less issue in chunk 0 with forward `related` dep onto chunk 1 preserves origIndex and stamps Phase-1 assigned ID.
+		final idlessSrc = makeIssue("", "ID-less forward source", {
+			dependencies: [makeDep("", "bd-later", "related")]
+		});
+		final filler = makeIssue("bd-fill", "Chunk 0 filler");
+		final laterTarget = makeIssue("bd-later", "Chunk 1 target");
+		final idlessPlan = ImportRules.planChunkedImport([idlessSrc, filler, laterTarget], 2);
+		assertEquals(1, idlessPlan.deferred.length, "ID-less issue forward edge deferred");
+		assertEquals(0, idlessPlan.deferred[0].origIndex, "deferred entry tracks original index");
+		final stamped = ImportRules.stripForDeferredDeps(idlessPlan.deferred[0].issue, idlessPlan.deferred[0].deps, "bd-gen1");
+		assertEquals("bd-gen1", stamped.id, "stripForDeferredDeps stamps Phase-1 assigned ID");
+		assertEquals(1, stamped.dependencies.length, "stamped deferred copy retains deferred edge");
+
+		// Type mismatch validation on non-persisted serialized types.Issue tags (is_blocked, source_formula, source_location).
+		switch ImportRules.parseJsonlLine('{"id":"bd-sf","title":"Bad","source_formula":123}') {
+			case LineError(msg):
+				assertTrue(msg.indexOf("source_formula") >= 0, "rejects non-string source_formula");
+			case _:
+				assertTrue(false, "expected error on non-string source_formula");
+		}
+		switch ImportRules.parseJsonlLine('{"id":"bd-sl","title":"Bad","source_location":[]}') {
+			case LineError(msg):
+				assertTrue(msg.indexOf("source_location") >= 0, "rejects non-string source_location");
+			case _:
+				assertTrue(false, "expected error on non-string source_location");
+		}
+		switch ImportRules.parseJsonlLine('{"id":"bd-ib","title":"Bad","is_blocked":"yes"}') {
+			case LineError(msg):
+				assertTrue(msg.indexOf("is_blocked") >= 0, "rejects non-bool is_blocked");
+			case _:
+				assertTrue(false, "expected error on non-bool is_blocked");
+		}
+		switch ImportRules.parseJsonlLine('{"id":"bd-ok","title":"Valid","is_blocked":true,"source_formula":"f1","source_location":"steps[0]"}') {
+			case LineIssue(iss):
+				assertEquals("bd-ok", iss.id, "accepts valid is_blocked/source_formula/source_location");
+			case _:
+				assertTrue(false, "expected valid issue line");
+		}
+
 		// Cycle breaking: bd-after depends on bd-c1 which cycles with bd-c2 -> cycle members emitted before bd-after!
 		final after = makeIssue("bd-after", "After Cycle", {dependencies: [makeDep("bd-after", "bd-c1", "blocks")]});
 		final c1 = makeIssue("bd-c1", "Cycle 1", {dependencies: [makeDep("bd-c1", "bd-c2", "blocks")]});

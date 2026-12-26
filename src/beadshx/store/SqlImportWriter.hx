@@ -218,6 +218,8 @@ final class SqlImportWriter {
 
 			var issueId = issue.id;
 			if (issueId == "") {
+				if (request.conflictSkip)
+					return TxAbort(ValidationFailed, "import conflictSkip requires a non-empty issue ID");
 				final genPrefix = isWisp ? '${cfg.configPrefix}-wisp' : cfg.configPrefix;
 				final createdTimeForHash = parseSqlUtcTime(createdAtSql, now);
 				switch SqlCreateWriter.generateImportIssueIdInTx(tx, issueTable, genPrefix, issue.title, issue.description, request.actor, createdTimeForHash,

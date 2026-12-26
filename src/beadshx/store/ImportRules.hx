@@ -183,6 +183,7 @@ typedef MixedBucketFilterResult = {
 
 /** One issue's dependencies deferred to Phase 2 of a chunked import. */
 typedef DeferredImportEdges = {
+	final origIndex:Int;
 	final issue:ImportIssue;
 	final deps:Array<ImportDependency>;
 }
@@ -1080,7 +1081,7 @@ final class ImportRules {
 				phase1Issues.push(issue);
 			} else {
 				phase1Issues.push(withDependencies(issue, inlineDeps));
-				deferred.push({issue: issue, deps: laterDeps});
+				deferred.push({origIndex: orderedIndices[pos], issue: issue, deps: laterDeps});
 			}
 		}
 
@@ -1095,10 +1096,20 @@ final class ImportRules {
 	/**
 		Builds a Phase-2 deferred-dependency issue copy stripped of labels and
 		comments so Phase 2 wires edges only (`wireDeferredImportDeps`).
+
+		When `assignedId` is provided (from Phase-1 ID generation on ID-less
+		records), stamps `id` onto the copy so Phase-2 `conflictSkip` resolves the
+		existing Phase-1 row instead of minting a duplicate.
+
+		@param issue Original imported issue record.
+		@param deferredDeps Cross-chunk dependencies deferred to Phase 2.
+		@param assignedId Optional Phase-1 assigned ID overriding empty `issue.id`.
+		@return Narrowed issue copy carrying only `deferredDeps`.
 	**/
-	public static function stripForDeferredDeps(issue:ImportIssue, deferredDeps:Array<ImportDependency>):ImportIssue {
+	public static function stripForDeferredDeps(issue:ImportIssue, deferredDeps:Array<ImportDependency>, ?assignedId:String):ImportIssue {
+		final resolvedId = (assignedId != null && assignedId != "") ? assignedId : issue.id;
 		return {
-			id: issue.id,
+			id: resolvedId,
 			title: issue.title,
 			description: issue.description,
 			design: issue.design,
@@ -1378,6 +1389,12 @@ final class ImportRules {
 						case JString(s): issueType = s;
 						case _: return failField("issue_type", "types.IssueType", val);
 					}
+				case "is_blocked":
+					switch val {
+						case JNull:
+						case JBool(_):
+						case _: return failField("is_blocked", "bool", val);
+					}
 				case "assignee":
 					switch val {
 						case JNull:
@@ -1605,6 +1622,18 @@ final class ImportRules {
 					switch decodeStringSliceField("waiters", val) {
 						case Failure(msg): return LineError(msg);
 						case Success(list): waiters = list;
+					}
+				case "source_formula":
+					switch val {
+						case JNull:
+						case JString(_):
+						case _: return failField("source_formula", "string", val);
+					}
+				case "source_location":
+					switch val {
+						case JNull:
+						case JString(_):
+						case _: return failField("source_location", "string", val);
 					}
 				case "mol_type":
 					switch val {

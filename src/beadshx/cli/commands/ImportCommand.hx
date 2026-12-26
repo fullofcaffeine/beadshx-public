@@ -398,9 +398,10 @@ final class ImportCommand implements CommandGroupSpec {
 		// Phase 2: wire deferred dependencies for rows that were not stale-rejected.
 		final depRows = new Array<ImportIssue>();
 		for (d in chunkPlan.deferred) {
-			if (d.issue.id != "" && staleRejectedSet.exists(d.issue.id))
+			final assignedId = assignedByOrig[d.origIndex];
+			if (assignedId == "" || staleRejectedSet.exists(assignedId))
 				continue;
-			depRows.push(ImportRules.stripForDeferredDeps(d.issue, d.deps));
+			depRows.push(ImportRules.stripForDeferredDeps(d.issue, d.deps, assignedId));
 		}
 		if (depRows.length > 0) {
 			final depTotal = depRows.length;

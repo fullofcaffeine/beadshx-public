@@ -478,4 +478,53 @@ compare_hook_files "custom-hooks-path-install" "$custom_left/.custom-hooks" "$cu
 compare_exact "custom-hooks-path-uninstall" "$custom_left" "$custom_right" hooks uninstall
 [[ "$(git -C "$custom_right" config --get core.hooksPath)" == ".custom-hooks" ]] || fail "uninstall unexpectedly modified non-beads core.hooksPath"
 
+# 13. Symlink-traversal regression guards (`preservePreexistingHooks`, `fixHuskyHookLayout`, `uninstallHooks`).
+# 13a. Dangling symlink in `.beads-hooks/` under `--shared` must NOT create an external target file.
+sym_shared="$fixture_root/sym-shared-right"
+outside_dangling="$fixture_root/outside-dangling-target"
+init_isolated_repo "$sym_shared"
+printf '#!/usr/bin/env sh\necho existing commit-msg\n' >"$sym_shared/.git/hooks/commit-msg"
+chmod 0755 "$sym_shared/.git/hooks/commit-msg"
+mkdir -p "$sym_shared/.beads-hooks"
+ln -s "$outside_dangling" "$sym_shared/.beads-hooks/commit-msg"
+run_capture "$sym_shared" "$fixture_root/sym-shared.out" "$fixture_root/sym-shared.err" "$fixture_root/sym-shared.rc" "$bdhx_bin" hooks install --shared
+[[ "$(cat "$fixture_root/sym-shared.rc")" == "0" ]] || fail "sym-shared install failed unexpectedly: $(cat "$fixture_root/sym-shared.err")"
+[[ ! -e "$outside_dangling" ]] || fail "preservePreexistingHooks followed dangling symlink and created external target"
+
+# 13b. Husky v9 existing symlink in `.beads/hooks/` must NOT overwrite the external symlink target.
+sym_husky="$fixture_root/sym-husky-right"
+outside_husky="$fixture_root/outside-husky-target"
+printf 'SENTINEL-UNTOUCHED\n' >"$outside_husky"
+init_isolated_repo "$sym_husky"
+init_minimal_beads_workspace "$sym_husky"
+mkdir -p "$sym_husky/.husky/_" "$sym_husky/.beads/hooks"
+printf '#!/usr/bin/env sh\n# husky v9 helper dirname "$(dirname "$0")"\n' >"$sym_husky/.husky/_/h"
+printf '#!/usr/bin/env sh\necho shim\n' >"$sym_husky/.husky/_/commit-msg"
+printf '#!/usr/bin/env sh\necho user commit-msg\n' >"$sym_husky/.husky/commit-msg"
+chmod 0755 "$sym_husky/.husky/_/h" "$sym_husky/.husky/_/commit-msg" "$sym_husky/.husky/commit-msg"
+git -C "$sym_husky" config --local core.hooksPath .husky/_
+ln -s "$outside_husky" "$sym_husky/.beads/hooks/commit-msg"
+run_capture "$sym_husky" "$fixture_root/sym-husky.out" "$fixture_root/sym-husky.err" "$fixture_root/sym-husky.rc" "$bdhx_bin" hooks install --beads
+[[ "$(cat "$fixture_root/sym-husky.rc")" == "0" ]] || fail "sym-husky install failed unexpectedly: $(cat "$fixture_root/sym-husky.err")"
+[[ "$(cat "$outside_husky")" == "SENTINEL-UNTOUCHED" ]] || fail "fixHuskyHookLayout followed symlink and overwrote external target"
+
+# 13c. Symlinked mixed hook on `bd hooks uninstall` must refuse rather than clobber external target.
+sym_uninst="$fixture_root/sym-uninst-right"
+outside_mixed="$fixture_root/outside-mixed-target"
+cat >"$outside_mixed" <<'EOF'
+#!/usr/bin/env sh
+echo user hook logic
+# --- BEGIN BEADS INTEGRATION v1.2.1 ---
+bd hooks run pre-commit "$@"
+# --- END BEADS INTEGRATION ---
+EOF
+chmod 0755 "$outside_mixed"
+mixed_before="$(cat "$outside_mixed")"
+init_isolated_repo "$sym_uninst"
+ln -s "$outside_mixed" "$sym_uninst/.git/hooks/pre-commit"
+run_capture "$sym_uninst" "$fixture_root/sym-uninst.out" "$fixture_root/sym-uninst.err" "$fixture_root/sym-uninst.rc" "$bdhx_bin" hooks uninstall
+[[ "$(cat "$fixture_root/sym-uninst.rc")" != "0" ]] || fail "uninstallHooks must refuse symlinked mixed hook rewrite"
+grep -Fq "is a symlink to" "$fixture_root/sym-uninst.err" || fail "uninstallHooks symlink refusal missing expected message"
+[[ "$(cat "$outside_mixed")" == "$mixed_before" ]] || fail "uninstallHooks modified external symlink target"
+
 printf 'BeadsHX hooks install/uninstall/list differential parity: PASS\n'

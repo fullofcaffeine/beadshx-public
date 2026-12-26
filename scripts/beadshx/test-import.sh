@@ -297,4 +297,81 @@ cp "$left_dir/.beads/custom-import.jsonl" "$right_dir/.beads/custom-import.jsonl
 compare_normalized "configured-import-path-json" "$left_dir" "$right_dir" import --json
 assert_logical_db_equal "after-configured-import-path" "$left_dir" "$right_dir"
 
+# 10. Chunked (>250 rows) import with an ID-less issue in chunk 1 carrying a forward
+# deferred `related` dependency onto an issue in chunk 2: must NOT mint a phantom
+# duplicate issue in Phase 2, and must wire the edge onto the Phase-1 generated ID.
+chunk_seed="$fixture_root/chunk-seed"
+chunk_left="$fixture_root/chunk-left"
+chunk_right="$fixture_root/chunk-right"
+seed_empty_workspace "$chunk_seed" "chk"
+cp -R "$chunk_seed" "$chunk_left"
+cp -R "$chunk_seed" "$chunk_right"
+chunk_file="$fixture_root/chunk-252.jsonl"
+python3 - "$chunk_file" <<'PY'
+import json, pathlib, sys
+
+out = pathlib.Path(sys.argv[1])
+lines = []
+# Row 0: ID-less issue with a forward `related` dep targeting chk-251 in chunk 2.
+lines.append(json.dumps({
+    "title": "ID-less deferred source",
+    "status": "open",
+    "priority": 2,
+    "issue_type": "task",
+    "created_at": "2026-04-02T10:00:00Z",
+    "updated_at": "2026-04-02T10:00:00Z",
+    "dependencies": [{"depends_on_id": "chk-251", "type": "related"}],
+}))
+for i in range(1, 252):
+    lines.append(json.dumps({
+        "id": f"chk-{i}",
+        "title": f"Chunk filler {i}",
+        "status": "open",
+        "priority": 2,
+        "issue_type": "task",
+        "created_at": "2026-04-02T10:00:00Z",
+        "updated_at": "2026-04-02T10:00:00Z",
+    }))
+out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+
+run_capture "$chunk_left" "$fixture_root/chunk.left.out" "$fixture_root/chunk.left.err" "$fixture_root/chunk.left.rc" "$upstream_bin" import --json "$chunk_file"
+run_capture "$chunk_right" "$fixture_root/chunk.right.out" "$fixture_root/chunk.right.err" "$fixture_root/chunk.right.rc" "$bdhx_bin" import --json "$chunk_file"
+[[ "$(cat "$fixture_root/chunk.left.rc")" == "0" && "$(cat "$fixture_root/chunk.right.rc")" == "0" ]] || fail "chunked import exited non-zero"
+python3 - "$chunk_left" "$chunk_right" "$upstream_bin" "$fixture_root/chunk.right.out" <<'PY'
+import json, subprocess, sys
+
+left_dir, right_dir, upstream, right_json_path = sys.argv[1:5]
+right_summary = json.loads(open(right_json_path, encoding="utf-8").read())
+if right_summary.get("created") != 252:
+    sys.exit(f"expected created=252, got {right_summary.get('created')}")
+if len(right_summary.get("ids", [])) != 252:
+    sys.exit(f"expected 252 ids, got {len(right_summary.get('ids', []))}")
+gen_id = right_summary["ids"][0]
+if not gen_id.startswith("chk-"):
+    sys.exit(f"unexpected generated ID: {gen_id}")
+
+def load_export(d):
+    raw = subprocess.check_output([upstream, "export", "--all"], cwd=d, text=True)
+    return [json.loads(line) for line in raw.splitlines() if line.strip() and not line.startswith('{"_schema"')]
+
+left_rows = load_export(left_dir)
+right_rows = load_export(right_dir)
+if len(left_rows) != 252 or len(right_rows) != 252:
+    sys.exit(f"expected 252 exported rows (no phantom duplicate), got left={len(left_rows)} right={len(right_rows)}")
+right_gen = [r for r in right_rows if r["id"] == gen_id]
+if len(right_gen) != 1:
+    sys.exit(f"missing generated row {gen_id}")
+deps = right_gen[0].get("dependencies") or []
+if not any(d.get("issue_id") == gen_id and d.get("depends_on_id") == "chk-251" and d.get("type") == "related" for d in deps):
+    sys.exit(f"missing deferred related dep on {gen_id} -> chk-251: {deps}")
+PY
+
+# 11. Malformed JSONL type mismatch on non-persisted types.Issue tags fails with exit 1 matching upstream.
+bad_tag_file="$fixture_root/bad-source-formula.jsonl"
+printf '{"id":"imp-bad-sf","title":"Bad tag","source_formula":123}\n' >"$bad_tag_file"
+run_capture "$left_dir" "$fixture_root/bad-sf.left.out" "$fixture_root/bad-sf.left.err" "$fixture_root/bad-sf.left.rc" "$upstream_bin" import "$bad_tag_file"
+run_capture "$right_dir" "$fixture_root/bad-sf.right.out" "$fixture_root/bad-sf.right.err" "$fixture_root/bad-sf.right.rc" "$bdhx_bin" import "$bad_tag_file"
+[[ "$(cat "$fixture_root/bad-sf.left.rc")" == "1" && "$(cat "$fixture_root/bad-sf.right.rc")" == "1" ]] || fail "malformed source_formula must exit 1"
+
 printf 'BeadsHX import differential parity: PASS\n'

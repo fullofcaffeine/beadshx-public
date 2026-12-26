@@ -929,7 +929,7 @@ final class Application {
 					debugLog("dolt auto-push: skipped (dolt.local-only=true)\n");
 			}
 		}
-		if (invocation.helpCommand || prunesEventsJournal(invocation.command))
+		if (invocation.helpCommand || prunesEventsJournal(invocation))
 			lookups.findBeadsDir();
 	}
 
@@ -937,10 +937,17 @@ final class Application {
 		Upstream shouldAutoPruneEventsJournal (cmd/bd/events_journal.go:145-156)
 		for a command that may run maintenance: not one of upstream's read-only
 		commands by cobra's leaf name (readOnlyCommands, cmd/bd/main.go:155-172),
-		and not under `bd events`.
+		not a preview (`--dry-run`) invocation, and not under `bd events`.
 	**/
-	static function prunesEventsJournal(command:Command):Bool {
-		return command != Events && !isReadOnlyCommand(command);
+	static function prunesEventsJournal(invocation:Invocation):Bool {
+		final command = invocation.command;
+		if (command == Events || isReadOnlyCommand(command))
+			return false;
+		if (command == Import && invocation.importReq.dryRun)
+			return false;
+		if (command == Create && invocation.create.dryRun)
+			return false;
+		return true;
 	}
 
 	/** Upstream isReadOnlyCommand (cmd/bd/main.go:155-179): the command is in readOnlyCommands by cobra's leaf name. */

@@ -241,6 +241,14 @@ final class GitHooksRunner {
 					if (remErr != null)
 						return 'failed to remove ${hookName}: ${remErr.text()}';
 				} else {
+					final hookLstat = OsPkg.lstat(hookPath);
+					if (hookLstat.value2 != null)
+						return 'failed to stat ${hookName}: ${hookLstat.value2.text()}';
+					final hookInfo = hookLstat.value1;
+					if (hookInfo != null && hookInfo.mode().isSymlink()) {
+						final symErr = guardHookWritePath(hookPath, true);
+						return 'refusing to uninstall ${hookName} hook: ${symErr}';
+					}
 					final writeErr = OsPkg.writeFile(hookPath, BytesPkg.newBufferString(removed.content).bytes(), FsPkg.fileMode(HOOK_EXEC_MODE));
 					if (writeErr != null)
 						return 'failed to write ${hookName}: ${writeErr.text()}';
@@ -575,7 +583,8 @@ final class GitHooksRunner {
 				continue;
 
 			final dstPath = FilepathPkg.join(targetDir, entryName);
-			if (OsPkg.stat(dstPath).value2 == null)
+			final dstLstat = OsPkg.lstat(dstPath);
+			if (dstLstat.value2 == null || !OsPkg.isNotExist(dstLstat.value2))
 				continue;
 
 			final writeErr = OsPkg.writeFile(dstPath, BytesPkg.newBufferString(preserved).bytes(), FsPkg.fileMode(HOOK_EXEC_MODE));
@@ -631,7 +640,8 @@ final class GitHooksRunner {
 			if (entry.isDir() || entryName == "h")
 				continue;
 			final hookPath = FilepathPkg.join(targetDir, entryName);
-			if (OsPkg.stat(hookPath).value2 != null)
+			final hookLstat = OsPkg.lstat(hookPath);
+			if (hookLstat.value2 != null || hookLstat.value1 == null || hookLstat.value1.mode().isSymlink())
 				continue;
 			final userHookPath = FilepathPkg.join(userHooksDir, entryName);
 			final userRead = OsPkg.readFile(userHookPath);
