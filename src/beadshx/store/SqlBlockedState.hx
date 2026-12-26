@@ -1,6 +1,7 @@
 package beadshx.store;
 
 import beadshx.nativeextern.database.sql.NullString;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.uow.UnitOfWorkTx;
 
@@ -27,6 +28,12 @@ enum AffectedBlockedLookup {
 enum BlockedUpdateOutcome {
 	BlockedUpdated(issuesChanged:Bool);
 	BlockedUpdateError(message:String);
+}
+
+/** Outcome of counting `is_blocked` row flips across a full fixpoint recompute (`issueops.RecomputeAllIsBlockedInTx`). */
+enum BlockedCountOutcome {
+	BlockedCountUpdated(rowsCorrected:Int, issuesChanged:Bool);
+	BlockedCountError(message:String);
 }
 
 /** Outcome of checking live direct blockers inside a transaction (`issueops.IsBlockedInTx`). */
@@ -583,6 +590,40 @@ final class SqlBlockedState {
 		}
 	}
 
+	/**
+		Recomputes `is_blocked` across `affected` until fixpoint and sums the
+		total rows corrected across every mark/unmark pass (`issueops.recomputeIsBlockedCounting`).
+	**/
+	public static function recomputeIsBlockedCountingInTx(tx:UnitOfWorkTx, affected:AffectedBlockedIds):BlockedCountOutcome {
+		if (affected.issueIds.length == 0 && affected.wispIds.length == 0)
+			return BlockedCountUpdated(0, false);
+		var total = 0;
+		var issuesChanged = false;
+		while (true) {
+			var passChanged = 0;
+			switch runMarkUnmarkBatchedCountingInTx(tx, markBlockedTemplate("issues", "dependencies"), unmarkBlockedTemplate("issues", "dependencies"),
+				affected.issueIds) {
+				case BatchedCount(n):
+					if (n > 0) {
+						passChanged += n;
+						issuesChanged = true;
+					}
+				case BatchedCountError(message):
+					return BlockedCountError(message);
+			}
+			switch runMarkUnmarkBatchedCountingInTx(tx, markBlockedTemplate("wisps", "wisp_dependencies"),
+				unmarkBlockedTemplate("wisps", "wisp_dependencies"), affected.wispIds) {
+				case BatchedCount(n):
+					passChanged += n;
+				case BatchedCountError(message):
+					return BlockedCountError(message);
+			}
+			total += passChanged;
+			if (passChanged == 0)
+				return BlockedCountUpdated(total, issuesChanged);
+		}
+	}
+
 	static function markBlockedTemplate(issueTable:String, depTable:String):String {
 		return 'UPDATE $issueTable i SET i.is_blocked = 1, i.updated_at = i.updated_at '
 			+ 'WHERE i.id IN (%s) '
@@ -685,6 +726,46 @@ final class SqlBlockedState {
 			start = end;
 		}
 		return BatchedChanged(changed);
+	}
+
+	static function runMarkUnmarkBatchedCountingInTx(tx:UnitOfWorkTx, markTemplate:String, unmarkTemplate:String, ids:Array<String>):BatchedCountOutcome {
+		if (ids.length == 0)
+			return BatchedCount(0);
+		var changed = 0;
+		var start = 0;
+		while (start < ids.length) {
+			final end = start + QUERY_BATCH_SIZE < ids.length ? start + QUERY_BATCH_SIZE : ids.length;
+			final batch = ids.slice(start, end);
+			final ph = placeholders(batch.length);
+			final args = dynamicArgs(batch);
+
+			final markRes = tx.execNative(StringTools.replace(markTemplate, "%s", ph), ...args);
+			if (markRes.error != null)
+				return BatchedCountError('recompute is_blocked (mark): ${markRes.error.text()}');
+			if (markRes.result != null) {
+				final rowsRes = markRes.result.rowsAffected();
+				if (rowsRes.error != null)
+					return BatchedCountError('recompute is_blocked (mark rows affected): ${rowsRes.error.text()}');
+				changed += int64ToInt(rowsRes.value);
+			}
+
+			final unmarkRes = tx.execNative(StringTools.replace(unmarkTemplate, "%s", ph), ...args);
+			if (unmarkRes.error != null)
+				return BatchedCountError('recompute is_blocked (unmark): ${unmarkRes.error.text()}');
+			if (unmarkRes.result != null) {
+				final rowsRes = unmarkRes.result.rowsAffected();
+				if (rowsRes.error != null)
+					return BatchedCountError('recompute is_blocked (unmark rows affected): ${rowsRes.error.text()}');
+				changed += int64ToInt(rowsRes.value);
+			}
+			start = end;
+		}
+		return BatchedCount(changed);
+	}
+
+	static function int64ToInt(value:go.NativeInt64):Int {
+		final parsed = Std.parseInt(StrconvPkg.formatInt(value, 10));
+		return parsed != null ? parsed : 0;
 	}
 
 	static function isPositiveInt64(value:go.NativeInt64):Bool {
@@ -998,6 +1079,11 @@ final class SqlBlockedState {
 private enum BatchedUpdateOutcome {
 	BatchedChanged(changed:Bool);
 	BatchedError(message:String);
+}
+
+private enum BatchedCountOutcome {
+	BatchedCount(count:Int);
+	BatchedCountError(message:String);
 }
 
 private enum StatusMapLookup {

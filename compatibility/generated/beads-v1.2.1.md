@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 190 |
-| partial | 112 |
+| not_started | 189 |
+| partial | 113 |
 | implemented | 3 |
 
 ### Requirement state
@@ -275,6 +275,7 @@ verification is unknown or blocked:
 - `cmd:bd/status`: `portable-nocgo`
 - `cmd:bd/statuses`: `portable-nocgo`
 - `cmd:bd/supersede`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/sync`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/todo`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/todo/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/todo/done`: `portable-nocgo`, `release-cgo`
@@ -684,7 +685,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/swarm/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/swarm/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/swarm/validate` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/sync` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/sync` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/tag` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/todo` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/todo/add` | no | haxe | partial | D2 | unknown | unknown | 0 |

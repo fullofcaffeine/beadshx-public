@@ -20,6 +20,9 @@ import beadshx.remote.DoltRemoteRules.IssuesMergeDecision;
 import beadshx.remote.DoltRemoteRules.IssuesRowMergePlan;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.DoltRemoteRules.SchemaMigrationConflictDecision;
+import beadshx.remote.SyncLoopRules;
+import beadshx.remote.SyncLoopRules.SyncConstraintViolation;
+import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.DoltRemoteStoreAccess;
@@ -27,6 +30,7 @@ import beadshx.store.DoltRemoteStorePort;
 import beadshx.store.DoltRemoteStorePort.DoltCommitOutcome;
 import beadshx.store.DoltRemoteStorePort.DoltMergeConflictSummary;
 import beadshx.store.DoltRemoteStorePort.DoltPullOutcome;
+import beadshx.store.DoltRemoteStorePort.RecomputeAllBlockedOutcome;
 import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
 import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.EmbeddedSession;
@@ -37,6 +41,7 @@ import beadshx.store.SchemaSkew.SchemaSkewChecks;
 import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
 import beadshx.store.SqlBlockedState;
 import beadshx.store.SqlBlockedState.AffectedBlockedLookup;
+import beadshx.store.SqlBlockedState.BlockedCountOutcome;
 import beadshx.store.SqlBlockedState.BlockedUpdateOutcome;
 import beadshx.store.StoreResult;
 import beadshx.store.uow.EmbeddedWriteSession;
@@ -299,6 +304,105 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		}
 
 		return PullSucceeded;
+	}
+
+	/**
+		Lists live conflicted tables via `SELECT \`table\`, num_conflicts FROM dolt_conflicts`
+		(`versioncontrolops.GetConflicts`).
+	**/
+	public function listConflicts(beadsDir:String, databaseName:String):StoreResult<Array<DoltMergeConflictSummary>> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			getConflictsOnDB(database, context);
+		});
+	}
+
+	/**
+		Reads `dolt_merge_status`, `dolt_schema_conflicts`, and
+		`dolt_constraint_violations` independently (`versioncontrolops.GetMergeBlockers`).
+	**/
+	public function getMergeBlockers(beadsDir:String, databaseName:String):StoreResult<SyncMergeBlockers> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			queryMergeBlockersOnDB(database, context);
+		});
+	}
+
+	/**
+		Runs the guarded full `is_blocked` recompute inside one unit-of-work
+		transaction, refusing dirty `issues`/`dependencies` working-set edits with
+		`RecomputeAllBlockedDirtyGraph` and selectively staging/committing `issues`
+		when rows flip (`versioncontrolops.RecomputeAllBlockedOnConn`,
+		`issueops.GuardBlockedRecomputeWorkingSet`).
+	**/
+	public function recomputeAllBlocked(beadsDir:String, databaseName:String, readOnly:Bool):RecomputeAllBlockedOutcome {
+		if (readOnly)
+			return RecomputeAllBlockedFailed(ERR_READ_ONLY);
+
+		var dirtyGraphMsg:Null<String> = null;
+		final result = EmbeddedWriteSession.run({
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			readOnly: false
+		}, tx -> {
+			switch queryDirtyGraphTablesInTx(tx) {
+				case Failure(err):
+					return TxAbort(StorageError, 'check working set before is_blocked recompute: ${err}');
+				case Success(dirty) if (dirty.length > 0):
+					dirtyGraphMsg = SyncLoopRules.formatDirtyGraphError(dirty);
+					return TxAbort(ValidationFailed, dirtyGraphMsg);
+				case Success(_):
+			}
+
+			final issueIds = queryAllIdsInTx(tx, "issues", false);
+			if (issueIds == null)
+				return TxAbort(StorageError, "recompute all is_blocked: list issues");
+			final wispIds = queryAllIdsInTx(tx, "wisps", true);
+			if (wispIds == null)
+				return TxAbort(StorageError, "recompute all is_blocked: list wisps");
+
+			return switch SqlBlockedState.recomputeIsBlockedCountingInTx(tx, {issueIds: issueIds, wispIds: wispIds}) {
+				case BlockedCountError(msg):
+					TxAbort(StorageError, msg);
+				case BlockedCountUpdated(rowsCorrected, issuesChanged):
+					if (issuesChanged) {
+						tx.markDirty("issues");
+						TxCommit(rowsCorrected, SyncLoopRules.BLOCKED_RECOMPUTE_COMMIT_MSG);
+					} else {
+						TxCommit(rowsCorrected, "");
+					}
+			};
+		});
+
+		return switch result {
+			case UoWCommitted(rowsCorrected, _, _):
+				RecomputeAllBlockedOk(rowsCorrected);
+			case UoWFailed(failure):
+				if (dirtyGraphMsg != null) RecomputeAllBlockedDirtyGraph(dirtyGraphMsg) else RecomputeAllBlockedFailed(failure.formattedMessage());
+		};
+	}
+
+	/**
+		Fingerprints uncommitted working-set diffs in `issues` and `dependencies`
+		(`issueops.DirtyGraphFingerprint`). Returns `""` when clean.
+	**/
+	public function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final dirty = switch queryDirtyGraphTablesOnDB(database, context) {
+				case Failure(err): return Failure('fingerprint dirty graph: ${err}');
+				case Success(list): list;
+			};
+			if (dirty.length == 0)
+				return Success("");
+
+			final parts = new Array<String>();
+			for (table in dirty) {
+				final sig = switch dirtyGraphTableSignatureOnDB(database, context, table) {
+					case Failure(err): return Failure('fingerprint dirty graph: ${table}: ${err}');
+					case Success(s): s;
+				};
+				parts.push('${table}:${sig}');
+			}
+			Success(parts.join(" "));
+		});
 	}
 
 	// =========================================================================
@@ -773,7 +877,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	static function getConflictsOnConn(conn:WriteConn, context:Context):StoreResult<Array<DoltMergeConflictSummary>> {
 		final queried = conn.queryNativeContext(context, "SELECT `table`, num_conflicts FROM dolt_conflicts");
 		if (queried.error != null) {
-			if (isTableNotExist(queried.error))
+			if (isMissingSystemTableError(queried.error))
 				return Success([]);
 			return Failure('query dolt_conflicts: ${queried.error.text()}');
 		}
@@ -800,6 +904,264 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		if (closeErr != null)
 			return Failure('close dolt_conflicts: ${closeErr.text()}');
 		return Success(list);
+	}
+
+	static function getConflictsOnDB(database:WriteDB, context:Context):StoreResult<Array<DoltMergeConflictSummary>> {
+		final queried = database.queryNativeContext(context, "SELECT `table`, num_conflicts FROM dolt_conflicts");
+		if (queried.error != null) {
+			if (isMissingSystemTableError(queried.error))
+				return Success([]);
+			return Failure('get conflicts: ${queried.error.text()}');
+		}
+		final rows = queried.rows;
+		final list = new Array<DoltMergeConflictSummary>();
+		while (rows.next()) {
+			final tbl = new NullString();
+			final num = new NullInt64();
+			final scanErr = rows.scanNative(tbl, num);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('scan conflict: ${scanErr.text()}');
+			}
+			final countStr = num.valid ? StrconvPkg.formatInt(num.value, 10) : "0";
+			final countInt = Std.parseInt(countStr);
+			list.push({table: tbl.valid ? tbl.string : "", count: countInt != null ? countInt : 0});
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('get conflicts: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close conflicts: ${closeErr.text()}');
+		return Success(list);
+	}
+
+	static function queryMergeBlockersOnDB(database:WriteDB, context:Context):StoreResult<SyncMergeBlockers> {
+		var merging = false;
+		var schemaTables = new Array<String>();
+		var violations = new Array<SyncConstraintViolation>();
+		final errs = new Array<String>();
+
+		switch queryMergeInProgressOnDB(database, context) {
+			case Success(v):
+				merging = v;
+			case Failure(e):
+				errs.push(e);
+		}
+		switch querySchemaConflictTablesOnDB(database, context) {
+			case Success(v):
+				schemaTables = v;
+			case Failure(e):
+				errs.push(e);
+		}
+		switch queryConstraintViolationsOnDB(database, context) {
+			case Success(v):
+				violations = v;
+			case Failure(e):
+				errs.push(e);
+		}
+
+		if (errs.length > 0)
+			return Failure(errs.join("\n"));
+		return Success({
+			merging: merging,
+			schemaConflictTables: schemaTables,
+			constraintViolations: violations
+		});
+	}
+
+	static function queryMergeInProgressOnDB(database:WriteDB, context:Context):StoreResult<Bool> {
+		final queried = database.queryNativeContext(context, "SELECT CASE WHEN is_merging THEN 1 ELSE 0 END FROM dolt_merge_status");
+		if (queried.error != null) {
+			if (isMissingSystemTableError(queried.error))
+				return Success(false);
+			return Failure('query merge status: ${queried.error.text()}');
+		}
+		final rows = queried.rows;
+		var merging = false;
+		if (rows.next()) {
+			final flag = new NullInt64();
+			final scanErr = rows.scanNative(flag);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('query merge status: ${scanErr.text()}');
+			}
+			if (flag.valid) {
+				final parsed = Std.parseInt(StrconvPkg.formatInt(flag.value, 10));
+				merging = parsed != null && parsed != 0;
+			}
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('query merge status: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close merge status: ${closeErr.text()}');
+		return Success(merging);
+	}
+
+	static function querySchemaConflictTablesOnDB(database:WriteDB, context:Context):StoreResult<Array<String>> {
+		final queried = database.queryNativeContext(context, "SELECT table_name FROM dolt_schema_conflicts");
+		if (queried.error != null) {
+			if (isMissingSystemTableError(queried.error))
+				return Success([]);
+			return Failure('query schema conflicts: ${queried.error.text()}');
+		}
+		final rows = queried.rows;
+		final tables = new Array<String>();
+		while (rows.next()) {
+			final tbl = new NullString();
+			final scanErr = rows.scanNative(tbl);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('scan schema conflict: ${scanErr.text()}');
+			}
+			if (tbl.valid)
+				tables.push(tbl.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('iterate schema conflicts: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close schema conflicts: ${closeErr.text()}');
+		return Success(tables);
+	}
+
+	static function queryConstraintViolationsOnDB(database:WriteDB, context:Context):StoreResult<Array<SyncConstraintViolation>> {
+		final queried = database.queryNativeContext(context, "SELECT `table`, num_violations FROM dolt_constraint_violations WHERE num_violations > 0");
+		if (queried.error != null) {
+			if (isMissingSystemTableError(queried.error))
+				return Success([]);
+			return Failure('query constraint violations: ${queried.error.text()}');
+		}
+		final rows = queried.rows;
+		final out = new Array<SyncConstraintViolation>();
+		while (rows.next()) {
+			final tbl = new NullString();
+			final num = new NullInt64();
+			final scanErr = rows.scanNative(tbl, num);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('scan constraint violation: ${scanErr.text()}');
+			}
+			final countInt = num.valid ? Std.parseInt(StrconvPkg.formatInt(num.value, 10)) : 0;
+			out.push({
+				table: tbl.valid ? tbl.string : "",
+				count: countInt != null ? countInt : 0
+			});
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('iterate constraint violations: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close constraint violations: ${closeErr.text()}');
+		return Success(out);
+	}
+
+	static function queryDirtyGraphTablesInTx(tx:UnitOfWorkTx):StoreResult<Array<String>> {
+		final queried = tx.queryNative("SELECT DISTINCT table_name FROM dolt_status WHERE table_name IN (?, ?)", "issues", "dependencies");
+		if (queried.error != null)
+			return Failure(queried.error.text());
+		final rows = queried.rows;
+		final dirty = new Array<String>();
+		while (rows.next()) {
+			final name = new NullString();
+			final scanErr = rows.scanNative(name);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure(scanErr.text());
+			}
+			if (name.valid && name.string != "")
+				dirty.push(name.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure(rowErr.text());
+		if (closeErr != null)
+			return Failure(closeErr.text());
+		dirty.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		return Success(dirty);
+	}
+
+	static function queryDirtyGraphTablesOnDB(database:WriteDB, context:Context):StoreResult<Array<String>> {
+		final queried = database.queryNativeContext(context, "SELECT DISTINCT table_name FROM dolt_status WHERE table_name IN (?, ?)", "issues",
+			"dependencies");
+		if (queried.error != null)
+			return Failure(queried.error.text());
+		final rows = queried.rows;
+		final dirty = new Array<String>();
+		while (rows.next()) {
+			final name = new NullString();
+			final scanErr = rows.scanNative(name);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure(scanErr.text());
+			}
+			if (name.valid && name.string != "")
+				dirty.push(name.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure(rowErr.text());
+		if (closeErr != null)
+			return Failure(closeErr.text());
+		dirty.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		return Success(dirty);
+	}
+
+	static function dirtyGraphTableSignatureOnDB(database:WriteDB, context:Context, table:String):StoreResult<String> {
+		if (!SyncLoopRules.isBlockedRecomputeGraphTable(table))
+			return Failure('refusing to fingerprint unexpected table "${table}"');
+		final queried = database.queryNativeContext(context, "SELECT * FROM dolt_diff('HEAD', 'WORKING', '" + table + "')");
+		if (queried.error != null)
+			return Failure(queried.error.text());
+		final rows = queried.rows;
+		final colsRes = rows.columnsNative();
+		if (colsRes.error != null) {
+			rows.closeNative();
+			return Failure(colsRes.error.text());
+		}
+		final cols = new Array<String>();
+		final colCount = colsRes.columns.length;
+		for (i in 0...colCount)
+			cols.push(colsRes.columns[i]);
+
+		final rowVals = new Array<Array<Null<String>>>();
+		while (rows.next()) {
+			final holders = [for (_ in 0...colCount) new NullString()];
+			final dests = [for (h in holders) (h : Dynamic)];
+			final scanErr = rows.scanNative(...dests);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure(scanErr.text());
+			}
+			final vals = new Array<Null<String>>();
+			for (h in holders)
+				vals.push(h.valid ? h.string : null);
+			rowVals.push(vals);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure(rowErr.text());
+		if (closeErr != null)
+			return Failure(closeErr.text());
+
+		return Success(SyncLoopRules.computeDirtyTableSignature(cols, rowVals));
+	}
+
+	static function isMissingSystemTableError(err:go.NativeError):Bool {
+		if (err == null)
+			return false;
+		if (isTableNotExist(err))
+			return true;
+		final msg = err.text().toLowerCase();
+		return msg.indexOf("table not found") >= 0 || msg.indexOf("doesn't exist") >= 0 || msg.indexOf("does not exist") >= 0
+			|| msg.indexOf("unknown table") >= 0;
 	}
 
 	// =========================================================================

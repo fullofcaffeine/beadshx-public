@@ -1,8 +1,11 @@
 package beadshx.store;
 
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
+import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 import beadshx.store.DoltRemoteStorePort.DoltCommitOutcome;
+import beadshx.store.DoltRemoteStorePort.DoltMergeConflictSummary;
 import beadshx.store.DoltRemoteStorePort.DoltPullOutcome;
+import beadshx.store.DoltRemoteStorePort.RecomputeAllBlockedOutcome;
 import beadshx.store.EmbeddedBuildRefusal.NO_CGO_EMBEDDED_ERROR;
 
 /**
@@ -63,6 +66,26 @@ final class DoltRemoteStoreAccess {
 	public static function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome {
 		return implementation.pull(beadsDir, databaseName, remote, strategy, readOnly, onNotice);
 	}
+
+	/** Lists live conflicted tables from `dolt_conflicts`. */
+	public static function listConflicts(beadsDir:String, databaseName:String):StoreResult<Array<DoltMergeConflictSummary>> {
+		return implementation.listConflicts(beadsDir, databaseName);
+	}
+
+	/** Reads merge status, schema conflicts, and constraint violations (`GetMergeBlockers`). */
+	public static function getMergeBlockers(beadsDir:String, databaseName:String):StoreResult<SyncMergeBlockers> {
+		return implementation.getMergeBlockers(beadsDir, databaseName);
+	}
+
+	/** Runs the guarded full `is_blocked` repair and returns the number of rows corrected. */
+	public static function recomputeAllBlocked(beadsDir:String, databaseName:String, readOnly:Bool):RecomputeAllBlockedOutcome {
+		return implementation.recomputeAllBlocked(beadsDir, databaseName, readOnly);
+	}
+
+	/** Computes `issueops.DirtyGraphFingerprint` over uncommitted `issues`/`dependencies` diffs. */
+	public static function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String> {
+		return implementation.dirtyGraphFingerprint(beadsDir, databaseName);
+	}
 }
 
 private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
@@ -98,5 +121,21 @@ private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
 
 	public function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome {
 		return PullFailed(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function listConflicts(beadsDir:String, databaseName:String):StoreResult<Array<DoltMergeConflictSummary>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function getMergeBlockers(beadsDir:String, databaseName:String):StoreResult<SyncMergeBlockers> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function recomputeAllBlocked(beadsDir:String, databaseName:String, readOnly:Bool):RecomputeAllBlockedOutcome {
+		return RecomputeAllBlockedFailed(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

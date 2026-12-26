@@ -12,6 +12,8 @@ import beadshx.nativeextern.time.TimePkg;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.DoltRemoteRules.RepoStateParseResult;
+import beadshx.remote.SyncLoopRules;
+import beadshx.remote.SyncLoopRules.SyncState;
 import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.workspace.BeadsDirSearch;
@@ -324,6 +326,44 @@ final class DoltRemoteRuntime {
 	/** Joins path segments using Go's OS-native separator (`filepath.Join`). */
 	public static function joinPath(base:String, child:String):String {
 		return FilepathPkg.join(base, child);
+	}
+
+	/**
+		Reads `<beadsDir>/sync-state.json`, degrading missing or corrupt files to
+		an empty `SyncState` so the cross-tick detector never fails a sync
+		(`loadSyncState`, `cmd/bd/sync.go:1170-1180`).
+	**/
+	public static function loadSyncState(beadsDir:String):SyncState {
+		if (beadsDir == "")
+			return SyncLoopRules.emptySyncState();
+		final statePath = FilepathPkg.join(beadsDir, SyncLoopRules.SYNC_STATE_FILE);
+		final read = OsPkg.readFile(statePath);
+		if (read.value2 != null)
+			return SyncLoopRules.emptySyncState();
+		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		return SyncLoopRules.decodeSyncStateJson(raw);
+	}
+
+	/**
+		Atomically persists `<beadsDir>/sync-state.json` (mode `0600`) when armed,
+		or removes the scratch file when cleared (`saveSyncState`,
+		`cmd/bd/sync.go:1182-1200`). Best-effort: I/O failures never fail a sync.
+	**/
+	public static function saveSyncState(beadsDir:String, state:Null<SyncState>):Void {
+		if (beadsDir == "")
+			return;
+		final statePath = FilepathPkg.join(beadsDir, SyncLoopRules.SYNC_STATE_FILE);
+		if (state == null || state.dirtyGraphFingerprint == "") {
+			OsPkg.remove(statePath);
+			return;
+		}
+		final encoded = SyncLoopRules.encodeSyncStateJson(state);
+		AtomicFileWriter.writeString(statePath, encoded, SyncLoopRules.SYNC_STATE_FILE_MODE);
+	}
+
+	/** Returns the current UTC wall-clock timestamp formatted as RFC3339Nano. */
+	public static function nowRfc3339Utc():String {
+		return TimePkg.now().utc().format("2006-01-02T15:04:05.999999999Z07:00");
 	}
 
 	static function writeFileAtomic(targetPath:String, content:String):Null<String> {

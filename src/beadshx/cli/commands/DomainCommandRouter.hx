@@ -33,6 +33,7 @@ final class DomainCommandRouter {
 		new RenameCommand(),
 		new ResetCommand(),
 		new RulesCommand(),
+		new SyncCommand(),
 		new TodoCommand(),
 		new UnclaimCommand()
 	];

@@ -136,6 +136,7 @@ final OWNED_COMMANDS:Array<String> = [
 	"status",
 	"statuses",
 	"supersede",
+	"sync",
 	"todo",
 	"todo add",
 	"todo done",

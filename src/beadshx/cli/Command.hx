@@ -81,6 +81,7 @@ enum Command {
 	Export;
 	Types;
 	Statuses;
+	Sync;
 	Config;
 	ConfigGet;
 	ConfigList;

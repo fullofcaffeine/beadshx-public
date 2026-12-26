@@ -290,6 +290,7 @@ import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupStatusHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
 import beadshx.cli.DoltView;
+import beadshx.cli.SyncView;
 import beadshx.cli.BackupView.extractUsageSection;
 import beadshx.cli.DeleteView.deleteHelp;
 import beadshx.cli.HierarchyOpsView.epicCloseEligibleHelp;
@@ -1030,10 +1031,10 @@ final class Application {
 				Create | Defer | FindDuplicates | Close | Priority | Reclaim | Rename | RenamePrefix | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate |
 				DepBlocks | DepCycles | DepTree | Doctor | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
 				Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Dolt | DoltRemote | DoltRemoteAdd | DoltRemoteRemove |
-				DoltCommit | DoltPush | DoltPull | DoltStatus | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd |
-				LabelRemove | LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone | Unclaim |
-				Undefer | Update | Purge | Prune | Compact | Gc | Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic | EpicStatus |
-				EpicCloseEligible: false;
+				DoltCommit | DoltPush | DoltPull | DoltStatus | Types | Statuses | Sync | Config | ConfigGet | ConfigValidate | ConfigDrift | Label |
+				LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone |
+				Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic |
+				EpicStatus | EpicCloseEligible: false;
 		};
 	}
 
@@ -1069,7 +1070,7 @@ final class Application {
 				DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History | BackupInit |
 				BackupSync | BackupRemove | BackupRestore | BackupStatus | DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList |
 				DoltRemoteRemove | EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo |
-				TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
+				TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | Types | Statuses | Sync | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
 				ConfigDrift | Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact | Gc | Snapshot | Delete | Duplicate | Supersede | Link |
 				Promote | EpicStatus | EpicCloseEligible: true;
 			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Doctor | Dolt | DoltRemote | DoltShow | DoltStatus | Hooks |
@@ -1160,6 +1161,7 @@ final class Application {
 			case Export: "export";
 			case Types: "types";
 			case Statuses: "statuses";
+			case Sync: "sync";
 			case Config: "config";
 			case ConfigGet: "get";
 			case ConfigList: "list";
@@ -1254,9 +1256,9 @@ final class Application {
 			case AdminCompact: "admin compact";
 			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Doctor | Dolt | Duplicates | FindDuplicates | Ready | Priority | Reclaim |
 				Rename | RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | Delete | Duplicate | Supersede | Link | Promote |
-				Epic | Graph | Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config |
-				Context | Label | List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Snapshot |
-				RootHelp | Version | Where:
+				Epic | Graph | Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Sync |
+				Config | Context | Label | List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc |
+				Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1417,8 +1419,8 @@ final class Application {
 				Bootstrap | Compact | Context | Defer | Delete | Doctor | Dolt | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltCommit |
 				DoltPush | DoltPull | DoltShow | DoltStatus | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export | FindDuplicates | Gc |
 				Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Link | Note | Prime | Priority | Promote | Prune | Purge |
-				Quick | Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Todo | TodoAdd | TodoList | TodoDone | Unclaim |
-				Undefer:
+				Quick | Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Sync | Todo | TodoAdd | TodoList | TodoDone |
+				Unclaim | Undefer:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11609,6 +11611,7 @@ final class Application {
 			case Export: exportHelp(upstreamGlobalFlags());
 			case Types: basicCommandHelp("List valid issue types", "types", "      --sections   Show required sections for each issue type\n");
 			case Statuses: basicCommandHelp("List valid issue statuses", "statuses", "");
+			case Sync: SyncView.syncHelp(upstreamGlobalFlags());
 			case Label: labelHelp();
 			case Config: configHelp(upstreamGlobalFlags());
 			case ConfigGet: configSubcommandHelp("Get a configuration value", "get <key>", "get", upstreamGlobalFlags());

@@ -1,6 +1,7 @@
 package beadshx.store;
 
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
+import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 
 /**
 	Result of executing `bd dolt commit` (`cmd/bd/dolt.go:735-755`).
@@ -36,6 +37,21 @@ enum DoltPullOutcome {
 
 	/** Fetch, merge, settlement, or post-pull recomputation failed with an error. */
 	PullFailed(message:String);
+}
+
+/**
+	Outcome of executing `RecomputeAllBlocked` (`versioncontrolops.RecomputeAllBlockedOnConn`,
+	`issueops.ErrBlockedRecomputeDirtyGraph`).
+**/
+enum RecomputeAllBlockedOutcome {
+	/** Full `is_blocked` recompute succeeded (and committed `issues` if any rows flipped). */
+	RecomputeAllBlockedOk(rowsCorrected:Int);
+
+	/** Typed refusal because `issues` or `dependencies` had uncommitted working-set edits. */
+	RecomputeAllBlockedDirtyGraph(message:String);
+
+	/** Storage or SQL failure during recomputation or staging. */
+	RecomputeAllBlockedFailed(message:String);
 }
 
 /**
@@ -88,4 +104,27 @@ interface DoltRemoteStorePort {
 		`is_blocked` recomputation.
 	**/
 	function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome;
+
+	/** Lists live conflicted tables from `SELECT \`table\`, num_conflicts FROM dolt_conflicts`. */
+	function listConflicts(beadsDir:String, databaseName:String):StoreResult<Array<DoltMergeConflictSummary>>;
+
+	/**
+		Reads `dolt_merge_status`, `dolt_schema_conflicts`, and
+		`dolt_constraint_violations` (`versioncontrolops.GetMergeBlockers`).
+	**/
+	function getMergeBlockers(beadsDir:String, databaseName:String):StoreResult<SyncMergeBlockers>;
+
+	/**
+		Runs the guarded full `is_blocked` recompute over all issues and wisps,
+		refusing uncommitted `issues`/`dependencies` edits with
+		`RecomputeAllBlockedDirtyGraph` and committing `issues` when rows flip.
+	**/
+	function recomputeAllBlocked(beadsDir:String, databaseName:String, readOnly:Bool):RecomputeAllBlockedOutcome;
+
+	/**
+		Computes the order-independent dirty-graph fingerprint over uncommitted
+		`issues`/`dependencies` diffs (`issueops.DirtyGraphFingerprint`). Returns
+		`""` when clean.
+	**/
+	function dirtyGraphFingerprint(beadsDir:String, databaseName:String):StoreResult<String>;
 }

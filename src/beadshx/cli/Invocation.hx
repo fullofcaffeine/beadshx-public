@@ -278,6 +278,17 @@ typedef Invocation = {
 
 	/** The `bd dolt` subcommand arguments and flags as typed. */
 	final doltReq:DoltInvocation;
+
+	/** The `bd sync` flags as typed. */
+	final syncReq:SyncInvocation;
+}
+
+/** The `bd sync` flags (`cmd/bd/sync.go:683-688`). */
+typedef SyncInvocation = {
+	final remote:String;
+	final attempts:Int;
+	final yes:Bool;
+	final noAdopt:Bool;
 }
 
 /** The `bd dolt` subcommand arguments and flags (`cmd/bd/dolt.go`). */

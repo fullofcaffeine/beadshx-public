@@ -92,6 +92,7 @@ private enum IntegerFlag {
 	BatchSizeFlag;
 	WorkersFlag;
 	DoctorDuplicatesThresholdFlag;
+	AttemptsFlag;
 }
 
 private enum ExpectedValue {
@@ -907,6 +908,10 @@ final class Parser {
 		var doltNoAdopt = false;
 		var doltStrategy = "";
 		var doltAllowGitOrigin = false;
+		var syncRemote = "";
+		var syncAttempts = 3;
+		var syncYes = false;
+		var syncNoAdopt = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -982,6 +987,8 @@ final class Parser {
 							maintenanceWorkers = value;
 						case DoctorDuplicatesThresholdFlag:
 							doctorDuplicatesThreshold = value;
+						case AttemptsFlag:
+							syncAttempts = value;
 					}
 			}
 			return null;
@@ -1023,6 +1030,7 @@ final class Parser {
 					bootstrapYes = enabled;
 					doctorYes = enabled;
 					doltYes = enabled;
+					syncYes = enabled;
 				case _:
 			}
 		}
@@ -1062,6 +1070,7 @@ final class Parser {
 		final doltCommitCommand = doltCommand && doltSubcommand == "commit";
 		final doltPushCommand = doltCommand && doltSubcommand == "push";
 		final doltPullCommand = doltCommand && doltSubcommand == "pull";
+		final syncCommand = commandIndex >= 0 && args[commandIndex] == "sync";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1472,6 +1481,7 @@ final class Parser {
 						doltMessage = argument;
 					case DoltRemoteFlag:
 						doltRemote = argument;
+						syncRemote = argument;
 					case DoltStrategy:
 						doltStrategy = argument;
 					case UnknownFlagValue:
@@ -1485,8 +1495,9 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand, importCommand, bootstrapCommand || doltPushCommand, promoteCommand || epicCloseEligibleCommand,
-					doctorCommand, doltCommitCommand) {
+					updateCommand, exportCommand,
+					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand,
+					doltCommitCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1515,7 +1526,8 @@ final class Parser {
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
 					unclaimCommand, updateCommand, exportCommand,
-					importCommand, bootstrapCommand || doltPushCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand, doltCommitCommand))
+					importCommand, bootstrapCommand || doltPushCommand || syncCommand, promoteCommand || epicCloseEligibleCommand, doctorCommand,
+					doltCommitCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1970,6 +1982,12 @@ final class Parser {
 				initRemote = val;
 				initRemoteSet = true;
 				doltRemote = val;
+				syncRemote = val;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--attempts=")) {
+				useCommandFlag("--attempts");
+				readIntegerValue(AttemptsFlag, "--attempts", argument.substr(11));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--strategy=")) {
@@ -2230,6 +2248,7 @@ final class Parser {
 						bootstrapYes = enabled;
 						doctorYes = enabled;
 						doltYes = enabled;
+						syncYes = enabled;
 					case "--any-replica":
 						reclaimAnyReplica = enabled;
 					case "--interactive":
@@ -2250,6 +2269,7 @@ final class Parser {
 						doctorDeep = enabled;
 					case "--no-adopt":
 						doltNoAdopt = enabled;
+						syncNoAdopt = enabled;
 					case "--allow-git-origin":
 						doltAllowGitOrigin = enabled;
 					case "--shared":
@@ -3788,13 +3808,17 @@ final class Parser {
 					initTeam = true;
 				case "--remote":
 					useCommandFlag(argument);
-					expectedValue = (doltPushCommand || doltPullCommand) ? DoltRemoteFlag : InitRemote;
+					expectedValue = (doltPushCommand || doltPullCommand || syncCommand) ? DoltRemoteFlag : InitRemote;
+				case "--attempts":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(AttemptsFlag, argument);
 				case "--strategy":
 					useCommandFlag(argument);
 					expectedValue = DoltStrategy;
 				case "--no-adopt":
 					useCommandFlag(argument);
 					doltNoAdopt = true;
+					syncNoAdopt = true;
 				case "--allow-git-origin":
 					useCommandFlag(argument);
 					doltAllowGitOrigin = true;
@@ -3851,6 +3875,7 @@ final class Parser {
 					bootstrapYes = true;
 					doctorYes = true;
 					doltYes = true;
+					syncYes = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
@@ -4714,6 +4739,12 @@ final class Parser {
 					allowGitOrigin: false,
 					remoteName: "",
 					remoteUrl: ""
+				},
+				syncReq: {
+					remote: "",
+					attempts: 3,
+					yes: false,
+					noAdopt: false
 				}
 			});
 		}
@@ -5471,7 +5502,13 @@ final class Parser {
 					remoteUrl: name == "dolt"
 					&& positional.length > 4
 					&& positional[1] == "remote"
-					&& positional[2] == "add" ? positional[4] : ""}
+					&& positional[2] == "add" ? positional[4] : ""},
+				syncReq: {
+					remote: syncRemote,
+					attempts: syncAttempts,
+					yes: syncYes,
+					noAdopt: syncNoAdopt
+				}
 			});
 		}
 		if (name == "version")
@@ -5737,6 +5774,8 @@ final class Parser {
 					return parsedCommand(Command.Dolt);
 			}
 		}
+		if (name == "sync")
+			return parsedCommand(Command.Sync);
 		if (name == "list") {
 			// Upstream listCmd's cobra Args, which run after flag parsing and --help but before the pre-run.
 			if (!showHelp && positional.length > 1)
@@ -6081,6 +6120,7 @@ final class Parser {
 			case [BatchSizeFlag, "admin"] if (subcommand == "compact"): "--batch-size";
 			case [WorkersFlag, "admin"] if (subcommand == "compact"): "--workers";
 			case [DoctorDuplicatesThresholdFlag, "doctor"]: "--orchestrator-duplicates-threshold";
+			case [AttemptsFlag, "sync"]: "--attempts";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -6503,11 +6543,12 @@ final class Parser {
 			case "-i": name != "import" && name != "doctor";
 			case "--input" | "--dedup" | "--allow-stale": name != "import";
 			case "--non-interactive": name != "init" && name != "bootstrap";
-			case "--yes" | "-y": name != "bootstrap" && name != "doctor" && !doltPush;
-			case "--no-adopt": !doltPush;
+			case "--yes" | "-y": name != "bootstrap" && name != "doctor" && !doltPush && name != "sync";
+			case "--no-adopt": !doltPush && name != "sync";
+			case "--attempts": name != "sync";
 			case "--strategy": !doltPull;
 			case "--allow-git-origin": !doltRemoteAdd;
-			case "--remote": name != "init" && !doltPush && !doltPull;
+			case "--remote": name != "init" && !doltPush && !doltPull && name != "sync";
 			case "--server": name != "init" && name != "doctor";
 			case "--interactive" | "--fix-child-parent" | "--orchestrator" | "--orchestrator-duplicates-threshold" | "--migration" | "--agent" | "--perf" |
 				"--check-health" | "--check" | "--clean" | "--deep":
