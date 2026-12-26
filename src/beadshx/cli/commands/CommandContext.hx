@@ -54,6 +54,7 @@ typedef CommandContext = {
 	final readOnlyRefusal:(String, Bool) -> Diagnostic;
 	final unavailableInBuild:String->Diagnostic;
 	final withIssueQuery:(Invocation, (IssueQueryPort, WorkspaceLocation) -> Int) -> Int;
+	final checkStoreSchema:() -> Void;
 	final lookupIssueWithRouting:(WorkspaceLocation, String, Bool, IssueQueryPort) -> RoutedIssueLookup;
 	final runRoutedLookupRefusal:Invocation->Int;
 }

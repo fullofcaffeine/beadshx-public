@@ -63,6 +63,12 @@ expect_pin_refusal ready "$candidate" ready
 expect_pin_refusal show "$candidate" show test-aaa
 expect_pin_refusal create "$candidate" create "Should not open Dolt"
 expect_pin_refusal unclaim "$candidate" unclaim test-aaa
+expect_pin_refusal export-to-file "$candidate" export -o "$ws/out.jsonl"
+if [[ -e "$ws/out.jsonl" ]] || find "$ws" -maxdepth 1 -name '.~out.jsonl.*' | grep -q .; then
+	printf 'export -o leaked output or temp file after toolchain schema pin refusal\n' >&2
+	ls -la "$ws" >&2
+	exit 1
+fi
 
 # BD_IGNORE_SCHEMA_SKEW=1 must NOT bypass .beads-toolchain!
 expect_pin_refusal ignore-skew-still-blocked env BD_IGNORE_SCHEMA_SKEW=1 "$candidate" list

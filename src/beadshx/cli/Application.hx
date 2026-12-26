@@ -6457,6 +6457,7 @@ final class Application {
 			readOnlyRefusal: readOnlyRefusal,
 			unavailableInBuild: unavailableInBuild,
 			withIssueQuery: runWithIssueQuery,
+			checkStoreSchema: checkSchemaBeforeFailure,
 			lookupIssueWithRouting: (location, id, global, query) -> switch lookupIssueWithRouting(location, id, global, query) {
 				case ReadHere(value): LookupHere(value);
 				case ReadElsewhere: LookupElsewhere;

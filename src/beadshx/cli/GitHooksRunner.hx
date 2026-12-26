@@ -288,7 +288,7 @@ final class GitHooksRunner {
 		warnJsonlWithoutDoltRemote("pre-commit auto-export", config, repoDir);
 		final cmd = ExecPkg.command(currentExecutable(), "export", "-o", fullPath);
 		cmd.dir = repoDir;
-		cmd.env = hookSubprocessEnv(beadsDir);
+		cmd.env = hookSubprocessEnv(goTrimSpace(directory) != "" ? beadsDir : "");
 		final errStream = OsPkg.stderr;
 		if (errStream != null)
 			cmd.stderrFile = errStream;
@@ -320,7 +320,7 @@ final class GitHooksRunner {
 		warnJsonlWithoutDoltRemote('${reason} JSONL import', config, repoDir);
 		final cmd = ExecPkg.command(currentExecutable(), "import", "--quiet", fullPath);
 		cmd.dir = repoDir;
-		cmd.env = hookSubprocessEnv(beadsDir);
+		cmd.env = hookSubprocessEnv(goTrimSpace(directory) != "" ? beadsDir : "");
 		final res = cmd.combinedOutput();
 		if (res.value2 == null)
 			return;

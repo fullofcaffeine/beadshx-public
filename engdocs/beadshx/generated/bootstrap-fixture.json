@@ -17,7 +17,7 @@
       },
       {
         "path": "src/beadshx/cli/Application.hx",
-        "sha256": "755abc70c9d704fdb48fb7381163f9cb8679b91dbacce29304762138a74513de"
+        "sha256": "3598684ad97dffd101c7cae53a3c4b5c72248870974ebea4db246bcdcd7fa71d"
       },
       {
         "path": "src/beadshx/cli/BodyFileReader.hx",
@@ -81,7 +81,7 @@
       },
       {
         "path": "src/beadshx/cli/GitHooksRunner.hx",
-        "sha256": "ac0dbb7bb563ad6f82a6541c00aaa4125d805666a2c88dc6fac2781ce931eac4"
+        "sha256": "65f2f14398d2131cd8523f017178074ffc66333a79a1934d2ae63ee1e73a2f31"
       },
       {
         "path": "src/beadshx/cli/GraphDrawing.hx",
@@ -217,7 +217,7 @@
       },
       {
         "path": "src/beadshx/cli/commands/CommandContext.hx",
-        "sha256": "936fe03c955393091874d55dc9ae1994095d90e32db55638bc6097469245f524"
+        "sha256": "47742dfa85dab963cc5c06f4413ddeab7d89d34e484a0c36fd325d3b0c145b00"
       },
       {
         "path": "src/beadshx/cli/commands/CommandGroupSpec.hx",
@@ -229,7 +229,7 @@
       },
       {
         "path": "src/beadshx/cli/commands/ExportCommand.hx",
-        "sha256": "17ed9be0b8348eee86eaac9cb769efcfe3bb7eccc25d10d4f03a0a5291a0582e"
+        "sha256": "214cc822545c4221e695457a14103b99103c04dbfb7a593890157c72ad8b4e66"
       },
       {
         "path": "src/beadshx/cli/commands/HooksCommand.hx",
@@ -2077,7 +2077,7 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "c19e48b1c0fa59458a2fb898e774d1182ea5aa9ad57d7292477eff9f9ff702a2"
+      "sha256": "5ad25c6a52029e5d72a10d624435f96376bd0e79f8955736210931349bec8be7"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
@@ -2093,7 +2093,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_application.go",
-      "sha256": "5110d19582c679ff5b2efe9a63d1aa47bf5b1065c3b6fdf7029b05443050bf09"
+      "sha256": "bff98afda59eb07226af0cb3697a6bd45e758f65ed31ee0afb9df371cc5a77c8"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_bodyfilereader.go",
@@ -2133,7 +2133,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_exportcommand.go",
-      "sha256": "e4eab514c9e55f73125059b803fd709ef10d7c9f4d754719145fd4689ad07bc9"
+      "sha256": "a67a92104a88213a4a900dc3c6b1b3b160396ef73cc2b0b419149f66993b6d9e"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_hookscommand.go",
@@ -2185,7 +2185,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_githooksrunner.go",
-      "sha256": "1c7843098577852be07b872e128a9fe44de72fbdec5bef436769ce1c7d8d4af1"
+      "sha256": "4df4b67d083a49eef00c5956108387e0ccda49cad02e3c8a0307d7a6be2765c9"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_graphdrawing.go",
