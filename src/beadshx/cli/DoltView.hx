@@ -245,6 +245,47 @@ final class DoltView {
 		].join("\n") + "\n" + globalFlags;
 	}
 
+	/** Renders `bd dolt remote reset-data --help` (`cmd/bd/dolt_remote_reset_data.go:190-222`, `cmd/bd/dolt.go:1808`). */
+	public static function doltRemoteResetDataHelp(globalFlags:String):String {
+		return [
+			"Replace a Dolt remote's stored data with a fresh copy of local HEAD.",
+			"",
+			"After a history squash (see the History Bloat recovery runbook), a plain",
+			"'bd dolt push --force' re-points the remote's refs but deletes nothing:",
+			"Dolt remotes accumulate chunks monotonically, so the remote keeps the full",
+			"pre-squash store. This command rebuilds the remote's data plane so it holds",
+			"only live chunks:",
+			"",
+			"  - Git-backed remotes (issue data riding a git remote under refs/dolt/data):",
+			"    deletes the Dolt data refs on the git remote, then force-pushes to",
+			"    rebuild a fresh store. Code branches are untouched.",
+			"  - Native file remotes (file:// paths): clears the store directory, then",
+			"    force-pushes to rebuild it.",
+			"  - Cloud/hosted remotes (aws://, gs://, dolthub://, ...): bd cannot clear",
+			"    the stored data safely — replace the remote with a fresh URL or prefix:",
+			"      bd dolt remote remove <name>",
+			"      bd dolt remote add <name> <fresh-url>",
+			"      bd dolt push --force",
+			"",
+			"This rewrites the remote's data plane. Every other clone must re-clone from",
+			"the reset remote (that is already true after the squash itself). Refuses to",
+			"run with uncommitted working-set changes: the rebuilt remote holds exactly",
+			"HEAD, and anything uncommitted would not be part of it.",
+			"",
+			"Examples:",
+			"  bd dolt remote reset-data origin          # prompts for confirmation",
+			"  bd dolt remote reset-data origin --yes    # no prompt (scripts, agents)",
+			"",
+			"Usage:",
+			"  bd dolt remote reset-data <name> [flags]",
+			"",
+			"Flags:",
+			"  -h, --help   help for reset-data",
+			"  -y, --yes    Skip the confirmation prompt (required in non-interactive use)",
+			""
+		].join("\n") + "\n" + globalFlags;
+	}
+
 	/** Renders `bd dolt commit --help` (`cmd/bd/dolt.go:710-725,1804`). */
 	public static function doltCommitHelp(globalFlags:String):String {
 		return [
@@ -466,6 +507,53 @@ final class DoltView {
 	}
 
 	/**
+		Renders `bd dolt remote reset-data --json` (`cmd/bd/dolt_remote_reset_data.go:342-350`,
+		`outputJSON`). Keys follow Go map alphabetical order (`cleared_store`, `deleted_refs`,
+		`pushed`, `remote`, `schema_version`, `url`) for `writeRenderedJsonStdout` compatibility.
+	**/
+	public static function renderDoltRemoteResetDataJson(name:String, url:String, deletedRefs:Array<String>, clearedStore:Bool):String {
+		final refsJson = if (deletedRefs.length == 0) {
+			"null";
+		} else {
+			final items = [for (r in deletedRefs) '    ${Json.stringify(r)}'];
+			'[\n${items.join(",\n")}\n  ]';
+		};
+		return formatSortedJsonObject([
+			{key: "cleared_store", val: clearedStore ? "true" : "false"},
+			{key: "deleted_refs", val: refsJson},
+			{key: "pushed", val: "true"},
+			{key: "remote", val: Json.stringify(name)},
+			{key: "schema_version", val: "1"},
+			{key: "url", val: Json.stringify(url)}
+		]);
+	}
+
+	/**
+		Renders upstream `HandleErrorWithHint` (`cmd/bd/errors.go:99-107`) JSON payload
+		written to **stderr** in `--json` mode.
+	**/
+	public static function renderStderrErrorWithHintJson(message:String, hint:String, envelope:Bool):String {
+		final raw = if (envelope) {
+			final inner = ['    "error": ${Json.stringify(message)}'];
+			if (hint != "")
+				inner.push('    "hint": ${Json.stringify(hint)}');
+			'{\n  "data": {\n${inner.join(",\n")}\n  },\n  "schema_version": 1\n}\n';
+		} else {
+			final fields = ['  "error": ${Json.stringify(message)}'];
+			if (hint != "")
+				fields.push('  "hint": ${Json.stringify(hint)}');
+			fields.push('  "schema_version": 1');
+			'{\n${fields.join(",\n")}\n}\n';
+		};
+		return escapeJsonHtml(raw);
+	}
+
+	/** Renders upstream `HandleErrorWithHint` human stderr text (`cmd/bd/errors.go:103-104`). */
+	public static function renderStderrErrorWithHintHuman(message:String, hint:String):String {
+		return hint == "" ? 'Error: ${message}\n' : 'Error: ${message}\nHint: ${hint}\n';
+	}
+
+	/**
 		Renders `outputJSONError(err, code)` written to **stderr** by `dolt remote`
 		commands on error (`cmd/bd/output.go:114-135`).
 	**/
@@ -582,6 +670,26 @@ final class DoltView {
 	public static function renderRemoteAddLocalOnlyError():String {
 		return "Error: cannot add Dolt remote: remote sync is disabled (dolt.local-only=true).\n"
 			+ "To re-enable remote sync: bd config unset dolt.local-only\n";
+	}
+
+	/** Renders `bd dolt remote reset-data` stderr error when `dolt.local-only=true` (`cmd/bd/dolt_remote_reset_data.go:231-232`). */
+	public static function renderRemoteResetDataLocalOnlyError():String {
+		return "Error: cannot reset remote data: remote sync is disabled (dolt.local-only=true).\n"
+			+ "To re-enable remote sync: bd config unset dolt.local-only\n";
+	}
+
+	/** Renders `bd dolt remote reset-data` interactive confirmation prompt (`cmd/bd/dolt_remote_reset_data.go:292-295`). */
+	public static function renderRemoteResetDataConfirmPrompt(name:String, url:String):String {
+		return 'This replaces all Dolt data stored on remote ${quoteGoString(name)}:\n'
+			+ '  ${url}\n'
+			+ "The remote is rebuilt from local HEAD; other clones must re-clone.\n"
+			+ "Proceed? (y/N): ";
+	}
+
+	/** Renders `bd dolt remote reset-data` human completion notice (`cmd/bd/dolt_remote_reset_data.go:351-352`). */
+	public static function renderRemoteResetDataCompleteHuman(name:String):String {
+		return '✓ Remote ${quoteGoString(name)} data plane reset; store rebuilt from HEAD.\n'
+			+ "  Other clones of this database must re-clone from the remote.\n";
 	}
 
 	/** Renders `bd dolt remote add` stderr refusal when URL matches git origin (`cmd/bd/dolt.go:1612-1614`). */

@@ -284,6 +284,22 @@ typedef Invocation = {
 
 	/** The `bd branch`, `bd diff`, and `bd vc` arguments and flags as typed. */
 	final vcReq:VcInvocation;
+
+	/** The `bd conflicts show` and `bd conflicts resolve` arguments and flags as typed. */
+	final conflictsReq:ConflictsInvocation;
+}
+
+/** The `bd conflicts show` and `bd conflicts resolve` arguments and flags (`cmd/bd/conflicts.go`). */
+typedef ConflictsInvocation = {
+	final issueIds:Array<String>;
+	final allFields:Bool;
+	final table:String;
+	final ours:Bool;
+	final theirs:Bool;
+	final strategy:String;
+	final all:Bool;
+	final noCommit:Bool;
+	final conclude:Bool;
 }
 
 /** The `bd branch`, `bd diff`, and `bd vc` subcommand arguments and flags (`cmd/bd/{branch,diff,vc}.go`). */

@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 182 |
-| partial | 120 |
+| not_started | 177 |
+| partial | 125 |
 | implemented | 3 |
 
 ### Requirement state
@@ -197,6 +197,10 @@ verification is unknown or blocked:
 - `cmd:bd/config/list`: `portable-nocgo`
 - `cmd:bd/config/show`: `portable-nocgo`
 - `cmd:bd/config/validate`: `portable-nocgo`
+- `cmd:bd/conflicts`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/conflicts/list`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/conflicts/resolve`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/conflicts/show`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/context`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/count`: `portable-nocgo`
 - `cmd:bd/create`: `portable-nocgo`, `release-cgo`
@@ -221,6 +225,7 @@ verification is unknown or blocked:
 - `cmd:bd/dolt/remote/add`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/remote/list`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/remote/remove`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/remote/reset-data`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/show`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/status`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicate`: `portable-nocgo`, `release-cgo`
@@ -461,10 +466,10 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/config/show` | no | haxe | partial | D2 | unknown | pass, sampled (81 scenarios) | 17 |
 | `cmd:bd/config/unset` | no | haxe | not_started | D2 | unknown | unknown | 1 |
 | `cmd:bd/config/validate` | no | haxe | partial | D2 | unknown | pass, sampled (68 scenarios) | 19 |
-| `cmd:bd/conflicts` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/conflicts/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/conflicts/resolve` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/conflicts/show` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/conflicts` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/conflicts/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/conflicts/resolve` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/conflicts/show` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/context` | no | haxe | partial | D0 | unknown | unknown | 0 |
 | `cmd:bd/cook` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/count` | no | haxe | partial | D0 | unknown | pass, sampled (482 scenarios) | 19 |
@@ -494,7 +499,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dolt/remote/add` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote/remove` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/remote/reset-data` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/remote/reset-data` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/set` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/show` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/start` | no | haxe | not_started | D2 | unknown | unknown | 0 |

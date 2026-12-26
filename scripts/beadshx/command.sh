@@ -77,6 +77,7 @@ run_command() {
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/dolt_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/sync_loop/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/vc_commands/compile.hxml) &&
+			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/conflicts_rules/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/reset_view/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/prime_context_rules/compile.hxml) &&
 			(cd "$repository_root" && "$repository_root/node_modules/.bin/haxe" test/delete_hierarchy/compile.hxml) &&
@@ -163,6 +164,9 @@ run_command() {
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			"$repository_root/scripts/beadshx/test-vc-commands.sh" \
+				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
+				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
+			"$repository_root/scripts/beadshx/test-conflicts.sh" \
 				"${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}" \
 				"${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}" &&
 			(cd "$repository_root" && {

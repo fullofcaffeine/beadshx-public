@@ -1,5 +1,9 @@
 package beadshx.store;
 
+import beadshx.remote.ConflictResolutionRules.ConflictTableEntry;
+import beadshx.remote.ConflictResolutionRules.MergeBlockersReadResult;
+import beadshx.remote.ConflictResolutionRules.ParsedConflictRow;
+import beadshx.remote.ConflictResolutionRules.RowResolveOutcome;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 import beadshx.remote.VcRules.DiffEntry;
@@ -160,4 +164,50 @@ interface DoltRemoteStorePort {
 	**/
 	function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
 		readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>>;
+
+	/**
+		Lists live conflicted tables from `dolt_conflicts` along with per-table
+		identifying row keys from `dolt_conflicts_<table>` (`bd conflicts list`).
+	**/
+	function listConflictTableKeys(beadsDir:String, databaseName:String):StoreResult<Array<ConflictTableEntry>>;
+
+	/**
+		Reads structured field-by-field live conflicted rows for `table` from
+		`dolt_conflicts_<table>` (`versioncontrolops.GetConflictRows`).
+	**/
+	function getConflictRows(beadsDir:String, databaseName:String, table:String):StoreResult<Array<ParsedConflictRow>>;
+
+	/**
+		Reads `dolt_merge_status`, `dolt_schema_conflicts`, and
+		`dolt_constraint_violations`, preserving partial results alongside any
+		diagnostic read error (`versioncontrolops.GetMergeBlockers`).
+	**/
+	function readMergeBlockers(beadsDir:String, databaseName:String):StoreResult<MergeBlockersReadResult>;
+
+	/**
+		Resolves all live conflicts in `table` wholesale via
+		`CALL DOLT_CONFLICTS_RESOLVE('--ours|--theirs', '<table>')`
+		(`versioncontrolops.ResolveConflicts`).
+	**/
+	function resolveConflictsTable(beadsDir:String, databaseName:String, table:String, strategy:String, readOnly:Bool):StoreResult<Bool>;
+
+	/**
+		Resolves individual modify/modify conflict rows in `table` by key on a
+		pinned single `*sql.Conn` with conflict-tolerance session vars, refusing
+		delete/modify or missing-side rows (`versioncontrolops.ResolveConflictRows`).
+	**/
+	function resolveConflictRows(beadsDir:String, databaseName:String, table:String, keys:Array<String>, strategy:String, readOnly:Bool):RowResolveOutcome;
+
+	/**
+		Concludes a resolved merge with `CALL DOLT_COMMIT('-Am', ?)` (`tolerateEmpty=false`),
+		recomputes `is_blocked` from `preHead`, and verifies `dolt_merge_status.is_merging`
+		is now false (`EmbeddedDoltStore.CommitMergeResolution` + `RecomputeBlockedAfterMerge`).
+	**/
+	function commitMergeResolution(beadsDir:String, databaseName:String, message:String, preHead:String, readOnly:Bool):StoreResult<Bool>;
+
+	/**
+		Reports whether the Dolt working set has uncommitted committable changes,
+		excluding `dolt_ignore`'d tables (`PendingChangeDetector.HasCommittablePending`).
+	**/
+	function hasCommittablePending(beadsDir:String, databaseName:String):StoreResult<Bool>;
 }

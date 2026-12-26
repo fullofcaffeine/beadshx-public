@@ -12,6 +12,8 @@ import beadshx.nativeextern.time.TimePkg;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.DoltRemoteRules.RepoStateParseResult;
+import beadshx.remote.DoltRemoteRules.ResetDataClassifyResult;
+import beadshx.remote.DoltRemoteRules.ResetDataDirProbe;
 import beadshx.remote.SyncLoopRules;
 import beadshx.remote.SyncLoopRules.SyncState;
 import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
@@ -364,6 +366,109 @@ final class DoltRemoteRuntime {
 	/** Returns the current UTC wall-clock timestamp formatted as RFC3339Nano. */
 	public static function nowRfc3339Utc():String {
 		return TimePkg.now().utc().format("2006-01-02T15:04:05.999999999Z07:00");
+	}
+
+	/**
+		Classifies a remote URL for `bd dolt remote reset-data` by inspecting
+		local `file://` or bare absolute paths on disk (`classifyResetDataRemote`,
+		`cmd/bd/dolt_remote_reset_data.go:57-82`).
+	**/
+	public static function classifyResetDataRemote(url:String):ResetDataClassifyResult {
+		return DoltRemoteRules.classifyResetDataRemotePure(url, probeResetDataDir);
+	}
+
+	/**
+		Lists whichever Dolt data-plane refs (`refs/dolt/data`,
+		`refs/heads/__dolt_remote_info__`) currently exist on `gitUrl`
+		(`lsRemoteDoltDataRefs`, `cmd/bd/dolt_remote_reset_data.go:120-136`).
+	**/
+	public static function lsRemoteDoltDataRefs(gitUrl:String):StoreResult<Array<String>> {
+		final ctxRes = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("60s").value1);
+		final cmd = ExecPkg.commandContext(ctxRes.context, "git", "ls-remote", gitUrl, DoltRemoteRules.GIT_DOLT_DATA_REF, DoltRemoteRules.GIT_DOLT_INFO_REF);
+		final res = cmd.combinedOutput();
+		ctxRes.cancel();
+		final outStr = BytesPkg.newBuffer(res.value1).stringValue();
+		if (res.value2 != null)
+			return Failure('git ls-remote ${gitUrl} failed: ${goTrimSpace(outStr)}: ${res.value2.text()}');
+		return Success(DoltRemoteRules.parseLsRemoteRefsOutput(outStr));
+	}
+
+	/**
+		Deletes the specified Dolt data-plane refs on `gitUrl` with git client-side
+		hooks disabled via `GIT_CONFIG_PARAMETERS='core.hooksPath='`
+		(`deleteGitDoltDataRefs`, `cmd/bd/dolt_remote_reset_data.go:142-154`).
+	**/
+	public static function deleteGitDoltDataRefs(gitUrl:String, refs:Array<String>):StoreResult<Bool> {
+		final args = ["push", gitUrl];
+		for (ref in refs)
+			args.push(":" + ref);
+		final cmd = ExecPkg.commandContext(ContextPkg.background(), "git", ...args);
+		cmd.env = envWithNoGitHooks();
+		final res = cmd.combinedOutput();
+		final outStr = BytesPkg.newBuffer(res.value1).stringValue();
+		if (res.value2 != null)
+			return Failure('git push (delete ${refs.join(", ")}) failed: ${goTrimSpace(outStr)}: ${res.value2.text()}');
+		return Success(true);
+	}
+
+	/**
+		Removes all child entries inside a native Dolt file-store directory while
+		preserving the directory itself so the follow-up force-push rebuilds it
+		(`clearDoltFileStore`, `cmd/bd/dolt_remote_reset_data.go:175-186`).
+	**/
+	public static function clearDoltFileStore(dir:String):StoreResult<Bool> {
+		final read = OsPkg.readDir(dir);
+		if (read.value2 != null)
+			return Failure('reading remote store ${dir}: ${read.value2.text()}');
+		final entries = read.value1;
+		for (i in 0...entries.length) {
+			final entryPath = FilepathPkg.join(dir, entries[i].name());
+			final remErr = OsPkg.removeAll(entryPath);
+			if (remErr != null)
+				return Failure('clearing remote store ${dir}: ${remErr.text()}');
+		}
+		return Success(true);
+	}
+
+	static function probeResetDataDir(path:String):ResetDataDirProbe {
+		final read = OsPkg.readDir(path);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return DirNotExist;
+			return DirReadError(read.value2.text());
+		}
+		if (read.value1.length == 0)
+			return DirEmpty;
+		if (isBareGitRepoDir(path))
+			return DirBareGitRepo;
+		final manifest = OsPkg.stat(FilepathPkg.join(path, "manifest"));
+		if (manifest.value2 == null)
+			return DirDoltFileStore;
+		return DirUnrecognized;
+	}
+
+	static function isBareGitRepoDir(dir:String):Bool {
+		final head = OsPkg.stat(FilepathPkg.join(dir, "HEAD"));
+		if (head.value2 != null || head.value1 == null || head.value1.isDir())
+			return false;
+		final objects = OsPkg.stat(FilepathPkg.join(dir, "objects"));
+		return objects.value2 == null && objects.value1 != null && objects.value1.isDir();
+	}
+
+	static function envWithNoGitHooks():go.NativeStringSlice {
+		final current = OsPkg.environ();
+		final out = new Array<String>();
+		final prefix = "GIT_CONFIG_PARAMETERS=";
+		var existing:Null<String> = null;
+		for (i in 0...current.length) {
+			final entry = current[i];
+			if (StringTools.startsWith(entry, prefix))
+				existing = entry.substr(prefix.length);
+			else
+				out.push(entry);
+		}
+		out.push(prefix + DoltRemoteRules.appendNoHooksParam(existing));
+		return go.NativeStringSlice.fromArray(out);
 	}
 
 	static function writeFileAtomic(targetPath:String, content:String):Null<String> {

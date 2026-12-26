@@ -14,6 +14,12 @@ import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.nativeextern.uuid.UuidPkg;
+import beadshx.remote.ConflictResolutionRules;
+import beadshx.remote.ConflictResolutionRules.ConflictTableEntry;
+import beadshx.remote.ConflictResolutionRules.MergeBlockersReadResult;
+import beadshx.remote.ConflictResolutionRules.ParsedConflictRow;
+import beadshx.remote.ConflictResolutionRules.RowResolveOutcome;
+import beadshx.remote.ConflictResolutionRules.RowResolveValidation;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.ConflictRow;
 import beadshx.remote.DoltRemoteRules.IssuesMergeDecision;
@@ -659,6 +665,207 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		};
 	}
 
+	/**
+		Lists live conflicted tables from `dolt_conflicts` (sorted alphabetically)
+		along with per-table identifying row keys from `dolt_conflicts_<table>`
+		(`cmd/bd/conflicts.go:75-105`).
+	**/
+	public function listConflictTableKeys(beadsDir:String, databaseName:String):StoreResult<Array<ConflictTableEntry>> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final tables = switch getConflictsOnDB(database, context) {
+				case Failure(err): return Failure('failed to read conflicts: ${err}');
+				case Success(list): list;
+			};
+			tables.sort((a, b) -> a.table < b.table ? -1 : a.table > b.table ? 1 : 0);
+
+			final out = new Array<ConflictTableEntry>();
+			for (t in tables) {
+				final rows = switch getConflictRowsOnDB(database, context, t.table) {
+					case Failure(err): return Failure('failed to read conflicts for ${t.table}: ${err}');
+					case Success(list): list;
+				};
+				final keys = new Array<String>();
+				for (r in rows) {
+					if (r.key != "")
+						keys.push(r.key);
+				}
+				final count = rows.length == 0 ? t.count : rows.length;
+				out.push({
+					table: t.table,
+					count: count,
+					keys: keys
+				});
+			}
+			Success(out);
+		});
+	}
+
+	/**
+		Reads structured field-by-field live conflicted rows for `table`
+		(`versioncontrolops.GetConflictRows`, `internal/storage/versioncontrolops/conflicts.go:116-147`).
+	**/
+	public function getConflictRows(beadsDir:String, databaseName:String, table:String):StoreResult<Array<ParsedConflictRow>> {
+		final tblErr = ConflictResolutionRules.validateConflictTable(table);
+		if (tblErr != null)
+			return Failure(tblErr);
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			getConflictRowsOnDB(database, context, table);
+		});
+	}
+
+	/**
+		Reads `dolt_merge_status`, `dolt_schema_conflicts`, and
+		`dolt_constraint_violations`, preserving partial results alongside any
+		diagnostic error (`versioncontrolops.GetMergeBlockers`).
+	**/
+	public function readMergeBlockers(beadsDir:String, databaseName:String):StoreResult<MergeBlockersReadResult> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			Success(queryMergeBlockersPartialOnDB(database, context));
+		});
+	}
+
+	/**
+		Resolves all live conflicts in `table` wholesale via
+		`CALL DOLT_CONFLICTS_RESOLVE('--ours|--theirs', '<table>')`
+		(`versioncontrolops.ResolveConflicts`).
+	**/
+	public function resolveConflictsTable(beadsDir:String, databaseName:String, table:String, strategy:String, readOnly:Bool):StoreResult<Bool> {
+		if (readOnly)
+			return Failure(ERR_READ_ONLY);
+		final tblErr = ConflictResolutionRules.validateConflictTable(table);
+		if (tblErr != null)
+			return Failure('invalid table name: ${tblErr}');
+		if (strategy != ConflictResolutionRules.STRATEGY_OURS && strategy != ConflictResolutionRules.STRATEGY_THEIRS)
+			return Failure('unknown conflict resolution strategy: ${strategy}');
+
+		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			final flag = strategy == ConflictResolutionRules.STRATEGY_THEIRS ? "--theirs" : "--ours";
+			final stmt = 'CALL DOLT_CONFLICTS_RESOLVE(\'${flag}\', \'${table}\')';
+			final res = database.execNativeContext(context, stmt);
+			if (res.error != null)
+				return Failure('resolve conflicts: ${res.error.text()}');
+			Success(true);
+		});
+	}
+
+	/**
+		Resolves named modify/modify rows of `table` by key on a single pinned
+		`*sql.Conn` with conflict-tolerance session variables enabled, refusing
+		delete/modify or missing-side rows (`versioncontrolops.ResolveConflictRows`).
+	**/
+	public function resolveConflictRows(beadsDir:String, databaseName:String, table:String, keys:Array<String>, strategy:String,
+			readOnly:Bool):RowResolveOutcome {
+		if (readOnly)
+			return RowResolveFailed(0, ERR_READ_ONLY);
+		final tblErr = ConflictResolutionRules.validateConflictTable(table);
+		if (tblErr != null)
+			return RowResolveFailed(0, tblErr);
+		final stratErr = ConflictResolutionRules.validateConflictStrategyStrict(strategy);
+		if (stratErr != null)
+			return RowResolveFailed(0, stratErr);
+		final keyCol = ConflictResolutionRules.rowKeyColumn(table);
+		if (keyCol == null)
+			return RowResolveFailed(0, 'per-row conflict resolution is not supported for table ${table}; resolve the whole table instead');
+		if (keys.length == 0)
+			return RowResolveSucceeded(0);
+
+		final outcome = withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			final resolvedDb = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+			final connRes = database.connNativeContext(context);
+			if (connRes.error != null || connRes.conn == null) {
+				final errText = connRes.error != null ? connRes.error.text() : "nil sql.Conn";
+				return Failure('embeddeddolt: pin connection: ${errText}');
+			}
+			final conn:WriteConn = connRes.conn;
+			final inner = try {
+				runPinnedResolveConflictRows(conn, context, resolvedDb, table, keyCol, keys, strategy);
+			} catch (e:haxe.Exception) {
+				conn.closeNative();
+				throw e;
+			};
+			conn.closeNative();
+			Success(inner);
+		});
+
+		return switch outcome {
+			case Failure(err): RowResolveFailed(0, err);
+			case Success(res): res;
+		};
+	}
+
+	/**
+		Concludes a resolved merge with `CALL DOLT_COMMIT('-Am', ?)` (`tolerateEmpty=false`),
+		recomputes `is_blocked` from `preHead`, and verifies `dolt_merge_status.is_merging`
+		is false (`EmbeddedDoltStore.CommitMergeResolution` + `commitMergeResolution`,
+		`cmd/bd/conflicts.go:380-403`).
+	**/
+	public function commitMergeResolution(beadsDir:String, databaseName:String, message:String, preHead:String, readOnly:Bool):StoreResult<Bool> {
+		if (readOnly)
+			return Failure(ERR_READ_ONLY);
+
+		final committed = withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
+			final execRes = database.execNativeContext(context, "CALL DOLT_COMMIT('-Am', ?)", message);
+			if (execRes.error != null)
+				return Failure('commit failed: dolt commit: ${execRes.error.text()}');
+			Success(true);
+		});
+		switch committed {
+			case Failure(err):
+				return Failure(err);
+			case Success(_):
+		}
+
+		switch recomputeBlockedAfterPull(beadsDir, databaseName, preHead) {
+			case Success(_):
+			case Failure(rerr):
+				markBlockedRecomputePendingBestEffort(beadsDir, databaseName, preHead);
+				return Failure('is_blocked recompute failed: ${rerr}');
+		}
+
+		switch readMergeBlockers(beadsDir, databaseName) {
+			case Success(after) if (after.error == null && after.blockers.merging):
+				return Failure("commit did not conclude the merge: dolt still reports a merge in progress; conclude it with `bd dolt commit`");
+			case Success(_) | Failure(_):
+		}
+
+		return Success(true);
+	}
+
+	/**
+		Reports whether the working set has committable uncommitted changes,
+		excluding `dolt_ignore`'d tables (`PendingChangeDetector.HasCommittablePending`,
+		`internal/storage/dolt/store.go:3198-3211`).
+	**/
+	public function hasCommittablePending(beadsDir:String, databaseName:String):StoreResult<Bool> {
+		return withDBConn(beadsDir, databaseName, false, false, false, (database, context) -> {
+			final sql = "SELECT COUNT(*) FROM dolt_status s " + "WHERE NOT EXISTS (" + "SELECT 1 FROM dolt_ignore di " + "WHERE di.ignored = 1 "
+				+ "AND s.table_name LIKE di.pattern" + ")";
+			var queried = database.queryNativeContext(context, sql);
+			if (queried.error != null && isMissingSystemTableError(queried.error))
+				queried = database.queryNativeContext(context, "SELECT COUNT(*) FROM dolt_status");
+			if (queried.error != null)
+				return Failure('failed to check status: ${queried.error.text()}');
+			final rows = queried.rows;
+			var count = 0;
+			if (rows.next()) {
+				final n = new NullInt64();
+				final scanErr = rows.scanNative(n);
+				if (scanErr != null) {
+					rows.closeNative();
+					return Failure('failed to check status: ${scanErr.text()}');
+				}
+				count = nullInt64ToInt(n);
+			}
+			final rowErr = rows.errNative();
+			final closeErr = rows.closeNative();
+			if (rowErr != null)
+				return Failure('failed to check status: ${rowErr.text()}');
+			if (closeErr != null)
+				return Failure('failed to check status: ${closeErr.text()}');
+			Success(count > 0);
+		});
+	}
+
 	// =========================================================================
 	// Pinned-connection Fetch, Merge & SettleMerge (`versioncontrolops`)
 	// =========================================================================
@@ -1290,6 +1497,13 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	}
 
 	static function queryMergeBlockersOnDB(database:WriteDB, context:Context):StoreResult<SyncMergeBlockers> {
+		final res = queryMergeBlockersPartialOnDB(database, context);
+		if (res.error != null)
+			return Failure(res.error);
+		return Success(res.blockers);
+	}
+
+	static function queryMergeBlockersPartialOnDB(database:WriteDB, context:Context):MergeBlockersReadResult {
 		var merging = false;
 		var schemaTables = new Array<String>();
 		var violations = new Array<SyncConstraintViolation>();
@@ -1314,13 +1528,226 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 				errs.push(e);
 		}
 
-		if (errs.length > 0)
-			return Failure(errs.join("\n"));
-		return Success({
-			merging: merging,
-			schemaConflictTables: schemaTables,
-			constraintViolations: violations
-		});
+		return {
+			blockers: {
+				merging: merging,
+				schemaConflictTables: schemaTables,
+				constraintViolations: violations
+			},
+			error: errs.length > 0 ? errs.join("\n") : null
+		};
+	}
+
+	static function getConflictRowsOnDB(database:WriteDB, context:Context, table:String):StoreResult<Array<ParsedConflictRow>> {
+		final tblErr = ConflictResolutionRules.validateConflictTable(table);
+		if (tblErr != null)
+			return Failure(tblErr);
+		final queried = database.queryNativeContext(context, 'SELECT * FROM `dolt_conflicts_${table}`');
+		if (queried.error != null)
+			return Failure('query conflicts for table ${table}: ${queried.error.text()}');
+		final rows = queried.rows;
+		final colsRes = rows.columnsNative();
+		if (colsRes.error != null) {
+			rows.closeNative();
+			return Failure('conflict columns for table ${table}: ${colsRes.error.text()}');
+		}
+		final cols = new Array<String>();
+		final colCount = colsRes.columns.length;
+		for (i in 0...colCount)
+			cols.push(colsRes.columns[i]);
+
+		final out = new Array<ParsedConflictRow>();
+		while (rows.next()) {
+			final holders = [for (_ in 0...colCount) new NullString()];
+			final dests = [for (h in holders) (h : Dynamic)];
+			final scanErr = rows.scanNative(...dests);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('scan conflict row for table ${table}: ${scanErr.text()}');
+			}
+			final vals = new Array<Null<String>>();
+			for (i in 0...colCount) {
+				final h = holders[i];
+				vals.push(h.valid ? normalizeConflictDisplayCell(cols[i], h.string) : null);
+			}
+			out.push(ConflictResolutionRules.buildConflictRow(table, cols, vals));
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('iterate conflicts for table ${table}: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close conflicts for table ${table}: ${closeErr.text()}');
+		return Success(out);
+	}
+
+	static function normalizeConflictDisplayCell(col:String, raw:String):String {
+		final split = DoltRemoteRules.splitConflictColumn(col);
+		if (split == null)
+			return raw;
+		final field = split.field;
+		if (!StringTools.endsWith(field, "_at") && !StringTools.endsWith(field, "_until"))
+			return raw;
+		final parsed = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", raw);
+		if (parsed.value2 != null)
+			return raw;
+		return parsed.value1.utc().format("2006-01-02T15:04:05Z");
+	}
+
+	static function runPinnedResolveConflictRows(conn:WriteConn, context:Context, resolvedDb:String, table:String, keyCol:String, keys:Array<String>,
+			strategy:String):RowResolveOutcome {
+		if (resolvedDb != "") {
+			final used = conn.execNativeContext(context, 'USE `$resolvedDb`');
+			if (used.error != null)
+				return RowResolveFailed(0, 'select database on pinned resolve connection: ${used.error.text()}');
+		}
+		final allowRes = conn.execNativeContext(context, "SET @@dolt_allow_commit_conflicts = 1");
+		if (allowRes.error != null)
+			return RowResolveFailed(0, 'set dolt_allow_commit_conflicts: ${allowRes.error.text()}');
+		final forceRes = conn.execNativeContext(context, "SET @@dolt_force_transaction_commit = 1");
+		if (forceRes.error != null)
+			return RowResolveFailed(0, 'set dolt_force_transaction_commit: ${forceRes.error.text()}');
+
+		var resolved = 0;
+		for (key in keys) {
+			final loaded = loadSingleConflictRowOnConn(conn, context, table, keyCol, key);
+			final rawRow = switch loaded {
+				case Failure(err):
+					return RowResolveFailed(resolved, err);
+				case Success(r):
+					r;
+			};
+			final stepErr = resolveOneConflictRowOnConn(conn, context, table, keyCol, key, strategy, rawRow);
+			if (stepErr != null)
+				return RowResolveFailed(resolved, stepErr);
+			resolved++;
+		}
+		return RowResolveSucceeded(resolved);
+	}
+
+	static function loadSingleConflictRowOnConn(conn:WriteConn, context:Context, table:String, keyCol:String, key:String):StoreResult<ConflictRow> {
+		final q = 'SELECT * FROM `dolt_conflicts_${table}` WHERE `our_${keyCol}` = ? OR `their_${keyCol}` = ?';
+		final queried = conn.queryNativeContext(context, q, key, key);
+		if (queried.error != null)
+			return Failure('query conflict for ${table} ${key}: ${queried.error.text()}');
+		final rows = queried.rows;
+		final colsRes = rows.columnsNative();
+		if (colsRes.error != null) {
+			rows.closeNative();
+			return Failure('conflict columns for table ${table}: ${colsRes.error.text()}');
+		}
+		final cols = new Array<String>();
+		final colCount = colsRes.columns.length;
+		for (i in 0...colCount)
+			cols.push(colsRes.columns[i]);
+
+		if (!rows.next()) {
+			final err = rows.errNative();
+			rows.closeNative();
+			if (err != null)
+				return Failure('query conflict for ${table} ${key}: ${err.text()}');
+			return Failure('no live conflict for ${table} ${key}');
+		}
+		final holders = [for (_ in 0...colCount) new NullString()];
+		final dests = [for (h in holders) (h : Dynamic)];
+		final scanErr = rows.scanNative(...dests);
+		if (scanErr != null) {
+			rows.closeNative();
+			return Failure('scan conflict for ${table} ${key}: ${scanErr.text()}');
+		}
+		final vals = new Array<Null<String>>();
+		for (h in holders)
+			vals.push(h.valid ? h.string : null);
+
+		if (rows.next()) {
+			rows.closeNative();
+			return Failure('multiple conflict rows for ${table} ${key}; resolve the whole table instead');
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('query conflict for ${table} ${key}: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('query conflict for ${table} ${key}: ${closeErr.text()}');
+		return Success({cols: cols, vals: vals});
+	}
+
+	static function resolveOneConflictRowOnConn(conn:WriteConn, context:Context, table:String, keyCol:String, key:String, strategy:String,
+			raw:ConflictRow):Null<String> {
+		final validated = ConflictResolutionRules.validateRowResolveModifyModify(table, keyCol, key, strategy, raw);
+		final plan = switch validated {
+			case RowResolveRefused(msg):
+				return msg;
+			case RowResolveValid(ourKey, theirCols, theirVals):
+				{ourKey: ourKey, theirCols: theirCols, theirVals: theirVals};
+		};
+
+		if (strategy == ConflictResolutionRules.STRATEGY_THEIRS) {
+			final sets = new Array<String>();
+			final args = new Array<Dynamic>();
+			for (i in 0...plan.theirCols.length) {
+				sets.push('`${plan.theirCols[i]}` = ?');
+				final v = plan.theirVals[i];
+				args.push(v == null ? (null : Dynamic) : (v : Dynamic));
+			}
+			args.push(plan.ourKey);
+			final stmt = 'UPDATE `${table}` SET ${sets.join(", ")} WHERE `${keyCol}` = ?';
+			final execRes = conn.execNativeContext(context, stmt, ...args);
+			if (execRes.error != null)
+				return 'apply their values for ${table} ${key}: ${execRes.error.text()}';
+			final ra = execRes.result != null ? execRes.result.rowsAffected() : null;
+			final zeroOrErr = ra == null || ra.error != null || StrconvPkg.formatInt(ra.value, 10) == "0";
+			if (zeroOrErr) {
+				switch conflictTargetStillPresentOnConn(conn, context, table, keyCol, plan.ourKey) {
+					case Failure(err):
+						return 'confirm ${table} ${key} still exists after writing their values: ${err}';
+					case Success(false):
+						return 'their values for ${table} ${key} matched no row (was it deleted concurrently?); conflict left unresolved';
+					case Success(true):
+				}
+			}
+		}
+
+		final delStmt = 'DELETE FROM `dolt_conflicts_${table}` WHERE `our_${keyCol}` = ?';
+		final delRes = conn.execNativeContext(context, delStmt, plan.ourKey);
+		if (delRes.error != null)
+			return 'clear conflict for ${table} ${key}: ${delRes.error.text()}';
+		if (delRes.result != null) {
+			final ra = delRes.result.rowsAffected();
+			if (ra.error == null && StrconvPkg.formatInt(ra.value, 10) == "0")
+				return 'conflict for ${table} ${key} was not cleared (no conflict row deleted)';
+		}
+		return null;
+	}
+
+	static function conflictTargetStillPresentOnConn(conn:WriteConn, context:Context, table:String, keyCol:String, key:String):StoreResult<Bool> {
+		final tblErr = ConflictResolutionRules.validateConflictTable(table);
+		if (tblErr != null)
+			return Failure(tblErr);
+		final colErr = ConflictResolutionRules.validateConflictTable(keyCol);
+		if (colErr != null)
+			return Failure(colErr);
+		final queried = conn.queryNativeContext(context, 'SELECT COUNT(*) FROM `${table}` WHERE `${keyCol}` = ?', key);
+		if (queried.error != null)
+			return Failure(queried.error.text());
+		final rows = queried.rows;
+		var count = 0;
+		if (rows.next()) {
+			final n = new NullInt64();
+			final scanErr = rows.scanNative(n);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure(scanErr.text());
+			}
+			count = nullInt64ToInt(n);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure(rowErr.text());
+		if (closeErr != null)
+			return Failure(closeErr.text());
+		return Success(count > 0);
 	}
 
 	static function queryMergeInProgressOnDB(database:WriteDB, context:Context):StoreResult<Bool> {

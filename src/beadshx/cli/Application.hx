@@ -289,6 +289,7 @@ import beadshx.cli.BackupView.backupRemoveHelp;
 import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupStatusHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
+import beadshx.cli.ConflictsView;
 import beadshx.cli.DoltView;
 import beadshx.cli.SyncView;
 import beadshx.cli.BackupView.extractUsageSection;
@@ -1025,16 +1026,18 @@ final class Application {
 	/** Upstream isReadOnlyCommand (cmd/bd/main.go:155-179): the command is in readOnlyCommands by cobra's leaf name. */
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
-			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | Context | LabelList |
-				HooksList | EventsTail | EventsExport | Export | TodoList | Backup | DoltShow | DoltRemoteList | Duplicates: true;
+			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | ConflictsList |
+				ConflictsShow | Context | LabelList | HooksList | EventsTail | EventsExport | Export | TodoList | Backup | DoltShow | DoltRemoteList |
+				Duplicates: true;
 			case RootHelp | Admin | AdminCleanup | AdminCompact | AdminReset | Assign | Version | Where | Info | Status | Stale | Orphans | Children |
 				Create | Defer | FindDuplicates | Close | Priority | Reclaim | Rename | RenamePrefix | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate |
 				DepBlocks | DepCycles | DepTree | Diff | Doctor | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init |
 				Bootstrap | Branch | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Dolt | DoltCleanDatabases | DoltRemote |
-				DoltRemoteAdd | DoltRemoteRemove | DoltCommit | DoltPush | DoltPull | DoltStatus | Types | Statuses | Sync | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit |
-				RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc | Vc | VcCommit | VcMerge | VcStatus |
-				Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic | EpicStatus | EpicCloseEligible: false;
+				DoltRemoteAdd | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush | DoltPull | DoltStatus | Types | Statuses | Sync | Config |
+				ConfigGet | ConfigValidate | ConfigDrift | Conflicts | ConflictsResolve | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note |
+				Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer | Update | Purge | Prune | Compact | Gc |
+				Vc | VcCommit | VcMerge | VcStatus | Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic | EpicStatus |
+				EpicCloseEligible: false;
 		};
 	}
 
@@ -1067,14 +1070,15 @@ final class Application {
 		return switch command {
 			case AdminCleanup | AdminCompact | AdminReset | Assign | Info | Ping | Status | Count | Create | Defer | Duplicates | FindDuplicates | Ready |
 				Priority | Reclaim | Rename | RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Branch | Comments | CommentsAdd | History |
-				BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList |
-				DoltRemoteRemove | EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo |
-				TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | VcStatus | VcCommit | VcMerge | Types | Statuses | Sync | ConfigGet |
-				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact | Gc |
-				Snapshot | Delete | Duplicate | Supersede | Link | Promote | EpicStatus | EpicCloseEligible: true;
-			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Doctor | Dolt | DoltCleanDatabases | DoltRemote | DoltShow |
-				DoltStatus | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap | Backup | Prime | Rules | Epic | Vc: false;
+				DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Branch | Comments | CommentsAdd |
+				ConflictsList | ConflictsShow | ConflictsResolve | History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
+				DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | EventsTail | EventsExport |
+				LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer |
+				Update | VcStatus | VcCommit | VcMerge | Types | Statuses | Sync | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift |
+				Export | Import | RulesAudit | RulesCompact | Purge | Prune | Compact | Gc | Snapshot | Delete | Duplicate | Supersede | Link | Promote |
+				EpicStatus | EpicCloseEligible: true;
+			case RootHelp | Admin | Version | Where | Label | Events | Config | Conflicts | Context | Doctor | Dolt | DoltCleanDatabases | DoltRemote |
+				DoltShow | DoltStatus | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init | Bootstrap | Backup | Prime | Rules | Epic | Vc: false;
 		};
 	}
 
@@ -1153,6 +1157,7 @@ final class Application {
 			case DoltRemoteAdd: "add";
 			case DoltRemoteList: "list";
 			case DoltRemoteRemove: "remove";
+			case DoltRemoteResetData: "reset-data";
 			case DoltCommit: "commit";
 			case DoltPush: "push";
 			case DoltPull: "pull";
@@ -1171,6 +1176,10 @@ final class Application {
 			case ConfigShow: "show";
 			case ConfigValidate: "validate";
 			case ConfigDrift: "drift";
+			case Conflicts: "conflicts";
+			case ConflictsList: "list";
+			case ConflictsShow: "show";
+			case ConflictsResolve: "resolve";
 			case Context: "context";
 			case Label: "label";
 			case LabelAdd: "add";
@@ -1237,6 +1246,7 @@ final class Application {
 			case DoltRemoteAdd: "dolt remote add";
 			case DoltRemoteList: "dolt remote list";
 			case DoltRemoteRemove: "dolt remote remove";
+			case DoltRemoteResetData: "dolt remote reset-data";
 			case DoltCommit: "dolt commit";
 			case DoltPush: "dolt push";
 			case DoltPull: "dolt pull";
@@ -1249,6 +1259,9 @@ final class Application {
 			case ConfigShow: "config show";
 			case ConfigValidate: "config validate";
 			case ConfigDrift: "config drift";
+			case ConflictsList: "conflicts list";
+			case ConflictsShow: "conflicts show";
+			case ConflictsResolve: "conflicts resolve";
 			case LabelAdd: "label add";
 			case LabelRemove: "label remove";
 			case LabelList: "label list";
@@ -1268,8 +1281,8 @@ final class Application {
 			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Diff | Doctor | Dolt | Duplicates | FindDuplicates | Ready | Priority |
 				Reclaim | Rename | RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | Delete | Duplicate | Supersede | Link |
 				Promote | Epic | Graph | Blocked | Bootstrap | Branch | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types |
-				Statuses | Sync | Config | Context | Label | List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Purge | Prune |
-				Compact | Gc | Vc | Snapshot | RootHelp | Version | Where:
+				Statuses | Sync | Config | Conflicts | Context | Label | List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update |
+				Purge | Prune | Compact | Gc | Vc | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1427,11 +1440,12 @@ final class Application {
 			case Show:
 				runShow(invocation);
 			case Admin | AdminCleanup | AdminCompact | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus |
-				Bootstrap | Branch | Compact | Context | Defer | Delete | Diff | Doctor | Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd |
-				DoltRemoteList | DoltRemoteRemove | DoltCommit | DoltPush | DoltPull | DoltShow | DoltStatus | Duplicate | Duplicates | Epic |
-				EpicCloseEligible | EpicStatus | Export | FindDuplicates | Gc | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init |
-				Link | Note | Prime | Priority | Promote | Prune | Purge | Quick | Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact |
-				Supersede | Sync | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Vc | VcCommit | VcMerge | VcStatus:
+				Bootstrap | Branch | Compact | Conflicts | ConflictsList | ConflictsShow | ConflictsResolve | Context | Defer | Delete | Diff | Doctor |
+				Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush |
+				DoltPull | DoltShow | DoltStatus | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export | FindDuplicates | Gc | Hooks |
+				HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Link | Note | Prime | Priority | Promote | Prune | Purge | Quick |
+				Reclaim | Rename | RenamePrefix | Rules | RulesAudit | RulesCompact | Supersede | Sync | Todo | TodoAdd | TodoList | TodoDone | Unclaim |
+				Undefer | Vc | VcCommit | VcMerge | VcStatus:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -11615,6 +11629,7 @@ final class Application {
 			case DoltRemoteAdd: DoltView.doltRemoteAddHelp(upstreamGlobalFlags());
 			case DoltRemoteList: DoltView.doltRemoteListHelp(upstreamGlobalFlags());
 			case DoltRemoteRemove: DoltView.doltRemoteRemoveHelp(upstreamGlobalFlags());
+			case DoltRemoteResetData: DoltView.doltRemoteResetDataHelp(upstreamGlobalFlags());
 			case DoltCommit: DoltView.doltCommitHelp(upstreamGlobalFlags());
 			case DoltPush: DoltView.doltPushHelp(upstreamGlobalFlags());
 			case DoltPull: DoltView.doltPullHelp(upstreamGlobalFlags());
@@ -11634,6 +11649,10 @@ final class Application {
 			case ConfigShow: configShowHelp(upstreamGlobalFlags());
 			case ConfigValidate: configValidateHelp(upstreamGlobalFlags());
 			case ConfigDrift: configDriftHelp(upstreamGlobalFlags());
+			case Conflicts: ConflictsView.conflictsGroupHelp(upstreamGlobalFlags());
+			case ConflictsList: ConflictsView.conflictsListHelp(upstreamGlobalFlags());
+			case ConflictsShow: ConflictsView.conflictsShowHelp(upstreamGlobalFlags());
+			case ConflictsResolve: ConflictsView.conflictsResolveHelp(upstreamGlobalFlags());
 			case Context: contextHelp(upstreamGlobalFlags());
 			case Prime: primeHelp(upstreamGlobalFlags());
 			case Rules: rulesGroupHelp(upstreamGlobalFlags());

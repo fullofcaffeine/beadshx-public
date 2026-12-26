@@ -3,6 +3,10 @@ import beadshx.cli.CommandRegistry.OWNED_COMMANDS;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DoltView;
 import beadshx.cli.VcView;
+import beadshx.remote.ConflictResolutionRules.ConflictTableEntry;
+import beadshx.remote.ConflictResolutionRules.MergeBlockersReadResult;
+import beadshx.remote.ConflictResolutionRules.ParsedConflictRow;
+import beadshx.remote.ConflictResolutionRules.RowResolveOutcome;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 import beadshx.remote.VcRules;
@@ -79,6 +83,28 @@ private final class StubVcRemoteStore implements DoltRemoteStorePort {
 	public function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
 			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>>
 		return Success([]);
+
+	public function listConflictTableKeys(beadsDir:String, databaseName:String):StoreResult<Array<ConflictTableEntry>>
+		return Success([]);
+
+	public function getConflictRows(beadsDir:String, databaseName:String, table:String):StoreResult<Array<ParsedConflictRow>>
+		return Success([]);
+
+	public function readMergeBlockers(beadsDir:String, databaseName:String):StoreResult<MergeBlockersReadResult>
+		return Success({blockers: {merging: false, schemaConflictTables: [], constraintViolations: []}, error: null});
+
+	public function resolveConflictsTable(beadsDir:String, databaseName:String, table:String, strategy:String, readOnly:Bool):StoreResult<Bool>
+		return Success(true);
+
+	public function resolveConflictRows(beadsDir:String, databaseName:String, table:String, keys:Array<String>, strategy:String,
+			readOnly:Bool):RowResolveOutcome
+		return RowResolveSucceeded(0);
+
+	public function commitMergeResolution(beadsDir:String, databaseName:String, message:String, preHead:String, readOnly:Bool):StoreResult<Bool>
+		return Success(true);
+
+	public function hasCommittablePending(beadsDir:String, databaseName:String):StoreResult<Bool>
+		return Success(false);
 }
 
 /**

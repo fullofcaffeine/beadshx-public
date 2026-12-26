@@ -73,6 +73,7 @@ enum Command {
 	DoltRemoteAdd;
 	DoltRemoteList;
 	DoltRemoteRemove;
+	DoltRemoteResetData;
 	DoltCommit;
 	DoltPush;
 	DoltPull;
@@ -91,6 +92,10 @@ enum Command {
 	ConfigShow;
 	ConfigValidate;
 	ConfigDrift;
+	Conflicts;
+	ConflictsList;
+	ConflictsShow;
+	ConflictsResolve;
 	Context;
 	Label;
 	LabelAdd;

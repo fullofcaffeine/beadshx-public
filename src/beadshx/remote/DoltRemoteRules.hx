@@ -114,6 +114,46 @@ enum SchemaMigrationConflictDecision {
 }
 
 /**
+	Classification of how `bd dolt remote reset-data` replaces a remote's data
+	plane (`resetDataKind`, `cmd/bd/dolt_remote_reset_data.go:32-47`).
+**/
+enum ResetDataKind {
+	/** Delete Dolt data refs on the git remote, then force-push to rebuild a fresh store. */
+	ResetDataGitBacked;
+
+	/** Clear the native Dolt file-store directory (verified by `manifest`), then force-push. */
+	ResetDataFileStore;
+
+	/** File target is missing or empty; force-push alone rebuilds it. */
+	ResetDataFileAbsent;
+
+	/** Cloud or hosted remote whose contents `bd` cannot clear safely. */
+	ResetDataUnsupported;
+}
+
+/**
+	Pure filesystem probe observation passed to `DoltRemoteRules.classifyResetDataRemotePure`
+	so directory classification can be unit-tested without filesystem I/O.
+**/
+enum ResetDataDirProbe {
+	DirNotExist;
+	DirEmpty;
+	DirBareGitRepo;
+	DirDoltFileStore;
+	DirUnrecognized;
+	DirReadError(message:String);
+}
+
+/**
+	Outcome of classifying a Dolt remote URL for `bd dolt remote reset-data`
+	(`classifyResetDataRemote`, `cmd/bd/dolt_remote_reset_data.go:57-82`).
+**/
+enum ResetDataClassifyResult {
+	ResetDataClassified(kind:ResetDataKind, filePath:Null<String>);
+	ResetDataClassifyError(message:String);
+}
+
+/**
 	Parsed UTC timestamp comparable at nanosecond resolution without platform `Date`
 	limits (`versioncontrolops/automerge.go:240-267`).
 **/
@@ -203,6 +243,12 @@ final class DoltRemoteRules {
 
 	/** `GIT_CONFIG_PARAMETERS` token that neutralizes user/global/repo hooks during remote ops (`internal/githooksenv/githooksenv.go:18`). */
 	public static inline final NO_HOOKS_PARAM = "'core.hooksPath='";
+
+	/** Ref anchoring a git-backed Dolt remote's data plane (`cmd/bd/dolt_remote_reset_data.go:26`). */
+	public static inline final GIT_DOLT_DATA_REF = "refs/dolt/data";
+
+	/** Info-branch ref anchoring a git-backed Dolt remote's metadata (`cmd/bd/dolt_remote_reset_data.go:27`). */
+	public static inline final GIT_DOLT_INFO_REF = "refs/heads/__dolt_remote_info__";
 
 	/** Config key prefix for `bd remember` convergent memory keys (`kvkeys.MemoryConfigKeyPrefix`). */
 	public static inline final MEMORY_CONFIG_KEY_PREFIX = "kv.memory.";
@@ -1403,6 +1449,103 @@ final class DoltRemoteRules {
 			second: second,
 			nanos: nanos
 		};
+	}
+
+	/**
+		Reports whether `url` uses SSH transport (`doltutil.IsSSHURL`,
+		`internal/storage/doltutil/remotes.go:65-69`).
+	**/
+	public static function isSshUrl(url:String):Bool {
+		return StringTools.startsWith(url, "git+ssh://") || StringTools.startsWith(url, "ssh://") || StringTools.startsWith(url, "git@");
+	}
+
+	/**
+		Reports whether `url` uses the git wire protocol (`doltutil.IsGitProtocolURL`,
+		`internal/storage/doltutil/remotes.go:74-80`).
+	**/
+	public static function isGitProtocolUrl(url:String):Bool {
+		return isSshUrl(url)
+			|| StringTools.startsWith(url, "git+https://")
+			|| StringTools.startsWith(url, "git+http://")
+			|| StringTools.startsWith(url, "git+file://")
+			|| StringTools.startsWith(url, "git://");
+	}
+
+	/**
+		Extracts the local filesystem path from a `file://` URL or bare absolute path,
+		or returns `null` when `url` is not file-backed (`resetDataFilePath`,
+		`cmd/bd/dolt_remote_reset_data.go:86-94`).
+	**/
+	public static function resetDataFilePath(url:String):Null<String> {
+		if (StringTools.startsWith(url, "file://"))
+			return url.substr(7);
+		if (StringTools.startsWith(url, "/") || isWindowsDrivePath(url))
+			return url;
+		return null;
+	}
+
+	/**
+		Converts a Dolt git-protocol remote URL to the URL accepted by the `git` CLI
+		(`resetDataGitURL`, `cmd/bd/dolt_remote_reset_data.go:108-116`).
+	**/
+	public static function resetDataGitUrl(url:String):String {
+		if (StringTools.startsWith(url, "git+"))
+			return url.substr(4);
+		final path = resetDataFilePath(url);
+		if (path != null && !StringTools.startsWith(url, "file://"))
+			return "file://" + path;
+		return url;
+	}
+
+	/**
+		Classifies how `bd dolt remote reset-data` should reset `url` using an
+		injected directory probe (`classifyResetDataRemote`,
+		`cmd/bd/dolt_remote_reset_data.go:57-82`).
+
+		Refuses non-empty local directories that are neither a bare git repository
+		nor a Dolt file store (containing `manifest`) so unrelated directories can
+		never be cleared.
+	**/
+	public static function classifyResetDataRemotePure(url:String, probeDir:String->ResetDataDirProbe):ResetDataClassifyResult {
+		if (isGitProtocolUrl(url))
+			return ResetDataClassified(ResetDataGitBacked, null);
+		final path = resetDataFilePath(url);
+		if (path == null)
+			return ResetDataClassified(ResetDataUnsupported, null);
+		return switch probeDir(path) {
+			case DirNotExist | DirEmpty:
+				ResetDataClassified(ResetDataFileAbsent, path);
+			case DirBareGitRepo:
+				ResetDataClassified(ResetDataGitBacked, path);
+			case DirDoltFileStore:
+				ResetDataClassified(ResetDataFileStore, path);
+			case DirReadError(message):
+				ResetDataClassifyError('inspecting remote target ${path}: ${message}');
+			case DirUnrecognized:
+				ResetDataClassifyError('remote target ${path} is non-empty but is neither a bare git repository nor a Dolt file store (no manifest); refusing to clear it');
+		};
+	}
+
+	/**
+		Parses `git ls-remote <url> refs/dolt/data refs/heads/__dolt_remote_info__`
+		output into the list of present ref names (`lsRemoteDoltDataRefs`,
+		`cmd/bd/dolt_remote_reset_data.go:128-135`).
+	**/
+	public static function parseLsRemoteRefsOutput(output:String):Array<String> {
+		final refs = new Array<String>();
+		final trimmed = trimSpace(output);
+		if (trimmed == "")
+			return refs;
+		final ws = ~/[ \t\r]+/;
+		for (line in trimmed.split("\n")) {
+			final cleanLine = trimSpace(line);
+			if (cleanLine == "")
+				continue;
+			final fields = ws.split(cleanLine);
+			if (fields.length == 2 && fields[1] != "")
+				refs.push(fields[1]);
+		}
+		return refs;
 	}
 
 	static function daysInMonth(year:Int, month:Int):Int {

@@ -8,11 +8,14 @@ import beadshx.cli.OutputMode;
 import beadshx.config.LayeredConfig;
 import beadshx.config.LayeredConfig.goQuote;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
+import beadshx.diagnostic.Diagnostic.commandOwnedError;
 import beadshx.diagnostic.Diagnostic.handleError;
 import beadshx.diagnostic.DiagnosticCode;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.AdoptDecision;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
+import beadshx.remote.DoltRemoteRules.ResetDataClassifyResult;
+import beadshx.remote.DoltRemoteRules.ResetDataKind;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DoltRemoteRuntime;
 import beadshx.store.DoltRemoteStoreAccess;
@@ -41,8 +44,8 @@ final class DoltCommand implements CommandGroupSpec {
 	/** Reports whether `command` belongs to the `dolt` command group. */
 	public function handles(command:Command):Bool {
 		return switch command {
-			case Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltCommit | DoltPush | DoltPull | DoltShow |
-				DoltStatus: true;
+			case Dolt | DoltCleanDatabases | DoltRemote | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush |
+				DoltPull | DoltShow | DoltStatus: true;
 			case _: false;
 		};
 	}
@@ -50,7 +53,7 @@ final class DoltCommand implements CommandGroupSpec {
 	/**
 		Dispatches `bd dolt` group help, no-DB diagnostics (`show`, `status`,
 		`clean-databases`), or store-opening version-control/remote subcommands
-		(`commit`, `push`, `pull`, `remote add/list/remove`).
+		(`commit`, `push`, `pull`, `remote add/list/remove/reset-data`).
 	**/
 	public function run(ctx:CommandContext, invocation:Invocation):Int {
 		return switch invocation.command {
@@ -66,7 +69,7 @@ final class DoltCommand implements CommandGroupSpec {
 				runShow(ctx, invocation);
 			case DoltStatus:
 				runStatus(ctx, invocation);
-			case DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove:
+			case DoltCommit | DoltPush | DoltPull | DoltRemoteAdd | DoltRemoteList | DoltRemoteRemove | DoltRemoteResetData:
 				runWithStore(ctx, invocation);
 			case _:
 				1;
@@ -81,7 +84,7 @@ final class DoltCommand implements CommandGroupSpec {
 	function runShow(ctx:CommandContext, invocation:Invocation):Int {
 		final beadsDir = DoltRemoteRuntime.resolveDoltBeadsDir(invocation.directory);
 		if (beadsDir == "")
-			return ctx.runFailure(invocation.output, handleError(WorkspaceNotFound, CauseMessage("no beads database found")));
+			return ctx.runFailure(invocation.output, handleError(NotFoundWorkspace, CauseMessage("no beads database found")));
 
 		final meta = switch DoltRemoteRuntime.loadWorkspaceMetadata(beadsDir) {
 			case Failure(err):
@@ -129,7 +132,7 @@ final class DoltCommand implements CommandGroupSpec {
 	function runStatus(ctx:CommandContext, invocation:Invocation):Int {
 		final beadsDir = DoltRemoteRuntime.resolveDoltBeadsDir(invocation.directory);
 		if (beadsDir == "")
-			return ctx.runFailure(invocation.output, handleError(WorkspaceNotFound, CauseMessage("no beads database found")));
+			return ctx.runFailure(invocation.output, handleError(NotFoundWorkspace, CauseMessage("no beads database found")));
 
 		final meta = switch DoltRemoteRuntime.loadWorkspaceMetadata(beadsDir) {
 			case Failure(err):
@@ -222,6 +225,7 @@ final class DoltCommand implements CommandGroupSpec {
 				case DoltRemoteAdd: runRemoteAdd(ctx, invocation, location);
 				case DoltRemoteList: runRemoteList(ctx, invocation, location);
 				case DoltRemoteRemove: runRemoteRemove(ctx, invocation, location);
+				case DoltRemoteResetData: runRemoteResetData(ctx, invocation, location);
 				case _: 1;
 			}
 		});
@@ -535,6 +539,148 @@ final class DoltCommand implements CommandGroupSpec {
 
 		ctx.output.writeStdout(DoltView.renderDoltRemoteRemoveHuman(name));
 		return 0;
+	}
+
+	/**
+		Executes `bd dolt remote reset-data <name> [-y|--yes]`
+		(`cmd/bd/dolt_remote_reset_data.go:223-354`).
+	**/
+	function runRemoteResetData(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
+		final config = LayeredConfig.forWorkspace(location.path);
+
+		// 1. Check strict readonly first (`CheckReadonly("dolt remote reset-data")`).
+		if (ctx.strictReadonly(invocation, config))
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt remote reset-data", true));
+
+		final name = invocation.doltReq.remoteName;
+
+		// 2. Refuse proxied-server mode.
+		if (location.proxiedServer) {
+			return ctx.runFailure(invocation.output,
+				ctx.untypedErrorRespectJson("bd dolt remote reset-data is not supported over a proxied bd server; run it from the workspace that hosts the Dolt database"));
+		}
+
+		// 3. Refuse when `dolt.local-only=true` (stderr text even in JSON mode, exit 1).
+		if (config.getBool("dolt.local-only")) {
+			ctx.output.writeStderr(DoltView.renderRemoteResetDataLocalOnlyError());
+			return 1;
+		}
+
+		if (ctx.opensServerStore(location))
+			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(DoltView.DOLT_SERVER_ROUTE_UNAVAILABLE));
+
+		ctx.checkStoreSchema();
+		final databaseName = selectedDatabaseName(invocation, location);
+
+		// 4. Verify the named remote is configured in `dolt_remotes`.
+		final remotes = switch DoltRemoteStoreAccess.listRemotes(location.path, databaseName) {
+			case Failure(err):
+				return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage('listing remotes: ${err}')));
+			case Success(list):
+				list;
+		};
+		final url = findRemoteUrl(remotes, name);
+		if (url == "") {
+			return runStderrErrorWithHint(ctx, invocation, UsageInvalidArguments, 'remote ${goQuote(name)} is not configured',
+				"Use 'bd dolt remote list' to see configured remotes.");
+		}
+
+		// 5. Refuse dirty working sets (`HasCommittablePending`) so uncommitted edits are never dropped.
+		switch DoltRemoteStoreAccess.hasCommittablePending(location.path, databaseName) {
+			case Failure(err):
+				return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage('checking working set: ${err}')));
+			case Success(true):
+				return runStderrErrorWithHint(ctx, invocation, UsageInvalidArguments, "working set has uncommitted changes; refusing to reset remote data",
+					"Run 'bd dolt commit' first — the rebuilt remote holds exactly HEAD.");
+			case Success(false):
+		}
+
+		// 6. Classify the remote URL (git-backed, native file store, absent file dir, or unsupported cloud).
+		final classified = switch DoltRemoteRuntime.classifyResetDataRemote(url) {
+			case ResetDataClassifyError(err):
+				return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(err)));
+			case ResetDataClassified(ResetDataUnsupported, _):
+				return runStderrErrorWithHint(ctx, invocation, UsageInvalidArguments, 'cannot clear stored data on remote ${goQuote(name)} (${url})',
+					'Replace the remote with a fresh URL or prefix instead:\n'
+					+ '  bd dolt remote remove ${name}\n'
+					+ '  bd dolt remote add ${name} <fresh-url>\n'
+					+ '  bd dolt push --force');
+			case ResetDataClassified(kind, filePath):
+				{kind: kind, filePath: filePath};
+		};
+
+		// 7. Fail-closed confirmation unless `--yes`/`-y` is set.
+		if (!invocation.doltReq.yes) {
+			if (!InitRunner.isStdinTerminal() || invocation.output == Json) {
+				return runStderrErrorWithHint(ctx, invocation, UsageInvalidArguments,
+					'reset-data replaces all Dolt data stored on remote ${goQuote(name)} (${url})', "Re-run with --yes to confirm.");
+			}
+			ctx.output.writeStdout(DoltView.renderRemoteResetDataConfirmPrompt(name, url));
+			final response = InitRunner.readInteractiveLine();
+			if (!DoltRemoteRules.isAffirmativePromptResponse(response)) {
+				ctx.output.writeStdout("Canceled.\n");
+				return 0;
+			}
+		}
+
+		// 8. Clear the remote's data plane according to its kind.
+		var deletedRefs = new Array<String>();
+		var clearedStore = false;
+		switch classified.kind {
+			case ResetDataGitBacked:
+				final gitUrl = DoltRemoteRules.resetDataGitUrl(url);
+				final refs = switch DoltRemoteRuntime.lsRemoteDoltDataRefs(gitUrl) {
+					case Failure(err):
+						return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage(err)));
+					case Success(list):
+						list;
+				};
+				if (refs.length == 0) {
+					ctx.output.writeStdout("No Dolt data refs found on the remote (already reset?); pushing fresh store.\n");
+				} else {
+					switch DoltRemoteRuntime.deleteGitDoltDataRefs(gitUrl, refs) {
+						case Failure(err):
+							return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage(err)));
+						case Success(_):
+					}
+					deletedRefs = refs;
+					ctx.output.writeStdout('Deleted ${refs.join(", ")} on ${gitUrl}\n');
+				}
+			case ResetDataFileStore:
+				final path = classified.filePath != null ? classified.filePath : "";
+				switch DoltRemoteRuntime.clearDoltFileStore(path) {
+					case Failure(err):
+						return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage(err)));
+					case Success(_):
+				}
+				clearedStore = true;
+				ctx.output.writeStdout('Cleared remote store ${path}\n');
+			case ResetDataFileAbsent:
+				ctx.output.writeStdout("Remote store is empty or absent; pushing fresh store.\n");
+			case ResetDataUnsupported:
+		}
+
+		// 9. Rebuild the remote store by force-pushing local HEAD.
+		ctx.output.writeStdout('Force-pushing to remote ${goQuote(name)}...\n');
+		switch DoltRemoteStoreAccess.push(location.path, databaseName, name, true, false) {
+			case Failure(perr):
+				return ctx.runFailure(invocation.output,
+					handleError(StorageOpenFailed,
+						CauseMessage('push after reset failed (the remote\'s data refs were already removed — re-run \'bd dolt push --force --remote ${name}\' once the cause is fixed): ${perr}')));
+			case Success(_):
+		}
+
+		if (invocation.output == Json) {
+			return ctx.writeRenderedJsonStdout(Success(DoltView.renderDoltRemoteResetDataJson(name, url, deletedRefs, clearedStore)));
+		}
+		ctx.output.writeStdout(DoltView.renderRemoteResetDataCompleteHuman(name));
+		return 0;
+	}
+
+	function runStderrErrorWithHint(ctx:CommandContext, invocation:Invocation, code:DiagnosticCode, message:String, hint:String):Int {
+		final human = DoltView.renderStderrErrorWithHintHuman(message, hint);
+		final json = DoltView.renderStderrErrorWithHintJson(message, hint, ctx.output.usesJsonEnvelope());
+		return ctx.runFailure(invocation.output, commandOwnedError(code, CauseMessage(message), human, json));
 	}
 
 	// =========================================================================

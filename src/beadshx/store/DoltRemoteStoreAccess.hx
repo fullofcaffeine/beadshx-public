@@ -1,5 +1,9 @@
 package beadshx.store;
 
+import beadshx.remote.ConflictResolutionRules.ConflictTableEntry;
+import beadshx.remote.ConflictResolutionRules.MergeBlockersReadResult;
+import beadshx.remote.ConflictResolutionRules.ParsedConflictRow;
+import beadshx.remote.ConflictResolutionRules.RowResolveOutcome;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
 import beadshx.remote.VcRules.DiffEntry;
@@ -118,6 +122,42 @@ final class DoltRemoteStoreAccess {
 			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
 		return implementation.mergeBranchWithStrategy(beadsDir, databaseName, branch, strategy, readOnly);
 	}
+
+	/** Lists live conflicted tables and their best-effort row keys (`bd conflicts list`). */
+	public static function listConflictTableKeys(beadsDir:String, databaseName:String):StoreResult<Array<ConflictTableEntry>> {
+		return implementation.listConflictTableKeys(beadsDir, databaseName);
+	}
+
+	/** Reads structured field-by-field live conflicted rows for `table` (`bd conflicts show`). */
+	public static function getConflictRows(beadsDir:String, databaseName:String, table:String):StoreResult<Array<ParsedConflictRow>> {
+		return implementation.getConflictRows(beadsDir, databaseName, table);
+	}
+
+	/** Reads merge blockers preserving partial results alongside any diagnostic read error. */
+	public static function readMergeBlockers(beadsDir:String, databaseName:String):StoreResult<MergeBlockersReadResult> {
+		return implementation.readMergeBlockers(beadsDir, databaseName);
+	}
+
+	/** Resolves all live conflicts in `table` wholesale with `strategy` (`ours|theirs`). */
+	public static function resolveConflictsTable(beadsDir:String, databaseName:String, table:String, strategy:String, readOnly:Bool):StoreResult<Bool> {
+		return implementation.resolveConflictsTable(beadsDir, databaseName, table, strategy, readOnly);
+	}
+
+	/** Resolves named modify/modify conflict rows in `table` on a pinned session. */
+	public static function resolveConflictRows(beadsDir:String, databaseName:String, table:String, keys:Array<String>, strategy:String,
+			readOnly:Bool):RowResolveOutcome {
+		return implementation.resolveConflictRows(beadsDir, databaseName, table, keys, strategy, readOnly);
+	}
+
+	/** Concludes a resolved merge, recomputes `is_blocked`, and verifies the merge closed. */
+	public static function commitMergeResolution(beadsDir:String, databaseName:String, message:String, preHead:String, readOnly:Bool):StoreResult<Bool> {
+		return implementation.commitMergeResolution(beadsDir, databaseName, message, preHead, readOnly);
+	}
+
+	/** Reports whether the working set has committable pending changes outside `dolt_ignore`. */
+	public static function hasCommittablePending(beadsDir:String, databaseName:String):StoreResult<Bool> {
+		return implementation.hasCommittablePending(beadsDir, databaseName);
+	}
 }
 
 private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
@@ -193,6 +233,35 @@ private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
 
 	public function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
 			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function listConflictTableKeys(beadsDir:String, databaseName:String):StoreResult<Array<ConflictTableEntry>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function getConflictRows(beadsDir:String, databaseName:String, table:String):StoreResult<Array<ParsedConflictRow>> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function readMergeBlockers(beadsDir:String, databaseName:String):StoreResult<MergeBlockersReadResult> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function resolveConflictsTable(beadsDir:String, databaseName:String, table:String, strategy:String, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function resolveConflictRows(beadsDir:String, databaseName:String, table:String, keys:Array<String>, strategy:String,
+			readOnly:Bool):RowResolveOutcome {
+		return RowResolveFailed(0, NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function commitMergeResolution(beadsDir:String, databaseName:String, message:String, preHead:String, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function hasCommittablePending(beadsDir:String, databaseName:String):StoreResult<Bool> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 }

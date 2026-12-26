@@ -14,6 +14,7 @@ final class DomainCommandRouter {
 	static final GROUPS:Array<CommandGroupSpec> = [
 		new BackupCommand(),
 		new BootstrapCommand(),
+		new ConflictsCommand(),
 		new ContextCommand(),
 		new DeleteCommand(),
 		new DoctorCommand(),
