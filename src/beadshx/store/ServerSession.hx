@@ -4,6 +4,7 @@ import beadshx.config.LayeredConfig;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.database.sql.DB;
+import beadshx.nativeextern.database.sql.NullInt64;
 import beadshx.nativeextern.database.sql.NullString;
 import beadshx.nativeextern.database.sql.SqlPkg;
 import beadshx.nativeextern.database.sql.Tx;
@@ -18,6 +19,16 @@ import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.DatabaseErrors.isDatabaseNotFound;
+import beadshx.store.DatabaseErrors.isTableNotExist;
+import beadshx.store.SchemaSkew.SchemaCursorRead;
+import beadshx.store.SchemaSkew.SchemaSkewAbort;
+import beadshx.store.SchemaSkew.SchemaSkewChecks;
+import beadshx.store.SchemaSkew.SchemaSkewRefusal;
+import beadshx.store.SchemaSkew.checkForwardDriftCursor;
+import beadshx.store.SchemaSkew.checkTeamServerCursor;
+import beadshx.store.SchemaSkew.schemaSkewRefusalError;
+import beadshx.store.SchemaSkewRules;
 import beadshx.store.ServerOpen.ResolvedServerConfig;
 import beadshx.store.ServerOpen.ServerOpenOutcome;
 import beadshx.store.ServerSessionRules.DEFAULT_CONNECT_TIMEOUT;
@@ -82,10 +93,13 @@ private enum DatabaseExistenceCheck {
 	- `read` begins a transaction (`BeginTx`), runs the caller's body, and
 	  always rolls back (neither `DB` nor `Tx` exposes exec or commit);
 	- `close` closes the `*sql.DB` pool cleanly;
-	- `withRead` opens, reads, and closes, releasing resources on every path.
+	- `withRead` opens, reads, and closes, releasing resources on every path;
+	- server-mode schema forward-drift guard (`internal/storage/dolt/store.go:1922`)
+	  runs once per `beadsDir` via `SchemaSkewChecks` after ping succeeds, and
+	  proxied/team-server exact-v65 enforcement (`internal/storage/uow/team_server_schema.go`)
+	  is available through `checkTeamServerSchema` / `openProxiedResolved`.
 
-	Later (outside `beadshx-93q9.6.7`): server schema forward-drift check
-	(`beadshx-m08.62`) and server project-identity check (`beadshx-m08.76`).
+	Later (outside `beadshx-m12-01`): server project-identity check (`beadshx-m08.76`).
 **/
 @:goNative
 final class ServerSession {
@@ -102,6 +116,36 @@ final class ServerSession {
 	/** Wraps an already-opened read-only `database/sql.DB` pool (used by `ProxiedSession`). */
 	public static function fromDatabase(database:DB, config:ResolvedServerConfig):ServerSession {
 		return new ServerSession(database, config);
+	}
+
+	/**
+		Wraps an already-opened proxied-server `database/sql.DB` pool after
+		enforcing the appropriate schema guard (cached per `config.beadsDir` via
+		`SchemaSkewChecks`):
+		- `teamServer == true`: exact v65 via `checkTeamServerSchema` (`current == 0`
+		  -> `TeamServerNoSchema` (`bts init`), `current < 65` -> `TeamServerBehind`
+		  (`bts migrate`, no `BD_IGNORE_SCHEMA_SKEW` hatch), `current > 65` ->
+		  `DatabaseAhead` honoring `BD_IGNORE_SCHEMA_SKEW=1`);
+		- `teamServer == false`: forward-drift guard via `checkDirectServerSchema`.
+
+		On refusal, closes `database` before aborting or returning unavailable.
+	**/
+	public static function openProxiedResolved(database:DB, config:ResolvedServerConfig, teamServer:Bool):ServerSessionOpen {
+		final ctx = ContextPkg.background();
+		final refusal = teamServer ? checkTeamServerSchema(ctx, database, config.beadsDir,
+			config.database) : checkDirectServerSchema(ctx, database, config.beadsDir);
+		if (refusal != null) {
+			final cleanup = closeDatabase(database);
+			switch refusal {
+				case DatabaseAhead(_, _) | TeamServerNoSchema(_) | TeamServerBehind(_, _, _):
+					throw new SchemaSkewAbort(refusal);
+				case ForwardCheckFailed(error) if (teamServer):
+					return ServerSessionUnavailable(SchemaSkewRules.formatTeamServerCheckFailedError(error), cleanup);
+				case _:
+					return ServerSessionUnavailable('failed to open database: ${schemaSkewRefusalError(refusal)}', cleanup);
+			}
+		}
+		return ServerSessionOpened(new ServerSession(database, config), config);
 	}
 
 	/**
@@ -142,7 +186,7 @@ final class ServerSession {
 					ServerSessionUnavailable('failed to open database: failed to connect to gateway server ${resolved.host}:${resolved.port} (database ${StrconvPkg.quote(resolved.database)}): ${gatewayPingError.message}',
 					cleanup);
 			}
-			return ServerSessionOpened(new ServerSession(db, resolved), resolved);
+			return enforceDirectServerSchema(ctx, db, resolved);
 		}
 
 		final nameError = validateDatabaseName(resolved.database);
@@ -177,7 +221,137 @@ final class ServerSession {
 			return ServerSessionUnavailable('failed to open database: failed to ping Dolt database: ${pingError.message}', cleanup);
 		}
 
+		return enforceDirectServerSchema(ctx, db, resolved);
+	}
+
+	/**
+		Runs upstream `schema.CheckForwardDrift` (`internal/storage/dolt/store.go:1922`)
+		against an open direct-server or gateway `db` pool, cached per `beadsDir`
+		via `SchemaSkewChecks`. Returns `null` when allowed, or the refusal.
+	**/
+	public static function checkDirectServerSchema(ctx:Context, db:DB, beadsDir:String):Null<SchemaSkewRefusal> {
+		if (beadsDir != "" && SchemaSkewChecks.isChecked(beadsDir))
+			return null;
+		final cursor = readSchemaCursor(ctx, db);
+		return finishDirectServerSchemaCheck(cursor, beadsDir);
+	}
+
+	/**
+		Runs upstream `schema.CheckForwardDrift` inside an active read transaction
+		`tx`, cached per `beadsDir` via `SchemaSkewChecks`.
+	**/
+	public static function checkDirectServerSchemaInTx(ctx:Context, tx:Tx, beadsDir:String):Null<SchemaSkewRefusal> {
+		if (beadsDir != "" && SchemaSkewChecks.isChecked(beadsDir))
+			return null;
+		final cursor = readSchemaCursorInTx(ctx, tx);
+		return finishDirectServerSchemaCheck(cursor, beadsDir);
+	}
+
+	/**
+		Runs upstream `uow.checkTeamServerSchema` (`internal/storage/uow/team_server_schema.go:13-35`)
+		against an open proxied/team-server `db` pool, cached per `beadsDir` via
+		`SchemaSkewChecks`: enforces exact v65 (`current == 0` -> `TeamServerNoSchema`,
+		`current < 65` -> `TeamServerBehind` with NO `BD_IGNORE_SCHEMA_SKEW` hatch,
+		`current > 65` -> `DatabaseAhead` honoring `BD_IGNORE_SCHEMA_SKEW=1`).
+	**/
+	public static function checkTeamServerSchema(ctx:Context, db:DB, beadsDir:String, database:String):Null<SchemaSkewRefusal> {
+		if (beadsDir != "" && SchemaSkewChecks.isChecked(beadsDir))
+			return null;
+		final cursor = readSchemaCursor(ctx, db);
+		return finishTeamServerSchemaCheck(cursor, beadsDir, database);
+	}
+
+	/**
+		Runs upstream `uow.checkTeamServerSchema` inside an active read transaction
+		`tx`, cached per `beadsDir` via `SchemaSkewChecks`.
+	**/
+	public static function checkTeamServerSchemaInTx(ctx:Context, tx:Tx, beadsDir:String, database:String):Null<SchemaSkewRefusal> {
+		if (beadsDir != "" && SchemaSkewChecks.isChecked(beadsDir))
+			return null;
+		final cursor = readSchemaCursorInTx(ctx, tx);
+		return finishTeamServerSchemaCheck(cursor, beadsDir, database);
+	}
+
+	/**
+		Reads `SELECT COALESCE(MAX(version), 0) FROM schema_migrations` in an
+		active read transaction `tx`, classifying missing database / missing
+		table / empty result / SQL errors cleanly for `SchemaSkew` evaluators.
+	**/
+	public static function readSchemaCursorInTx(ctx:Context, tx:Tx):SchemaCursorRead {
+		final queried = tx.queryNativeContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations");
+		if (queried.error != null)
+			return classifyCursorError(queried.error);
+		final rows = queried.rows;
+		if (!rows.next()) {
+			final rowError = rows.errNative();
+			rows.closeNative();
+			return rowError != null ? classifyCursorError(rowError) : CursorNoRow;
+		}
+		final version = new NullInt64();
+		final scanError = rows.scanNative(version);
+		final closeError = rows.closeNative();
+		if (scanError != null)
+			return classifyCursorError(scanError);
+		if (closeError != null)
+			return classifyCursorError(closeError);
+		if (!version.valid)
+			return CursorVersion(0);
+		final formatted = StrconvPkg.formatInt(version.value, 10);
+		final parsed = Std.parseInt(formatted);
+		return parsed == null ? CursorReadFailed('invalid schema_migrations version: ${formatted}') : CursorVersion(parsed);
+	}
+
+	static function enforceDirectServerSchema(ctx:Context, db:DB, resolved:ResolvedServerConfig):ServerSessionOpen {
+		final refusal = checkDirectServerSchema(ctx, db, resolved.beadsDir);
+		if (refusal != null) {
+			final cleanup = closeDatabase(db);
+			switch refusal {
+				case DatabaseAhead(_, _):
+					throw new SchemaSkewAbort(refusal);
+				case _:
+					return ServerSessionUnavailable('failed to open database: ${schemaSkewRefusalError(refusal)}', cleanup);
+			}
+		}
 		return ServerSessionOpened(new ServerSession(db, resolved), resolved);
+	}
+
+	static function finishDirectServerSchemaCheck(cursor:SchemaCursorRead, beadsDir:String):Null<SchemaSkewRefusal> {
+		final refusal = checkForwardDriftCursor(cursor);
+		if (refusal != null)
+			return refusal;
+		if (beadsDir != "" && !cursor.match(CursorDatabaseMissing))
+			SchemaSkewChecks.markChecked(beadsDir);
+		return null;
+	}
+
+	static function finishTeamServerSchemaCheck(cursor:SchemaCursorRead, beadsDir:String, database:String):Null<SchemaSkewRefusal> {
+		final refusal = checkTeamServerCursor(cursor, database);
+		if (refusal != null)
+			return refusal;
+		if (beadsDir != "" && !cursor.match(CursorDatabaseMissing))
+			SchemaSkewChecks.markChecked(beadsDir);
+		return null;
+	}
+
+	static function readSchemaCursor(ctx:Context, db:DB):SchemaCursorRead {
+		final begun = db.beginTx(ctx, new TxOptions());
+		if (begun.value2 != null)
+			return CursorReadFailed(begun.value2.message);
+		final tx = begun.value1;
+		final cursor = try {
+			readSchemaCursorInTx(ctx, tx);
+		} catch (thrown:haxe.Exception) {
+			tx.rollback();
+			throw thrown;
+		}
+		tx.rollback();
+		return cursor;
+	}
+
+	static function classifyCursorError(error:go.NativeError):SchemaCursorRead {
+		if (isDatabaseNotFound(error))
+			return CursorDatabaseMissing;
+		return isTableNotExist(error) ? CursorTableMissing(error.text()) : CursorReadFailed(error.text());
 	}
 
 	/**

@@ -1,7 +1,8 @@
 package beadshx.store;
 
-import beadshx.config.LayeredConfig.environmentValue;
 import beadshx.store.SchemaSkew.BINARY_SCHEMA_VERSION;
+import beadshx.store.SchemaSkew.SchemaSkewBoundary;
+import beadshx.store.SchemaSkewRules;
 
 /** Why upstream's smart gate fell back to the blunt stop (upstream `fallbackReason*`). */
 enum RemoteGateFallback {
@@ -135,15 +136,25 @@ private final LAST_NON_DETERMINISTIC_MIGRATION = 43;
 
 	Why: upstream's plain store open runs this gate before it migrates. With a
 	Dolt remote it refuses the migration, or migrates or fast-forwards when it
-	can prove that safe. This build never writes, so a write is only reported.
-	What: the outcome, from the reads in upstream's order. Upstream's embedded
-	open wires the fast-forward callbacks and is never read-only there, so a
-	fast-forward that lands at the binary's version is a write.
-	How: the pending migrations are the main-lane versions above the current
-	one, 1 to `BINARY_SCHEMA_VERSION`. Only the remote read can fail the open;
-	every failed read of the smart gate makes its verdict undetermined.
+	can prove that safe.
+	What: the outcome, from the reads in upstream's order. Honors the in-process
+	programmatic override (`SchemaSkewBoundary.isForceAllowRemoteMigrate()`)
+	ahead of `BD_ALLOW_REMOTE_MIGRATE`.
+	How: delegates to `evaluateRemoteGateWithEnv` with the process-local force
+	flag and current environment values.
 **/
 function evaluateRemoteGate(currentVersion:Int, reads:RemoteGateReads):RemoteGateOutcome {
+	return evaluateRemoteGateWithEnv(currentVersion, reads, SchemaSkewBoundary.isForceAllowRemoteMigrate(), environmentValue(ALLOW_REMOTE_MIGRATE_ENV),
+		environmentValue(SMART_GATE_ENV));
+}
+
+/**
+	Pure evaluator for upstream's remote-migrate gate given explicit `forceAllow`,
+	`allowEnv` (`BD_ALLOW_REMOTE_MIGRATE`), and `smartGateEnv` (`BD_SMART_GATE`)
+	inputs. Programmatic `forceAllow` is checked ahead of `allowEnv`, matching
+	`internal/storage/schema/remote_migrate_gate.go:438-462`.
+**/
+function evaluateRemoteGateWithEnv(currentVersion:Int, reads:RemoteGateReads, forceAllow:Bool, allowEnv:String, smartGateEnv:String):RemoteGateOutcome {
 	if (currentVersion == 0)
 		return MigratesWithoutGate;
 	var pending = 0;
@@ -159,12 +170,13 @@ function evaluateRemoteGate(currentVersion:Int, reads:RemoteGateReads):RemoteGat
 			return MigratesWithoutGate;
 		case GateValue(_):
 	}
+	if (forceAllow)
+		return GateWrites(EscapeHatchMigration);
 	var unrecognizedEnv = "";
-	final allow = environmentValue(ALLOW_REMOTE_MIGRATE_ENV);
-	if (allow != "") {
-		final allowed = parseGoBool(allow);
+	if (allowEnv != "") {
+		final allowed = parseGoBool(allowEnv);
 		if (allowed == null)
-			unrecognizedEnv = allow;
+			unrecognizedEnv = allowEnv;
 		else if (allowed)
 			return GateWrites(EscapeHatchMigration);
 	}
@@ -177,9 +189,8 @@ function evaluateRemoteGate(currentVersion:Int, reads:RemoteGateReads):RemoteGat
 			decision: decision
 		});
 	}
-	final smartGate = environmentValue(SMART_GATE_ENV);
-	final smartGateValue = smartGate == "" ? null : parseGoBool(smartGate);
-	if (smartGate != "" && smartGateValue == false)
+	final smartGateValue = smartGateEnv == "" ? null : parseGoBool(smartGateEnv);
+	if (smartGateEnv != "" && smartGateValue == false)
 		return stop(BluntStop(SmartGateOptedOut));
 	final fallback = switch routeSmartGate(currentVersion, reads) {
 		case SmartAutoMigrate: return GateWrites(FirstMoverMigration);
@@ -191,7 +202,13 @@ function evaluateRemoteGate(currentVersion:Int, reads:RemoteGateReads):RemoteGat
 		case SmartUndetermined: UnreadableRemoteState;
 	};
 	// An unparseable BD_SMART_GATE keeps the gate on, and upstream names it before the routing reason.
-	return stop(BluntStop(smartGate != "" && smartGateValue == null ? UnparseableSmartGateEnv(smartGate) : fallback));
+	return stop(BluntStop(smartGateEnv != "" && smartGateValue == null ? UnparseableSmartGateEnv(smartGateEnv) : fallback));
+}
+
+/** Reads an environment variable or returns `""` when unset. */
+private function environmentValue(name:String):String {
+	final value = Sys.getEnv(name);
+	return value == null ? "" : value;
 }
 
 /** Upstream `smartGateDecision`; `SmartAdoptFastForward` carries `atLatest`. */
@@ -413,16 +430,16 @@ private function remoteGateBody(decision:RemoteGateDecision):String {
 	then reads the database as it is.
 **/
 function remoteGateReadOnlyWarning(stop:RemoteGateStop):String {
-	return 'Warning: ${remoteGateError(stop)}\n'
-		+ '  Read-only command: continuing on schema v${stop.currentVersion} without migrating.\n'
-		+ "  Writes are blocked until the schema is reconciled.  This is a\n"
-		+ "  coordination decision, not an auto-fix - do NOT run a migration unless\n"
-		+ "  you are the single designated migrator (only ONE clone may migrate a\n"
-		+ "  shared remote, else the schema forks; #4259):\n"
-		+ "    • designated migrator (only ONE machine): bd migrate --force && bd dolt push\n"
-		+ "    • every other clone (another already migrated): bd bootstrap\n"
-		+ "    • several machines: only ONE migrates; sync each other clone and run\n"
-		+ "      bd dolt pull after the migrator pushes, before upgrading it\n";
+	return SchemaSkewRules.formatRemoteGateReadOnlyWarning(remoteGateError(stop), stop.currentVersion);
+}
+
+/**
+	The warning that upstream's store open prints for a working-set reconcile
+	command (`bd dolt commit` / `bd vc commit`, embeddeddolt initSchema,
+	openWorkingSetReconcile), which commits at the current schema without migrating.
+**/
+function remoteGateWorkingSetReconcileWarning(stop:RemoteGateStop):String {
+	return SchemaSkewRules.formatRemoteGateWorkingSetReconcileWarning(remoteGateError(stop), stop.currentVersion);
 }
 
 /** Upstream `AgentDirective`, the `hint` of the JSON error. */
