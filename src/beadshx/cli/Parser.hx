@@ -12,6 +12,7 @@ import beadshx.cli.Invocation.CreateInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
+import beadshx.cli.Invocation.HooksInstallInvocation;
 import beadshx.cli.Invocation.HooksRunInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
@@ -628,6 +629,10 @@ final class Parser {
 		var exportVerbose = false;
 		var todoDescription = "";
 		var todoReason = "";
+		var hooksInstallForce = false;
+		var hooksInstallShared = false;
+		var hooksInstallChain = false;
+		var hooksInstallBeads = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -1453,7 +1458,10 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--no-history=")
 				|| StringTools.startsWith(argument, "--history=")
 				|| StringTools.startsWith(argument, "--stdin=")
-				|| StringTools.startsWith(argument, "--allow-empty-description=")) {
+				|| StringTools.startsWith(argument, "--allow-empty-description=")
+				|| StringTools.startsWith(argument, "--shared=")
+				|| StringTools.startsWith(argument, "--chain=")
+				|| StringTools.startsWith(argument, "--beads=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1481,6 +1489,13 @@ final class Parser {
 						claimForce = enabled;
 						updateForce = enabled;
 						updateForceSet = true;
+						hooksInstallForce = enabled;
+					case "--shared":
+						hooksInstallShared = enabled;
+					case "--chain":
+						hooksInstallChain = enabled;
+					case "--beads":
+						hooksInstallBeads = enabled;
 					case "--validate":
 						createValidate = enabled;
 					case "--no-inherit-labels":
@@ -2238,6 +2253,16 @@ final class Parser {
 					claimForceSet = true;
 					updateForce = true;
 					updateForceSet = true;
+					hooksInstallForce = true;
+				case "--shared":
+					useCommandFlag(argument);
+					hooksInstallShared = true;
+				case "--chain":
+					useCommandFlag(argument);
+					hooksInstallChain = true;
+				case "--beads":
+					useCommandFlag(argument);
+					hooksInstallBeads = true;
 				case "--validate":
 					useCommandFlag(argument);
 					createValidate = true;
@@ -3306,6 +3331,12 @@ final class Parser {
 					all: false,
 					doneIds: [],
 					reason: ""
+				},
+				hooksInstall: {
+					force: false,
+					shared: false,
+					chain: false,
+					beads: false
 				}
 			});
 		}
@@ -3834,6 +3865,12 @@ final class Parser {
 					all: listAll,
 					doneIds: name == "todo" && positional.length > 2 && positional[1] == "done" ? positional.slice(2) : [],
 					reason: todoReason
+				},
+				hooksInstall: {
+					force: hooksInstallForce,
+					shared: hooksInstallShared,
+					chain: hooksInstallChain,
+					beads: hooksInstallBeads
 				}
 			});
 		}
@@ -4008,12 +4045,16 @@ final class Parser {
 		if (name == "hooks") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
 			switch subcommand {
+				case "install":
+					return parsedCommand(Command.HooksInstall);
+				case "uninstall":
+					return parsedCommand(Command.HooksUninstall);
+				case "list":
+					return parsedCommand(Command.HooksList);
 				case "run":
 					if (!showHelp && positional.length < 3)
 						return usageFailure("requires at least 1 arg(s), only received 0");
 					return parsedCommand(Command.HooksRun);
-				case "install" | "uninstall" | "list":
-					return unavailableUsage('hooks ${subcommand} is not available yet in this build');
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Hooks);
@@ -4508,6 +4549,7 @@ final class Parser {
 		final depRoot = name == "dep" && subcommand != "add" && subcommand != "remove" && subcommand != "rm" && subcommand != "relate"
 			&& subcommand != "unrelate" && subcommand != "list" && subcommand != "cycles" && subcommand != "tree";
 		final graphView = name == "graph" && subcommand != "check";
+		final hooksInstall = name == "hooks" && subcommand == "install";
 		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
@@ -4519,7 +4561,8 @@ final class Parser {
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
-			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update";
+			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update" && !hooksInstall;
+			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";

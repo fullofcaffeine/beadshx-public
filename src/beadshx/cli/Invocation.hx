@@ -203,6 +203,9 @@ typedef Invocation = {
 
 	/** The `bd todo` / `todo add` / `todo list` / `todo done` arguments and flags as typed. */
 	final todo:TodoInvocation;
+
+	/** The `bd hooks install` flags as typed. */
+	final hooksInstall:HooksInstallInvocation;
 }
 
 /** The `bd export` flags as typed (`cmd/bd/export.go`). */
@@ -240,6 +243,14 @@ typedef TodoInvocation = {
 	final all:Bool;
 	final doneIds:Array<String>;
 	final reason:String;
+}
+
+/** The `bd hooks install` flags as typed (`cmd/bd/hooks.go:1897-1900`). */
+typedef HooksInstallInvocation = {
+	final force:Bool;
+	final shared:Bool;
+	final chain:Bool;
+	final beads:Bool;
 }
 
 /** The `bd note` arguments and flags as typed (BHX-M10-03). */

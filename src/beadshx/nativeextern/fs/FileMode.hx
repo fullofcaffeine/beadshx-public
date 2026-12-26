@@ -19,4 +19,15 @@ extern class FileMode {
 
 	/** `FileMode.IsRegular`: whether the mode has no type bits, as for a regular file but not a link, a directory or a device. */
 	@:go.name("IsRegular") public function isRegular():Bool;
+
+	/**
+		Reports whether the mode carries `fs.ModeSymlink` (`mode & os.ModeSymlink != 0`).
+
+		Go's `FileMode.String()` emits one type character per set type bit (`'L'`
+		for `ModeSymlink`) followed by the nine permission characters.
+	**/
+	public inline function isSymlink():Bool {
+		final text = this.toString();
+		return text.length > 9 && text.substr(0, text.length - 9).indexOf("L") >= 0;
+	}
 }

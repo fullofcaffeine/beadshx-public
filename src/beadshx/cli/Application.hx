@@ -279,7 +279,10 @@ import beadshx.cli.ClaimView.renderUnclaimHuman;
 import beadshx.cli.ClaimView.unclaimHelp;
 import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
+import beadshx.cli.HooksView.hooksInstallHelp;
+import beadshx.cli.HooksView.hooksListHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
+import beadshx.cli.HooksView.hooksUninstallHelp;
 import beadshx.cli.NoteView.noteHelp;
 import beadshx.cli.TodoView.quickHelp;
 import beadshx.cli.TodoView.todoAddHelp;
@@ -943,11 +946,11 @@ final class Application {
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
 			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				EventsTail | EventsExport | Export | TodoList: true;
+				HooksList | EventsTail | EventsExport | Export | TodoList: true;
 			case RootHelp | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove | DepRelate |
-				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksRun | Types | Statuses | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone |
-				Unclaim | Update | Snapshot | Events: false;
+				DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Types | Statuses |
+				Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo |
+				TodoAdd | TodoDone | Unclaim | Update | Snapshot | Events: false;
 		};
 	}
 
@@ -972,7 +975,7 @@ final class Application {
 				DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History |
 				EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList |
 				TodoDone | Unclaim | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Snapshot: true;
-			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksRun: false;
+			case RootHelp | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun: false;
 		};
 	}
 
@@ -1011,6 +1014,9 @@ final class Application {
 			case CommentsAdd: "add";
 			case History: "history";
 			case Hooks: "hooks";
+			case HooksInstall: "install";
+			case HooksUninstall: "uninstall";
+			case HooksList: "list";
 			case HooksRun: "run";
 			case Events: "events";
 			case EventsTail: "tail";
@@ -1059,6 +1065,9 @@ final class Application {
 			case DepTree: "dep tree";
 			case GraphCheck: "graph check";
 			case CommentsAdd: "comments add";
+			case HooksInstall: "hooks install";
+			case HooksUninstall: "hooks uninstall";
+			case HooksList: "hooks list";
 			case HooksRun: "hooks run";
 			case EventsTail: "events tail";
 			case EventsExport: "events export";
@@ -1233,7 +1242,7 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Export | Hooks | HooksRun | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Export | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -1965,7 +1974,7 @@ final class Application {
 			return MetadataUnread;
 		return switch invocation.command {
 			case RootHelp | Version: MetadataWarnsOnly;
-			case Where | HooksRun: MetadataStopsCommand(false);
+			case Where | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
 			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
 		};
@@ -11350,6 +11359,9 @@ final class Application {
 			case Reopen: reopenHelp();
 			case History: historyHelp();
 			case Hooks: hooksGroupHelp(upstreamGlobalFlags());
+			case HooksInstall: hooksInstallHelp(upstreamGlobalFlags());
+			case HooksUninstall: hooksUninstallHelp(upstreamGlobalFlags());
+			case HooksList: hooksListHelp(upstreamGlobalFlags());
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Events: eventsHelp(upstreamGlobalFlags());
 			case EventsTail: eventsTailHelp(upstreamGlobalFlags());

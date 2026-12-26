@@ -32,4 +32,8 @@ extern class FilepathPkg {
 	/** `filepath.Abs`: the path joined to the working directory that `os.Getwd` reports, then cleaned. */
 	@:go.tupleReturn
 	@:go.name("Abs") public static function abs(path:String):PathResult;
+
+	/** `filepath.Rel`: returns a relative path that is lexically equivalent to `targpath` when joined to `basepath`. */
+	@:go.tupleReturn
+	@:go.name("Rel") public static function rel(basepath:String, targpath:String):PathResult;
 }
