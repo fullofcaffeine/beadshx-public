@@ -32,6 +32,7 @@ import beadshx.diagnostic.Diagnostic.handleErrorRespectJson;
 import beadshx.diagnostic.DiagnosticCode;
 import beadshx.store.ClaimRules.formatAutoCommitMessage;
 import beadshx.store.EmbeddedWriteAccess;
+import beadshx.store.IssueDetailsRequest;
 import beadshx.store.IssueListItem;
 import beadshx.store.IssueListRequests;
 import beadshx.store.IssueQueryPort;
@@ -91,7 +92,7 @@ final class RenameCommand implements CommandGroupSpec {
 		if (ctx.opensServerStore(location))
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(RENAME_ROUTE_UNAVAILABLE));
 
-		final detailsReq = {includeDependents: false, includeComments: false, briefDependencies: false};
+		final detailsReq:IssueDetailsRequest = {includeDependents: false, includeComments: false, briefDependencies: false};
 		final oldIssue = switch query.issueDetails(location.path, oldId, detailsReq, invocation.global) {
 			case Failure(message):
 				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('failed to get issue $oldId: $message')));
