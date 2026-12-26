@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 243 |
-| partial | 59 |
+| not_started | 240 |
+| partial | 62 |
 | implemented | 3 |
 
 ### Requirement state
@@ -203,7 +203,10 @@ verification is unknown or blocked:
 - `cmd:bd/help`: `portable-nocgo`
 - `cmd:bd/history`: `portable-nocgo`
 - `cmd:bd/hooks`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/hooks/install`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/hooks/list`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/hooks/run`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/hooks/uninstall`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/info`: `portable-nocgo`
 - `cmd:bd/label`: `portable-nocgo`
 - `cmd:bd/label/add`: `portable-nocgo`, `release-cgo`
@@ -492,10 +495,10 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/help` | no | haxe | partial | D2 | unknown | pass, sampled (75 scenarios) | 3 |
 | `cmd:bd/history` | no | haxe | partial | D2 | unknown | pass, sampled (69 scenarios) | 19 |
 | `cmd:bd/hooks` | no | haxe | partial | D1 | unknown | unknown | 0 |
-| `cmd:bd/hooks/install` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/hooks/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/hooks/install` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/hooks/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/hooks/run` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/hooks/uninstall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/hooks/uninstall` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/human` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/human/dismiss` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/human/list` | no | haxe | not_started | D2 | unknown | unknown | 0 |

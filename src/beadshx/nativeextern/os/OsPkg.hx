@@ -66,6 +66,17 @@ extern class OsPkg {
 	@:go.tupleReturn
 	@:go.name("ReadFile") public static function readFile(path:String):ReadFileResult;
 
+	/** `os.ReadDir`: reads the named directory, returning all its directory entries sorted by filename. */
+	@:go.tupleReturn
+	@:go.name("ReadDir") public static function readDir(name:String):ReadDirResult;
+
+	/** `os.Readlink`: returns the destination of the named symbolic link. */
+	@:go.tupleReturn
+	@:go.name("Readlink") public static function readlink(name:String):PathResult;
+
+	/** `os.Symlink`: creates `newname` as a symbolic link to `oldname`. */
+	@:go.name("Symlink") public static function symlink(oldname:String, newname:String):Null<go.NativeError>;
+
 	/** `os.MkdirAll`: creates `path` and any missing parents with `perm`. */
 	@:go.valueArgs("1")
 	@:go.name("MkdirAll") public static function mkdirAll(path:String, perm:FileMode):Null<go.NativeError>;
