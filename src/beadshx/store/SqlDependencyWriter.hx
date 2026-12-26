@@ -302,6 +302,40 @@ final class SqlDependencyWriter {
 	}
 
 	/**
+		Checks whether adding a blocking edge `issueId -> dependsOnId` conflicts
+		with local parent-child ancestry (`CheckBlockingHierarchyInTx`), for
+		lenient dependency persistence in `SqlImportWriter`.
+	**/
+	public static function checkBlockingHierarchyForImportInTx(tx:UnitOfWorkTx, issueId:String, dependsOnId:String, depType:String):Null<String> {
+		return checkBlockingHierarchyInTx(tx, {
+			issueId: issueId,
+			dependsOnId: dependsOnId,
+			depType: depType
+		});
+	}
+
+	/**
+		Checks whether adding `issueId -> dependsOnId` would introduce a self-dep
+		or scheduling cycle (`CheckDependencyCycleInTx`), for lenient dependency
+		persistence in `SqlImportWriter`.
+	**/
+	public static function checkDependencyCycleForImportInTx(tx:UnitOfWorkTx, issueId:String, dependsOnId:String, depType:String):Null<String> {
+		return checkDependencyCycleInTx(tx, {
+			issueId: issueId,
+			dependsOnId: dependsOnId,
+			depType: depType
+		});
+	}
+
+	/**
+		Touches the `local_metadata` parent-child coordination shard for
+		`parentId` and `table`, reusing `touchDependencyCoordinationInTx`.
+	**/
+	public static function touchCoordinationInTx(tx:UnitOfWorkTx, parentId:String, table:String):Null<String> {
+		return touchDependencyCoordinationInTx(tx, parentId, table);
+	}
+
+	/**
 		Removes one or more dependency edges atomically inside `tx` (used by
 		`dep remove` and bidirectional `dep unrelate`). Missing edges are no-ops;
 		when no durable table changes, skips Dolt commit.

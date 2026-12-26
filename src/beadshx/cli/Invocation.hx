@@ -195,6 +195,9 @@ typedef Invocation = {
 	/** The `bd export` flags as typed. */
 	final exportReq:ExportInvocation;
 
+	/** The `bd import` arguments and flags as typed. */
+	final importReq:ImportInvocation;
+
 	/** The `bd hooks run <hook-name> [args...]` arguments as typed. */
 	final hooksRun:HooksRunInvocation;
 
@@ -206,6 +209,15 @@ typedef Invocation = {
 
 	/** The `bd hooks install` flags as typed. */
 	final hooksInstall:HooksInstallInvocation;
+}
+
+/** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */
+typedef ImportInvocation = {
+	final positionalArgs:Array<String>;
+	final inputPath:String;
+	final dryRun:Bool;
+	final dedup:Bool;
+	final allowStale:Bool;
 }
 
 /** The `bd export` flags as typed (`cmd/bd/export.go`). */

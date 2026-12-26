@@ -14,6 +14,7 @@ final class DomainCommandRouter {
 	static final GROUPS:Array<CommandGroupSpec> = [
 		new ExportCommand(),
 		new HooksCommand(),
+		new ImportCommand(),
 		new NoteCommand(),
 		new QuickCommand(),
 		new TodoCommand(),
