@@ -137,8 +137,8 @@ function formatFeedbackIdParen(id:String, title:String):String {
 
 /** Upstream `dep add --json` output (alphabetical keys). */
 function renderDepAddJson(issueId:String, dependsOnId:String, depType:String):String {
-	return "{\n" + '  "depends_on_id": ${Json.stringify(dependsOnId)},\n' + '  "issue_id": ${Json.stringify(issueId)},\n' + '  "status": "added",\n'
-		+ '  "type": ${Json.stringify(depType)}\n' + "}\n";
+	return "{\n" + '  "depends_on_id": ${Json.stringify(dependsOnId)},\n' + '  "issue_id": ${Json.stringify(issueId)},\n' + '  "schema_version": 1,\n'
+		+ '  "status": "added",\n' + '  "type": ${Json.stringify(depType)}\n' + "}\n";
 }
 
 /** Upstream `dep add` human output. */
@@ -149,8 +149,8 @@ function renderDepAddHuman(issueId:String, issueTitle:String, dependsOnId:String
 
 /** Upstream `dep <blocker> --blocks <blocked> --json` output (alphabetical keys). */
 function renderDepBlocksJson(blockerId:String, blockedId:String, depType:String):String {
-	return "{\n" + '  "blocked_id": ${Json.stringify(blockedId)},\n' + '  "blocker_id": ${Json.stringify(blockerId)},\n' + '  "status": "added",\n'
-		+ '  "type": ${Json.stringify(depType)}\n' + "}\n";
+	return "{\n" + '  "blocked_id": ${Json.stringify(blockedId)},\n' + '  "blocker_id": ${Json.stringify(blockerId)},\n' + '  "schema_version": 1,\n'
+		+ '  "status": "added",\n' + '  "type": ${Json.stringify(depType)}\n' + "}\n";
 }
 
 /** Upstream `dep <blocker> --blocks <blocked>` human output. */
@@ -161,11 +161,8 @@ function renderDepBlocksHuman(blockerId:String, blockerTitle:String, blockedId:S
 
 /** Upstream `dep remove --json` output (alphabetical keys). */
 function renderDepRemoveJson(issueId:String, dependsOnId:String):String {
-	return "{\n"
-		+ '  "depends_on_id": ${Json.stringify(dependsOnId)},\n'
-		+ '  "issue_id": ${Json.stringify(issueId)},\n'
-		+ '  "status": "removed"\n'
-		+ "}\n";
+	return "{\n" + '  "depends_on_id": ${Json.stringify(dependsOnId)},\n' + '  "issue_id": ${Json.stringify(issueId)},\n' + '  "schema_version": 1,\n'
+		+ '  "status": "removed"\n' + "}\n";
 }
 
 /** Upstream `dep remove` human output. */
@@ -183,13 +180,8 @@ function renderBulkDepAddJson(edges:Array<DependencyEdgeInput>):String {
 			+ '      "type": ${Json.stringify(edge.depType)}\n'
 			+ "    }");
 	}
-	return "{\n"
-		+ '  "count": ${edges.length},\n'
-		+ '  "dependencies": [\n'
-		+ items.join(",\n")
-		+ "\n  ],\n"
-		+ '  "status": "added"\n'
-		+ "}\n";
+	return "{\n" + '  "count": ${edges.length},\n' + '  "dependencies": [\n' + items.join(",\n") + "\n  ],\n" + '  "schema_version": 1,\n'
+		+ '  "status": "added"\n' + "}\n";
 }
 
 /** Upstream `dep add --file` human output. */

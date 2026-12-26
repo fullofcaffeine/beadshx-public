@@ -771,24 +771,29 @@ func (h *harness) runFaultProbe(ctx context.Context, probe FaultProbe) CaseResul
 		res.FailureReason = err.Error()
 		return finish(res)
 	}
-	candDir, err := h.cloneSeed("fault-" + probe.Name + "-candidate")
-	if err != nil {
-		res.FailureReason = err.Error()
-		return finish(res)
-	}
 
 	preStatePath := h.baseStatePath
+	var candDir string
 	if len(probe.SetupSteps) > 0 {
 		for _, setup := range probe.SetupSteps {
-			for _, dir := range []string{oracleDir, candDir} {
-				if _, _, err := h.runStepExpectSuccess(ctx, h.cfg.OracleBin, dir, setup, ""); err != nil {
-					res.FailureReason = fmt.Sprintf("fault probe %s setup step %s failed: %v", probe.Name, setup.Name, err)
-					return finish(res)
-				}
+			if _, _, err := h.runStepExpectSuccess(ctx, h.cfg.OracleBin, oracleDir, setup, ""); err != nil {
+				res.FailureReason = fmt.Sprintf("fault probe %s setup step %s failed: %v", probe.Name, setup.Name, err)
+				return finish(res)
 			}
 		}
 		preStatePath = filepath.Join(h.workRoot, "fault-"+probe.Name+"-pre.state.json")
-		if err := h.exportLogicalState(ctx, candDir, preStatePath); err != nil {
+		if err := h.exportLogicalState(ctx, oracleDir, preStatePath); err != nil {
+			res.FailureReason = err.Error()
+			return finish(res)
+		}
+		candDir, err = h.cloneFrom(oracleDir, "fault-"+probe.Name+"-candidate")
+		if err != nil {
+			res.FailureReason = err.Error()
+			return finish(res)
+		}
+	} else {
+		candDir, err = h.cloneSeed("fault-" + probe.Name + "-candidate")
+		if err != nil {
 			res.FailureReason = err.Error()
 			return finish(res)
 		}
