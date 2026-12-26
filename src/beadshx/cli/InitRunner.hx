@@ -616,6 +616,31 @@ final class InitRunner {
 	}
 
 	/**
+		Computes the repository fingerprint along with its derivation source
+		(`internal/beads/fingerprint.go:ComputeRepoIDForPathWithSource`).
+
+		Hashes the canonicalized `remote.origin.url` when available (`source = "remote"`),
+		or the symlink-resolved main repository root path otherwise (`source = "path"`,
+		using `--git-common-dir` so worktrees match the main checkout), returning
+		the first 16 bytes (32 lowercase hex characters) of SHA-256.
+
+		@param directory Optional `-C` directory or `.beads` path override.
+		@return `{id, source}` where `id` is 32-character hex (`""` outside a git repo) and `source` is `"remote"`, `"path"`, or `""`.
+	**/
+	public static function computeRepoIdWithSource(directory:String):{id:String, source:String} {
+		final originUrl = gitOriginGetUrl(directory);
+		if (originUrl != "") {
+			final canonical = canonicalizeGitUrl(originUrl);
+			if (canonical != "")
+				return {id: Sha256.make(Bytes.ofString(canonical)).toHex().substr(0, 32), source: "remote"};
+		}
+		final root = mainRepoRootForPath(directory);
+		if (root == "")
+			return {id: "", source: ""};
+		return {id: Sha256.make(Bytes.ofString(normalizedRepoPath(root))).toHex().substr(0, 32), source: "path"};
+	}
+
+	/**
 		Computes the repository fingerprint (`internal/beads/fingerprint.go:ComputeRepoIDForPath`).
 
 		Hashes the canonicalized `remote.origin.url` when available, or the
@@ -627,16 +652,7 @@ final class InitRunner {
 		@return 32-character hex fingerprint, or `""` outside a git repository.
 	**/
 	public static function computeRepoId(directory:String):String {
-		final originUrl = gitOriginGetUrl(directory);
-		if (originUrl != "") {
-			final canonical = canonicalizeGitUrl(originUrl);
-			if (canonical != "")
-				return Sha256.make(Bytes.ofString(canonical)).toHex().substr(0, 32);
-		}
-		final root = mainRepoRootForPath(directory);
-		if (root == "")
-			return "";
-		return Sha256.make(Bytes.ofString(normalizedRepoPath(root))).toHex().substr(0, 32);
+		return computeRepoIdWithSource(directory).id;
 	}
 
 	/**
