@@ -287,6 +287,15 @@ typedef Invocation = {
 
 	/** The `bd conflicts show` and `bd conflicts resolve` arguments and flags as typed. */
 	final conflictsReq:ConflictsInvocation;
+
+	/** The `bd merge-slot acquire` and `bd merge-slot release` flags as typed. */
+	final mergeSlot:MergeSlotInvocation;
+}
+
+/** The `bd merge-slot acquire` and `bd merge-slot release` flags (`cmd/bd/merge_slot.go:104-107`). */
+typedef MergeSlotInvocation = {
+	final holder:String;
+	final wait:Bool;
 }
 
 /** The `bd conflicts show` and `bd conflicts resolve` arguments and flags (`cmd/bd/conflicts.go`). */

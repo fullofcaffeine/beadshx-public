@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 177 |
-| partial | 125 |
+| not_started | 172 |
+| partial | 130 |
 | implemented | 3 |
 
 ### Requirement state
@@ -259,6 +259,11 @@ verification is unknown or blocked:
 - `cmd:bd/label/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/link`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/list`: `portable-nocgo`
+- `cmd:bd/merge-slot`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/merge-slot/acquire`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/merge-slot/check`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/merge-slot/create`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/merge-slot/release`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/note`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/orphans`: `portable-nocgo`
 - `cmd:bd/ping`: `portable-nocgo`
@@ -598,11 +603,11 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/list` | no | haxe | partial | D0 | unknown | pass, sampled (621 scenarios) | 25 |
 | `cmd:bd/mail` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/memories` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/merge-slot` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/merge-slot/acquire` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/merge-slot/check` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/merge-slot/create` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/merge-slot/release` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/merge-slot` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/merge-slot/acquire` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/merge-slot/check` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/merge-slot/create` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/merge-slot/release` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/metrics` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/metrics/example` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/metrics/off` | no | haxe | not_started | D2 | unknown | unknown | 0 |

@@ -240,6 +240,51 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	}
 
 	/**
+		Pushes the active branch to `remote` (or `"origin"` when empty) under a
+		bounded `context.WithTimeout` deadline (`cmd/bd/dolt_autopush.go:89-101,163-171`).
+	**/
+	public function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool> {
+		final effectiveSecs = timeoutSeconds > 0.0 ? timeoutSeconds : 30.0;
+		final timeoutMs = Math.round(effectiveSecs * 1000.0);
+		final parsedDur = TimePkg.parseDuration('${timeoutMs > 0 ? timeoutMs : 1}ms');
+		final timeoutDur = parsedDur.value2 == null ? parsedDur.value1 : constantDuration("30s");
+		final bounded = ContextPkg.withTimeout(ContextPkg.background(), timeoutDur);
+		final pushCtx = bounded.context;
+		final cancel = bounded.cancel;
+		final targetRemote = goTrimSpace(remote) == "" ? DEFAULT_REMOTE : goTrimSpace(remote);
+
+		return try {
+			final outcome = withDBConnContext(beadsDir, databaseName, false, true, false, pushCtx, (database, context) -> {
+				final branch = queryActiveBranchOnDB(database, context);
+				final user = remoteAuthUser();
+				withRemoteEnvGuards(() -> {
+					final res = user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--user', ?, ?, ?)", user, targetRemote,
+						branch) : database.execNativeContext(context, "CALL DOLT_PUSH(?, ?)", targetRemote, branch);
+					if (res.error != null) {
+						final ctxErr = context.errNative();
+						if (ctxErr != null && Errors.matches(ctxErr, ContextPkg.deadlineExceeded))
+							return Failure("context deadline exceeded");
+						return Failure('push to ${targetRemote}/${branch}: ${res.error.text()}');
+					}
+					final postCtxErr = context.errNative();
+					if (postCtxErr != null && Errors.matches(postCtxErr, ContextPkg.deadlineExceeded))
+						return Failure("context deadline exceeded");
+					return Success(true);
+				});
+			});
+			final expired = pushCtx.errNative() != null && Errors.matches(pushCtx.errNative(), ContextPkg.deadlineExceeded);
+			cancel();
+			switch outcome {
+				case Failure(_) if (expired): Failure("context deadline exceeded");
+				case _: outcome;
+			};
+		} catch (e:haxe.Exception) {
+			cancel();
+			throw e;
+		};
+	}
+
+	/**
 		Pulls commits from `remote` (or `"origin"` when empty):
 		1. Commits pending local working-set changes first (GH#2474).
 		2. Captures pre-merge HEAD commit hash.
@@ -2265,6 +2310,11 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	static function withDBConn<T>(beadsDir:String, databaseName:String, readOnly:Bool, mutating:Bool, lenient:Bool,
 			fn:(WriteDB, Context) -> StoreResult<T>):StoreResult<T> {
+		return withDBConnContext(beadsDir, databaseName, readOnly, mutating, lenient, ContextPkg.background(), fn);
+	}
+
+	static function withDBConnContext<T>(beadsDir:String, databaseName:String, readOnly:Bool, mutating:Bool, lenient:Bool, context:Context,
+			fn:(WriteDB, Context) -> StoreResult<T>):StoreResult<T> {
 		if (mutating && readOnly)
 			return Failure(ERR_READ_ONLY);
 
@@ -2277,7 +2327,6 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 		EmbeddedSession.closeCached();
 
-		final context = ContextPkg.background();
 		final driverConfig = new Config();
 		driverConfig.directory = Path.join([beadsDir, "embeddeddolt"]);
 		driverConfig.database = resolveEmbeddedDatabaseName(beadsDir, databaseName);

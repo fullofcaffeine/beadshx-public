@@ -103,6 +103,13 @@ interface DoltRemoteStorePort {
 	function push(beadsDir:String, databaseName:String, remote:String, force:Bool, readOnly:Bool):StoreResult<Bool>;
 
 	/**
+		Pushes the active branch to `remote` (defaulting to `"origin"` when empty)
+		under a context deadline of `timeoutSeconds` seconds for post-write
+		`dolt.auto-push` (`cmd/bd/dolt_autopush.go:89-101,163-171`).
+	**/
+	function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool>;
+
+	/**
 		Commits pending changes, fetches and merges `remote/<active_branch>` on a
 		pinned single `*sql.Conn` with `SettleMerge` auto-resolution, optional
 		`--strategy ours|theirs`, FK cascade violation repair, and post-pull

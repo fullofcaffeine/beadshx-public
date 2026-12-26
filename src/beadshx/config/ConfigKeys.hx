@@ -36,9 +36,9 @@ function isYamlOnlyKey(key:String):Bool {
 			"sync.git-remote" | "sync.require_confirmation_on_mass_delete" | "routing.mode" | "routing.default" | "routing.maintainer" |
 			"routing.contributor" | "create.require-description" | "prime.max-memories" | "prime.max-memory-chars" | "validation.on-create" |
 			"validation.on-close" | "validation.on-sync" | "hierarchy.max-depth" | "backup.enabled" | "backup.interval" | "backup.git-push" |
-			"backup.git-repo" | "import.auto" | "import.path" | "dolt.shared-server" | "dolt.max-conns" | "dolt.pool-read-timeout" |
-			"dolt.pool-write-timeout" | "dolt.debug" | "github.token" | "linear.api_key" | "linear.oauth_client_id" | "linear.oauth_client_secret" |
-			"jira.api_token" | "gitlab.token" | "ado.pat":
+			"backup.git-repo" | "import.auto" | "import.path" | "dolt.auto-push" | "dolt.auto-push-interval" | "dolt.auto-push-timeout" | "dolt.local-only" |
+			"dolt.shared-server" | "dolt.max-conns" | "dolt.pool-read-timeout" | "dolt.pool-write-timeout" | "dolt.debug" | "github.token" |
+			"linear.api_key" | "linear.oauth_client_id" | "linear.oauth_client_secret" | "jira.api_token" | "gitlab.token" | "ado.pat":
 			return true;
 		case _:
 	}

@@ -59,6 +59,9 @@ private final class StubConflictsRemoteStore implements DoltRemoteStorePort {
 	public function push(beadsDir:String, databaseName:String, remote:String, force:Bool, readOnly:Bool):StoreResult<Bool>
 		return Success(true);
 
+	public function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool>
+		return Success(true);
+
 	public function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome
 		return PullSucceeded;
 

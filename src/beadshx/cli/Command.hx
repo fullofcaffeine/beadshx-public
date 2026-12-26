@@ -103,6 +103,11 @@ enum Command {
 	LabelList;
 	LabelListAll;
 	List;
+	MergeSlot;
+	MergeSlotCreate;
+	MergeSlotCheck;
+	MergeSlotAcquire;
+	MergeSlotRelease;
 	Note;
 	Prime;
 	Quick;

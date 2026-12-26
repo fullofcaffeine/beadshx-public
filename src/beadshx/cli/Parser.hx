@@ -251,6 +251,7 @@ private enum ExpectedValue {
 	DoltRemoteFlag;
 	DoltStrategy;
 	ConflictsTable;
+	MergeSlotHolder;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -412,6 +413,13 @@ final class Parser {
 				switch sub {
 					case "list" | "show" | "resolve": UsageFailure(diagnostic);
 					case _: GroupUsageFailure(diagnostic, Command.Conflicts);
+				};
+			// `bd merge-slot` has no SilenceUsage; its subcommands `create`, `check`, `acquire`, and `release` all do.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "merge-slot"):
+				final sub = positional.length > 1 ? positional[1] : "";
+				switch sub {
+					case "create" | "check" | "acquire" | "release": UsageFailure(diagnostic);
+					case _: GroupUsageFailure(diagnostic, Command.MergeSlot);
 				};
 			case result: result;
 		};
@@ -940,6 +948,8 @@ final class Parser {
 		var conflictsAll = false;
 		var conflictsNoCommit = false;
 		var conflictsConclude = false;
+		var mergeSlotHolder = "";
+		var mergeSlotWait = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -1523,6 +1533,8 @@ final class Parser {
 						conflictsStrategy = argument;
 					case ConflictsTable:
 						conflictsTable = argument;
+					case MergeSlotHolder:
+						mergeSlotHolder = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -2044,6 +2056,11 @@ final class Parser {
 				conflictsTable = argument.substr(8);
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--holder=")) {
+				useCommandFlag("--holder");
+				mergeSlotHolder = argument.substr(9);
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--server-host=")) {
 				useCommandFlag("--server-host");
 				initServerHost = argument.substr(14);
@@ -2190,7 +2207,8 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--ours=")
 				|| StringTools.startsWith(argument, "--theirs=")
 				|| StringTools.startsWith(argument, "--no-commit=")
-				|| StringTools.startsWith(argument, "--conclude=")) {
+				|| StringTools.startsWith(argument, "--conclude=")
+				|| StringTools.startsWith(argument, "--wait=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -2340,6 +2358,8 @@ final class Parser {
 						conflictsNoCommit = enabled;
 					case "--conclude":
 						conflictsConclude = enabled;
+					case "--wait":
+						mergeSlotWait = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -3916,6 +3936,12 @@ final class Parser {
 				case "--conclude":
 					useCommandFlag(argument);
 					conflictsConclude = true;
+				case "--holder":
+					useCommandFlag(argument);
+					expectedValue = MergeSlotHolder;
+				case "--wait":
+					useCommandFlag(argument);
+					mergeSlotWait = true;
 				case "--server":
 					useCommandFlag(argument);
 					initServer = true;
@@ -4862,6 +4888,10 @@ final class Parser {
 					all: false,
 					noCommit: false,
 					conclude: false
+				},
+				mergeSlot: {
+					holder: "",
+					wait: false
 				}
 			});
 		}
@@ -5650,6 +5680,10 @@ final class Parser {
 					all: conflictsAll,
 					noCommit: conflictsNoCommit,
 					conclude: conflictsConclude
+				},
+				mergeSlot: {
+					holder: mergeSlotHolder,
+					wait: mergeSlotWait
 				}
 			});
 		}
@@ -5936,6 +5970,30 @@ final class Parser {
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Conflicts);
+			}
+		}
+		if (name == "merge-slot") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "create":
+					if (!showHelp && positional.length > 2)
+						return usageFailure('unknown command ${goQuote(positional[2])} for "bd merge-slot create"');
+					return parsedCommand(Command.MergeSlotCreate);
+				case "check":
+					if (!showHelp && positional.length > 2)
+						return usageFailure('unknown command ${goQuote(positional[2])} for "bd merge-slot check"');
+					return parsedCommand(Command.MergeSlotCheck);
+				case "acquire":
+					if (!showHelp && positional.length > 2)
+						return usageFailure('unknown command ${goQuote(positional[2])} for "bd merge-slot acquire"');
+					return parsedCommand(Command.MergeSlotAcquire);
+				case "release":
+					if (!showHelp && positional.length > 2)
+						return usageFailure('unknown command ${goQuote(positional[2])} for "bd merge-slot release"');
+					return parsedCommand(Command.MergeSlotRelease);
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.MergeSlot);
 			}
 		}
 		if (name == "branch") {
@@ -6636,6 +6694,8 @@ final class Parser {
 		final doltRemoteResetData = name == "dolt" && subcommand == "remote" && path.length > 2 && path[2] == "reset-data";
 		final conflictsShow = name == "conflicts" && subcommand == "show";
 		final conflictsResolve = name == "conflicts" && subcommand == "resolve";
+		final mergeSlotAcquire = name == "merge-slot" && subcommand == "acquire";
+		final mergeSlotRelease = name == "merge-slot" && subcommand == "release";
 		final vcCommit = name == "vc" && subcommand == "commit";
 		final vcMerge = name == "vc" && subcommand == "merge";
 		final isCreate = name == "create" || name == "new";
@@ -6785,6 +6845,8 @@ final class Parser {
 			case "--all-fields": !conflictsShow;
 			case "--table": !conflictsShow && !conflictsResolve;
 			case "--ours" | "--theirs" | "--no-commit" | "--conclude": !conflictsResolve;
+			case "--holder": !mergeSlotAcquire && !mergeSlotRelease;
+			case "--wait": !mergeSlotAcquire;
 			case "--remote": name != "init" && !doltPush && !doltPull && name != "sync";
 			case "--server": name != "init" && name != "doctor";
 			case "--interactive" | "--fix-child-parent" | "--orchestrator" | "--orchestrator-duplicates-threshold" | "--migration" | "--agent" | "--perf" |

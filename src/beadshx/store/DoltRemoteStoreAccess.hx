@@ -67,6 +67,11 @@ final class DoltRemoteStoreAccess {
 		return implementation.push(beadsDir, databaseName, remote, force, readOnly);
 	}
 
+	/** Pushes the active branch to `remote` under a bounded timeout for `dolt.auto-push`. */
+	public static function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool> {
+		return implementation.pushWithTimeout(beadsDir, databaseName, remote, timeoutSeconds);
+	}
+
 	/** Pulls from `remote` (or `"origin"` when empty) with settlement and `is_blocked` recomputation. */
 	public static function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome {
 		return implementation.pull(beadsDir, databaseName, remote, strategy, readOnly, onNotice);
@@ -188,6 +193,10 @@ private final class UnavailableDoltRemoteStore implements DoltRemoteStorePort {
 	}
 
 	public function push(beadsDir:String, databaseName:String, remote:String, force:Bool, readOnly:Bool):StoreResult<Bool> {
+		return Failure(NO_CGO_EMBEDDED_ERROR);
+	}
+
+	public function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool> {
 		return Failure(NO_CGO_EMBEDDED_ERROR);
 	}
 

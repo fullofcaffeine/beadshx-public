@@ -27,6 +27,7 @@ final class DomainCommandRouter {
 		new InitCommand(),
 		new LifecycleOpsCommand(),
 		new MaintenanceCommand(),
+		new MergeSlotCommand(),
 		new NoteCommand(),
 		new PrimeCommand(),
 		new QuickCommand(),
