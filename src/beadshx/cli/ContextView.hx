@@ -179,6 +179,7 @@ function contextHelp(globalFlags:String):String {
 		"  bd context           # Show context information",
 		"  bd context --json    # Output in JSON format",
 		"",
+		"",
 		"Usage:",
 		"  bd context [flags]",
 		"",

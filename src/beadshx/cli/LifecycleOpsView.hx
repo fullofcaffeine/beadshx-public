@@ -174,7 +174,6 @@ function reclaimHelp(globalFlags:String):String {
 		"renamed and its own old leases now look foreign).",
 		"",
 		"Two invariants the guard cannot enforce for you:",
-		"",
 		"  grace window > sync interval, and lease TTL > sync interval.",
 		"",
 		"A TTL or grace shorter than the cadence at which replicas exchange state is",
