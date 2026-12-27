@@ -1,5 +1,7 @@
 package beadshx.remote;
 
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import haxe.Json;
 
 /**
@@ -658,29 +660,38 @@ final class DoltRemoteRules {
 		records (`cmd/bd/dolt.go:1926-1972`, `doltutil.ReadPersistedRemotes`).
 	**/
 	public static function parseRepoStateRemotesJson(rawJson:String):RepoStateParseResult {
-		final parsed:Dynamic = try {
-			Json.parse(rawJson);
-		} catch (e:haxe.Exception) {
-			return RepoStateParseError(e.message);
+		final parsed = JsonValue.parseTyped(rawJson);
+		if (parsed == null)
+			return RepoStateParseError("repo_state.json contains invalid JSON");
+		final fields = switch parsed {
+			case ObjectValue(members): members;
+			case _: return RepoStateParseError("repo_state.json root is not an object");
 		};
-		if (parsed == null || !Reflect.isObject(parsed))
-			return RepoStateParseError("repo_state.json root is not an object");
 
-		final remotesField:Dynamic = Reflect.field(parsed, "remotes");
-		if (remotesField == null)
-			return RepoStateParsed([]);
-		if (!Reflect.isObject(remotesField))
-			return RepoStateParseError("repo_state.json remotes field is not an object");
+		final remoteFields = switch JsonValue.objectField(fields, "remotes") {
+			case null | NullValue: return RepoStateParsed([]);
+			case ObjectValue(members): members;
+			case _: return RepoStateParseError("repo_state.json remotes field is not an object");
+		};
+
+		final byKey = new Map<String, ParsedJsonValue>();
+		for (rf in remoteFields)
+			byKey.set(rf.key, rf.value);
 
 		final entries = new Array<RemoteEntry>();
-		for (key in Reflect.fields(remotesField)) {
-			final entry:Dynamic = Reflect.field(remotesField, key);
-			if (entry == null || !Reflect.isObject(entry))
-				continue;
-			final nameVal:Dynamic = Reflect.field(entry, "name");
-			final urlVal:Dynamic = Reflect.field(entry, "url");
-			final name = Std.isOfType(nameVal, String) && (nameVal : String) != "" ? (nameVal : String) : key;
-			final url = Std.isOfType(urlVal, String) ? (urlVal : String) : "";
+		for (key => val in byKey) {
+			final entryFields = switch val {
+				case ObjectValue(members): members;
+				case _: continue;
+			};
+			final name = switch JsonValue.objectField(entryFields, "name") {
+				case StringValue(v) if (v != ""): v;
+				case _: key;
+			};
+			final url = switch JsonValue.objectField(entryFields, "url") {
+				case StringValue(v): v;
+				case _: "";
+			};
 			if (name != "" && url != "")
 				entries.push({name: name, url: url});
 		}
@@ -1207,15 +1218,7 @@ final class DoltRemoteRules {
 	public static function isRepairableIssueFkViolation(violationType:String, violationInfoJson:String):Bool {
 		if (violationType.toLowerCase() != "foreign key")
 			return false;
-		final parsed:Dynamic = try {
-			Json.parse(violationInfoJson);
-		} catch (_:haxe.Exception) {
-			return false;
-		};
-		if (parsed == null || !Reflect.isObject(parsed))
-			return false;
-		final refTable:Dynamic = Reflect.field(parsed, "ReferencedTable");
-		return Std.isOfType(refTable, String) && (refTable : String) == "issues";
+		return JsonValue.rawTopLevelStringEquals(violationInfoJson, "ReferencedTable", "issues");
 	}
 
 	// =========================================================================

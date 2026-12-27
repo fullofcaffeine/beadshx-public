@@ -13,6 +13,8 @@ import beadshx.remote.SyncLoopRules.SyncPullStepResult;
 import beadshx.remote.SyncLoopRules.SyncPushStepResult;
 import beadshx.remote.SyncLoopRules.SyncRecomputeStepResult;
 import beadshx.remote.SyncLoopRules.SyncState;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import haxe.Json;
 
 /**
@@ -675,9 +677,16 @@ class Main {
 		rich.constraintViolations = [{table: "issues", count: 4}];
 
 		final richLegacy = SyncView.renderSyncOutcomeJson(rich, false);
-		final parsedLegacy:Dynamic = Json.parse(richLegacy);
-		assertEq(Reflect.field(parsedLegacy, "status"), "dirty-stuck", "parsed legacy status");
-		assertEq(Reflect.field(parsedLegacy, "schema_version"), 1, "parsed legacy schema_version");
+		assertEq(JsonValue.rawTopLevelString(richLegacy, "status"), "dirty-stuck", "parsed legacy status");
+		switch JsonValue.parseTyped(richLegacy) {
+			case ObjectValue(fields):
+				switch JsonValue.objectField(fields, "schema_version") {
+					case NumberValue(tok): assertEq(tok, "1", "parsed legacy schema_version");
+					case _: assertTrue(false, "parsed legacy schema_version is number");
+				}
+			case _:
+				assertTrue(false, "parsed legacy JSON object");
+		}
 		assertTrue(richLegacy.indexOf('"attempts"') < richLegacy.indexOf('"conflicts"'), "legacy keys sorted a<c");
 		assertTrue(richLegacy.indexOf('"conflicts_live"') < richLegacy.indexOf('"conflicts_preexisting"'), "legacy keys sorted live<preexisting");
 		assertTrue(richLegacy.indexOf('"count": 4,\n      "table": "issues"') >= 0, "legacy violation keys sorted count<table");
@@ -686,8 +695,7 @@ class Main {
 		assertTrue(richLegacy.indexOf('"attempt": 2,\n      "kind": "dirty-graph"') >= 0, "empty transient error omitted");
 
 		final richEnv = SyncView.renderSyncOutcomeJson(rich, true);
-		final parsedEnv:Dynamic = Json.parse(richEnv);
-		assertEq(Reflect.field(parsedEnv, "status"), "dirty-stuck", "parsed envelope status");
+		assertEq(JsonValue.rawTopLevelString(richEnv, "status"), "dirty-stuck", "parsed envelope status");
 		assertTrue(richEnv.indexOf("schema_version") < 0, "envelope payload omits schema_version");
 		assertTrue(richEnv.indexOf('"status"') < richEnv.indexOf('"attempts"'), "envelope struct order status<attempts");
 		assertTrue(richEnv.indexOf('"conflicts_preexisting"') < richEnv.indexOf('"conflicts_live"'), "envelope struct order preexisting<live");

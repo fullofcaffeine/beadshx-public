@@ -1,5 +1,7 @@
 package beadshx.cli;
 
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import haxe.Json;
 
 /**
@@ -151,27 +153,27 @@ final class MergeSlotRules {
 		if (rawMetadata == null || StringTools.trim(rawMetadata) == "")
 			return {holder: "", waiters: []};
 
-		final parsed:Dynamic = try {
-			Json.parse(rawMetadata);
-		} catch (_:haxe.Exception) {
-			return {holder: "", waiters: []};
+		final fields = switch JsonValue.parseTyped(rawMetadata) {
+			case ObjectValue(members): members;
+			case _: return {holder: "", waiters: []};
 		};
-		if (parsed == null || !Reflect.isObject(parsed) || Std.isOfType(parsed, Array))
-			return {holder: "", waiters: []};
 
-		final holderField:Dynamic = Reflect.field(parsed, "holder");
-		final holder = Std.isOfType(holderField, String) ? (holderField : String) : "";
+		final holder = switch JsonValue.objectField(fields, "holder") {
+			case StringValue(v): v;
+			case _: "";
+		};
 
 		final waiters = new Array<String>();
-		final waitersField:Dynamic = Reflect.field(parsed, "waiters");
-		if (waitersField != null && Std.isOfType(waitersField, Array)) {
-			final list:Array<Dynamic> = cast waitersField;
-			for (entry in list) {
-				if (entry == null)
-					waiters.push("");
-				else if (Std.isOfType(entry, String))
-					waiters.push((entry : String));
-			}
+		switch JsonValue.objectField(fields, "waiters") {
+			case ArrayValue(items):
+				for (entry in items) {
+					switch entry {
+						case NullValue: waiters.push("");
+						case StringValue(v): waiters.push(v);
+						case _:
+					}
+				}
+			case _:
 		}
 
 		return {holder: holder, waiters: waiters};
@@ -343,20 +345,21 @@ final class MergeSlotRules {
 		// Remove any stray top-level metadata keys that are valid metadata identifiers
 		// so the stored JSON matches Go's full slotMeta struct replacement.
 		if (existingRaw != null && StringTools.trim(existingRaw) != "") {
-			final parsed:Dynamic = try {
-				Json.parse(existingRaw);
-			} catch (_:haxe.Exception) {
-				null;
-			};
-			if (parsed != null && Reflect.isObject(parsed) && !Std.isOfType(parsed, Array)) {
-				final extras = new Array<String>();
-				for (key in Reflect.fields(parsed)) {
-					if (key != "holder" && key != "waiters" && isSafeMetadataKey(key))
-						extras.push(key);
-				}
-				extras.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
-				for (k in extras)
-					unsetKeys.push(k);
+			switch JsonValue.parseTyped(existingRaw) {
+				case ObjectValue(fields):
+					final seen = new Map<String, Bool>();
+					final extras = new Array<String>();
+					for (field in fields) {
+						final key = field.key;
+						if (key != "holder" && key != "waiters" && isSafeMetadataKey(key) && !seen.exists(key)) {
+							seen.set(key, true);
+							extras.push(key);
+						}
+					}
+					extras.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+					for (k in extras)
+						unsetKeys.push(k);
+				case _:
 			}
 		}
 

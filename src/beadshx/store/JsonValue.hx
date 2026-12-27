@@ -2,13 +2,15 @@ package beadshx.store;
 
 import haxe.Json;
 
-private typedef JsonField = {
+/** One parsed JSON object field with its decoded key, typed value, and raw slice. */
+typedef JsonField = {
 	final key:String;
 	final value:ParsedJsonValue;
 	final raw:String;
 }
 
-private enum ParsedJsonValue {
+/** Target-neutral typed JSON AST returned by `JsonValue.parseTyped`. */
+enum ParsedJsonValue {
 	ObjectValue(fields:Array<JsonField>);
 	ArrayValue(values:Array<ParsedJsonValue>);
 	StringValue(value:String);
@@ -47,6 +49,23 @@ abstract JsonValue(String) {
 			case Parsed(_): Success(new JsonValue(value));
 			case Invalid: Failure('$context contains invalid JSON');
 		};
+	}
+
+	/** Parses `raw` into a typed `ParsedJsonValue` AST, or returns `null` when invalid JSON. */
+	public static function parseTyped(raw:String):Null<ParsedJsonValue> {
+		return switch new TypedJsonParser(raw).parse() {
+			case Parsed(value): value;
+			case Invalid: null;
+		};
+	}
+
+	/** Looks up the last occurrence of `key` in a parsed JSON object's fields, or returns `null`. */
+	public static function objectField(fields:Array<JsonField>, key:String):Null<ParsedJsonValue> {
+		var matched:Null<ParsedJsonValue> = null;
+		for (field in fields)
+			if (field.key == key)
+				matched = field.value;
+		return matched;
 	}
 
 	/**

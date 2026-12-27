@@ -3,6 +3,8 @@ package beadshx.remote;
 import beadshx.diagnostic.ExitObservation;
 import beadshx.diagnostic.ExitObservation.exitStatus;
 import beadshx.remote.DoltRemoteRules;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import haxe.Json;
 import haxe.crypto.Sha256;
 import haxe.io.Bytes;
@@ -474,29 +476,27 @@ final class SyncLoopRules {
 	public static function decodeSyncStateJson(raw:String):SyncState {
 		if (raw == null || StringTools.trim(raw) == "")
 			return emptySyncState();
-		final parsed:Dynamic = try {
-			Json.parse(raw);
-		} catch (_:haxe.Exception) {
-			return emptySyncState();
-		};
-		if (parsed == null || !Reflect.isObject(parsed))
-			return emptySyncState();
-
-		final fpVal:Dynamic = Reflect.field(parsed, "dirty_graph_fingerprint");
-		final fp = Std.isOfType(fpVal, String) ? (fpVal : String) : "";
-
-		final ticksVal:Dynamic = Reflect.field(parsed, "stuck_ticks");
-		final ticks = if (Std.isOfType(ticksVal, Int)) {
-			(ticksVal : Int);
-		} else if (Std.isOfType(ticksVal, Float)) {
-			final f:Float = ticksVal;
-			Math.isFinite(f) ? Std.int(f) : 0;
-		} else {
-			0;
+		final fields = switch JsonValue.parseTyped(raw) {
+			case ObjectValue(members): members;
+			case _: return emptySyncState();
 		};
 
-		final firstVal:Dynamic = Reflect.field(parsed, "first_seen");
-		var firstSeen = Std.isOfType(firstVal, String) ? (firstVal : String) : "";
+		final fp = switch JsonValue.objectField(fields, "dirty_graph_fingerprint") {
+			case StringValue(v): v;
+			case _: "";
+		};
+
+		final ticks = switch JsonValue.objectField(fields, "stuck_ticks") {
+			case NumberValue(token):
+				final f = Std.parseFloat(token);
+				Math.isFinite(f) ? Std.int(f) : 0;
+			case _: 0;
+		};
+
+		var firstSeen = switch JsonValue.objectField(fields, "first_seen") {
+			case StringValue(v): v;
+			case _: "";
+		};
 		if (firstSeen == ZERO_TIME_RFC3339)
 			firstSeen = "";
 

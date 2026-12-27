@@ -18,6 +18,7 @@ import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.term.TermPkg;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.AtomicFileWriter;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.EmbeddedWriteAccess;
@@ -125,24 +126,19 @@ final class DoctorFixRunner {
 		@return `Success(true)` on success, or `Failure` on file creation/write error.
 	**/
 	public static function backupPollutedIssues(backupPath:String, issues:Array<IssueListItem>):StoreResult<Bool> {
-		final created = OsPkg.create(backupPath);
-		if (created.value2 != null || created.value1 == null) {
-			final reason = created.value2 != null ? created.value2.text() : backupPath;
-			return Failure('failed to create backup file: ${reason}');
-		}
-		final file = created.value1;
+		final symErr = InitRunner.refuseSymlink(backupPath);
+		if (symErr != null)
+			return Failure('failed to create backup file: ${symErr}');
+		final buf = new StringBuf();
 		for (issue in issues) {
-			final line = renderPollutedIssueJsonLine(issue);
-			final wr = file.writeString(line + "\n");
-			if (wr.value2 != null) {
-				file.close();
-				return Failure('failed to write issue ${issue.id}: ${wr.value2.text()}');
-			}
+			buf.add(renderPollutedIssueJsonLine(issue));
+			buf.add("\n");
 		}
-		final closeErr = file.close();
-		if (closeErr != null)
-			return Failure('failed to close backup file: ${closeErr.text()}');
-		return Success(true);
+		return switch AtomicFileWriter.writeString(backupPath, buf.toString(), MODE_0600) {
+			case AtomicWritten: Success(true);
+			case AtomicCreateFailed(msg): Failure('failed to create backup file: ${msg}');
+			case AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): Failure('failed to write backup file: ${msg}');
+		};
 	}
 
 	/**
@@ -594,15 +590,17 @@ final class DoctorFixRunner {
 	static function fixBeadsGitignore(absPath:String):Null<String> {
 		final beadsDir = DoctorRunner.resolveBeadsDirForRepo(absPath);
 		final path = FilepathPkg.join(beadsDir, ".gitignore");
+		final symErr = InitRunner.refuseSymlink(path);
+		if (symErr != null)
+			return 'ensure .beads/.gitignore: ${symErr}';
 		final read = OsPkg.readFile(path);
 		if (read.value2 != null) {
 			if (!OsPkg.isNotExist(read.value2))
 				return 'read .beads/.gitignore: ${read.value2.text()}';
-			final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString(InitRules.BEADS_GITIGNORE_TEMPLATE).bytes(), FsPkg.fileMode(MODE_0600));
-			if (writeErr != null)
-				return writeErr.text();
-			final chmodErr = OsPkg.chmod(path, FsPkg.fileMode(MODE_0600));
-			return chmodErr != null ? chmodErr.text() : null;
+			return switch AtomicFileWriter.writeString(path, InitRules.BEADS_GITIGNORE_TEMPLATE, MODE_0600) {
+				case AtomicWritten: null;
+				case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): msg;
+			};
 		}
 		final existing = BytesPkg.newBuffer(read.value1).stringValue();
 		final missing = DoctorFixRules.missingBeadsGitignorePatterns(existing);
@@ -617,11 +615,10 @@ final class DoctorFixRunner {
 			buf.add(pattern);
 			buf.add("\n");
 		}
-		final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString(buf.toString()).bytes(), FsPkg.fileMode(MODE_0600));
-		if (writeErr != null)
-			return 'ensure .beads/.gitignore: ${writeErr.text()}';
-		final chmodErr = OsPkg.chmod(path, FsPkg.fileMode(MODE_0600));
-		return chmodErr != null ? 'chmod .beads/.gitignore: ${chmodErr.text()}' : null;
+		return switch AtomicFileWriter.writeString(path, buf.toString(), MODE_0600) {
+			case AtomicWritten: null;
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): 'ensure .beads/.gitignore: ${msg}';
+		};
 	}
 
 	/** Ensures project-root `.gitignore` (or `.git/info/exclude` for stealth repos). */

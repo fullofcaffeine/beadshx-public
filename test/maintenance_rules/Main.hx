@@ -5,6 +5,9 @@ import beadshx.cli.TerminalStyles.TextStyle;
 import beadshx.diagnostic.DiagnosticCode;
 import beadshx.diagnostic.DiagnosticPresentation.DiagnosticWrite;
 import beadshx.diagnostic.DiagnosticPresentation.presentDiagnostic;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.JsonField;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.MaintenanceRules;
 import beadshx.store.MaintenanceRules.DoltCommitLogEntry;
 import beadshx.store.MaintenanceRules.DurationParseOutcome;
@@ -249,14 +252,14 @@ final class Main {
 			},
 			referencedIds: []
 		};
-		final purgeDryObj:Dynamic = haxe.Json.parse(MaintenanceView.renderSweepDryRunJson(MaintenanceView.PURGE_SCOPE, purgeDry));
-		assertEqual(3, purgeDryObj.purge_count, "purge dry-run uses purge_count");
-		assertTrue(!Reflect.hasField(purgeDryObj, "purged_count"), "purge dry-run omits purged_count");
-		assertEqual(1, purgeDryObj.pinned_skipped, "pinned_skipped included when > 0");
-		assertTrue(!Reflect.hasField(purgeDryObj, "referenced_skipped"), "purge omits referenced_skipped");
-		assertTrue(!Reflect.hasField(purgeDryObj, "referenced_count"), "purge omits referenced_count");
+		final purgeDryObj = parseObjectFields(MaintenanceView.renderSweepDryRunJson(MaintenanceView.PURGE_SCOPE, purgeDry));
+		assertEqual(3, jsonIntField(purgeDryObj, "purge_count"), "purge dry-run uses purge_count");
+		assertTrue(!jsonHasField(purgeDryObj, "purged_count"), "purge dry-run omits purged_count");
+		assertEqual(1, jsonIntField(purgeDryObj, "pinned_skipped"), "pinned_skipped included when > 0");
+		assertTrue(!jsonHasField(purgeDryObj, "referenced_skipped"), "purge omits referenced_skipped");
+		assertTrue(!jsonHasField(purgeDryObj, "referenced_count"), "purge omits referenced_count");
 
-		final purgeExecObj:Dynamic = haxe.Json.parse(MaintenanceView.renderSweepResultJson(MaintenanceView.PURGE_SCOPE, {
+		final purgeExecObj = parseObjectFields(MaintenanceView.renderSweepResultJson(MaintenanceView.PURGE_SCOPE, {
 			dryRun: false,
 			swept: 3,
 			dependencies: 1,
@@ -265,11 +268,11 @@ final class Main {
 			skips: emptySkips,
 			referencedIds: []
 		}));
-		assertEqual(3, purgeExecObj.purged_count, "purge exec uses purged_count");
-		assertTrue(!Reflect.hasField(purgeExecObj, "purge_count"), "purge exec omits purge_count");
-		assertTrue(!Reflect.hasField(purgeExecObj, "pinned_skipped"), "pinned_skipped omitted when 0");
+		assertEqual(3, jsonIntField(purgeExecObj, "purged_count"), "purge exec uses purged_count");
+		assertTrue(!jsonHasField(purgeExecObj, "purge_count"), "purge exec omits purge_count");
+		assertTrue(!jsonHasField(purgeExecObj, "pinned_skipped"), "pinned_skipped omitted when 0");
 
-		final pruneDryObj:Dynamic = haxe.Json.parse(MaintenanceView.renderSweepDryRunJson(MaintenanceView.PRUNE_SCOPE, {
+		final pruneDryObj = parseObjectFields(MaintenanceView.renderSweepDryRunJson(MaintenanceView.PRUNE_SCOPE, {
 			dryRun: true,
 			swept: 2,
 			dependencies: 0,
@@ -285,12 +288,12 @@ final class Main {
 			},
 			referencedIds: ["be-ref1", "be-ref2"]
 		}));
-		assertEqual(2, pruneDryObj.prune_count, "prune dry-run uses prune_count");
-		assertEqual(2, pruneDryObj.referenced_skipped, "prune includes referenced_skipped");
-		assertEqual(2, pruneDryObj.referenced_count, "prune includes referenced_count");
-		assertEqual(2, pruneDryObj.referenced_ids_sample.length, "prune includes referenced_ids_sample");
+		assertEqual(2, jsonIntField(pruneDryObj, "prune_count"), "prune dry-run uses prune_count");
+		assertEqual(2, jsonIntField(pruneDryObj, "referenced_skipped"), "prune includes referenced_skipped");
+		assertEqual(2, jsonIntField(pruneDryObj, "referenced_count"), "prune includes referenced_count");
+		assertEqual(2, jsonArrayField(pruneDryObj, "referenced_ids_sample").length, "prune includes referenced_ids_sample");
 
-		final pruneEmptyObj:Dynamic = haxe.Json.parse(MaintenanceView.renderSweepEmptyJson(MaintenanceView.PRUNE_SCOPE, {
+		final pruneEmptyObj = parseObjectFields(MaintenanceView.renderSweepEmptyJson(MaintenanceView.PRUNE_SCOPE, {
 			dryRun: false,
 			swept: 0,
 			dependencies: 0,
@@ -299,10 +302,10 @@ final class Main {
 			skips: emptySkips,
 			referencedIds: []
 		}));
-		assertEqual(0, pruneEmptyObj.pruned_count, "prune empty uses pruned_count");
-		assertEqual(0, pruneEmptyObj.referenced_skipped, "prune empty still includes referenced_skipped");
-		assertEqual(0, pruneEmptyObj.referenced_count, "prune empty still includes referenced_count");
-		assertTrue(!Reflect.hasField(pruneEmptyObj, "referenced_ids_sample"), "prune empty omits empty referenced_ids_sample");
+		assertEqual(0, jsonIntField(pruneEmptyObj, "pruned_count"), "prune empty uses pruned_count");
+		assertEqual(0, jsonIntField(pruneEmptyObj, "referenced_skipped"), "prune empty still includes referenced_skipped");
+		assertEqual(0, jsonIntField(pruneEmptyObj, "referenced_count"), "prune empty still includes referenced_count");
+		assertTrue(!jsonHasField(pruneEmptyObj, "referenced_ids_sample"), "prune empty omits empty referenced_ids_sample");
 
 		final styles = TerminalStyles.plain(_ -> new PlainTextStyle());
 		final confirmStdout = MaintenanceView.renderSweepConfirmStdout(MaintenanceView.PRUNE_SCOPE, {
@@ -330,18 +333,18 @@ final class Main {
 		final compactJson = MaintenanceView.renderCompactResultJson(5, 3, 3, 2, [], [], Int64.ofInt(42), Int64.ofInt(2048), Int64.ofInt(1024));
 		assertTrue(compactJson.indexOf('"remote_refs_pruned": null') >= 0, "empty remote_refs_pruned encodes as null");
 		assertTrue(compactJson.indexOf('"tags_anchoring": null') >= 0, "empty tags_anchoring encodes as null");
-		final compactObj:Dynamic = haxe.Json.parse(compactJson);
-		assertEqual(5, compactObj.commits_before, "commits_before");
-		assertEqual(3, compactObj.commits_after, "commits_after");
-		assertEqual(1024, compactObj.freed_bytes, "freed_bytes");
+		final compactObj = parseObjectFields(compactJson);
+		assertEqual(5, jsonIntField(compactObj, "commits_before"), "commits_before");
+		assertEqual(3, jsonIntField(compactObj, "commits_after"), "commits_after");
+		assertEqual(1024, jsonIntField(compactObj, "freed_bytes"), "freed_bytes");
 
 		final noSizeJson = MaintenanceView.renderCompactResultJson(5, 3, 3, 2, ["remotes/origin/main"], ["v1.0"], Int64.ofInt(12), Int64.ofInt(-1),
 			Int64.ofInt(-1));
-		final noSizeObj:Dynamic = haxe.Json.parse(noSizeJson);
-		assertTrue(!Reflect.hasField(noSizeObj, "size_before_bytes"), "omits size_before_bytes when < 0");
-		assertTrue(!Reflect.hasField(noSizeObj, "freed_bytes"), "omits freed_bytes when < 0");
-		assertEqual("remotes/origin/main", noSizeObj.remote_refs_pruned[0], "non-empty pruned ref");
-		assertEqual("v1.0", noSizeObj.tags_anchoring[0], "non-empty tag");
+		final noSizeObj = parseObjectFields(noSizeJson);
+		assertTrue(!jsonHasField(noSizeObj, "size_before_bytes"), "omits size_before_bytes when < 0");
+		assertTrue(!jsonHasField(noSizeObj, "freed_bytes"), "omits freed_bytes when < 0");
+		assertEqual("remotes/origin/main", jsonNodeString(jsonArrayField(noSizeObj, "remote_refs_pruned")[0]), "non-empty pruned ref");
+		assertEqual("v1.0", jsonNodeString(jsonArrayField(noSizeObj, "tags_anchoring")[0]), "non-empty tag");
 
 		final phases:Array<GcPhaseSummary> = [
 			{name: "Decay", skipped: true, detail: ""},
@@ -354,15 +357,17 @@ final class Main {
 			sizeBeforeBytes: Int64.ofInt(2048),
 			sizeAfterBytes: Int64.ofInt(1024)
 		};
-		final gcObj:Dynamic = haxe.Json.parse(MaintenanceView.renderGcJson(false, Int64.ofInt(15), phases, doltInfo));
-		assertEqual(false, gcObj.dry_run, "gc dry_run");
-		assertEqual(15, gcObj.elapsed_ms, "gc elapsed_ms");
-		assertEqual(3, gcObj.phases.length, "gc phases length");
-		assertTrue(!Reflect.hasField(gcObj.phases[0], "detail"), "skipped phase omits empty detail");
-		assertEqual("4 commits", gcObj.phases[1].detail, "compact phase detail");
-		assertEqual(1, gcObj.dolt_gc.remote_refs, "dolt_gc.remote_refs");
-		assertEqual(2, gcObj.dolt_gc.tags, "dolt_gc.tags");
-		assertEqual(1024, gcObj.dolt_gc.freed_bytes, "dolt_gc.freed_bytes");
+		final gcObj = parseObjectFields(MaintenanceView.renderGcJson(false, Int64.ofInt(15), phases, doltInfo));
+		assertEqual(false, jsonBoolField(gcObj, "dry_run"), "gc dry_run");
+		assertEqual(15, jsonIntField(gcObj, "elapsed_ms"), "gc elapsed_ms");
+		final gcPhases = jsonArrayField(gcObj, "phases");
+		assertEqual(3, gcPhases.length, "gc phases length");
+		assertTrue(!jsonHasField(jsonNodeObject(gcPhases[0]), "detail"), "skipped phase omits empty detail");
+		assertEqual("4 commits", jsonStringField(jsonNodeObject(gcPhases[1]), "detail"), "compact phase detail");
+		final gcDolt = jsonObjectField(gcObj, "dolt_gc");
+		assertEqual(1, jsonIntField(gcDolt, "remote_refs"), "dolt_gc.remote_refs");
+		assertEqual(2, jsonIntField(gcDolt, "tags"), "dolt_gc.tags");
+		assertEqual(1024, jsonIntField(gcDolt, "freed_bytes"), "dolt_gc.freed_bytes");
 	}
 
 	static function testErrorStreamSeparation():Void {
@@ -375,9 +380,9 @@ final class Main {
 			case WriteStderr(text):
 				assertTrue(text.indexOf("\\u003cglob\\u003e") >= 0, "escapes < and > like encoding/json");
 				assertTrue(text.indexOf("\\u0026") >= 0, "escapes & like encoding/json");
-				final parsed:Dynamic = haxe.Json.parse(text);
-				assertEqual("bd prune requires --older-than or --pattern", parsed.error, "stderr json error field");
-				assertEqual(1, parsed.schema_version, "stderr json schema_version");
+				final parsed = parseObjectFields(text);
+				assertEqual("bd prune requires --older-than or --pattern", jsonStringField(parsed, "error"), "stderr json error field");
+				assertEqual(1, jsonIntField(parsed, "schema_version"), "stderr json schema_version");
 			case WriteStdoutJson(_):
 				fail("HandleErrorWithHint MUST write JSON to stderr, not stdout");
 		}
@@ -386,10 +391,11 @@ final class Main {
 		final envDiag = MaintenanceView.handleErrorWithHintDiagnostic(UsageInvalidArguments, "would compact", "Use --force", true);
 		switch presentDiagnostic(envDiag, OutputMode.Json)[0] {
 			case WriteStderr(text):
-				final parsed:Dynamic = haxe.Json.parse(text);
-				assertEqual("would compact", parsed.data.error, "enveloped stderr data.error");
-				assertEqual("Use --force", parsed.data.hint, "enveloped stderr data.hint");
-				assertEqual(1, parsed.schema_version, "enveloped stderr schema_version");
+				final parsed = parseObjectFields(text);
+				final dataObj = jsonObjectField(parsed, "data");
+				assertEqual("would compact", jsonStringField(dataObj, "error"), "enveloped stderr data.error");
+				assertEqual("Use --force", jsonStringField(dataObj, "hint"), "enveloped stderr data.hint");
+				assertEqual(1, jsonIntField(parsed, "schema_version"), "enveloped stderr schema_version");
 			case WriteStdoutJson(_):
 				fail("Enveloped HandleErrorWithHint MUST write to stderr");
 		}
@@ -401,12 +407,80 @@ final class Main {
 		assertTrue(stdoutWrites.length >= 1, "HandleErrorWithHintRespectJSON emits stdout write");
 		switch stdoutWrites[0] {
 			case WriteStdoutJson(text):
-				final parsed:Dynamic = haxe.Json.parse(text);
-				assertEqual("would delete 2 closed issue(s) older than 90 days", parsed.error, "stdout json error field");
-				assertEqual("Use --force to confirm or --dry-run to preview.", parsed.hint, "stdout json hint field");
+				final parsed = parseObjectFields(text);
+				assertEqual("would delete 2 closed issue(s) older than 90 days", jsonStringField(parsed, "error"), "stdout json error field");
+				assertEqual("Use --force to confirm or --dry-run to preview.", jsonStringField(parsed, "hint"), "stdout json hint field");
 			case WriteStderr(_):
 				fail("HandleErrorWithHintRespectJSON MUST write JSON to stdout under --json");
 		}
+	}
+
+	static function parseObjectFields(raw:String):Array<JsonField> {
+		return switch JsonValue.parseTyped(raw) {
+			case ObjectValue(fields): fields;
+			case _:
+				fail('expected JSON object: $raw');
+				[];
+		};
+	}
+
+	static function jsonHasField(fields:Array<JsonField>, key:String):Bool {
+		return JsonValue.objectField(fields, key) != null;
+	}
+
+	static function jsonStringField(fields:Array<JsonField>, key:String):String {
+		return jsonNodeString(JsonValue.objectField(fields, key));
+	}
+
+	static function jsonNodeString(node:Null<ParsedJsonValue>):String {
+		return switch node {
+			case StringValue(v): v;
+			case _:
+				fail("expected JSON string");
+				"";
+		};
+	}
+
+	static function jsonIntField(fields:Array<JsonField>, key:String):Int {
+		return switch JsonValue.objectField(fields, key) {
+			case NumberValue(tok):
+				final parsed = Std.parseInt(tok);
+				parsed != null ? parsed : {fail('expected JSON int: $tok'); 0;};
+			case _:
+				fail('expected JSON int for $key');
+				0;
+		};
+	}
+
+	static function jsonBoolField(fields:Array<JsonField>, key:String):Bool {
+		return switch JsonValue.objectField(fields, key) {
+			case BooleanValue(v): v;
+			case _:
+				fail('expected JSON bool for $key');
+				false;
+		};
+	}
+
+	static function jsonArrayField(fields:Array<JsonField>, key:String):Array<ParsedJsonValue> {
+		return switch JsonValue.objectField(fields, key) {
+			case ArrayValue(items): items;
+			case _:
+				fail('expected JSON array for $key');
+				[];
+		};
+	}
+
+	static function jsonObjectField(fields:Array<JsonField>, key:String):Array<JsonField> {
+		return jsonNodeObject(JsonValue.objectField(fields, key));
+	}
+
+	static function jsonNodeObject(node:Null<ParsedJsonValue>):Array<JsonField> {
+		return switch node {
+			case ObjectValue(fields): fields;
+			case _:
+				fail("expected JSON object");
+				[];
+		};
 	}
 
 	static function testHelpPages():Void {

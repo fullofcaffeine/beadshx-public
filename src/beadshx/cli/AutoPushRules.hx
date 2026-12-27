@@ -1,6 +1,8 @@
 package beadshx.cli;
 
 import beadshx.remote.DoltRemoteRules;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.StoreResult;
 import haxe.Json;
 
@@ -101,24 +103,28 @@ final class AutoPushRules {
 		@return Parsed push state, or a parse error message.
 	**/
 	public static function parsePushStateJson(rawJson:String):StoreResult<PushStateRecord> {
-		final parsed:Dynamic = try {
-			Json.parse(rawJson);
-		} catch (e:haxe.Exception) {
-			return Failure(e.message);
+		final parsed = JsonValue.parseTyped(rawJson);
+		if (parsed == null)
+			return Failure("push state contains invalid JSON");
+		final fields = switch parsed {
+			case ObjectValue(members): members;
+			case _: return Failure("push state JSON root is not an object");
 		};
-		if (parsed == null || !Reflect.isObject(parsed) || Std.isOfType(parsed, Array))
-			return Failure("push state JSON root is not an object");
 
-		final lastPushVal:Dynamic = Reflect.field(parsed, "last_push");
-		final lastCommitVal:Dynamic = Reflect.field(parsed, "last_commit");
-		if (lastPushVal != null && !Std.isOfType(lastPushVal, String))
-			return Failure("push state field last_push is not a string");
-		if (lastCommitVal != null && !Std.isOfType(lastCommitVal, String))
-			return Failure("push state field last_commit is not a string");
+		final lastPush = switch JsonValue.objectField(fields, "last_push") {
+			case null | NullValue: "";
+			case StringValue(v): v;
+			case _: return Failure("push state field last_push is not a string");
+		};
+		final lastCommit = switch JsonValue.objectField(fields, "last_commit") {
+			case null | NullValue: "";
+			case StringValue(v): v;
+			case _: return Failure("push state field last_commit is not a string");
+		};
 
 		return Success({
-			lastPush: lastPushVal == null ? "" : (lastPushVal : String),
-			lastCommit: lastCommitVal == null ? "" : (lastCommitVal : String)
+			lastPush: lastPush,
+			lastCommit: lastCommit
 		});
 	}
 

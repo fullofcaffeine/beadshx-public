@@ -28,6 +28,7 @@ import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.AtomicFileWriter;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.ServerOpen;
@@ -772,21 +773,14 @@ final class DoctorServerChecks {
 		@return `Success(true)` on write success, or `Failure` on I/O error.
 	**/
 	public static function exportDiagnosticsFile(outputPath:String, content:String):StoreResult<Bool> {
-		final created = OsPkg.create(outputPath);
-		if (created.value2 != null || created.value1 == null) {
-			final reason = created.value2 != null ? created.value2.text() : outputPath;
-			return Failure('failed to create output file: ${reason}');
-		}
-		final file = created.value1;
-		final wr = file.writeString(content);
-		if (wr.value2 != null) {
-			file.close();
-			return Failure('failed to write JSON: ${wr.value2.text()}');
-		}
-		final closeErr = file.close();
-		if (closeErr != null)
-			return Failure('failed to close output file: ${closeErr.text()}');
-		return Success(true);
+		final symErr = InitRunner.refuseSymlink(outputPath);
+		if (symErr != null)
+			return Failure('failed to create output file: ${symErr}');
+		return switch AtomicFileWriter.writeString(outputPath, content, MODE_0600) {
+			case AtomicWritten: Success(true);
+			case AtomicCreateFailed(msg): Failure('failed to create output file: ${msg}');
+			case AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): Failure('failed to write JSON: ${msg}');
+		};
 	}
 
 	/**
@@ -2128,9 +2122,17 @@ final class DoctorServerChecks {
 	}
 
 	static function checkPermissions(beadsDir:String, storeAccessible:Bool):DoctorCheck {
-		final probePath = FilepathPkg.join(beadsDir, ".doctor-test-write");
-		final wrErr = OsPkg.writeFile(probePath, BytesPkg.newBufferString("test").bytes(), FsPkg.fileMode(MODE_0600));
-		if (wrErr != null) {
+		final created = OsPkg.createTemp(beadsDir, ".doctor-test-write-*");
+		var probeOk = false;
+		if (created.value2 == null && created.value1 != null) {
+			final probeFile = created.value1;
+			final probePath = probeFile.name();
+			final wr = probeFile.writeString("test");
+			final closeErr = probeFile.close();
+			OsPkg.remove(probePath);
+			probeOk = wr.value2 == null && closeErr == null;
+		}
+		if (!probeOk) {
 			return {
 				name: "Permissions",
 				status: DoctorRules.STATUS_ERROR,
@@ -2140,7 +2142,6 @@ final class DoctorServerChecks {
 				category: DoctorServerView.CATEGORY_CORE
 			};
 		}
-		OsPkg.remove(probePath);
 		if (!storeAccessible) {
 			return {
 				name: "Permissions",
