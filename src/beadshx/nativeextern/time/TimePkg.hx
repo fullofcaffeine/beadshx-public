@@ -50,4 +50,9 @@ extern class TimePkg {
 	@:go.valueArgs("0")
 	@:go.name("NewTicker")
 	public static function newTicker(interval:Duration):Ticker;
+
+	/** `time.Sleep`: pauses the current goroutine for at least `duration`. */
+	@:go.valueArgs("0")
+	@:go.name("Sleep")
+	public static function sleep(duration:Duration):Void;
 }

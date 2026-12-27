@@ -5,29 +5,30 @@ import (
 	"strings"
 )
 
-// CommandStep describes one CLI invocation inside a write-parity or round-trip
-// scenario. Arguments may contain "{{gen_id}}", which is substituted with the
-// ID captured by an earlier step that sets CaptureStdoutID.
+// CommandStep describes one CLI invocation inside a write-parity, round-trip,
+// or probe setup sequence. Arguments may contain "{{gen_id}}", which is
+// substituted with the ID captured by an earlier step that sets CaptureStdoutID.
 type CommandStep struct {
 	Name            string
 	Args            []string
 	CaptureStdoutID bool
+	CheckOutput     bool
 }
 
 // Scenario defines one M09 core mutation family tested by both two-clone
 // differential parity and bidirectional cross-binary round trips.
 //
-// In differential mode, Oracle and Candidate each execute PrimaryStep followed
-// by FollowUpStep on identical copies of the seed workspace, then both are
-// read back with the oracle and compared across every table and Dolt commit
-// using scripts/beadshx/logical-state.
+// In differential mode, Oracle and Candidate each execute all EffectiveSteps()
+// in lockstep on identical copies of the seed workspace, then both are read
+// back with the oracle and compared across every table and Dolt commit using
+// scripts/beadshx/logical-state.
 //
 // In round-trip mode:
-//   - Reference: Oracle runs PrimaryStep, then Oracle runs FollowUpStep.
-//   - Forward:   Candidate runs PrimaryStep, Oracle reads back & runs FollowUpStep,
-//     then Candidate and Oracle both read back.
-//   - Reverse:   Oracle runs PrimaryStep, Candidate reads back & runs FollowUpStep,
-//     then Oracle and Candidate both read back.
+//   - Reference: Oracle runs every step in EffectiveSteps().
+//   - Forward:   Candidate and Oracle alternate across EffectiveSteps()
+//     starting with Candidate (for 2-step scenarios: Candidate -> Oracle).
+//   - Reverse:   Oracle and Candidate alternate across EffectiveSteps()
+//     starting with Oracle (for 2-step scenarios: Oracle -> Candidate).
 //
 // Both Forward and Reverse must end in the exact same normalized logical state
 // as Reference without any repair, export/import, or migration.
@@ -38,15 +39,40 @@ type Scenario struct {
 	UsesGenID      bool
 	PrimaryStep    CommandStep
 	FollowUpStep   CommandStep
+	Steps          []CommandStep
 	ReadbackChecks []CommandStep
 }
 
-// FaultProbe defines one invalid or refused write command that must exit
-// non-zero and leave the logical database state byte-for-byte / row-for-row
-// and commit-for-commit identical to the pre-call baseline (no normalization).
+// EffectiveSteps returns the ordered steps executed by the scenario.
+func (sc Scenario) EffectiveSteps() []CommandStep {
+	if len(sc.Steps) > 0 {
+		return sc.Steps
+	}
+	return []CommandStep{sc.PrimaryStep, sc.FollowUpStep}
+}
+
+// FaultProbe defines one invalid, refused, stale-CAS, rollback, or duplicate
+// write command tested for strict oracle/candidate exit-code parity and
+// non-mutation invariants.
 type FaultProbe struct {
-	Name string
-	Args []string
+	Name                   string
+	Category               string
+	MilestoneTask          string
+	SetupSteps             []CommandStep
+	Args                   []string
+	ExpectedExitCode       int
+	AllowZeroExit          bool
+	AllowCoordinationTouch bool
+}
+
+// QualificationDrill defines one M09-11 multi-workspace or concurrent write
+// qualification drill (concurrent claim race, two-way export/import roundtrip,
+// or Dolt backup/restore drill).
+type QualificationDrill struct {
+	Name          string
+	Category      string
+	MilestoneTask string
+	Description   string
 }
 
 // AllScenarios returns the ordered catalog of M09 core mutation families.
@@ -245,70 +271,292 @@ func AllScenarios() []Scenario {
 				{Name: "wisp-show", Args: []string{"show", "test-wisp-1", "--json"}},
 			},
 		},
+		{
+			Name:          "lifecycle-stitched",
+			MilestoneTask: "beadshx-m09-11",
+			Description:   "Full stitched write lifecycle: create -> show -> ready -> claim -> update (notes/priority/assignee) -> comment -> label -> dep -> close -> final read (show/ready/status/events)",
+			Steps: []CommandStep{
+				{
+					Name:        "create",
+					Args:        []string{"create", "Stitched lifecycle issue", "--id", "test-life", "--priority", "2", "--description", "Initial lifecycle body", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "show-initial",
+					Args:        []string{"show", "test-life", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "ready-initial",
+					Args:        []string{"ready", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "claim",
+					Args:        []string{"update", "test-life", "--claim", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "update-fields",
+					Args:        []string{"update", "test-life", "--notes", "Lifecycle progress note", "--priority", "1", "--assignee", "worker2", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "comment-add",
+					Args:        []string{"comments", "add", "test-life", "Lifecycle audit comment", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "label-add",
+					Args:        []string{"label", "add", "test-life", "qualified,m09", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "dep-add",
+					Args:        []string{"dep", "add", "test-bbb", "test-life", "--json"},
+					CheckOutput: true,
+				},
+				{
+					Name:        "close",
+					Args:        []string{"--actor", "worker2", "close", "test-life", "--reason", "Completed stitched lifecycle qualification", "--json"},
+					CheckOutput: true,
+				},
+			},
+			ReadbackChecks: []CommandStep{
+				{Name: "show-final", Args: []string{"show", "test-life", "--json"}},
+				{Name: "ready-final", Args: []string{"ready", "--json"}},
+				{Name: "status-final", Args: []string{"status", "--json"}},
+				{Name: "events-final", Args: []string{"history", "test-life", "--events", "--json"}},
+			},
+		},
 	}
 }
 
-// DefaultFaultProbes returns invalid or refused write commands that must exit
-// non-zero and leave the database state strictly unchanged (zero diff with no
-// normalization rules).
+// DefaultFaultProbes returns invalid, refused, stale-CAS, rollback, and
+// duplicate-request probes that enforce strict oracle/candidate exit-code
+// parity and zero unexpected database mutation.
 func DefaultFaultProbes() []FaultProbe {
+	claimAliceSetup := []CommandStep{
+		{Name: "claim-aaa-alice", Args: []string{"--actor", "alice", "update", "test-aaa", "--claim", "--json"}},
+	}
+	closeSetup := []CommandStep{
+		{Name: "close-aaa", Args: []string{"close", "test-aaa", "--reason", "pre-closed", "--json"}},
+	}
+
 	return []FaultProbe{
+		// Base fault refusals
 		{
-			Name: "readonly-label-add",
-			Args: []string{"--readonly", "label", "add", "test-aaa", "denied"},
+			Name:          "readonly-label-add",
+			Category:      "fault",
+			MilestoneTask: "beadshx-m09-01",
+			Args:          []string{"--readonly", "label", "add", "test-aaa", "denied"},
 		},
 		{
-			Name: "readonly-update",
-			Args: []string{"--readonly", "update", "test-aaa", "--title", "denied"},
+			Name:          "readonly-update",
+			Category:      "fault",
+			MilestoneTask: "beadshx-m09-05",
+			Args:          []string{"--readonly", "update", "test-aaa", "--title", "denied"},
 		},
 		{
-			Name: "missing-issue-update",
-			Args: []string{"update", "test-missing-999", "--title", "nope"},
+			Name:          "missing-issue-update",
+			Category:      "fault",
+			MilestoneTask: "beadshx-m09-05",
+			Args:          []string{"update", "test-missing-999", "--title", "nope"},
 		},
 		{
-			Name: "stale-if-status-update",
-			Args: []string{"update", "test-aaa", "--if-status", "closed", "--title", "stale"},
+			Name:          "empty-label-add",
+			Category:      "fault",
+			MilestoneTask: "beadshx-m09-01",
+			Args:          []string{"label", "add", "test-aaa", ","},
 		},
 		{
-			Name: "empty-label-add",
-			Args: []string{"label", "add", "test-aaa", ","},
+			Name:          "self-cycle-dep-add",
+			Category:      "fault",
+			MilestoneTask: "beadshx-m09-08",
+			Args:          []string{"dep", "add", "test-aaa", "test-aaa"},
+		},
+
+		// Stale revision / CAS guards
+		{
+			Name:             "stale-if-status-update",
+			Category:         "stale-cas",
+			MilestoneTask:    "beadshx-m09-11",
+			Args:             []string{"update", "test-aaa", "--if-status", "closed", "--title", "stale"},
+			ExpectedExitCode: 13,
 		},
 		{
-			Name: "self-cycle-dep-add",
-			Args: []string{"dep", "add", "test-aaa", "test-aaa"},
+			Name:             "stale-if-assignee-update",
+			Category:         "stale-cas",
+			MilestoneTask:    "beadshx-m09-11",
+			SetupSteps:       claimAliceSetup,
+			Args:             []string{"update", "test-aaa", "--if-assignee", "bob", "--title", "stale-assignee"},
+			ExpectedExitCode: 13,
+		},
+		{
+			Name:          "stale-unclaim-if-assignee",
+			Category:      "stale-cas",
+			MilestoneTask: "beadshx-m09-11",
+			SetupSteps:    claimAliceSetup,
+			Args:          []string{"--actor", "supervisor", "unclaim", "test-aaa", "--if-assignee", "bob"},
+		},
+
+		// Duplicate / idempotent / conflict request semantics
+		{
+			Name:          "duplicate-explicit-create",
+			Category:      "duplicate",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"create", "Duplicate explicit", "--id", "test-aaa", "--json"},
+		},
+		{
+			Name:          "idempotent-same-actor-claim",
+			Category:      "duplicate",
+			MilestoneTask: "beadshx-m09-11",
+			SetupSteps:    claimAliceSetup,
+			Args:          []string{"--actor", "alice", "update", "test-aaa", "--claim", "--json"},
+			AllowZeroExit: true,
+		},
+		{
+			Name:          "conflict-other-actor-claim",
+			Category:      "duplicate",
+			MilestoneTask: "beadshx-m09-11",
+			SetupSteps:    claimAliceSetup,
+			Args:          []string{"--actor", "bob", "update", "test-aaa", "--claim", "--json"},
+		},
+		{
+			Name:                   "repeat-close-closed",
+			Category:               "duplicate",
+			MilestoneTask:          "beadshx-m09-11",
+			SetupSteps:             closeSetup,
+			Args:                   []string{"close", "test-aaa", "--reason", "repeat close", "--json"},
+			AllowZeroExit:          true,
+			AllowCoordinationTouch: true,
+		},
+		{
+			Name:          "repeat-label-add",
+			Category:      "duplicate",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"label", "add", "test-aaa", "smoke", "--json"},
+			AllowZeroExit: true,
+		},
+		{
+			Name:          "repeat-dep-add",
+			Category:      "duplicate",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"dep", "add", "test-bbb", "test-aaa", "--json"},
+			AllowZeroExit: true,
+		},
+
+		// Rollback / atomicity probes
+		{
+			Name:          "rollback-invalid-parent-create",
+			Category:      "rollback",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"create", "Orphan child", "--parent", "test-missing-parent-999", "--json"},
+		},
+		{
+			Name:          "rollback-invalid-metadata-update",
+			Category:      "rollback",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"update", "test-aaa", "--metadata", "{not-valid-json", "--json"},
+		},
+		{
+			Name:          "rollback-blocked-close",
+			Category:      "rollback",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"close", "test-bbb", "--reason", "attempt blocked close", "--json"},
+		},
+		{
+			Name:          "rollback-invalid-dep-create",
+			Category:      "rollback",
+			MilestoneTask: "beadshx-m09-11",
+			Args:          []string{"create", "Must roll back", "--id", "test-roll1", "--deps", "blocked-by:test-missing-999", "--json"},
 		},
 	}
 }
 
-// SelectScenarios resolves a comma-separated list of scenario names or "all".
+// DefaultQualificationDrills returns the M09-11 concurrency, export/import,
+// and backup/restore qualification drills.
+func DefaultQualificationDrills() []QualificationDrill {
+	return []QualificationDrill{
+		{
+			Name:          "concurrent-claim-race",
+			Category:      "concurrency",
+			MilestoneTask: "beadshx-m09-11",
+			Description:   "Spawn two concurrent candidate --claim processes with distinct actors and prove strictly one winner, identical dual readback, and valid logical state",
+		},
+		{
+			Name:          "export-import-roundtrip",
+			Category:      "export-import",
+			MilestoneTask: "beadshx-m09-11",
+			Description:   "Mutate workspace with candidate, export --all, import - across candidate and oracle directions, and prove logical-state equality",
+		},
+		{
+			Name:          "backup-restore-drill",
+			Category:      "backup-restore",
+			MilestoneTask: "beadshx-m09-11",
+			Description:   "Mutate workspace with candidate, run Dolt backup sync + force-restore drill, verify dual readback and logical-state equality with honest binary roles",
+		},
+	}
+}
+
+// SelectScenarios resolves a comma-separated list of core write scenarios or "all".
 func SelectScenarios(spec string) ([]Scenario, error) {
-	all := AllScenarios()
+	scenarios, drills, err := SelectTargets(spec)
+	if err != nil {
+		return nil, err
+	}
+	if len(scenarios) == 0 && len(drills) > 0 {
+		return nil, nil
+	}
+	return scenarios, nil
+}
+
+// SelectTargets resolves a comma-separated list of scenario and/or drill names,
+// or "all" for the complete catalog.
+func SelectTargets(spec string) ([]Scenario, []QualificationDrill, error) {
+	allScenarios := AllScenarios()
+	allDrills := DefaultQualificationDrills()
 	trimmed := strings.TrimSpace(spec)
 	if trimmed == "" || trimmed == "all" {
-		return all, nil
+		return allScenarios, allDrills, nil
 	}
-	byName := make(map[string]Scenario, len(all))
-	for _, sc := range all {
-		byName[sc.Name] = sc
+
+	scenariosByName := make(map[string]Scenario, len(allScenarios))
+	for _, sc := range allScenarios {
+		scenariosByName[sc.Name] = sc
 	}
-	seen := make(map[string]bool)
-	var selected []Scenario
+	drillsByName := make(map[string]QualificationDrill, len(allDrills))
+	for _, d := range allDrills {
+		drillsByName[d.Name] = d
+	}
+
+	seenScenario := make(map[string]bool)
+	seenDrill := make(map[string]bool)
+	var selectedScenarios []Scenario
+	var selectedDrills []QualificationDrill
 	for _, raw := range strings.Split(trimmed, ",") {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
-		sc, ok := byName[name]
-		if !ok {
-			return nil, fmt.Errorf("unknown scenario %q (run --list to inspect available scenarios)", name)
+		if sc, ok := scenariosByName[name]; ok {
+			if !seenScenario[name] {
+				seenScenario[name] = true
+				selectedScenarios = append(selectedScenarios, sc)
+			}
+			continue
 		}
-		if !seen[name] {
-			seen[name] = true
-			selected = append(selected, sc)
+		if d, ok := drillsByName[name]; ok {
+			if !seenDrill[name] {
+				seenDrill[name] = true
+				selectedDrills = append(selectedDrills, d)
+			}
+			continue
 		}
+		return nil, nil, fmt.Errorf("unknown scenario %q (run --list to inspect available scenarios and drills)", name)
 	}
-	if len(selected) == 0 {
-		return nil, fmt.Errorf("empty scenario selection %q", spec)
+	if len(selectedScenarios) == 0 && len(selectedDrills) == 0 {
+		return nil, nil, fmt.Errorf("empty scenario selection %q", spec)
 	}
-	return selected, nil
+	return selectedScenarios, selectedDrills, nil
 }

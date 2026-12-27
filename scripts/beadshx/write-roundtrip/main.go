@@ -1,7 +1,8 @@
 // Command write-roundtrip runs BeadsHX M09 differential write-parity,
 // bidirectional cross-binary write round trips (candidate->oracle and
-// oracle->candidate), and failed-write non-mutation fault-injection checks over
-// disposable embedded Dolt workspaces (BHX-M09-10 / ADR 0009).
+// oracle->candidate), strict failed-write / stale-CAS / duplicate / rollback
+// probes, and M09-11 concurrency, export/import, and backup/restore drills over
+// disposable embedded Dolt workspaces (BHX-M09-10 / BHX-M09-11 / ADR 0009).
 package main
 
 import (
@@ -26,13 +27,13 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		candidateBin    = fs.String("candidate", "", "path to candidate binary (bdhx)")
 		logicalStateBin = fs.String("logical-state", "", "path to built scripts/beadshx/logical-state binary")
 		guardScript     = fs.String("guard", "", "path to scripts/beadshx/assert-disposable-workspace.sh")
-		scenariosSpec   = fs.String("scenarios", "all", "comma-separated scenario names or 'all'")
-		modesSpec       = fs.String("modes", "differential,roundtrip,fault-injection", "comma-separated modes: differential,roundtrip,fault-injection")
+		scenariosSpec   = fs.String("scenarios", "all", "comma-separated scenario/drill names or 'all'")
+		modesSpec       = fs.String("modes", "differential,roundtrip,fault-injection,qualification", "comma-separated modes: differential,roundtrip,fault-injection,qualification")
 		workRoot        = fs.String("work-root", "", "optional disposable root directory (defaults to a fresh mktemp directory)")
 		reportPath      = fs.String("report", "", "optional path to write structured JSON summary")
-		expectFail      = fs.Bool("expect-fail", false, "require every selected mutating scenario to fail while fault-injection still passes (M09 red-baseline proof)")
+		expectFail      = fs.Bool("expect-fail", false, "require every selected mutating scenario to fail while refusal fault-injection still passes (M09 red-baseline proof)")
 		keepWork        = fs.Bool("keep-work", false, "retain temporary disposable workspace on exit")
-		listOnly        = fs.Bool("list", false, "list all declared M09 write scenarios and exit")
+		listOnly        = fs.Bool("list", false, "list all declared M09 write scenarios, probes, and drills and exit")
 	)
 
 	if err := fs.Parse(args); err != nil {
@@ -40,12 +41,18 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *listOnly {
 		for _, sc := range AllScenarios() {
-			_, _ = fmt.Fprintf(stdout, "%-20s %-16s %s\n", sc.Name, sc.MilestoneTask, sc.Description)
+			_, _ = fmt.Fprintf(stdout, "%-24s %-16s %s\n", sc.Name, sc.MilestoneTask, sc.Description)
+		}
+		for _, d := range DefaultQualificationDrills() {
+			_, _ = fmt.Fprintf(stdout, "%-24s %-16s [drill:%s] %s\n", d.Name, d.MilestoneTask, d.Category, d.Description)
+		}
+		for _, p := range DefaultFaultProbes() {
+			_, _ = fmt.Fprintf(stdout, "%-24s %-16s [probe:%s] %s\n", p.Name, p.MilestoneTask, p.Category, strings.Join(p.Args, " "))
 		}
 		return 0
 	}
 
-	scenarios, err := SelectScenarios(*scenariosSpec)
+	scenarios, drills, err := SelectTargets(*scenariosSpec)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "write-roundtrip: %v\n", err)
 		return 2
@@ -67,6 +74,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		GuardScript:     *guardScript,
 		WorkRoot:        *workRoot,
 		Scenarios:       scenarios,
+		Drills:          drills,
 		Modes:           modes,
 		ExpectFail:      *expectFail,
 		KeepWork:        *keepWork,
@@ -91,13 +99,13 @@ func parseModes(spec string) ([]Mode, error) {
 			continue
 		}
 		switch m {
-		case ModeDifferential, ModeRoundTrip, ModeFaultInjection:
+		case ModeDifferential, ModeRoundTrip, ModeFaultInjection, ModeQualification:
 			if !seen[m] {
 				seen[m] = true
 				modes = append(modes, m)
 			}
 		default:
-			return nil, fmt.Errorf("unknown mode %q (want differential, roundtrip, or fault-injection)", m)
+			return nil, fmt.Errorf("unknown mode %q (want differential, roundtrip, fault-injection, or qualification)", m)
 		}
 	}
 	if len(modes) == 0 {

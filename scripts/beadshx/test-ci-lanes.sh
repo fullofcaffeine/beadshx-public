@@ -74,6 +74,9 @@ if [[ "$(grep -c 'persist-credentials: false' "$workflow")" -ne 12 ]]; then
 fi
 grep -Fq 'verify-runner.sh" --profile=linux-ci' \
     "$repository_root/scripts/beadshx/ci-hosted.sh"
+grep -Fq 'm09-qualify)' "$repository_root/scripts/beadshx/ci-lane.sh"
+grep -Fq 'qualify-m09-write-lifecycle.sh' "$repository_root/scripts/beadshx/ci-lane.sh"
+grep -Fq 'verify-m09-qualification.sh' "$repository_root/scripts/beadshx/ci-lane.sh"
 
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-ci-lanes.XXXXXX")"
 trap 'find "$test_root" -mindepth 1 -delete; rmdir "$test_root"' EXIT

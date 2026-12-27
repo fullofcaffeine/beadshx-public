@@ -22,6 +22,7 @@ final class UnixGateLocks implements GateLockPort {
 
 	public function new() {}
 
+	/** Attempts one non-blocking shared flock on an existing gate file at `path`. */
 	public function tryShared(path:String):GateLockAttempt {
 		final opened = UnixPkg.open(path, UnixPkg.oRdonly | UnixPkg.oCloexec, go.NativeUint32.fromInt(0));
 		final openError = opened.value2;
@@ -29,6 +30,24 @@ final class UnixGateLocks implements GateLockPort {
 			return OsPkg.isNotExist(openError) ? GateLockFileMissing : GateLockOpenFailed(openError.text());
 		final descriptor = opened.value1;
 		final lockError = UnixPkg.flock(descriptor, UnixPkg.lockSh | UnixPkg.lockNb);
+		if (lockError == null)
+			return GateLockHeld(new UnixGateLock(descriptor));
+		UnixPkg.close(descriptor);
+		return Errors.matches(lockError, UnixPkg.ewouldblock) ? GateLockBusy : GateLockFailed(lockError.text());
+	}
+
+	/**
+		Attempts one non-blocking exclusive flock on `path`, opening with
+		`O_CREAT|O_RDWR|O_CLOEXEC` and mode `0o600` (`internal/workspacegate/gate.go:390`,
+		`internal/lockfile/lock_shared_unix.go:25`).
+	**/
+	public function tryExclusive(path:String):GateLockAttempt {
+		final opened = UnixPkg.open(path, UnixPkg.oCreat | UnixPkg.oRdwr | UnixPkg.oCloexec, go.NativeUint32.fromInt(384));
+		final openError = opened.value2;
+		if (openError != null)
+			return GateLockOpenFailed(openError.text());
+		final descriptor = opened.value1;
+		final lockError = UnixPkg.flock(descriptor, UnixPkg.lockEx | UnixPkg.lockNb);
 		if (lockError == null)
 			return GateLockHeld(new UnixGateLock(descriptor));
 		UnixPkg.close(descriptor);

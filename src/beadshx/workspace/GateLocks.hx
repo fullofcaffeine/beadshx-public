@@ -28,15 +28,24 @@ enum GateLockAttempt {
 }
 
 /**
-	The platform's shared, non-blocking advisory lock on an existing file.
+	The platform's non-blocking advisory locks on a gate file.
 
-	Why: upstream's internal/lockfile takes `flock(LOCK_SH|LOCK_NB)` on Unix
-	and `LockFileEx(LOCKFILE_FAIL_IMMEDIATELY)` on Windows. What: one try,
-	without a wait. How: the file opens read-only and is never created, so
-	nothing is written.
+	Why: upstream's `internal/lockfile` takes `flock(LOCK_SH|LOCK_NB)` /
+	`flock(LOCK_EX|LOCK_NB)` on Unix and `LockFileEx` on Windows.
+	What: one non-blocking attempt per call. `tryShared` opens read-only and
+	never creates the file; `tryExclusive` creates/opens `0600` read-write as
+	upstream maintenance operations require (`internal/workspacegate/gate.go:390`).
 **/
 interface GateLockPort {
+	/** Attempts one non-blocking shared lock on an existing gate file at `path`. */
 	function tryShared(path:String):GateLockAttempt;
+
+	/**
+		Creates or opens `path` (`O_CREAT|O_RDWR`, mode `0600`) and takes a
+		non-blocking exclusive advisory lock (`LOCK_EX|LOCK_NB` on Unix,
+		`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY` on Windows).
+	**/
+	function tryExclusive(path:String):GateLockAttempt;
 }
 
 /**
@@ -49,13 +58,20 @@ interface GateLockPort {
 final class GateLockAccess {
 	static var implementation:GateLockPort = new UnsupportedGateLocks();
 
+	/** Installs the platform-specific gate lock implementation. */
 	public static function install(value:GateLockPort):Bool {
 		implementation = value;
 		return true;
 	}
 
+	/** Attempts one non-blocking shared lock on an existing gate file at `path`. */
 	public static function tryShared(path:String):GateLockAttempt {
 		return implementation.tryShared(path);
+	}
+
+	/** Attempts one non-blocking exclusive lock on `path`, creating it (`0600`) when missing. */
+	public static function tryExclusive(path:String):GateLockAttempt {
+		return implementation.tryExclusive(path);
 	}
 }
 
@@ -64,6 +80,10 @@ private final class UnsupportedGateLocks implements GateLockPort {
 	public function new() {}
 
 	public function tryShared(path:String):GateLockAttempt {
+		return GateLockUnsupported;
+	}
+
+	public function tryExclusive(path:String):GateLockAttempt {
 		return GateLockUnsupported;
 	}
 }

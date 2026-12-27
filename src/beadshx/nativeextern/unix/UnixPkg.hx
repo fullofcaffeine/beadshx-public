@@ -16,6 +16,8 @@ package beadshx.nativeextern.unix;
 @:goNative
 extern class UnixPkg {
 	@:go.name("O_RDONLY") public static var oRdonly(default, never):Int;
+	@:go.name("O_RDWR") public static var oRdwr(default, never):Int;
+	@:go.name("O_CREAT") public static var oCreat(default, never):Int;
 
 	/** Keeps the descriptor out of child processes, as Go's `os.OpenFile` does. */
 	@:go.name("O_CLOEXEC") public static var oCloexec(default, never):Int;
@@ -24,6 +26,7 @@ extern class UnixPkg {
 	@:go.name("O_NONBLOCK") public static var oNonblock(default, never):Int;
 
 	@:go.name("LOCK_SH") public static var lockSh(default, never):Int;
+	@:go.name("LOCK_EX") public static var lockEx(default, never):Int;
 	@:go.name("LOCK_NB") public static var lockNb(default, never):Int;
 	@:go.name("LOCK_UN") public static var lockUn(default, never):Int;
 

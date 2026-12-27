@@ -209,6 +209,69 @@ typedef Invocation = {
 
 	/** The `bd hooks install` flags as typed. */
 	final hooksInstall:HooksInstallInvocation;
+
+	/** The `bd init` flags as typed. */
+	final initReq:InitInvocation;
+
+	/** The `bd bootstrap` flags as typed. */
+	final bootstrapReq:BootstrapInvocation;
+
+	/** The `bd backup init <path>` or `bd backup restore [path]` target argument as typed; empty for other commands. */
+	final backupPath:String;
+
+	/** The `bd backup restore --force` flag as typed. */
+	final backupRestoreForce:Bool;
+
+	/** The `bd admin reset --force` flag as typed. */
+	final resetForce:Bool;
+}
+
+/** The `bd init` flags as typed (`cmd/bd/init.go`). */
+typedef InitInvocation = {
+	final prefix:String;
+	final prefixSet:Bool;
+	final stealth:Bool;
+	final setupExclude:Bool;
+	final skipHooks:Bool;
+	final skipAgents:Bool;
+	final agentsTemplate:String;
+	final agentsProfile:String;
+	final agentsFile:String;
+	final nonInteractive:Bool;
+	final role:String;
+	final fromJsonl:Bool;
+	final backend:String;
+	final initIfMissing:Bool;
+	final reinitLocal:Bool;
+	final force:Bool;
+	final discardRemote:Bool;
+	final destroyToken:String;
+	final contributor:Bool;
+	final team:Bool;
+	final remote:String;
+	final remoteSet:Bool;
+	final server:Bool;
+	final serverHost:String;
+	final serverPort:Int;
+	final serverPortSet:Bool;
+	final serverSocket:String;
+	final serverSocketSet:Bool;
+	final serverUser:String;
+	final serverTls:Bool;
+	final sharedServer:Bool;
+	final external:Bool;
+	final debug:Bool;
+	final proxiedServer:Bool;
+	final teamServer:Bool;
+	final proxiedServerFlagUsed:String;
+	final removedBackendFlags:Map<String, String>;
+}
+
+/** The `bd bootstrap` flags as typed (`cmd/bd/bootstrap.go`). */
+typedef BootstrapInvocation = {
+	final dryRun:Bool;
+	final yes:Bool;
+	final nonInteractive:Bool;
 }
 
 /** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */

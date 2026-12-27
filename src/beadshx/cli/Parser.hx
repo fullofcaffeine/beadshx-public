@@ -6,6 +6,7 @@ import beadshx.cli.ClaimView.UPDATE_NON_CLAIM_UNAVAILABLE;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.CreateView.resolveCreateTitle;
+import beadshx.cli.Invocation.BootstrapInvocation;
 import beadshx.cli.Invocation.CloseWriteInvocation;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.CreateInvocation;
@@ -17,6 +18,7 @@ import beadshx.cli.Invocation.HooksRunInvocation;
 import beadshx.cli.Invocation.GraphInvocation;
 import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
+import beadshx.cli.Invocation.InitInvocation;
 import beadshx.cli.Invocation.NoteInvocation;
 import beadshx.cli.Invocation.QuickInvocation;
 import beadshx.cli.Invocation.TodoInvocation;
@@ -71,6 +73,7 @@ private enum IntegerFlag {
 	DaysFlag;
 	MaxDepthFlag;
 	EstimateFlag;
+	ServerPortFlag;
 }
 
 private enum ExpectedValue {
@@ -190,6 +193,19 @@ private enum ExpectedValue {
 	TodoDescription;
 	TodoReason;
 	ImportInput;
+	InitPrefix;
+	InitAgentsTemplate;
+	InitAgentsProfile;
+	InitAgentsFile;
+	InitRole;
+	InitBackend;
+	InitDestroyToken;
+	InitRemote;
+	InitServerHost;
+	InitServerSocket;
+	InitServerUser;
+	InitRemovedBackendFlag(flagName:String);
+	InitProxiedServerFlag(flagName:String);
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -284,6 +300,23 @@ final class Parser {
 					&& !(positional.length > 1
 						&& (positional[1] == "run" || positional[1] == "install" || positional[1] == "uninstall" || positional[1] == "list"))):
 				GroupUsageFailure(diagnostic, Command.Hooks);
+			// `bd admin` has no SilenceUsage, unlike `admin reset`; every usage failure on `admin` is a flag error.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "admin"
+					&& !(positional.length > 1 && (positional[1] == "reset" || positional[1] == "cleanup" || positional[1] == "compact"))):
+				GroupUsageFailure(diagnostic, Command.Admin);
+			// `bd backup` and its `init`/`sync`/`remove`/`restore` subcommands have no SilenceUsage; `status` does.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "backup"):
+				final sub = positional.length > 1 ? positional[1] : "";
+				switch sub {
+					case "init" | "add": GroupUsageFailure(diagnostic, Command.BackupInit);
+					case "sync": GroupUsageFailure(diagnostic, Command.BackupSync);
+					case "remove" | "rm": GroupUsageFailure(diagnostic, Command.BackupRemove);
+					case "restore": GroupUsageFailure(diagnostic, Command.BackupRestore);
+					case "status": UsageFailure(diagnostic);
+					case _: GroupUsageFailure(diagnostic, Command.Backup);
+				};
 			case result: result;
 		};
 	}
@@ -472,6 +505,8 @@ final class Parser {
 		var createDryRun = false;
 		var createForce = false;
 		var createForceSet = false;
+		var backupRestoreForce = false;
+		var resetForce = false;
 		var createValidate = false;
 		var createNoInheritLabels = false;
 		var createEphemeral = false;
@@ -638,6 +673,46 @@ final class Parser {
 		var importDryRun = false;
 		var importDedup = false;
 		var importAllowStale = false;
+		var initPrefix = "";
+		var initPrefixSet = false;
+		var initStealth = false;
+		var initSetupExclude = false;
+		var initSkipHooks = false;
+		var initSkipAgents = false;
+		var initAgentsTemplate = "";
+		var initAgentsProfile = "";
+		var initAgentsFile = "";
+		var initNonInteractive = false;
+		var initRole = "";
+		var initFromJsonl = false;
+		var initBackend = "";
+		var initIfMissing = false;
+		var initReinitLocal = false;
+		var initForce = false;
+		var initDiscardRemote = false;
+		var initDestroyToken = "";
+		var initContributor = false;
+		var initTeam = false;
+		var initRemote = "";
+		var initRemoteSet = false;
+		var initServer = false;
+		var initServerHost = "";
+		var initServerPort = 0;
+		var initServerPortSet = false;
+		var initServerSocket = "";
+		var initServerSocketSet = false;
+		var initServerUser = "";
+		var initServerTls = false;
+		var initSharedServer = false;
+		var initExternal = false;
+		var initDebug = false;
+		var initProxiedServer = false;
+		var initTeamServer = false;
+		var initProxiedServerFlagUsed = "";
+		final initRemovedBackendFlags = new Map<String, String>();
+		var bootstrapDryRun = false;
+		var bootstrapYes = false;
+		var bootstrapNonInteractive = false;
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -647,8 +722,13 @@ final class Parser {
 				// A string flag of this command.
 				switch flag {
 					case PriorityFlag:
-						listPriorityRaw = raw;
-						updatePrioritySet = true;
+						if (path.length > 0 && path[0] == "init") {
+							initPrefix = raw;
+							initPrefixSet = true;
+						} else {
+							listPriorityRaw = raw;
+							updatePrioritySet = true;
+						}
 					case PriorityMinFlag:
 						listPriorityMinRaw = raw;
 					case PriorityMaxFlag:
@@ -684,6 +764,9 @@ final class Parser {
 							createEstimate = IntPresent(value);
 							markCreateSingleIssueFlag("estimate");
 							updateEstimate = IntPresent(value);
+						case ServerPortFlag:
+							initServerPort = value;
+							initServerPortSet = true;
 					}
 			}
 			return null;
@@ -714,6 +797,8 @@ final class Parser {
 					listAll = enabled;
 				case "h":
 					showHelp = enabled;
+				case "y":
+					bootstrapYes = enabled;
 				case _:
 			}
 		}
@@ -740,6 +825,7 @@ final class Parser {
 		final todoAddCommand = todoCommand && todoSubcommand == "add";
 		final todoDoneCommand = todoCommand && todoSubcommand == "done";
 		final importCommand = commandIndex >= 0 && args[commandIndex] == "import";
+		final bootstrapCommand = commandIndex >= 0 && args[commandIndex] == "bootstrap";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -1066,6 +1152,36 @@ final class Parser {
 						todoReason = argument;
 					case ImportInput:
 						importInput = argument;
+					case InitPrefix:
+						initPrefix = argument;
+						initPrefixSet = true;
+					case InitAgentsTemplate:
+						initAgentsTemplate = argument;
+					case InitAgentsProfile:
+						initAgentsProfile = argument;
+					case InitAgentsFile:
+						initAgentsFile = argument;
+					case InitRole:
+						initRole = argument;
+					case InitBackend:
+						initBackend = argument;
+					case InitDestroyToken:
+						initDestroyToken = argument;
+					case InitRemote:
+						initRemote = argument;
+						initRemoteSet = true;
+					case InitServerHost:
+						initServerHost = argument;
+					case InitServerSocket:
+						initServerSocket = argument;
+						initServerSocketSet = true;
+					case InitServerUser:
+						initServerUser = argument;
+					case InitRemovedBackendFlag(flagName):
+						initRemovedBackendFlags.set(flagName, argument);
+					case InitProxiedServerFlag(flagName):
+						if (initProxiedServerFlagUsed == "")
+							initProxiedServerFlagUsed = flagName;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1077,7 +1193,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand, importCommand) {
+					updateCommand, exportCommand, importCommand, bootstrapCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1105,7 +1221,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand, importCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1456,6 +1572,101 @@ final class Parser {
 				updateMetadataSet = true;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--prefix=")) {
+				useCommandFlag("--prefix");
+				initPrefix = argument.substr(9);
+				initPrefixSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--agents-template=")) {
+				useCommandFlag("--agents-template");
+				initAgentsTemplate = argument.substr(18);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--agents-profile=")) {
+				useCommandFlag("--agents-profile");
+				initAgentsProfile = argument.substr(17);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--agents-file=")) {
+				useCommandFlag("--agents-file");
+				initAgentsFile = argument.substr(14);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--role=")) {
+				useCommandFlag("--role");
+				initRole = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--backend=")) {
+				useCommandFlag("--backend");
+				initBackend = argument.substr(10);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--destroy-token=")) {
+				useCommandFlag("--destroy-token");
+				initDestroyToken = argument.substr(16);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--remote=")) {
+				useCommandFlag("--remote");
+				initRemote = argument.substr(9);
+				initRemoteSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--server-host=")) {
+				useCommandFlag("--server-host");
+				initServerHost = argument.substr(14);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--server-port=")) {
+				useCommandFlag("--server-port");
+				readIntegerValue(ServerPortFlag, "--server-port", argument.substr(14));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--server-socket=")) {
+				useCommandFlag("--server-socket");
+				initServerSocket = argument.substr(16);
+				initServerSocketSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--server-user=")) {
+				useCommandFlag("--server-user");
+				initServerUser = argument.substr(14);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--pg-url=")
+				|| StringTools.startsWith(argument, "--pg-schema=")
+				|| StringTools.startsWith(argument, "--mysql-url=")
+				|| StringTools.startsWith(argument, "--mysql-database=")
+				|| StringTools.startsWith(argument, "--sqlite-path=")) {
+				final sep = argument.indexOf("=");
+				final flag = argument.substr(0, sep);
+				useCommandFlag(flag);
+				initRemovedBackendFlags.set(flag.substr(2), argument.substr(sep + 1));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--proxied-server-config-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-log-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-root-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-port=")
+				|| StringTools.startsWith(argument, "--proxied-server-idle-timeout=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-host=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-port=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-socket-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-user=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls-ca-cert-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls-cert-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls-key-path=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls-server-name=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-keep-alive=")) {
+				final sep = argument.indexOf("=");
+				final flag = argument.substr(0, sep);
+				useCommandFlag(flag);
+				if (initProxiedServerFlagUsed == "")
+					initProxiedServerFlagUsed = flag;
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--silent=")
 				|| StringTools.startsWith(argument, "--dry-run=")
 				|| StringTools.startsWith(argument, "--force=")
@@ -1469,7 +1680,28 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--allow-empty-description=")
 				|| StringTools.startsWith(argument, "--shared=")
 				|| StringTools.startsWith(argument, "--chain=")
-				|| StringTools.startsWith(argument, "--beads=")) {
+				|| StringTools.startsWith(argument, "--beads=")
+				|| StringTools.startsWith(argument, "--stealth=")
+				|| StringTools.startsWith(argument, "--setup-exclude=")
+				|| StringTools.startsWith(argument, "--skip-hooks=")
+				|| StringTools.startsWith(argument, "--skip-agents=")
+				|| StringTools.startsWith(argument, "--non-interactive=")
+				|| StringTools.startsWith(argument, "--from-jsonl=")
+				|| StringTools.startsWith(argument, "--init-if-missing=")
+				|| StringTools.startsWith(argument, "--reinit-local=")
+				|| StringTools.startsWith(argument, "--discard-remote=")
+				|| StringTools.startsWith(argument, "--contributor=")
+				|| StringTools.startsWith(argument, "--team=")
+				|| StringTools.startsWith(argument, "--server=")
+				|| StringTools.startsWith(argument, "--server-tls=")
+				|| StringTools.startsWith(argument, "--shared-server=")
+				|| StringTools.startsWith(argument, "--external=")
+				|| StringTools.startsWith(argument, "--debug=")
+				|| StringTools.startsWith(argument, "--proxied-server=")
+				|| StringTools.startsWith(argument, "--team-server=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls=")
+				|| StringTools.startsWith(argument, "--proxied-server-external-tls-skip-verify=")
+				|| StringTools.startsWith(argument, "--yes=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1491,6 +1723,7 @@ final class Parser {
 					case "--dry-run":
 						createDryRun = enabled;
 						importDryRun = enabled;
+						bootstrapDryRun = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
@@ -1499,6 +1732,51 @@ final class Parser {
 						updateForce = enabled;
 						updateForceSet = true;
 						hooksInstallForce = enabled;
+						initForce = enabled;
+						backupRestoreForce = enabled;
+						resetForce = enabled;
+					case "--stealth":
+						initStealth = enabled;
+					case "--setup-exclude":
+						initSetupExclude = enabled;
+					case "--skip-hooks":
+						initSkipHooks = enabled;
+					case "--skip-agents":
+						initSkipAgents = enabled;
+					case "--non-interactive":
+						initNonInteractive = enabled;
+						bootstrapNonInteractive = enabled;
+					case "--from-jsonl":
+						initFromJsonl = enabled;
+					case "--init-if-missing":
+						initIfMissing = enabled;
+					case "--reinit-local":
+						initReinitLocal = enabled;
+					case "--discard-remote":
+						initDiscardRemote = enabled;
+					case "--contributor":
+						initContributor = enabled;
+					case "--team":
+						initTeam = enabled;
+					case "--server":
+						initServer = enabled;
+					case "--server-tls":
+						initServerTls = enabled;
+					case "--shared-server":
+						initSharedServer = enabled;
+					case "--external":
+						initExternal = enabled;
+					case "--debug":
+						initDebug = enabled;
+					case "--proxied-server":
+						initProxiedServer = enabled;
+					case "--team-server":
+						initTeamServer = enabled;
+					case "--proxied-server-external-tls" | "--proxied-server-external-tls-skip-verify":
+						if (enabled && initProxiedServerFlagUsed == "")
+							initProxiedServerFlagUsed = flag;
+					case "--yes":
+						bootstrapYes = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -2273,6 +2551,7 @@ final class Parser {
 					useCommandFlag(argument);
 					createDryRun = true;
 					importDryRun = true;
+					bootstrapDryRun = true;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -2283,6 +2562,9 @@ final class Parser {
 					updateForce = true;
 					updateForceSet = true;
 					hooksInstallForce = true;
+					initForce = true;
+					backupRestoreForce = true;
+					resetForce = true;
 				case "--shared":
 					useCommandFlag(argument);
 					hooksInstallShared = true;
@@ -2730,6 +3012,114 @@ final class Parser {
 				case "--allow-stale":
 					useCommandFlag(argument);
 					importAllowStale = true;
+				case "--prefix":
+					useCommandFlag(argument);
+					expectedValue = InitPrefix;
+				case "--stealth":
+					useCommandFlag(argument);
+					initStealth = true;
+				case "--setup-exclude":
+					useCommandFlag(argument);
+					initSetupExclude = true;
+				case "--skip-hooks":
+					useCommandFlag(argument);
+					initSkipHooks = true;
+				case "--skip-agents":
+					useCommandFlag(argument);
+					initSkipAgents = true;
+				case "--agents-template":
+					useCommandFlag(argument);
+					expectedValue = InitAgentsTemplate;
+				case "--agents-profile":
+					useCommandFlag(argument);
+					expectedValue = InitAgentsProfile;
+				case "--agents-file":
+					useCommandFlag(argument);
+					expectedValue = InitAgentsFile;
+				case "--non-interactive":
+					useCommandFlag(argument);
+					initNonInteractive = true;
+					bootstrapNonInteractive = true;
+				case "--role":
+					useCommandFlag(argument);
+					expectedValue = InitRole;
+				case "--from-jsonl":
+					useCommandFlag(argument);
+					initFromJsonl = true;
+				case "--backend":
+					useCommandFlag(argument);
+					expectedValue = InitBackend;
+				case "--init-if-missing":
+					useCommandFlag(argument);
+					initIfMissing = true;
+				case "--reinit-local":
+					useCommandFlag(argument);
+					initReinitLocal = true;
+				case "--discard-remote":
+					useCommandFlag(argument);
+					initDiscardRemote = true;
+				case "--destroy-token":
+					useCommandFlag(argument);
+					expectedValue = InitDestroyToken;
+				case "--contributor":
+					useCommandFlag(argument);
+					initContributor = true;
+				case "--team":
+					useCommandFlag(argument);
+					initTeam = true;
+				case "--remote":
+					useCommandFlag(argument);
+					expectedValue = InitRemote;
+				case "--server":
+					useCommandFlag(argument);
+					initServer = true;
+				case "--server-host":
+					useCommandFlag(argument);
+					expectedValue = InitServerHost;
+				case "--server-port":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(ServerPortFlag, argument);
+				case "--server-socket":
+					useCommandFlag(argument);
+					expectedValue = InitServerSocket;
+				case "--server-user":
+					useCommandFlag(argument);
+					expectedValue = InitServerUser;
+				case "--server-tls":
+					useCommandFlag(argument);
+					initServerTls = true;
+				case "--shared-server":
+					useCommandFlag(argument);
+					initSharedServer = true;
+				case "--external":
+					useCommandFlag(argument);
+					initExternal = true;
+				case "--debug":
+					useCommandFlag(argument);
+					initDebug = true;
+				case "--proxied-server":
+					useCommandFlag(argument);
+					initProxiedServer = true;
+				case "--team-server":
+					useCommandFlag(argument);
+					initTeamServer = true;
+				case "--pg-url" | "--pg-schema" | "--mysql-url" | "--mysql-database" | "--sqlite-path":
+					useCommandFlag(argument);
+					expectedValue = InitRemovedBackendFlag(argument.substr(2));
+				case "--proxied-server-config-path" | "--proxied-server-log-path" | "--proxied-server-root-path" | "--proxied-server-port" |
+					"--proxied-server-idle-timeout" | "--proxied-server-external-host" | "--proxied-server-external-port" |
+					"--proxied-server-external-socket-path" | "--proxied-server-external-user" | "--proxied-server-external-tls-ca-cert-path" |
+					"--proxied-server-external-tls-cert-path" | "--proxied-server-external-tls-key-path" | "--proxied-server-external-tls-server-name" |
+					"--proxied-server-external-keep-alive":
+					useCommandFlag(argument);
+					expectedValue = InitProxiedServerFlag(argument);
+				case "--proxied-server-external-tls" | "--proxied-server-external-tls-skip-verify":
+					useCommandFlag(argument);
+					if (initProxiedServerFlagUsed == "")
+						initProxiedServerFlagUsed = argument;
+				case "--yes" | "-y":
+					useCommandFlag(argument);
+					bootstrapYes = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
@@ -2809,7 +3199,7 @@ final class Parser {
 		// workspace's .beads/.env, which comes before any setting or variable is read below.
 		// `where`, `version`, `help`, `hooks` and the root skip upstream's store setup.
 		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help"
-			|| positional[0] == "hooks";
+			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap";
 		final variableUse = skipsStore ? BeforeWorkspace : WithoutWorkspace;
 		final databaseVariable = environment.selectWorkspace({directory: directory, databasePath: databasePath}, variableUse);
 		// A path from BEADS_DB or BD_DB selects the workspace from here on, as if --db had named it.
@@ -3382,7 +3772,54 @@ final class Parser {
 					shared: false,
 					chain: false,
 					beads: false
-				}
+				},
+				initReq: {
+					prefix: "",
+					prefixSet: false,
+					stealth: false,
+					setupExclude: false,
+					skipHooks: false,
+					skipAgents: false,
+					agentsTemplate: "",
+					agentsProfile: "",
+					agentsFile: "",
+					nonInteractive: false,
+					role: "",
+					fromJsonl: false,
+					backend: "",
+					initIfMissing: false,
+					reinitLocal: false,
+					force: false,
+					discardRemote: false,
+					destroyToken: "",
+					contributor: false,
+					team: false,
+					remote: "",
+					remoteSet: false,
+					server: false,
+					serverHost: "",
+					serverPort: 0,
+					serverPortSet: false,
+					serverSocket: "",
+					serverSocketSet: false,
+					serverUser: "",
+					serverTls: false,
+					sharedServer: false,
+					external: false,
+					debug: false,
+					proxiedServer: false,
+					teamServer: false,
+					proxiedServerFlagUsed: "",
+					removedBackendFlags: new Map<String, String>()
+				},
+				bootstrapReq: {
+					dryRun: false,
+					yes: false,
+					nonInteractive: false
+				},
+				backupPath: "",
+				backupRestoreForce: false,
+				resetForce: false
 			});
 		}
 		var helpCommand = false;
@@ -3923,8 +4360,56 @@ final class Parser {
 					shared: hooksInstallShared,
 					chain: hooksInstallChain,
 					beads: hooksInstallBeads
-				}
-			});
+				},
+				initReq: {
+					prefix: initPrefix,
+					prefixSet: initPrefixSet,
+					stealth: initStealth,
+					setupExclude: initSetupExclude,
+					skipHooks: initSkipHooks,
+					skipAgents: initSkipAgents,
+					agentsTemplate: initAgentsTemplate,
+					agentsProfile: initAgentsProfile,
+					agentsFile: initAgentsFile,
+					nonInteractive: initNonInteractive,
+					role: initRole,
+					fromJsonl: initFromJsonl,
+					backend: initBackend,
+					initIfMissing: initIfMissing,
+					reinitLocal: initReinitLocal,
+					force: initForce,
+					discardRemote: initDiscardRemote,
+					destroyToken: initDestroyToken,
+					contributor: initContributor,
+					team: initTeam,
+					remote: initRemote,
+					remoteSet: initRemoteSet,
+					server: initServer,
+					serverHost: initServerHost,
+					serverPort: initServerPort,
+					serverPortSet: initServerPortSet,
+					serverSocket: initServerSocket,
+					serverSocketSet: initServerSocketSet,
+					serverUser: initServerUser,
+					serverTls: initServerTls,
+					sharedServer: initSharedServer,
+					external: initExternal,
+					debug: initDebug,
+					proxiedServer: initProxiedServer,
+					teamServer: initTeamServer,
+					proxiedServerFlagUsed: initProxiedServerFlagUsed,
+					removedBackendFlags: initRemovedBackendFlags
+				},
+				bootstrapReq: {
+					dryRun: bootstrapDryRun,
+					yes: bootstrapYes,
+					nonInteractive: bootstrapNonInteractive
+				},
+				backupPath: name == "backup"
+				&& positional.length > 2
+				&& (positional[1] == "init" || positional[1] == "add" || positional[1] == "restore") ? positional[2] : "",
+				backupRestoreForce: name == "backup" && positional.length > 1 && positional[1] == "restore" ? backupRestoreForce : false,
+				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false});
 		}
 		if (name == "version")
 			return parsedCommand(Command.Version);
@@ -4112,6 +4597,43 @@ final class Parser {
 					return parsedCommand(Command.Hooks);
 			}
 		}
+		if (name == "admin") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "reset":
+					return parsedCommand(Command.AdminReset);
+				case "cleanup" | "compact":
+					return unavailableUsage('admin ${subcommand} is not available yet in this build');
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Admin);
+			}
+		}
+		if (name == "backup") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "init" | "add":
+					if (!showHelp && positional.length != 3)
+						return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 2}')),
+							Command.BackupInit);
+					return parsedCommand(Command.BackupInit);
+				case "sync":
+					return parsedCommand(Command.BackupSync);
+				case "remove" | "rm":
+					return parsedCommand(Command.BackupRemove);
+				case "status":
+					return parsedCommand(Command.BackupStatus);
+				case "restore":
+					if (!showHelp && positional.length > 3)
+						return GroupUsageFailure(handleError(UsageInvalidArguments,
+							CauseMessage('accepts at most 1 arg(s), received ${positional.length - 2}')),
+							Command.BackupRestore);
+					return parsedCommand(Command.BackupRestore);
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Backup);
+			}
+		}
 		if (name == "list") {
 			// Upstream listCmd's cobra Args, which run after flag parsing and --help but before the pre-run.
 			if (!showHelp && positional.length > 1)
@@ -4186,6 +4708,10 @@ final class Parser {
 		}
 		if (name == "import")
 			return parsedCommand(Command.Import);
+		if (name == "init")
+			return parsedCommand(Command.Init);
+		if (name == "bootstrap")
+			return parsedCommand(Command.Bootstrap);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -4342,6 +4868,7 @@ final class Parser {
 			case [DaysFlag, "stale"]: "-d, --days";
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
 			case [EstimateFlag, "create" | "new" | "update"]: "-e, --estimate";
+			case [ServerPortFlag, "init"]: "--server-port";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -4375,6 +4902,7 @@ final class Parser {
 			case "--quiet" | "-q": "-q, --quiet";
 			case "--version" | "-V": "-V, --version";
 			case "--help" | "-h": "-h, --help";
+			case "--yes" | "-y": "-y, --yes";
 			// Only query's --all has a shorthand.
 			case "--all" | "-a" if (path.length > 0 && path[0] == "query"): "-a, --all";
 			case _: typed;
@@ -4509,7 +5037,7 @@ final class Parser {
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
@@ -4518,6 +5046,7 @@ final class Parser {
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
 			case "i": importCommand ? ValueShorthand : UnknownShorthand;
+			case "y": bootstrapCommand ? BooleanShorthand : UnknownShorthand;
 			case "v": exportCommand ? UnknownShorthand : BooleanShorthand;
 			case "h" | "u" | "w" | "q" | "V": BooleanShorthand;
 			case "C" | "s" | "t" | "p" | "n" | "l" | "d" | "b": ValueShorthand;
@@ -4537,7 +5066,7 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -4546,7 +5075,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand, importCommand) {
+				updateCommand, exportCommand, importCommand, bootstrapCommand) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -4616,7 +5145,16 @@ final class Parser {
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
 			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
-			case "--force": !isCreate && name != "close" && name != "done" && name != "unclaim" && name != "update" && !hooksInstall;
+			case "--force":
+				!isCreate
+				&& name != "close"
+				&& name != "done"
+				&& name != "unclaim"
+				&& name != "update"
+				&& !hooksInstall
+				&& name != "init"
+				&& !(name == "backup" && subcommand == "restore")
+				&& !(name == "admin" && subcommand == "reset");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
@@ -4631,7 +5169,7 @@ final class Parser {
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
-			case "--dry-run": !isCreate && name != "import";
+			case "--dry-run": !isCreate && name != "import" && name != "bootstrap";
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
@@ -4661,6 +5199,19 @@ final class Parser {
 			case "--claim": name != "ready" && name != "update";
 			case "--output" | "-o" | "--scrub" | "--include-memories" | "--no-memories" | "--exclude-owner": name != "export";
 			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
+			case "--non-interactive": name != "init" && name != "bootstrap";
+			case "--yes" | "-y": name != "bootstrap";
+			case "--prefix" | "--stealth" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" |
+				"--agents-file" | "--role" | "--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" |
+				"--contributor" | "--team" | "--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" |
+				"--server-tls" | "--shared-server" | "--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" |
+				"--mysql-url" | "--mysql-database" | "--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" |
+				"--proxied-server-root-path" | "--proxied-server-port" | "--proxied-server-idle-timeout" | "--proxied-server-external-host" |
+				"--proxied-server-external-port" | "--proxied-server-external-socket-path" | "--proxied-server-external-user" |
+				"--proxied-server-external-tls" | "--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" |
+				"--proxied-server-external-tls-key-path" | "--proxied-server-external-tls-server-name" | "--proxied-server-external-tls-skip-verify" |
+				"--proxied-server-external-keep-alive":
+				name != "init";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
 			case _:
@@ -4685,7 +5236,8 @@ final class Parser {
 				&& !(name == "export" && (typed == "--all" || typed == "--include-infra"))
 				&& !(name == "q" && isQuickFlag(typed))
 				&& !(name == "todo" && subcommand == "add" && (typed == "--priority" || typed == "-p"))
-				&& !(name == "todo" && subcommand == "list" && typed == "--all");
+				&& !(name == "todo" && subcommand == "list" && typed == "--all")
+				&& !(name == "init" && typed == "-p");
 		};
 	}
 

@@ -10,13 +10,21 @@ import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.syscall.SyscallPkg;
+import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.AtomicFileWriter;
+import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.JsonValue.GoJsonFieldKind;
 import beadshx.store.JsonValue.GoJsonStruct;
 import beadshx.store.JsonValue.decodeGoStruct;
 import beadshx.workspace.GateLocks;
 import beadshx.workspace.WorkspaceGateRules.GateHolder;
+import beadshx.workspace.WorkspaceGateRules.busyExclusiveGateError;
 import beadshx.workspace.WorkspaceGateRules.busyGateError;
+import beadshx.workspace.WorkspaceGateRules.encodeGateHolderInfoJson;
+import beadshx.workspace.WorkspaceGateRules.exclusiveBusyRefusal;
+import beadshx.workspace.WorkspaceGateRules.exclusiveGateError;
+import beadshx.workspace.WorkspaceGateRules.exclusiveHolderDetail;
 import beadshx.workspace.WorkspaceGateRules.gateAcquisitionWarning;
 import beadshx.workspace.WorkspaceGateRules.gateFileName;
 import beadshx.workspace.WorkspaceGateRules.gateLockError;
@@ -41,6 +49,24 @@ enum WorkspaceGateOutcome {
 
 	/** An exclusive holder, a maintenance operation, has a gate: upstream's error message. */
 	GatesBusy(message:String);
+}
+
+/** Idempotent release handle for an acquired exclusive workspace gate set (`workspacegate.MultiHandle`). */
+interface WorkspaceGateHandle {
+	/** Removes holder sidecars before unlocking and closing every held gate in reverse order. */
+	function release():Void;
+}
+
+/** What taking upstream's exclusive workspace gates found for one maintenance command. */
+enum ExclusiveGateOutcome {
+	/** Every planned gate is held exclusively until `handle.release()`, or there was no `.beads` to gate (`handle == null`). */
+	ExclusiveGatesHeld(handle:Null<WorkspaceGateHandle>);
+
+	/** Contention prevented acquiring the exclusive gates within the wait budget. */
+	ExclusiveGatesBusy(message:String);
+
+	/** Gate planning, opening, or locking failed; exclusive operations fail closed. */
+	ExclusiveGatesFailed(message:String);
 }
 
 /** The gate files that one command takes, or why upstream cannot plan them. */
@@ -122,6 +148,9 @@ final class WorkspaceGate {
 	/** Go's time.RFC3339 layout. */
 	static inline final RFC3339 = "2006-01-02T15:04:05Z07:00";
 
+	/** Go's time.RFC3339Nano layout for writing exclusive-holder sidecar timestamps. */
+	static inline final RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
+
 	/**
 		Upstream acquireCommandWorkspaceGates in shared mode
 		(cmd/bd/workspace_gate.go:174) for the `.beads` directory `beadsDir`
@@ -159,6 +188,167 @@ final class WorkspaceGate {
 			}
 		}
 		return GatesHeld;
+	}
+
+	/**
+		Upstream `acquireCommandWorkspaceGates` in exclusive mode
+		(`cmd/bd/workspace_gate.go:174-225`, `internal/workspacegate/gate.go:370-556`).
+
+		Acquires the workspace gate and physical-root gate(s) exclusively in
+		canonical sorted order, polling for up to 5 seconds (100ms cadence) when
+		contended, writing atomic `.info` holder sidecars on acquisition, and
+		failing closed on any planning, open, lock, or contention error.
+
+		@param beadsDir Active `.beads` directory path.
+		@param config Workspace-bound layered configuration.
+		@param reason Human-readable reason stored in `.info` sidecars (e.g. `"bd backup restore"`).
+		@param quiet When `true`, suppresses the one-time contention wait notice on stderr.
+		@param writeStderr Writer for the one-time wait notice when contended.
+		@return Exclusive acquisition outcome with an idempotent release handle on success.
+	**/
+	public static function takeExclusive(beadsDir:String, config:LayeredConfig, reason:String, quiet:Bool, writeStderr:String->Void):ExclusiveGateOutcome {
+		final statErr = OsPkg.stat(beadsDir).value2;
+		if (statErr != null) {
+			if (OsPkg.isNotExist(statErr))
+				return ExclusiveGatesHeld(null);
+			return ExclusiveGatesFailed(exclusiveGateError('stat ${beadsDir}: ${statErr.text()}'));
+		}
+		final paths = switch gatePlan(beadsDir, config) {
+			case GatePaths(paths): paths;
+			case GatePlanFailed(error): return ExclusiveGatesFailed(exclusiveGateError(error));
+		};
+		return acquireExclusivePaths(paths, reason, quiet, writeStderr);
+	}
+
+	/**
+		Acquires exclusive workspace and physical-root gate locks for lifecycle
+		initialization commands (`bd init`, `bd bootstrap`), where `beadsDir`
+		itself may not exist yet so long as its parent directory exists.
+
+		@param beadsDir Target `.beads` directory (need not exist yet; its parent must exist).
+		@param config Layered config for resolving physical roots when `beadsDir` exists.
+		@param reason Human-readable holder label recorded in `.info` sidecars (e.g. `"bd init"`).
+		@param quiet When `true`, suppresses the one-time contention wait notice on stderr.
+		@param writeStderr Writer for the one-time wait notice when contended.
+		@param extraRoots Additional physical directories to gate when their parent exists.
+		@return Exclusive acquisition outcome with an idempotent release handle on success.
+	**/
+	public static function takeExclusiveForBootstrap(beadsDir:String, config:LayeredConfig, reason:String, quiet:Bool, writeStderr:String->Void,
+			extraRoots:Array<String>):ExclusiveGateOutcome {
+		final paths = switch exclusiveGatePlan(beadsDir, config, extraRoots) {
+			case GatePaths(paths): paths;
+			case GatePlanFailed(error): return ExclusiveGatesFailed(exclusiveGateError(error));
+		};
+		return acquireExclusivePaths(paths, reason, quiet, writeStderr);
+	}
+
+	/** Acquires `paths` exclusively in canonical sorted order with 5s contention polling. */
+	static function acquireExclusivePaths(paths:Array<String>, reason:String, quiet:Bool, writeStderr:String->Void):ExclusiveGateOutcome {
+		final ordered = orderGatePaths(paths, Sys.systemName() == "Mac" || Sys.systemName() == "Windows");
+		final waitBudget = TimePkg.parseDuration("5s").value1;
+		final pollInterval = TimePkg.parseDuration("100ms").value1;
+		final deadline = TimePkg.now().add(waitBudget);
+		final held = new Array<HeldExclusiveGate>();
+		var notified = false;
+
+		for (path in ordered) {
+			var acquired = false;
+			while (!acquired) {
+				final attempt = switch ConfigProbes.statPath(path) {
+					case StatDirectory: GateLockOpenFailed(SyscallPkg.eisdir.text());
+					case StatNotDirectory | StatMissing | StatFailed(_): GateLockAccess.tryExclusive(path);
+				};
+				switch attempt {
+					case GateLockHeld(lock):
+						final infoPath = path + ".info";
+						writeHolderInfo(infoPath, reason);
+						held.push(new HeldExclusiveGate(lock, infoPath));
+						acquired = true;
+					case GateLockUnsupported:
+						acquired = true;
+					case GateLockFileMissing:
+						new HeldExclusiveGates(held).release();
+						return ExclusiveGatesFailed(exclusiveGateError(gateOpenError(path, "no such file or directory")));
+					case GateLockOpenFailed(error):
+						new HeldExclusiveGates(held).release();
+						return ExclusiveGatesFailed(exclusiveGateError(gateOpenError(path, error)));
+					case GateLockFailed(error):
+						new HeldExclusiveGates(held).release();
+						return ExclusiveGatesFailed(exclusiveGateError(gateLockError(path, error)));
+					case GateLockBusy:
+						final detail = exclusiveDetail(path);
+						if (!notified) {
+							notified = true;
+							if (!quiet)
+								writeStderr('waiting for other bd commands to finish (${goQuote(detail)})...\n');
+						}
+						final remaining:Duration = TimePkg.until(deadline);
+						if (remaining.seconds() <= 0.0) {
+							new HeldExclusiveGates(held).release();
+							return ExclusiveGatesBusy(exclusiveBusyRefusal(busyExclusiveGateError(path, detail)));
+						}
+						final sleepDuration = remaining.seconds() < pollInterval.seconds() ? remaining : pollInterval;
+						TimePkg.sleep(sleepDuration);
+				}
+			}
+		}
+
+		return ExclusiveGatesHeld(new HeldExclusiveGates(held));
+	}
+
+	/** Plans the workspace gate path plus existing physical roots and `extraRoots` for bootstrap/init locking. */
+	static function exclusiveGatePlan(beadsDir:String, config:LayeredConfig, extraRoots:Array<String>):GatePlan {
+		if (goTrimSpace(beadsDir) == "")
+			return GatePlanFailed("empty beads directory");
+		final absolute = FilepathPkg.abs(beadsDir);
+		final absoluteError = absolute.value2;
+		if (absoluteError != null)
+			return GatePlanFailed('resolving beads dir ${beadsDir}: ${absoluteError.message}');
+		final workspaceDirectory = FilepathPkg.clean(absolute.value1);
+		final paths = new Array<String>();
+		switch gateFor(workspaceDirectory) {
+			case GateFile(path):
+				paths.push(path);
+			case GatePathFailed(error):
+				return GatePlanFailed(error);
+		}
+		final wsStatErr = OsPkg.stat(workspaceDirectory).value2;
+		if (wsStatErr == null) {
+			switch physicalRoots(workspaceDirectory, config) {
+				case Roots(roots):
+					for (root in roots) {
+						if (OsPkg.stat(FilepathPkg.dir(root)).value2 != null)
+							continue;
+						switch gateFor(root) {
+							case GateFile(path):
+								paths.push(path);
+							case GatePathFailed(error):
+								return GatePlanFailed(error);
+						}
+					}
+				case RootsFailed(error):
+					return GatePlanFailed(error);
+			}
+		} else if (!OsPkg.isNotExist(wsStatErr)) {
+			return GatePlanFailed('stat ${workspaceDirectory}: ${wsStatErr.text()}');
+		}
+		for (extra in extraRoots) {
+			if (extra == null || extra == "")
+				continue;
+			final extraAbs = FilepathPkg.abs(extra);
+			if (extraAbs.value2 != null)
+				continue;
+			final cleaned = FilepathPkg.clean(extraAbs.value1);
+			if (OsPkg.stat(FilepathPkg.dir(cleaned)).value2 != null)
+				continue;
+			switch gateFor(cleaned) {
+				case GateFile(path):
+					paths.push(path);
+				case GatePathFailed(error):
+					return GatePlanFailed(error);
+			}
+		}
+		return GatePaths(paths);
 	}
 
 	/** AcquireAll releases the gates it took, in reverse order, when a later one fails. */
@@ -384,6 +574,25 @@ final class WorkspaceGate {
 		return sharedHolderDetail(holder, hostname == holder.hostname && !processAlive(holder.pid));
 	}
 
+	/** Upstream Gate.busyDetail for an exclusive try (`internal/workspacegate/gate.go:257-294`). */
+	static function exclusiveDetail(gatePath:String):String {
+		final holder = readHolder(gatePath + ".info");
+		if (holder == null)
+			return exclusiveHolderDetail(null, false);
+		final host = OsPkg.hostname();
+		final hostname = host.value2 == null ? host.value1 : "";
+		return exclusiveHolderDetail(holder, hostname == holder.hostname && !processAlive(holder.pid));
+	}
+
+	/** Best-effort atomic write of the advisory exclusive-holder sidecar (`gate.go:448-480`). */
+	static function writeHolderInfo(infoPath:String, reason:String):Void {
+		final host = OsPkg.hostname();
+		final hostname = host.value2 == null ? host.value1 : "";
+		final payload = encodeGateHolderInfoJson(OsPkg.getpid(), hostname, reason, TimePkg.now().utc().format(RFC3339_NANO));
+		// Best effort: diagnostics must never block an operation that already holds the lock.
+		AtomicFileWriter.writeString(infoPath, payload, 384);
+	}
+
 	/** Upstream Gate.readInfo: the record, or null when it does not read or json.Unmarshal fails. */
 	static function readHolder(path:String):Null<GateHolder> {
 		final raw:Null<String> = try File.getContent(path) catch (_:haxe.Exception) null;
@@ -434,5 +643,43 @@ final class WorkspaceGate {
 	static function field(fields:Map<String, String>, tag:String):String {
 		final value = fields.get(tag);
 		return value == null ? "" : value;
+	}
+}
+
+/** One held exclusive gate lock paired with its `.info` sidecar path. */
+@:goNative
+private final class HeldExclusiveGate {
+	public final lock:GateLock;
+	public final infoPath:String;
+
+	public function new(lock:GateLock, infoPath:String) {
+		this.lock = lock;
+		this.infoPath = infoPath;
+	}
+}
+
+/** Idempotent release handle for an acquired set of exclusive workspace gates. */
+@:goNative
+private final class HeldExclusiveGates implements WorkspaceGateHandle {
+	final entries:Array<HeldExclusiveGate>;
+	var released:Bool;
+
+	public function new(entries:Array<HeldExclusiveGate>) {
+		this.entries = entries;
+		this.released = false;
+	}
+
+	/** Removes holder sidecars before unlocking and closing every held gate in reverse order. */
+	public function release():Void {
+		if (released)
+			return;
+		released = true;
+		var index = entries.length;
+		while (index > 0) {
+			final entry = entries[--index];
+			// Remove sidecar BEFORE unlocking so a subsequent exclusive holder's sidecar is never deleted.
+			OsPkg.remove(entry.infoPath);
+			entry.lock.release();
+		}
 	}
 }

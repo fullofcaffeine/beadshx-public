@@ -1,5 +1,10 @@
 import beadshx.workspace.WorkspaceGateRules.GateHolder;
+import beadshx.workspace.WorkspaceGateRules.busyExclusiveGateError;
 import beadshx.workspace.WorkspaceGateRules.busyGateError;
+import beadshx.workspace.WorkspaceGateRules.encodeGateHolderInfoJson;
+import beadshx.workspace.WorkspaceGateRules.exclusiveBusyRefusal;
+import beadshx.workspace.WorkspaceGateRules.exclusiveGateError;
+import beadshx.workspace.WorkspaceGateRules.exclusiveHolderDetail;
 import beadshx.workspace.WorkspaceGateRules.gateAcquisitionWarning;
 import beadshx.workspace.WorkspaceGateRules.gateFileName;
 import beadshx.workspace.WorkspaceGateRules.gateLockError;
@@ -63,12 +68,24 @@ class Main {
 			reason: "bd init",
 			startedAt: ""
 		}, false), "pid 7 (bd init)");
+
+		// Exclusive-mode busyDetail qualifies sidecar because shared holders write no sidecar.
+		equal(exclusiveHolderDetail(null, false), "other bd processes (shared holders record no info)");
+		equal(exclusiveHolderDetail(full, false), "possibly pid 4242 on fixture-host (bd backup restore) since 2026-01-02T01:04:05Z, or shared holders");
+		equal(exclusiveHolderDetail(full, true), "other bd processes (a stale exclusive-holder record from dead pid 4242 was ignored)");
+		equal(encodeGateHolderInfoJson(4242, "fixture-host", "bd backup restore", "2026-01-02T01:04:05Z"),
+			'{"pid":4242,"hostname":"fixture-host","reason":"bd backup restore","started_at":"2026-01-02T01:04:05Z"}');
+		equal(encodeGateHolderInfoJson(7, "", "", "2026-01-02T01:04:05Z"), '{"pid":7,"started_at":"2026-01-02T01:04:05Z"}');
 	}
 
 	static function messageContracts():Void {
 		final busy = busyGateError("/w/.beads.gate.lock", "another bd process (no holder info recorded)");
 		equal(busy, "workspacegate: /w/.beads.gate.lock (shared mode) held by another bd process (no holder info recorded): workspace gate busy");
 		equal(maintenanceRefusal(busy), "a maintenance operation is running on this workspace; retry when it completes: " + busy);
+		final exBusy = busyExclusiveGateError("/w/.beads.gate.lock", "other bd processes (shared holders record no info)");
+		equal(exBusy, "workspacegate: /w/.beads.gate.lock (exclusive mode) held by other bd processes (shared holders record no info): workspace gate busy");
+		equal(exclusiveBusyRefusal(exBusy), "other bd commands are using this workspace; wait for them to finish and retry: " + exBusy);
+		equal(exclusiveGateError("boom"), "workspace gate: boom");
 		equal(gateUnavailableWarning("workspacegate: /w/.beads is a symlink; gate the physical directory it points to"),
 			"warning: workspace gate unavailable, continuing ungated: workspacegate: /w/.beads is a symlink; gate the physical directory it points to\n");
 		equal(gateAcquisitionWarning(gateOpenError("/w/.beads.gate.lock", "is a directory")),

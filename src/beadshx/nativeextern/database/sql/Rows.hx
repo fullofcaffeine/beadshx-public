@@ -12,6 +12,10 @@ extern class Rows {
 	@:go.name("Next")
 	public function next():Bool;
 
+	/** Advances to the next result set returned by a multi-statement or stored-procedure query. */
+	@:go.name("NextResultSet")
+	public function nextResultSet():Bool;
+
 	@:go.name("Scan")
 	public function scan(destinations:haxe.Rest<Dynamic>):go.Error;
 

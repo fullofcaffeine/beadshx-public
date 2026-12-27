@@ -23,7 +23,7 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 oracle_self_test=0
 red_baseline=0
 scenarios="all"
-modes="differential,roundtrip,fault-injection"
+modes="differential,roundtrip,fault-injection,qualification"
 report_path=""
 positional=()
 

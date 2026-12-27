@@ -9,7 +9,7 @@ export GOWORK=off
 export GOTOOLCHAIN="$go_toolchain"
 
 if [[ $# -ne 1 ]]; then
-    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|write-roundtrip|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
+    printf 'usage: %s {bootstrap|upstream-oracle|parity-smoke|write-roundtrip|m09-qualify|proxied-readonly|direct-server-readonly|nocgo-smoke|license|output-contracts|performance-baseline|secret-scan|evidence-gate}\n' \
         "$0" >&2
     exit 2
 fi
@@ -37,6 +37,16 @@ case "$lane" in
         mkdir -p "$(dirname "$report")"
         "$repository_root/scripts/beadshx/test-write-roundtrip.sh" \
             --scenarios=all --report="$report" "$oracle" "$candidate"
+        ;;
+    m09-qualify)
+        candidate="${BEADSHX_CANDIDATE_BIN:-$repository_root/build/bin/bdhx}"
+        oracle="${BEADSHX_ORACLE_BIN:-$repository_root/build/bin/bd-upstream}"
+        evidence_dir="${BEADSHX_M09_EVIDENCE_DIR:-$repository_root/build/evidence/m09-qualification}"
+        BEADSHX_ORACLE_BIN="$oracle" \
+        BEADSHX_CANDIDATE_BIN="$candidate" \
+        BEADSHX_M09_EVIDENCE_DIR="$evidence_dir" \
+            "$repository_root/scripts/beadshx/qualify-m09-write-lifecycle.sh"
+        "$repository_root/scripts/beadshx/verify-m09-qualification.sh" "$evidence_dir"
         ;;
     proxied-readonly)
         "$repository_root/scripts/beadshx/test-proxied-readonly-contract.sh"
