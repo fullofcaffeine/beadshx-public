@@ -83,7 +83,7 @@ path = Path(sys.argv[1])
 left_root = sys.argv[2]
 right_root = sys.argv[3]
 text = path.read_text(encoding="utf-8")
-for root in (os.path.realpath(left_root), left_root, os.path.realpath(right_root), right_root):
+for root in (os.path.realpath(left_root), os.path.normpath(left_root), left_root, os.path.realpath(right_root), os.path.normpath(right_root), right_root):
     if root:
         text = text.replace(root, "<REPO>")
 path.write_text(text, encoding="utf-8")
@@ -335,6 +335,82 @@ for f in "$rules_right/.claude/rules"/*.md; do
 		perm="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$f")"
 		[[ "$perm" == "0o600" ]] || fail "merged rule $base expected mode 0o600, got $perm"
 	fi
+done
+
+# 6. Bare `bd rules` group command skips pre-run/post-run (parity with `bd-upstream` under BD_BACKEND / BD_DEBUG).
+BD_BACKEND=bogus compare_exact "rules-bare-blocked-env" "$rules_left" "$rules_right" rules
+BD_DEBUG=1 compare_normalized "rules-bare-debug-env" "$rules_left" "$rules_right" rules
+
+# 7. Security regressions: path traversal refusal, symlinked rule file/dir refusal, and symlinked PRIME.md refusal.
+printf '# Outside Secret\nTOP_SECRET_MARKER_DO_NOT_LEAK\n' >"$fixture_root/outside-secret.md"
+for extra_args in "--dry-run" "--json"; do
+	run_capture "$rules_right" "$fixture_root/sec-trav.out" "$fixture_root/sec-trav.err" "$fixture_root/sec-trav.rc" \
+		"$bdhx_bin" rules compact --group "../../outside-secret.md,tests-run.md" "$extra_args"
+	[[ "$(<"$fixture_root/sec-trav.rc")" -ne 0 ]] || fail "rules compact traversal ($extra_args) must fail closed"
+	if grep -Fq "TOP_SECRET_MARKER_DO_NOT_LEAK" "$fixture_root/sec-trav.out" "$fixture_root/sec-trav.err"; then
+		fail "rules compact traversal ($extra_args) leaked outside file content"
+	fi
+done
+
+ln -s "$fixture_root/outside-secret.md" "$rules_right/.claude/rules/evil-link.md"
+run_capture "$rules_right" "$fixture_root/sec-sym-file.out" "$fixture_root/sec-sym-file.err" "$fixture_root/sec-sym-file.rc" \
+	"$bdhx_bin" rules audit --json
+[[ "$(<"$fixture_root/sec-sym-file.rc")" -eq 0 ]] || fail "rules audit with symlinked rule entry must skip safely"
+if grep -Fq "TOP_SECRET_MARKER_DO_NOT_LEAK" "$fixture_root/sec-sym-file.out"; then
+	fail "rules audit leaked symlink target content"
+fi
+grep -Fq "Warning: skipping evil-link.md" "$fixture_root/sec-sym-file.err" || fail "rules audit must warn when skipping symlinked rule"
+rm -f "$rules_right/.claude/rules/evil-link.md"
+
+ln -s "$fixture_root" "$fixture_root/link-rules-dir"
+run_capture "$rules_right" "$fixture_root/sec-sym-dir.out" "$fixture_root/sec-sym-dir.err" "$fixture_root/sec-sym-dir.rc" \
+	"$bdhx_bin" rules audit --path "$fixture_root/link-rules-dir"
+[[ "$(<"$fixture_root/sec-sym-dir.rc")" -ne 0 ]] || fail "rules audit must refuse symlinked --path directory"
+
+ln -s "$fixture_root/outside-secret.md" "$prime_right/.beads/PRIME.md"
+for prime_flag in "" "--hook-json"; do
+	if [[ -n "$prime_flag" ]]; then
+		run_capture "$prime_right" "$fixture_root/sec-prime.out" "$fixture_root/sec-prime.err" "$fixture_root/sec-prime.rc" "$bdhx_bin" prime "$prime_flag"
+	else
+		run_capture "$prime_right" "$fixture_root/sec-prime.out" "$fixture_root/sec-prime.err" "$fixture_root/sec-prime.rc" "$bdhx_bin" prime
+	fi
+	[[ "$(<"$fixture_root/sec-prime.rc")" -eq 0 ]] || fail "prime with symlinked PRIME.md must fall back cleanly"
+	if grep -Fq "TOP_SECRET_MARKER_DO_NOT_LEAK" "$fixture_root/sec-prime.out"; then
+		fail "prime leaked symlinked .beads/PRIME.md target"
+	fi
+done
+rm -f "$prime_right/.beads/PRIME.md"
+
+# 8. Data-loss regression: `rules compact` (--group and --auto) must keep merged output when outName collides with a source file.
+for mode in group auto; do
+	cdir="$fixture_root/collision-$mode"
+	cp -a "$rules_right" "$cdir"
+	rm -rf "$cdir/.claude/rules"
+	mkdir -p "$cdir/.claude/rules"
+	cat >"$cdir/.claude/rules/agent.md" <<'EOF'
+# Agent Workflow
+**Do:** Always keep agent state agent synced agent before agent handoff
+- Verify agent handoff checklist
+EOF
+	cat >"$cdir/.claude/rules/agent-loop.md" <<'EOF'
+# Agent Loop
+**Do:** Always keep agent state agent synced agent before agent check
+- Verify agent loop checklist
+EOF
+	if [[ "$mode" == "group" ]]; then
+		run_capture "$cdir" "$fixture_root/col-$mode.out" "$fixture_root/col-$mode.err" "$fixture_root/col-$mode.rc" \
+			"$bdhx_bin" rules compact --group agent.md,agent-loop.md
+	else
+		run_capture "$cdir" "$fixture_root/col-$mode.out" "$fixture_root/col-$mode.err" "$fixture_root/col-$mode.rc" \
+			"$bdhx_bin" rules compact --auto
+	fi
+	[[ "$(<"$fixture_root/col-$mode.rc")" -eq 0 ]] || fail "rules compact ($mode) collision run failed: $(<"$fixture_root/col-$mode.err")"
+	[[ -f "$cdir/.claude/rules/agent.md" ]] || fail "rules compact ($mode) deleted colliding merged output agent.md"
+	[[ ! -f "$cdir/.claude/rules/agent-loop.md" ]] || fail "rules compact ($mode) failed to delete non-colliding source agent-loop.md"
+	grep -Fq "handoff" "$cdir/.claude/rules/agent.md" && grep -Fq "loop" "$cdir/.claude/rules/agent.md" ||
+		fail "rules compact ($mode) colliding agent.md missing merged content"
+	perm="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$cdir/.claude/rules/agent.md")"
+	[[ "$perm" == "0o600" ]] || fail "rules compact ($mode) colliding agent.md expected mode 0o600, got $perm"
 done
 
 printf 'PASS: test-prime-context-rules.sh\n'

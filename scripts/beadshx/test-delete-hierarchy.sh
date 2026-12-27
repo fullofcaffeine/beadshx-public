@@ -306,4 +306,77 @@ until_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	"$work_root/oracle.state.json" \
 	"$work_root/candidate.state.json"
 
+# 8. Journal snapshot completeness regression (`BD_EVENTS_JOURNAL=1`) for promote, duplicate, and epic close-eligible
+#    carrying metadata, external_ref, and is_blocked=true.
+mkdir -p "$work_root/j-seed"
+init_repo "$work_root/j-seed" "dj"
+run_isolated "$work_root/j-seed" "$oracle" create "Blocker" --id dj-blk --type task --priority 1 >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" create "Canonical" --id dj-canon --type task --priority 2 >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" create "Blocked dup with metadata" --id dj-dup --type task --priority 2 --external-ref "gh-42" --metadata '{"tier":"gold"}' >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" dep add dj-dup dj-blk >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" create "Wisp with metadata" --id dj-wisp --ephemeral --type task --priority 2 --external-ref "gh-99" --metadata '{"origin":"wisp"}' >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" create "Eligible epic" --id dj-epic --type epic --priority 2 --external-ref "gh-100" --metadata '{"release":"v1"}' >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" create "Done child" --id dj-child --type task --priority 2 >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" dep add dj-child dj-epic --type parent-child >/dev/null
+run_isolated "$work_root/j-seed" "$oracle" close dj-child --reason "done" >/dev/null
+"$logical_state" export "$work_root/j-seed" >"$work_root/j-base.state.json"
+cp -a "$work_root/j-seed" "$work_root/j-oracle"
+cp -a "$work_root/j-seed" "$work_root/j-candidate"
+
+j_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for op_args in "promote dj-wisp" "duplicate dj-dup --of dj-canon" "epic close-eligible"; do
+	read -r -a args_arr <<<"$op_args"
+	o_rc=0 c_rc=0
+	run_isolated "$work_root/j-oracle" env BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$oracle" "${args_arr[@]}" >"$work_root/j.oracle.out" 2>"$work_root/j.oracle.err" </dev/null || o_rc=$?
+	run_isolated "$work_root/j-candidate" env BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$candidate" "${args_arr[@]}" >"$work_root/j.candidate.out" 2>"$work_root/j.candidate.err" </dev/null || c_rc=$?
+	test "$o_rc" -eq "$c_rc"
+	diff -u "$work_root/j.oracle.out" "$work_root/j.candidate.out" >&2
+	diff -u "$work_root/j.oracle.err" "$work_root/j.candidate.err" >&2
+done
+j_until="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+"$logical_state" export "$work_root/j-oracle" >"$work_root/j-oracle.state.json"
+"$logical_state" export "$work_root/j-candidate" >"$work_root/j-candidate.state.json"
+python3 - "$work_root/j-oracle.state.json" "$work_root/j-candidate.state.json" <<'PY'
+import json, pathlib, sys
+
+for arg in sys.argv[1:]:
+    p = pathlib.Path(arg)
+    state = json.loads(p.read_text(encoding="utf-8"))
+    tables = {t["name"]: t for t in state["tables"]}
+    ev = tables["events"]
+    ev_cols = {c["name"]: i for i, c in enumerate(ev["columns"])}
+    comment_event_ids = {
+        r[ev_cols["id"]]
+        for r in ev["rows"]
+        if r[ev_cols["event_type"]] == "commented" and r[ev_cols["issue_id"]] == "dj-wisp"
+    }
+    j = tables["bd_events_journal"]
+    j_cols = {c["name"]: i for i, c in enumerate(j["columns"])}
+    matched = 0
+    for r in j["rows"]:
+        if r[j_cols["op"]] == "comment":
+            raw = r[j_cols["comment_json"]]
+            assert raw is not None, f"missing comment_json in {arg}"
+            payload = json.loads(raw)
+            cid = payload.get("id", "")
+            assert cid in comment_event_ids, f"comment_json.id {cid!r} not in events {comment_event_ids!r}"
+            r[j_cols["comment_json"]] = raw.replace(cid, "<derived-comment-id>", 1)
+            matched += 1
+    assert matched == 1, f"expected 1 comment journal row in {arg}, got {matched}"
+    p.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+PY
+"$logical_state" compare \
+	--rules commit-hash,run-time,derived-row-id,random-token \
+	--baseline "$work_root/j-base.state.json" \
+	--since "$j_since" \
+	--until "$j_until" \
+	"$work_root/j-oracle.state.json" \
+	"$work_root/j-candidate.state.json"
+for expected_tok in 'gh-42' 'gh-99' 'gh-100' 'gold' 'is_blocked'; do
+	grep -Fq "$expected_tok" "$work_root/j-candidate.state.json" || {
+		printf 'FAIL: journal snapshot missing expected field token %s\n' "$expected_tok" >&2
+		exit 1
+	}
+done
+
 printf 'BeadsHX delete/relation/hierarchy differential parity: PASS\n'

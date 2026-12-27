@@ -304,4 +304,28 @@ compare_pair dups after-merge-none duplicates
 compare_pair dups after-merge-none-json duplicates --json
 compare_logical_state dups "$since_dups"
 
+# ---------------------------------------------------------------------------
+# Suite 4: `bd rename` journal snapshot parity (`is_blocked`, `metadata`, `external_ref`)
+# ---------------------------------------------------------------------------
+init_fixture "$work_root/jrn-seed" "jrn"
+run_isolated "$work_root/jrn-seed" "$oracle" create "Blocker" --id jrn-blk --type task --priority 1 >/dev/null
+run_isolated "$work_root/jrn-seed" "$oracle" create "Blocked issue" --id jrn-1 --type task --priority 2 --external-ref "gh-77" --metadata '{"tier":"gold"}' >/dev/null
+run_isolated "$work_root/jrn-seed" "$oracle" dep add jrn-1 jrn-blk >/dev/null
+"$logical_state" export "$work_root/jrn-seed" >"$work_root/jrn.base.state.json"
+cp -a "$work_root/jrn-seed" "$work_root/jrn-oracle"
+cp -a "$work_root/jrn-seed" "$work_root/jrn-candidate"
+
+since_jrn="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+o_rc=0 c_rc=0
+run_isolated "$work_root/jrn-oracle" env BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$oracle" rename jrn-1 jrn-renamed >"$work_root/jrn.oracle.out" 2>"$work_root/jrn.oracle.err" </dev/null || o_rc=$?
+run_isolated "$work_root/jrn-candidate" env BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$candidate" rename jrn-1 jrn-renamed >"$work_root/jrn.candidate.out" 2>"$work_root/jrn.candidate.err" </dev/null || c_rc=$?
+test "$o_rc" -eq "$c_rc"
+diff -u "$work_root/jrn.oracle.out" "$work_root/jrn.candidate.out" >&2
+diff -u "$work_root/jrn.oracle.err" "$work_root/jrn.candidate.err" >&2
+compare_logical_state jrn "$since_jrn"
+grep -Fq 'is_blocked\":true' "$work_root/jrn.candidate.state.json" || {
+	printf 'FAIL: rename journal snapshot missing is_blocked:true\n' >&2
+	exit 1
+}
+
 printf 'BeadsHX rename & duplicates differential parity: PASS\n'

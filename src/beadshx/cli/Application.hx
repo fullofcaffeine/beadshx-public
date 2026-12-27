@@ -890,7 +890,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Admin | Label | Events | Config | Hooks | Backup | Epic: false;
+			case Admin | Label | Events | Config | Hooks | Backup | Epic | Rules: false;
 			case _: true;
 		};
 	}

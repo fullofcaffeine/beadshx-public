@@ -145,8 +145,10 @@ final class RulesCommand implements CommandGroupSpec {
 					ctx.output.writeStderr('Error writing ${outDisplay}: ${writeErr}\n');
 					continue;
 				}
-				for (ruleName in mc.rules)
-					RulesRunner.removeRuleFile(req.path, invocation.directory, ruleName);
+				for (ruleName in mc.rules) {
+					if (ruleName != outName)
+						RulesRunner.removeRuleFile(req.path, invocation.directory, ruleName, outName);
+				}
 				applied = true;
 			}
 
@@ -205,9 +207,12 @@ final class RulesCommand implements CommandGroupSpec {
 			final writeErr = RulesRunner.writeMergedRule(req.path, invocation.directory, outName, merged);
 			if (writeErr != null)
 				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('write merged file: ${writeErr}'));
-			for (name in sourceNames)
-				RulesRunner.removeRuleFile(req.path, invocation.directory, name);
-			ctx.output.writeStdout('\nCreated ${outName}, deleted ${groupRules.length} source files.\n');
+			var deletedCount = 0;
+			for (name in sourceNames) {
+				if (name != outName && RulesRunner.removeRuleFile(req.path, invocation.directory, name, outName))
+					deletedCount++;
+			}
+			ctx.output.writeStdout('\nCreated ${outName}, deleted ${deletedCount} source files.\n');
 		}
 		return 0;
 	}

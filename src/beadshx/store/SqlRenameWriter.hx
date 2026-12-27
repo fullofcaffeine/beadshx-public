@@ -552,8 +552,18 @@ final class SqlRenameWriter {
 
 	static function loadJournalIssueSnapshotInTx(tx:UnitOfWorkTx, issueId:String):JournalSnapshotLookup {
 		final candidates = [
-			{query: SQL_READ_ISSUE, labelTable: "labels", optional: false},
-			{query: SQL_READ_WISP, labelTable: "wisp_labels", optional: true}
+			{
+				query: SQL_READ_ISSUE,
+				table: "issues",
+				labelTable: "labels",
+				optional: false
+			},
+			{
+				query: SQL_READ_WISP,
+				table: "wisps",
+				labelTable: "wisp_labels",
+				optional: true
+			}
 		];
 		for (candidate in candidates) {
 			final queried = tx.queryNative(candidate.query, issueId);
@@ -583,9 +593,26 @@ final class SqlRenameWriter {
 					if (closeErr != null)
 						return SnapshotError(closeErr.text());
 					final labels = readLabelsInTx(tx, candidate.labelTable, issueId);
-					return switch labels {
+					final lbls = switch labels {
+						case Failure(message):
+							return SnapshotError(message);
+						case Success(found):
+							found;
+					};
+					var isBlocked = false;
+					final bq = tx.queryNative('SELECT is_blocked FROM ${candidate.table} WHERE id = ?', issueId);
+					if (bq.error == null) {
+						final brows = bq.rows;
+						if (brows.next()) {
+							final bv = new NullInt64();
+							if (brows.scanNative(bv) == null && bv.valid)
+								isBlocked = NativeIntegers.fromInt64(bv.value).wireValue() != "0";
+						}
+						brows.closeNative();
+					}
+					return switch SqlReclaimWriter.encodeJournalIssueJson(fields, lbls, isBlocked) {
 						case Failure(message): SnapshotError(message);
-						case Success(lbls): SnapshotFound(encodeCompactIssueJson(fields, lbls));
+						case Success(json): SnapshotFound(json);
 					};
 			}
 		}
@@ -618,111 +645,6 @@ final class SqlRenameWriter {
 		if (closeErr != null)
 			return Failure('get labels: ${closeErr.text()}');
 		return Success(labels);
-	}
-
-	static function encodeCompactIssueJson(fields:SqlIssueFields, labels:Array<String>):String {
-		final parts = new Array<String>();
-		parts.push('"id":${Json.stringify(fields.id)}');
-		parts.push('"title":${Json.stringify(fields.title)}');
-		if (fields.description != "")
-			parts.push('"description":${Json.stringify(fields.description)}');
-		if (fields.design != "")
-			parts.push('"design":${Json.stringify(fields.design)}');
-		if (fields.acceptanceCriteria != "")
-			parts.push('"acceptance_criteria":${Json.stringify(fields.acceptanceCriteria)}');
-		if (fields.notes != "")
-			parts.push('"notes":${Json.stringify(fields.notes)}');
-		if (fields.specId != "")
-			parts.push('"spec_id":${Json.stringify(fields.specId)}');
-		if (fields.status != "")
-			parts.push('"status":${Json.stringify(fields.status)}');
-		parts.push('"priority":${fields.priority.wireValue()}');
-		if (fields.issueType != "")
-			parts.push('"issue_type":${Json.stringify(fields.issueType)}');
-		if (fields.isBlocked)
-			parts.push('"is_blocked":true');
-		if (fields.assignee != "")
-			parts.push('"assignee":${Json.stringify(fields.assignee)}');
-		if (fields.owner != "")
-			parts.push('"owner":${Json.stringify(fields.owner)}');
-		switch fields.estimatedMinutes {
-			case IntegerAbsent:
-			case IntegerPresent(value):
-				parts.push('"estimated_minutes":${value.wireValue()}');
-		}
-		parts.push('"created_at":${Json.stringify(fields.createdAt)}');
-		if (fields.createdBy != "")
-			parts.push('"created_by":${Json.stringify(fields.createdBy)}');
-		parts.push('"updated_at":${Json.stringify(fields.updatedAt)}');
-		if (fields.startedAt != "")
-			parts.push('"started_at":${Json.stringify(fields.startedAt)}');
-		if (fields.closedAt != "")
-			parts.push('"closed_at":${Json.stringify(fields.closedAt)}');
-		if (fields.closeReason != "")
-			parts.push('"close_reason":${Json.stringify(fields.closeReason)}');
-		if (fields.closedBySession != "")
-			parts.push('"closed_by_session":${Json.stringify(fields.closedBySession)}');
-		if (fields.leaseExpiresAt != "")
-			parts.push('"lease_expires_at":${Json.stringify(fields.leaseExpiresAt)}');
-		if (fields.heartbeatAt != "")
-			parts.push('"heartbeat_at":${Json.stringify(fields.heartbeatAt)}');
-		if (fields.leaseGrantedNode != "")
-			parts.push('"lease_granted_node":${Json.stringify(fields.leaseGrantedNode)}');
-		if (fields.dueAt != "")
-			parts.push('"due_at":${Json.stringify(fields.dueAt)}');
-		if (fields.deferUntil != "")
-			parts.push('"defer_until":${Json.stringify(fields.deferUntil)}');
-		if (fields.externalRef != null)
-			parts.push('"external_ref":${Json.stringify(fields.externalRef)}');
-		if (fields.sourceSystem != "")
-			parts.push('"source_system":${Json.stringify(fields.sourceSystem)}');
-		if (!fields.metadata.isAbsent())
-			parts.push('"metadata":${fields.metadata.renderCompact()}');
-		if (fields.compactionLevel.compare(0) != 0)
-			parts.push('"compaction_level":${fields.compactionLevel.wireValue()}');
-		if (fields.compactedAt != "")
-			parts.push('"compacted_at":${Json.stringify(fields.compactedAt)}');
-		if (fields.compactedAtCommit != null)
-			parts.push('"compacted_at_commit":${Json.stringify(fields.compactedAtCommit)}');
-		if (fields.originalSize.compare(0) != 0)
-			parts.push('"original_size":${fields.originalSize.wireValue()}');
-		if (labels != null && labels.length > 0)
-			parts.push('"labels":[${[for (l in labels) Json.stringify(l)].join(",")}]');
-		if (fields.sender != "")
-			parts.push('"sender":${Json.stringify(fields.sender)}');
-		if (fields.ephemeral)
-			parts.push('"ephemeral":true');
-		if (fields.noHistory)
-			parts.push('"no_history":true');
-		if (fields.wispType != "")
-			parts.push('"wisp_type":${Json.stringify(fields.wispType)}');
-		if (fields.storageClass != "")
-			parts.push('"storage_class":${Json.stringify(fields.storageClass)}');
-		if (fields.pinned)
-			parts.push('"pinned":true');
-		if (fields.template)
-			parts.push('"is_template":true');
-		if (fields.awaitType != "")
-			parts.push('"await_type":${Json.stringify(fields.awaitType)}');
-		if (fields.awaitId != "")
-			parts.push('"await_id":${Json.stringify(fields.awaitId)}');
-		if (fields.timeoutNanos.wireValue() != "0")
-			parts.push('"timeout":${fields.timeoutNanos.wireValue()}');
-		if (fields.waiters.length > 0)
-			parts.push('"waiters":[${[for (w in fields.waiters) Json.stringify(w)].join(",")}]');
-		if (fields.moleculeType != "")
-			parts.push('"mol_type":${Json.stringify(fields.moleculeType)}');
-		if (fields.workType != "")
-			parts.push('"work_type":${Json.stringify(fields.workType)}');
-		if (fields.eventKind != "")
-			parts.push('"event_kind":${Json.stringify(fields.eventKind)}');
-		if (fields.actor != "")
-			parts.push('"actor":${Json.stringify(fields.actor)}');
-		if (fields.target != "")
-			parts.push('"target":${Json.stringify(fields.target)}');
-		if (fields.payload != "")
-			parts.push('"payload":${Json.stringify(fields.payload)}');
-		return '{${parts.join(",")}}';
 	}
 
 	static function rowsAffectedInt(result:Null<SqlResult>):Int {

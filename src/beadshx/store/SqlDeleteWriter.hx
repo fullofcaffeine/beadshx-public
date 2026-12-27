@@ -248,14 +248,13 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < regularIds.length ? start + DELETE_BATCH_SIZE : regularIds.length;
 			final batch = regularIds.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
 
-			final delIssues = tx.execNative('DELETE FROM issues WHERE id IN ($ph)', ...args);
+			final delIssues = tx.execStrings('DELETE FROM issues WHERE id IN ($ph)', batch);
 			if (delIssues.error != null)
 				return TxAbort(StorageError, 'delete issues: ${delIssues.error.text()}');
 			totalRegularsDeleted += rowsAffectedInt(delIssues.result);
 
-			final delLeases = tx.execNative('DELETE FROM leases WHERE issue_id IN ($ph)', ...args);
+			final delLeases = tx.execStrings('DELETE FROM leases WHERE issue_id IN ($ph)', batch);
 			if (delLeases.error != null && !isTableNotExist(delLeases.error))
 				return TxAbort(StorageError, 'delete leases: ${delLeases.error.text()}');
 			start = end;
@@ -463,8 +462,7 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final q = tx.queryNative('SELECT id FROM wisps WHERE id IN ($ph)', ...args);
+			final q = tx.queryStrings('SELECT id FROM wisps WHERE id IN ($ph)', batch);
 			if (q.error != null) {
 				if (isTableNotExist(q.error))
 					return Success(set);
@@ -524,8 +522,7 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final q = tx.queryNative('SELECT id FROM $table WHERE id IN ($ph)', ...args);
+			final q = tx.queryStrings('SELECT id FROM $table WHERE id IN ($ph)', batch);
 			if (q.error != null) {
 				if (table == "wisps" && isTableNotExist(q.error))
 					return Success([]);
@@ -565,9 +562,8 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
-				final q = tx.queryNative('SELECT $DEP_TARGET_EXPR AS depends_on_id, issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', ...args);
+				final q = tx.queryStrings('SELECT $DEP_TARGET_EXPR AS depends_on_id, issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', batch);
 				if (q.error != null) {
 					if (depTable == "wisp_dependencies" && isTableNotExist(q.error))
 						continue;
@@ -608,10 +604,9 @@ final class SqlDeleteWriter {
 
 	static function queryDirectDependentsBatchInTx(tx:UnitOfWorkTx, batch:Array<String>):StoreResult<Array<String>> {
 		final ph = placeholders(batch.length);
-		final args = dynamicArgs(batch);
 		final found = new Array<String>();
 		for (depTable in ["dependencies", "wisp_dependencies"]) {
-			final q = tx.queryNative('SELECT issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', ...args);
+			final q = tx.queryStrings('SELECT issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', batch);
 			if (q.error != null) {
 				if (depTable == "wisp_dependencies" && isTableNotExist(q.error))
 					continue;
@@ -650,10 +645,10 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final doubled = dynamicArgs(batch).concat(dynamicArgs(batch));
+			final doubled = batch.concat(batch);
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
-				final q = tx.queryNative('SELECT issue_id, $DEP_TARGET_EXPR AS depends_on_id FROM $depTable WHERE issue_id IN ($ph) OR $DEP_TARGET_EXPR IN ($ph)',
-					...doubled);
+				final q = tx.queryStrings('SELECT issue_id, $DEP_TARGET_EXPR AS depends_on_id FROM $depTable WHERE issue_id IN ($ph) OR $DEP_TARGET_EXPR IN ($ph)',
+					doubled);
 				if (q.error != null) {
 					if (depTable == "wisp_dependencies" && isTableNotExist(q.error))
 						continue;
@@ -727,8 +722,7 @@ final class SqlDeleteWriter {
 				final end = start + DELETE_BATCH_SIZE < pair.list.length ? start + DELETE_BATCH_SIZE : pair.list.length;
 				final batch = pair.list.slice(start, end);
 				final ph = placeholders(batch.length);
-				final args = dynamicArgs(batch);
-				final q = tx.queryNative('SELECT id, title, description, notes, design, acceptance_criteria FROM ${pair.table} WHERE id IN ($ph)', ...args);
+				final q = tx.queryStrings('SELECT id, title, description, notes, design, acceptance_criteria FROM ${pair.table} WHERE id IN ($ph)', batch);
 				if (q.error != null) {
 					if (pair.table == "wisps" && isTableNotExist(q.error))
 						break;
@@ -809,9 +803,8 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < allIds.length ? start + DELETE_BATCH_SIZE : allIds.length;
 			final batch = allIds.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
-				final q = tx.queryNative('SELECT issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', ...args);
+				final q = tx.queryStrings('SELECT issue_id FROM $depTable WHERE $DEP_TARGET_EXPR IN ($ph)', batch);
 				if (q.error != null) {
 					if (depTable == "wisp_dependencies" && isTableNotExist(q.error))
 						continue;
@@ -850,8 +843,7 @@ final class SqlDeleteWriter {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final q = tx.queryNative('SELECT COUNT(*) FROM $table WHERE issue_id IN ($ph)', ...args);
+			final q = tx.queryStrings('SELECT COUNT(*) FROM $table WHERE issue_id IN ($ph)', batch);
 			if (q.error != null) {
 				if (optionalTable && isTableNotExist(q.error))
 					return Success(0);
@@ -1206,9 +1198,9 @@ final class SqlDeleteWriter {
 				final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 				final batch = ids.slice(start, end);
 				final ph = placeholders(batch.length);
-				final doubled = dynamicArgs(batch).concat(dynamicArgs(batch));
-				final q = tx.queryNative('SELECT issue_id, $DEP_TARGET_EXPR AS target, type, metadata FROM $depTable WHERE issue_id IN ($ph) OR $DEP_TARGET_EXPR IN ($ph)',
-					...doubled);
+				final doubled = batch.concat(batch);
+				final q = tx.queryStrings('SELECT issue_id, $DEP_TARGET_EXPR AS target, type, metadata FROM $depTable WHERE issue_id IN ($ph) OR $DEP_TARGET_EXPR IN ($ph)',
+					doubled);
 				if (q.error != null) {
 					if (depTable == "wisp_dependencies" && isTableNotExist(q.error))
 						break;
@@ -1266,13 +1258,106 @@ final class SqlDeleteWriter {
 		return null;
 	}
 
-	static function recordJournalRowInTx(tx:UnitOfWorkTx, op:String, issueId:String, issueJson:Null<String>, depJson:Null<String>):Null<String> {
+	/**
+		Records a dependency journal row (`dep_add` or `dep_remove`) carrying the
+		post-mutation issue snapshot and edge JSON (`issueops.RecordDepEventInTx`).
+	**/
+	public static function recordDepEventJournalInTx(tx:UnitOfWorkTx, op:String, sourceId:String, kind:String, targetId:String, metadata:String):Null<String> {
+		final issueJson:Null<String> = switch loadJournalIssueJsonInTx(tx, sourceId) {
+			case Success(s): s;
+			case Failure(_): null;
+		};
+		final metaVal = metadata != "" ? metadata : "{}";
+		final depJson = ExportIssueLine.escapeHtml('{"kind":${Json.stringify(kind)},"target":${Json.stringify(targetId)},"metadata":${Json.stringify(metaVal)}}');
+		return recordJournalRowInTx(tx, op, sourceId, issueJson, depJson);
+	}
+
+	/**
+		Records an engine-only `comment` journal row carrying the post-mutation
+		issue snapshot and comment JSON (`issueops.RecordCommentEventInTx`).
+	**/
+	public static function recordCommentEventJournalInTx(tx:UnitOfWorkTx, issueId:String, commentId:String, author:String, text:String,
+			createdAtRfc3339:String, source:String):Null<String> {
+		final issueJson = switch loadJournalIssueJsonInTx(tx, issueId) {
+			case Failure(message): return 'journal: snapshot comment for $issueId: $message';
+			case Success(s): s;
+		};
+		final commentJson = ExportIssueLine.escapeHtml('{"id":${Json.stringify(commentId)},"author":${Json.stringify(author)},"text":${Json.stringify(text)},"created_at":${Json.stringify(createdAtRfc3339)},"source":${Json.stringify(source)}}');
+		return recordJournalRowInTx(tx, "comment", issueId, issueJson, null, commentJson);
+	}
+
+	/** Captures pre-recompute `is_blocked` flags across affected durable and wisp rows (`captureBlockedJournalSnapshot`). */
+	public static function captureBlockedSnapshotInTx(tx:UnitOfWorkTx, affected:AffectedBlockedIds):{issues:Map<String, Bool>, wisps:Map<String, Bool>} {
+		return {
+			issues: readBlockedMapInTx(tx, "issues", affected.issueIds),
+			wisps: readBlockedMapInTx(tx, "wisps", affected.wispIds)
+		};
+	}
+
+	/** Emits `update` journal rows for every affected bead whose `is_blocked` value flipped (`recordBlockedJournalChanges`). */
+	public static function recordBlockedJournalChangesInTx(tx:UnitOfWorkTx, before:{issues:Map<String, Bool>, wisps:Map<String, Bool>},
+			affected:AffectedBlockedIds):Null<String> {
+		final after = captureBlockedSnapshotInTx(tx, affected);
+		final issueChanged = diffBlockedMaps(before.issues, after.issues);
+		for (changedId in issueChanged) {
+			final err = recordIssueEventJournalInTx(tx, "update", changedId);
+			if (err != null)
+				return 'journal: record derived is_blocked update for $changedId: $err';
+		}
+		final wispChanged = diffBlockedMaps(before.wisps, after.wisps);
+		for (changedId in wispChanged) {
+			final err = recordIssueEventJournalInTx(tx, "update", changedId);
+			if (err != null)
+				return 'journal: record derived is_blocked update for $changedId: $err';
+		}
+		return null;
+	}
+
+	static function readBlockedMapInTx(tx:UnitOfWorkTx, table:String, ids:Array<String>):Map<String, Bool> {
+		final out = new Map<String, Bool>();
+		if (ids.length == 0)
+			return out;
+		var start = 0;
+		while (start < ids.length) {
+			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
+			final batch = ids.slice(start, end);
+			final ph = placeholders(batch.length);
+			final q = tx.queryStrings('SELECT id, is_blocked FROM $table WHERE id IN ($ph)', batch);
+			if (q.error != null)
+				return out;
+			final rows = q.rows;
+			while (rows.next()) {
+				final idVal = new NullString();
+				final blkVal = new NullInt64();
+				if (rows.scanNative(idVal, blkVal) != null)
+					break;
+				if (idVal.valid)
+					out.set(idVal.string, blkVal.valid && NativeIntegers.fromInt64(blkVal.value).wireValue() != "0");
+			}
+			rows.closeNative();
+			start = end;
+		}
+		return out;
+	}
+
+	static function diffBlockedMaps(before:Map<String, Bool>, after:Map<String, Bool>):Array<String> {
+		final changed = new Array<String>();
+		for (id => afterVal in after) {
+			if (before.exists(id) && before.get(id) != afterVal)
+				changed.push(id);
+		}
+		changed.sort((a, b) -> a < b ? -1 : a == b ? 0 : 1);
+		return changed;
+	}
+
+	static function recordJournalRowInTx(tx:UnitOfWorkTx, op:String, issueId:String, issueJson:Null<String>, depJson:Null<String>,
+			?commentJson:Null<String>):Null<String> {
 		final nowText = TimePkg.now().utc().format(AUX_TIME_LAYOUT);
 		final seq = switch nextEventSeqInTx(tx) {
 			case Failure(message): return message;
 			case Success(v): v;
 		};
-		final ins = insertJournalRowWithSeqInTx(tx, seq, nowText, op, issueId, issueJson, depJson);
+		final ins = insertJournalRowWithSeqInTx(tx, seq, nowText, op, issueId, issueJson, depJson, commentJson);
 		if (ins.error == null)
 			return null;
 		final errText = ins.error.text().toLowerCase();
@@ -1285,26 +1370,41 @@ final class SqlDeleteWriter {
 			case Failure(message): return message;
 			case Success(v): v;
 		};
-		final retryIns = insertJournalRowWithSeqInTx(tx, retrySeq, nowText, op, issueId, issueJson, depJson);
+		final retryIns = insertJournalRowWithSeqInTx(tx, retrySeq, nowText, op, issueId, issueJson, depJson, commentJson);
 		if (retryIns.error != null)
 			return 'journal: record $op for $issueId: ${retryIns.error.text()}';
 		return null;
 	}
 
 	static function insertJournalRowWithSeqInTx(tx:UnitOfWorkTx, seq:go.NativeInt64, nowText:String, op:String, issueId:String, issueJson:Null<String>,
-			depJson:Null<String>):beadshx.store.uow.SqlWriteBoundary.WriteExecResult {
-		final args:Array<Dynamic> = [seq, nowText, op, issueId];
-		final issueExpr = issueJson == null ? "NULL" : {
-			args.push(issueJson);
-			"?";
-		};
-		final depExpr = depJson == null ? "NULL" : {
-			args.push(depJson);
-			"?";
-		};
-		return
-			tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, $issueExpr, $depExpr, NULL)',
-			...args);
+			depJson:Null<String>, ?commentJson:Null<String>):beadshx.store.uow.SqlWriteBoundary.WriteExecResult {
+		if (commentJson != null) {
+			if (issueJson != null)
+				return
+					tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, ?, NULL, ?)',
+						seq, nowText,
+					op, issueId, issueJson, commentJson);
+			return
+				tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, NULL, NULL, ?)',
+					seq, nowText,
+				op, issueId, commentJson);
+		}
+		if (issueJson != null && depJson != null)
+			return tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, ?, ?, NULL)',
+				seq, nowText, op, issueId, issueJson, depJson);
+		if (issueJson != null)
+			return
+				tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, ?, NULL, NULL)',
+					seq, nowText,
+				op, issueId, issueJson);
+		if (depJson != null)
+			return
+				tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, NULL, ?, NULL)',
+					seq, nowText,
+				op, issueId, depJson);
+		return tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) VALUES (?, ?, ?, ?, NULL, NULL, NULL)',
+			seq, nowText,
+			op, issueId);
 	}
 
 	static function nextEventSeqInTx(tx:UnitOfWorkTx):StoreResult<go.NativeInt64> {
@@ -1405,55 +1505,7 @@ final class SqlDeleteWriter {
 				brows.closeNative();
 			}
 
-			final parts = new Array<String>();
-			parts.push('"id":${Json.stringify(fields.id)}');
-			parts.push('"title":${Json.stringify(fields.title)}');
-			if (fields.description != "")
-				parts.push('"description":${Json.stringify(fields.description)}');
-			if (fields.design != "")
-				parts.push('"design":${Json.stringify(fields.design)}');
-			if (fields.acceptanceCriteria != "")
-				parts.push('"acceptance_criteria":${Json.stringify(fields.acceptanceCriteria)}');
-			if (fields.notes != "")
-				parts.push('"notes":${Json.stringify(fields.notes)}');
-			if (fields.specId != "")
-				parts.push('"spec_id":${Json.stringify(fields.specId)}');
-			if (fields.status != "")
-				parts.push('"status":${Json.stringify(fields.status)}');
-			parts.push('"priority":${fields.priority.wireValue()}');
-			if (fields.issueType != "")
-				parts.push('"issue_type":${Json.stringify(fields.issueType)}');
-			if (isBlocked)
-				parts.push('"is_blocked":true');
-			if (fields.assignee != "")
-				parts.push('"assignee":${Json.stringify(fields.assignee)}');
-			if (fields.owner != "")
-				parts.push('"owner":${Json.stringify(fields.owner)}');
-			parts.push('"created_at":${Json.stringify(fields.createdAt)}');
-			if (fields.createdBy != "")
-				parts.push('"created_by":${Json.stringify(fields.createdBy)}');
-			parts.push('"updated_at":${Json.stringify(fields.updatedAt)}');
-			if (fields.startedAt != "")
-				parts.push('"started_at":${Json.stringify(fields.startedAt)}');
-			if (fields.closedAt != "")
-				parts.push('"closed_at":${Json.stringify(fields.closedAt)}');
-			if (fields.closeReason != "")
-				parts.push('"close_reason":${Json.stringify(fields.closeReason)}');
-			if (fields.closedBySession != "")
-				parts.push('"closed_by_session":${Json.stringify(fields.closedBySession)}');
-			if (labels.length > 0)
-				parts.push('"labels":[${[for (l in labels) Json.stringify(l)].join(",")}]');
-			if (fields.ephemeral)
-				parts.push('"ephemeral":true');
-			if (fields.noHistory)
-				parts.push('"no_history":true');
-			if (fields.storageClass != "")
-				parts.push('"storage_class":${Json.stringify(fields.storageClass)}');
-			if (fields.pinned)
-				parts.push('"pinned":true');
-			if (fields.template)
-				parts.push('"is_template":true');
-			return Success('{${parts.join(",")}}');
+			return SqlReclaimWriter.encodeJournalIssueJson(fields, labels, isBlocked);
 		}
 		return Failure('not found: issue $issueId');
 	}
@@ -1476,10 +1528,6 @@ final class SqlDeleteWriter {
 
 	static function placeholders(count:Int):String {
 		return [for (_ in 0...count) "?"].join(",");
-	}
-
-	static function dynamicArgs(items:Array<String>):Array<Dynamic> {
-		return [for (item in items) (item : Dynamic)];
 	}
 }
 

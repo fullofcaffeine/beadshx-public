@@ -383,31 +383,38 @@ final class RenameCommand implements CommandGroupSpec {
 
 		ctx.output.writeStdout(renderRepairStartHuman(plan.targetPrefix, plan.correctIssues.length, plan.renames.length, styles));
 
-		for (entry in plan.renames) {
-			final src = entry.candidate;
-			final updatedFields:RenameTextFields = {
-				title: RenameRules.rewriteRepairIdReferences(src.title, plan.renameMap),
-				description: RenameRules.rewriteRepairIdReferences(src.description, plan.renameMap),
-				design: src.design != "" ? RenameRules.rewriteRepairIdReferences(src.design, plan.renameMap) : "",
-				acceptanceCriteria: src.acceptanceCriteria != "" ? RenameRules.rewriteRepairIdReferences(src.acceptanceCriteria, plan.renameMap) : "",
-				notes: src.notes != "" ? RenameRules.rewriteRepairIdReferences(src.notes, plan.renameMap) : ""
-			};
-			switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-				tx -> SqlRenameWriter.updateIssueIdInTx(tx, entry.oldId, entry.newId, updatedFields, currentActor, journalOn), "") {
-				case Failure(message):
-					return ctx.runFailure(Human,
-						handleError(StorageReadFailed,
-							CauseMessage('failed to repair prefixes: failed to update issue ${entry.oldId} -> ${entry.newId}: $message')));
-				case Success(_):
+		final repairedLines = switch EmbeddedWriteAccess.runTx(location.path, location.databaseName, tx -> {
+			final lines = new Array<String>();
+			for (entry in plan.renames) {
+				final src = entry.candidate;
+				final updatedFields:RenameTextFields = {
+					title: RenameRules.rewriteRepairIdReferences(src.title, plan.renameMap),
+					description: RenameRules.rewriteRepairIdReferences(src.description, plan.renameMap),
+					design: src.design != "" ? RenameRules.rewriteRepairIdReferences(src.design, plan.renameMap) : "",
+					acceptanceCriteria: src.acceptanceCriteria != "" ? RenameRules.rewriteRepairIdReferences(src.acceptanceCriteria, plan.renameMap) : "",
+					notes: src.notes != "" ? RenameRules.rewriteRepairIdReferences(src.notes, plan.renameMap) : ""
+				};
+				switch SqlRenameWriter.updateIssueIdInTx(tx, entry.oldId, entry.newId, updatedFields, currentActor, journalOn) {
+					case TxAbort(kind, message):
+						return TxAbort(kind, 'failed to repair prefixes: failed to update issue ${entry.oldId} -> ${entry.newId}: $message');
+					case TxCommit(_, _):
+						lines.push(renderRepairLineHuman(entry.oldId, entry.newId, styles));
+				}
 			}
-			ctx.output.writeStdout(renderRepairLineHuman(entry.oldId, entry.newId, styles));
-		}
-
-		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName, tx -> SqlImportWriter.setConfigInTx(tx, "issue_prefix", plan.targetPrefix), "") {
+			switch SqlImportWriter.setConfigInTx(tx, "issue_prefix", plan.targetPrefix) {
+				case TxAbort(kind, message):
+					return TxAbort(kind, 'failed to repair prefixes: failed to update config: $message');
+				case TxCommit(_, _):
+					return TxCommit(lines, "");
+			}
+		}, "") {
 			case Failure(message):
-				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('failed to repair prefixes: failed to update config: $message')));
-			case Success(_):
-		}
+				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage(message)));
+			case Success(lines):
+				lines;
+		};
+		for (line in repairedLines)
+			ctx.output.writeStdout(line);
 
 		switch EmbeddedWriteAccess.finishAutoCommitPending(location.path, location.databaseName, commitNow,
 			formatAutoCommitMessage("rename-prefix", currentActor, [])) {
@@ -428,34 +435,40 @@ final class RenameCommand implements CommandGroupSpec {
 		final oldP = RenameRules.trimFinalHyphens(oldPrefix);
 		final newP = RenameRules.trimFinalHyphens(newPrefix);
 
-		for (issue in issues) {
-			final oldId = issue.id;
-			final newId = RenameRules.rewriteIssueId(oldP, newP, oldId);
-			if (newId == oldId)
-				continue;
+		return switch EmbeddedWriteAccess.runTx(location.path, location.databaseName, tx -> {
+			for (issue in issues) {
+				final oldId = issue.id;
+				final newId = RenameRules.rewriteIssueId(oldP, newP, oldId);
+				if (newId == oldId)
+					continue;
 
-			final fields:RenameTextFields = {
-				title: RenameRules.rewritePrefixNumericReferences(issue.title, oldP, newP),
-				description: RenameRules.rewritePrefixNumericReferences(issue.description, oldP, newP),
-				design: issue.design != "" ? RenameRules.rewritePrefixNumericReferences(issue.design, oldP, newP) : "",
-				acceptanceCriteria: issue.acceptanceCriteria != "" ? RenameRules.rewritePrefixNumericReferences(issue.acceptanceCriteria, oldP, newP) : "",
-				notes: issue.notes != "" ? RenameRules.rewritePrefixNumericReferences(issue.notes, oldP, newP) : ""
-			};
+				final fields:RenameTextFields = {
+					title: RenameRules.rewritePrefixNumericReferences(issue.title, oldP, newP),
+					description: RenameRules.rewritePrefixNumericReferences(issue.description, oldP, newP),
+					design: issue.design != "" ? RenameRules.rewritePrefixNumericReferences(issue.design, oldP, newP) : "",
+					acceptanceCriteria: issue.acceptanceCriteria != "" ? RenameRules.rewritePrefixNumericReferences(issue.acceptanceCriteria, oldP, newP) : "",
+					notes: issue.notes != "" ? RenameRules.rewritePrefixNumericReferences(issue.notes, oldP, newP) : ""
+				};
 
-			switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-				tx -> SqlRenameWriter.updateIssueIdInTx(tx, oldId, newId, fields, currentActor, journalOn), "") {
-				case Failure(message):
-					return 'failed to update issue $oldId: $message';
-				case Success(_):
+				switch SqlRenameWriter.updateIssueIdInTx(tx, oldId, newId, fields, currentActor, journalOn) {
+					case TxAbort(kind, message):
+						return TxAbort(kind, 'failed to update issue $oldId: $message');
+					case TxCommit(_, _):
+				}
 			}
-		}
 
-		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName, tx -> SqlImportWriter.setConfigInTx(tx, "issue_prefix", newP), "") {
+			switch SqlImportWriter.setConfigInTx(tx, "issue_prefix", newP) {
+				case TxAbort(kind, message):
+					return TxAbort(kind, 'failed to update config: $message');
+				case TxCommit(_, _):
+					return TxCommit(true, "");
+			}
+		}, "") {
 			case Failure(message):
-				return 'failed to update config: $message';
+				message;
 			case Success(_):
-		}
-		return null;
+				null;
+		};
 	}
 
 	function setIssuePrefixConfig(location:WorkspaceLocation, newPrefix:String, commitNow:Bool, currentActor:String):StoreResult<Bool> {

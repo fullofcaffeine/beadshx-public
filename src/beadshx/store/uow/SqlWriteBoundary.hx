@@ -92,6 +92,14 @@ extern class WriteTx extends Tx {
 	@:go.tupleReturn
 	@:go.name("ExecContext")
 	private function execNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
+
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):WriteExecResult;
 }
 
 /** Typed `(*sql.Conn, error)` carrier for `(*sql.DB).Conn` inside the unit of work. */

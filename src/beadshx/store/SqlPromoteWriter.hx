@@ -122,10 +122,17 @@ final class SqlPromoteWriter {
 			return TxAbort(NotFound, 'wisp $id not found');
 
 		// 6. Recompute derived `is_blocked` across affected durable and wisp rows.
+		final journalOn = SqlDeleteWriter.isEventsJournalEnabled(beadsDir);
 		switch SqlBlockedState.affectedByStatusChangeInTx(tx, id, false) {
 			case AffectedFound(affected):
+				final beforeBlocked = journalOn ? SqlDeleteWriter.captureBlockedSnapshotInTx(tx, affected) : null;
 				switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 					case BlockedUpdated(_):
+						if (journalOn && beforeBlocked != null) {
+							final bErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+							if (bErr != null)
+								return TxAbort(StorageError, bErr);
+						}
 					case BlockedUpdateError(message):
 						return TxAbort(StorageError, 'recompute is_blocked after promote for $id: $message');
 				}
@@ -134,7 +141,7 @@ final class SqlPromoteWriter {
 		}
 
 		// 7. Journal `EventUpdate` carrying the now-durable snapshot when enabled.
-		if (SqlDeleteWriter.isEventsJournalEnabled(beadsDir)) {
+		if (journalOn) {
 			final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", id);
 			if (jErr != null)
 				return TxAbort(StorageError, jErr);
@@ -155,8 +162,9 @@ final class SqlPromoteWriter {
 		matching upstream `issueops.AddCommentEventInTx` (`internal/storage/issueops/comments.go:297-322`)
 		called by `store.AddComment` in `cmd/bd/promote.go:106`.
 	**/
-	public static function addCommentEventInTx(tx:UnitOfWorkTx, issueId:String, actor:String, comment:String):UnitOfWorkBodyOutcome<Bool> {
-		final createdAt = TimePkg.now().utc().format(AUX_TIME_LAYOUT);
+	public static function addCommentEventInTx(tx:UnitOfWorkTx, beadsDir:String, issueId:String, actor:String, comment:String):UnitOfWorkBodyOutcome<Bool> {
+		final now = TimePkg.now().utc();
+		final createdAt = now.format(AUX_TIME_LAYOUT);
 		final digest = DerivedRowId.digest([issueId, "commented", actor, null, null, comment, createdAt]);
 		final queried = tx.queryNative(SELECT_COMMENT_EVENT_SQL, issueId, "commented", actor, comment, createdAt);
 		if (queried.error != null)
@@ -184,6 +192,12 @@ final class SqlPromoteWriter {
 		final inserted = tx.execNative(INSERT_COMMENT_EVENT_SQL, id, issueId, "commented", actor, comment, createdAt);
 		if (inserted.error != null)
 			return TxAbort(StorageError, 'add comment event to events: ${inserted.error.text()}');
+		tx.markDirty("events");
+		if (SqlDeleteWriter.isEventsJournalEnabled(beadsDir)) {
+			final jErr = SqlDeleteWriter.recordCommentEventJournalInTx(tx, issueId, id, actor, comment, now.format("2006-01-02T15:04:05Z"), "audit");
+			if (jErr != null)
+				return TxAbort(StorageError, jErr);
+		}
 		return TxCommit(true, "");
 	}
 

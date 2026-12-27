@@ -15,6 +15,7 @@ import beadshx.nativeextern.errors.Errors;
 import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -34,6 +35,7 @@ import beadshx.workspace.WorkspaceConfigFile.doltBackend;
 import beadshx.workspace.WorkspaceConfigFile.doltProxiedServerMode;
 import beadshx.workspace.WorkspaceConfigFile.doltServerMode;
 import beadshx.workspace.WorkspaceConfigFile.readConfigFile;
+import haxe.Int64;
 
 /** Resolved redirect status for `bd prime` (`getRedirectNotice`, `cmd/bd/prime.go:383-396`). */
 typedef PrimeRedirectStatus = {
@@ -85,6 +87,9 @@ final class PrimeRunner {
 		return BeadsDirSearch.findBeadsDir();
 	}
 
+	/** Upper bound on a custom `PRIME.md` override read (1 MiB) to prevent OOM/FIFO hangs. */
+	static inline final MAX_PRIME_FILE_BYTES = 1024 * 1024;
+
 	/**
 		Reads a custom `PRIME.md` override in upstream priority order
 		(`readCustomPrimeContent`, `cmd/bd/prime.go:236-257`):
@@ -92,32 +97,62 @@ final class PrimeRunner {
 		2. Resolved workspace `<beadsDir>/PRIME.md`
 		3. Global `<os.UserConfigDir()>/beads/PRIME.md`
 
+		Uses `os.Lstat` to refuse symbolic links, non-regular files (FIFOs,
+		devices, directories), and files exceeding `MAX_PRIME_FILE_BYTES`,
+		falling back cleanly to default workflow output.
+
 		@param beadsDir Resolved `.beads` directory.
 		@param directory Optional `-C` / `--directory` flag value.
-		@return Custom file contents, or `null` when no override exists.
+		@return Custom file contents, or `null` when no safe override exists.
 	**/
 	public static function readCustomPrimeContent(beadsDir:String, directory:String):Null<String> {
 		final workDir = effectiveWorkDir(directory);
-		final localPrimePath = workDir != "" ? FilepathPkg.join(workDir, ".beads", "PRIME.md") : FilepathPkg.join(".beads", "PRIME.md");
-		final localRead = OsPkg.readFile(localPrimePath);
-		if (localRead.value2 == null)
-			return BytesPkg.newBuffer(localRead.value1).stringValue();
+		final localBeadsDir = workDir != "" ? FilepathPkg.join(workDir, ".beads") : ".beads";
+		if (!isSymlinkPath(localBeadsDir)) {
+			final localPrime = readRegularFileBounded(FilepathPkg.join(localBeadsDir, "PRIME.md"));
+			if (localPrime != null)
+				return localPrime;
+		}
 
-		final redirectedPrimePath = FilepathPkg.join(beadsDir, "PRIME.md");
-		final redirectedRead = OsPkg.readFile(redirectedPrimePath);
-		if (redirectedRead.value2 == null)
-			return BytesPkg.newBuffer(redirectedRead.value1).stringValue();
+		if (beadsDir != "" && !isSymlinkPath(beadsDir)) {
+			final redirectedPrime = readRegularFileBounded(FilepathPkg.join(beadsDir, "PRIME.md"));
+			if (redirectedPrime != null)
+				return redirectedPrime;
+		}
 
 		final configDirRes = OsPkg.userConfigDir();
 		if (configDirRes.value2 == null && configDirRes.value1 != "") {
-			final globalPath = FilepathPkg.join(configDirRes.value1, "beads", "PRIME.md");
-			if (OsPkg.stat(globalPath).value2 == null) {
-				final globalRead = OsPkg.readFile(globalPath);
-				if (globalRead.value2 == null)
-					return BytesPkg.newBuffer(globalRead.value1).stringValue();
-			}
+			final globalPrime = readRegularFileBounded(FilepathPkg.join(configDirRes.value1, "beads", "PRIME.md"));
+			if (globalPrime != null)
+				return globalPrime;
 		}
 		return null;
+	}
+
+	/** Reports whether `path` exists as a symbolic link (or cannot be safely `lstat`-ed). */
+	static function isSymlinkPath(path:String):Bool {
+		final st = OsPkg.lstat(FilepathPkg.clean(path));
+		if (st.value2 != null)
+			return !OsPkg.isNotExist(st.value2);
+		return st.value1 != null && st.value1.mode().isSymlink();
+	}
+
+	/** Reads `path` only if `os.Lstat` confirms a non-symlink regular file within `MAX_PRIME_FILE_BYTES`. */
+	static function readRegularFileBounded(path:String):Null<String> {
+		final st = OsPkg.lstat(path);
+		if (st.value2 != null || st.value1 == null)
+			return null;
+		final info = st.value1;
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return null;
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(MAX_PRIME_FILE_BYTES)) > 0)
+			return null;
+		final read = OsPkg.readFile(path);
+		if (read.value2 != null)
+			return null;
+		return BytesPkg.newBuffer(read.value1).stringValue();
 	}
 
 	/**

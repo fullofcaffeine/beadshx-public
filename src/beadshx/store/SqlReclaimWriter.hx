@@ -94,13 +94,13 @@ final class SqlReclaimWriter {
 			+ "WHERE i.status = 'in_progress' AND l.lease_expires_at < ?"
 			+ replica.sql
 			+ scope.sql;
-		final scanArgs:Array<Dynamic> = [cutoffSql];
+		final scanArgs:Array<String> = [cutoffSql];
 		for (arg in replica.args)
 			scanArgs.push(arg);
 		for (arg in scope.args)
 			scanArgs.push(arg);
 
-		final queried = tx.queryNative(scanSql, ...scanArgs);
+		final queried = tx.queryStrings(scanSql, scanArgs);
 		if (queried.error != null)
 			return TxAbort(StorageError, 'scan for stale leases: ${queried.error.text()}');
 
@@ -142,10 +142,10 @@ final class SqlReclaimWriter {
 		final zeroInt64 = parseInt64OrZero("0");
 
 		for (candidate in stale) {
-			final delArgs:Array<Dynamic> = [candidate.id, cutoffSql];
+			final delArgs:Array<String> = [candidate.id, cutoffSql];
 			for (arg in replica.args)
 				delArgs.push(arg);
-			final delRes = tx.execNative("DELETE FROM leases WHERE issue_id = ? AND lease_expires_at < ?" + replica.sql, ...delArgs);
+			final delRes = tx.execStrings("DELETE FROM leases WHERE issue_id = ? AND lease_expires_at < ?" + replica.sql, delArgs);
 			if (delRes.error != null)
 				return TxAbort(StorageError, 'reclaim ${candidate.id}: ${delRes.error.text()}');
 			final delAffected = delRes.result.rowsAffected();
@@ -204,11 +204,11 @@ final class SqlReclaimWriter {
 			+ "JOIN issues i ON i.id = l.issue_id "
 			+ "WHERE i.status = 'in_progress' AND l.lease_expires_at < ? AND COALESCE(l.granted_node, '') NOT IN ('', ?)"
 			+ scope.sql;
-		final args:Array<Dynamic> = [cutoffSql, localNode];
+		final args:Array<String> = [cutoffSql, localNode];
 		for (arg in scope.args)
 			args.push(arg);
 
-		final queried = tx.queryNative(sql, ...args);
+		final queried = tx.queryStrings(sql, args);
 		if (queried.error != null)
 			return;
 		final rows = queried.rows;
@@ -433,7 +433,7 @@ final class SqlReclaimWriter {
 	}
 
 	/** Renders compact `types.Issue` JSON for `bd_events_journal.issue_json`, including `is_blocked` when true. */
-	static function encodeJournalIssueJson(row:SqlIssueFields, labels:Array<String>, isBlocked:Bool):StoreResult<String> {
+	public static function encodeJournalIssueJson(row:SqlIssueFields, labels:Array<String>, isBlocked:Bool):StoreResult<String> {
 		final fields = ['"id":${Json.stringify(row.id)}', '"title":${Json.stringify(row.title)}'];
 		inline function optional(name:String, value:String):Void {
 			if (value != "")

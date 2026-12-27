@@ -118,8 +118,7 @@ final class SqlEpicReader {
 					final end = start + QUERY_BATCH_SIZE < allChildIds.length ? start + QUERY_BATCH_SIZE : allChildIds.length;
 					final batch = allChildIds.slice(start, end);
 					final ph = placeholders(batch.length);
-					final args = dynamicArgs(batch);
-					final sq = tx.queryNative('SELECT id, status FROM $table WHERE id IN ($ph)', ...args);
+					final sq = tx.queryStrings('SELECT id, status FROM $table WHERE id IN ($ph)', batch);
 					if (sq.error != null) {
 						if (table == "wisps" && isTableNotExist(sq.error))
 							break;
@@ -170,11 +169,16 @@ final class SqlEpicReader {
 		event, matching upstream `store.AddDependency` (`EmitEvent: false`) used
 		by `bd duplicate` and `bd supersede`.
 	**/
-	public static function addSilentDependencyInTx(tx:UnitOfWorkTx, edge:DependencyEdgeInput, actor:String):UnitOfWorkBodyOutcome<Bool> {
+	public static function addSilentDependencyInTx(tx:UnitOfWorkTx, beadsDir:String, edge:DependencyEdgeInput, actor:String):UnitOfWorkBodyOutcome<Bool> {
 		final createdAt = TimePkg.now().utc().format(AUX_TIME_LAYOUT);
 		final err = SqlDependencyWriter.addCreateDependenciesInTx(tx, [edge], actor, createdAt);
 		if (err != null)
 			return TxAbort(err.kind, err.message);
+		if (SqlDeleteWriter.isEventsJournalEnabled(beadsDir)) {
+			final jErr = SqlDeleteWriter.recordDepEventJournalInTx(tx, "dep_add", edge.issueId, edge.depType, edge.dependsOnId, "{}");
+			if (jErr != null)
+				return TxAbort(StorageError, jErr);
+		}
 		return TxCommit(true, "");
 	}
 
@@ -243,13 +247,20 @@ final class SqlEpicReader {
 		if (evErr != null)
 			return TxAbort(StorageError, 'failed to record event: $evErr');
 
+		final journalOn = SqlDeleteWriter.isEventsJournalEnabled(beadsDir);
+		final beforeBlocked = journalOn ? SqlDeleteWriter.captureBlockedSnapshotInTx(tx, affected) : null;
 		final issuesBlockedChanged = switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 			case BlockedUpdated(didChange): didChange;
 			case BlockedUpdateError(message):
 				return TxAbort(StorageError, 'recompute is_blocked after close for $id: $message');
 		};
 
-		if (SqlDeleteWriter.isEventsJournalEnabled(beadsDir)) {
+		if (journalOn) {
+			if (beforeBlocked != null) {
+				final bErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+				if (bErr != null)
+					return TxAbort(StorageError, bErr);
+			}
 			final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "close", id);
 			if (jErr != null)
 				return TxAbort(StorageError, jErr);
@@ -272,9 +283,8 @@ final class SqlEpicReader {
 			final end = start + QUERY_BATCH_SIZE < ids.length ? start + QUERY_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
 
-			final q = tx.queryNative('SELECT $SQL_ISSUE_COLUMNS FROM issues LEFT JOIN leases ON leases.issue_id = issues.id WHERE issues.id IN ($ph)', ...args);
+			final q = tx.queryStrings('SELECT $SQL_ISSUE_COLUMNS FROM issues LEFT JOIN leases ON leases.issue_id = issues.id WHERE issues.id IN ($ph)', batch);
 			if (q.error != null)
 				return Failure('get issues by IDs from issues: ${q.error.text()}');
 
@@ -302,7 +312,7 @@ final class SqlEpicReader {
 				return Failure('get issues by IDs: close: ${closeErr.text()}');
 
 			if (batch.length > 0) {
-				final lq = tx.queryNative('SELECT issue_id, label FROM labels WHERE issue_id IN ($ph) ORDER BY issue_id, label', ...args);
+				final lq = tx.queryStrings('SELECT issue_id, label FROM labels WHERE issue_id IN ($ph) ORDER BY issue_id, label', batch);
 				if (lq.error != null)
 					return Failure('get issues by IDs: labels: ${lq.error.text()}');
 				final lrows = lq.rows;
@@ -430,14 +440,13 @@ final class SqlEpicReader {
 		final effComment:Null<String> = isWisp ? "" : null;
 		final digest = DerivedRowId.digest([issueId, EVENT_CLOSED, actor, effOld, effNew, effComment, createdAt]);
 
-		final scanArgs:Array<Dynamic> = [issueId, EVENT_CLOSED, actor, effOld, effNew];
-		final commentClause = effComment == null ? "comment IS NULL" : {
-			scanArgs.push(effComment);
-			"comment = ?";
+		final q = if (effComment == null) {
+			tx.queryNative('SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = ? AND new_value = ? AND comment IS NULL AND created_at = ?',
+				issueId, EVENT_CLOSED, actor, effOld, effNew, createdAt);
+		} else {
+			tx.queryNative('SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = ? AND new_value = ? AND comment = ? AND created_at = ?',
+				issueId, EVENT_CLOSED, actor, effOld, effNew, effComment, createdAt);
 		};
-		scanArgs.push(createdAt);
-		final q = tx.queryNative('SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = ? AND new_value = ? AND $commentClause AND created_at = ?',
-			...scanArgs);
 		if (q.error != null)
 			return 'scan same-content events in $eventTable: ${q.error.text()}';
 		final rows = q.rows;
@@ -460,14 +469,15 @@ final class SqlEpicReader {
 			return 'scan same-content events in $eventTable: ${closeErr.text()}';
 
 		final id = DerivedRowId.firstFree(eventTable, digest, taken);
-		final insArgs:Array<Dynamic> = [id, issueId, EVENT_CLOSED, actor, effOld, effNew];
-		final commentExpr = effComment == null ? "NULL" : {
-			insArgs.push(effComment);
-			"?";
+		final ins = if (effComment == null) {
+			tx.execNative('INSERT INTO $eventTable (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+				id,
+				issueId, EVENT_CLOSED, actor, effOld, effNew, createdAt);
+		} else {
+			tx.execNative('INSERT INTO $eventTable (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+				id,
+				issueId, EVENT_CLOSED, actor, effOld, effNew, effComment, createdAt);
 		};
-		insArgs.push(createdAt);
-		final ins = tx.execNative('INSERT INTO $eventTable (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, $commentExpr, ?)',
-			...insArgs);
 		if (ins.error != null)
 			return 'record event in $eventTable: ${ins.error.text()}';
 		return null;
@@ -485,9 +495,5 @@ final class SqlEpicReader {
 
 	static function placeholders(count:Int):String {
 		return [for (_ in 0...count) "?"].join(",");
-	}
-
-	static function dynamicArgs(items:Array<String>):Array<Dynamic> {
-		return [for (item in items) (item : Dynamic)];
 	}
 }

@@ -115,19 +115,23 @@ final class RelationOpsCommand implements CommandGroupSpec {
 		final currentActor = ctx.actor.resolve(invocation.actor);
 		final commitNow = ctx.shouldAutoCommitEmbedded(invocation, config);
 
-		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlEpicReader.addSilentDependencyInTx(tx, {issueId: sourceId, dependsOnId: targetId, depType: depType}, currentActor), "") {
+		final linkErrPrefix = isDuplicate ? "failed to add duplicate link" : "failed to add supersede link";
+		final closeErrPrefix = isDuplicate ? "failed to close duplicate" : "failed to close superseded issue";
+		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName, tx -> {
+			switch SqlEpicReader.addSilentDependencyInTx(tx, location.path, {issueId: sourceId, dependsOnId: targetId, depType: depType}, currentActor) {
+				case TxAbort(kind, message):
+					return TxAbort(kind, '$linkErrPrefix: $message');
+				case TxCommit(_, _):
+			}
+			switch SqlEpicReader.closeIssueUncheckedInTx(tx, location.path, sourceId, "", currentActor, "") {
+				case TxAbort(kind, message):
+					return TxAbort(kind, '$closeErrPrefix: $message');
+				case TxCommit(_, _):
+					return TxCommit(true, "");
+			}
+		}, "") {
 			case Failure(message):
-				final prefix = isDuplicate ? "failed to add duplicate link" : "failed to add supersede link";
-				return failUnsilenced(ctx, '$prefix: $message', usage);
-			case Success(_):
-		}
-
-		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlEpicReader.closeIssueUncheckedInTx(tx, location.path, sourceId, "", currentActor, ""), "") {
-			case Failure(message):
-				final prefix = isDuplicate ? "failed to close duplicate" : "failed to close superseded issue";
-				return failUnsilenced(ctx, '$prefix: $message', usage);
+				return failUnsilenced(ctx, message, usage);
 			case Success(_):
 		}
 

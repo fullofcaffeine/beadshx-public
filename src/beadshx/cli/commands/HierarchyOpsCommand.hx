@@ -113,7 +113,7 @@ final class HierarchyOpsCommand implements CommandGroupSpec {
 		final currentActor = ctx.actor.resolve(invocation.actor);
 		final commentText = promotionComment(req.reason);
 		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlPromoteWriter.addCommentEventInTx(tx, fullId, currentActor, commentText), "") {
+			tx -> SqlPromoteWriter.addCommentEventInTx(tx, location.path, fullId, currentActor, commentText), "") {
 			case Success(_):
 			case Failure(message):
 				ctx.output.writeStderr('Warning: failed to add promotion comment to $fullId: $message\n');
