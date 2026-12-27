@@ -17,7 +17,7 @@
       },
       {
         "path": "src/beadshx/cli/Application.hx",
-        "sha256": "9675cc42528e59a1f05f89dbe64bc273d6457b51007b4052fbfcc4d66ff3c57b"
+        "sha256": "e8ce18cac6b55ab3aedb6e1189fbd914fe09bdda9e0a1ccf3cb9886144785d9c"
       },
       {
         "path": "src/beadshx/cli/AutoBackupRunner.hx",
@@ -129,7 +129,7 @@
       },
       {
         "path": "src/beadshx/cli/InitRunner.hx",
-        "sha256": "78e06a69960b9ad107e1f75b36afb10f4aefd0e2f5dcd1b91a664f02281f8f2e"
+        "sha256": "668537ced8bb70e7f2ba1a4d1adb77e71c5bca0ded064573948e868e2b18a6fe"
       },
       {
         "path": "src/beadshx/cli/InitView.hx",
@@ -261,7 +261,7 @@
       },
       {
         "path": "src/beadshx/cli/commands/BootstrapCommand.hx",
-        "sha256": "79d3be78e9549b1cdcdd0f338a9bdff07415f3b78fc428c0755886c43ad8851c"
+        "sha256": "b26696331ea4b1854f29b0dbb33a96a3611f6048f30518afd056b94d30297b3c"
       },
       {
         "path": "src/beadshx/cli/commands/CommandContext.hx",
@@ -289,7 +289,7 @@
       },
       {
         "path": "src/beadshx/cli/commands/InitCommand.hx",
-        "sha256": "3b05978ac24678defa85ace9926e66a8e6a8a7a662140101e44135e275bce797"
+        "sha256": "6fa10ceed6c4e9699b336012e7f5cea95f731579ea7633c70790967677a09c4e"
       },
       {
         "path": "src/beadshx/cli/commands/NoteCommand.hx",
@@ -1301,7 +1301,7 @@
       },
       {
         "path": "src/beadshx/store/BackupFiles.hx",
-        "sha256": "6b80161bf44978397358fae914869072efc84b172095c51182ea61164624773e"
+        "sha256": "0775b2847128a05ff10f1e995e3950289670fb5d5ffd27bc7063725b4e38e2c0"
       },
       {
         "path": "src/beadshx/store/BackupStoreAccess.hx",
@@ -2169,7 +2169,7 @@
       },
       {
         "path": "src/beadshx/workspace/WorkspaceGate.hx",
-        "sha256": "48ceef4b1f241c0f4c18e443c3a27321adab65eacb15f29ce0b800499350c0a8"
+        "sha256": "e2d64ccfc0d202e7b36337a0e22a3c3d3306299968408d6f8869ead42b576dda"
       },
       {
         "path": "src/beadshx/workspace/WorkspaceGateRules.hx",
@@ -2197,7 +2197,7 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "86e5837b9062c576297297c282c283463f6edeccfcc1bcb110da393242ed21b0"
+      "sha256": "09a7ce2c48ce66697b8edf70ad031c8b49b62cd1b8635ccd536523b9a5812d11"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
@@ -2213,7 +2213,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_application.go",
-      "sha256": "b11fea81894aada60f863a2cc2fe2ff3c8e336dde73aeb1d5f6fc80aeca548eb"
+      "sha256": "9aa7e65aed6a94562732499e1110c8d2d1eda94a6ed00d631195f8313192c540"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_autobackuprunner.go",
@@ -2253,7 +2253,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_bootstrapcommand.go",
-      "sha256": "e0d63395a3e609aecdfb2e645895eb31d435187a6bee485a169e9dbcf0cb29c7"
+      "sha256": "d3b75ae8f77275077524c12b746056986ffdc51466291327c75f0cff8a685b1c"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_commandcontext.go",
@@ -2281,7 +2281,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_initcommand.go",
-      "sha256": "49e5af9b8a56be05b6547aeb87537647bd6bd63dd7aa1b5c6c6f377d5693b415"
+      "sha256": "3b2bf0fc42784756ee1ad83f123d59d94ff3b52dba149fd8bed3e1650ee3b891"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_notecommand.go",
@@ -2381,7 +2381,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_initrunner.go",
-      "sha256": "4b0c84fd0f1499713a3e52054caef4d7485f9115972242b59e2d57d457f9f986"
+      "sha256": "a142046846ae32afebceaaf0dbfcd28bb05fcd84f3df1c0650a599ac2cebd693"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_initview.go",
@@ -2933,7 +2933,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_backupfiles.go",
-      "sha256": "b81085addf97832d912bd239e79df4b7fd954fe7ae66959f5337ef31dbfbdfda"
+      "sha256": "dc9957c0525ba8f393a6815243d87174a2080c4832a22c14d1378fb851a76a43"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_backupstoreaccess.go",
@@ -3677,7 +3677,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_workspace_workspacegate.go",
-      "sha256": "ed86ddabc112d99b936ba8cb62046ca90e3728340012ed0ad8dd4f296923c409"
+      "sha256": "85fbbdbc253461a67bf2cfe4f08b8893b90e7fbb784fdc47476ef4e68048fc3f"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_workspace_workspacegaterules.go",
