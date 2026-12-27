@@ -134,6 +134,7 @@ final class EmbeddedWriteSession {
 		opens connector with backoff, pings, validates database identifier, runs
 		`USE <db>`, and optionally sets `@@<db>_head_ref`.
 	**/
+	@:allow(beadshx.store.uow)
 	static function openWriteDatabase(config:EmbeddedWriteConfig, context:Context):AttemptOpenResult {
 		final driverConfig = new Config();
 		driverConfig.directory = Path.join([config.beadsDir, "embeddeddolt"]);

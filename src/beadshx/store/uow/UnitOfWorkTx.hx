@@ -51,6 +51,16 @@ final class UnitOfWorkTx {
 		return tx.execAnyContext(context, query, ...boxed);
 	}
 
+	/** Executes a parameterized SQL query inside the active transaction with typed `go.NativeAny` arguments. */
+	public function queryAny(query:String, args:Array<go.NativeAny>):NativeTxQueryResult {
+		return tx.queryAnyContext(context, query, ...args);
+	}
+
+	/** Executes a parameterized SQL statement inside the active transaction with typed `go.NativeAny` arguments. */
+	public function execAny(query:String, args:Array<go.NativeAny>):WriteExecResult {
+		return tx.execAnyContext(context, query, ...args);
+	}
+
 	/** Records `table` for selective `DOLT_ADD` staging after SQL commit (`wisps`/`wisp_*` skipped). */
 	public function markDirty(table:String):Void {
 		dirty.markDirty(table);

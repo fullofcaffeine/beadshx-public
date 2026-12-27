@@ -270,9 +270,15 @@ final class SqlDeleteWriter {
 			}
 		}
 
-		// 11. Recompute `is_blocked` across surviving affected rows.
+		// 11. Recompute `is_blocked` across surviving affected rows and journal any flips.
+		final blockedBefore = journalOn ? captureBlockedSnapshotInTx(tx, affected) : null;
 		switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 			case BlockedUpdated(_):
+				if (journalOn && blockedBefore != null) {
+					final blockedJournalErr = recordBlockedJournalChangesInTx(tx, blockedBefore, affected);
+					if (blockedJournalErr != null)
+						return TxAbort(StorageError, blockedJournalErr);
+				}
 			case BlockedUpdateError(message):
 				return TxAbort(StorageError, 'recompute is_blocked after batch delete: $message');
 		}
@@ -1250,7 +1256,8 @@ final class SqlDeleteWriter {
 				case Success(s): s;
 				case Failure(_): null;
 			};
-			final depJson = '{"kind":${Json.stringify(edge.kind)},"target":${Json.stringify(edge.target)},"metadata":${Json.stringify(edge.metadata)}}';
+			final metaVal = edge.metadata != "" ? edge.metadata : "{}";
+			final depJson = ExportIssueLine.escapeHtml('{"kind":${Json.stringify(edge.kind)},"target":${Json.stringify(edge.target)},"metadata":${Json.stringify(metaVal)}}');
 			final err = recordJournalRowInTx(tx, "dep_remove", edge.source, issueJson, depJson);
 			if (err != null)
 				return err;

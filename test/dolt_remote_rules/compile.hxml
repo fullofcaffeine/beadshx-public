@@ -1,0 +1,4 @@
+-cp src
+-cp test/dolt_remote_rules
+-main Main
+--interp

@@ -5,6 +5,7 @@ package beadshx.nativeextern.time;
 @:go.package("time")
 @:go.name("Duration")
 @:go.valueType
+@:goNative
 extern class Duration {
 	@:go.name("String")
 	public function toString():String;
@@ -12,6 +13,10 @@ extern class Duration {
 	/** The duration as a floating-point number of seconds, negative for a negative duration. */
 	@:go.name("Seconds")
 	public function seconds():Float;
+
+	/** `Duration.Milliseconds`: returns the duration as an integer millisecond count. */
+	@:go.name("Milliseconds")
+	public function milliseconds():go.NativeInt64;
 
 	/** `Duration.Round`: rounds the duration to the nearest multiple of `unit`. */
 	@:go.valueArgs("0")

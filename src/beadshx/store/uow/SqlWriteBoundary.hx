@@ -117,7 +117,9 @@ final class WriteConnResult {
 /**
 	Pinned write-capable `database/sql.Conn` handle, reachable only inside
 	`beadshx.store.uow`. Used by `EmbeddedInitDriver` to keep `USE`, session
-	variables, and multi-statement schema migrations on one physical connection.
+	variables, and multi-statement schema migrations on one physical connection,
+	and by maintenance/Dolt drivers for session-scoped Dolt stored procedures
+	(`DOLT_BRANCH`, `DOLT_CHECKOUT`, `DOLT_RESET`, `DOLT_CHERRY_PICK`, etc.).
 **/
 @:go.import("database/sql")
 @:go.package("sql")
@@ -139,6 +141,14 @@ extern class WriteConn {
 	@:go.tupleReturn
 	@:go.name("QueryContext")
 	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
+
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
 
 	@:go.name("Close")
 	private function closeNative():go.NativeError;
@@ -190,6 +200,14 @@ extern class WriteDB {
 	@:go.tupleReturn
 	@:go.name("QueryContext")
 	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
+
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
 
 	@:go.name("Close")
 	private function closeNative():go.NativeError;

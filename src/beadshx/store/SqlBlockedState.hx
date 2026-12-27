@@ -1,6 +1,7 @@
 package beadshx.store;
 
 import beadshx.nativeextern.database.sql.NullString;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.uow.UnitOfWorkTx;
 
@@ -27,6 +28,12 @@ enum AffectedBlockedLookup {
 enum BlockedUpdateOutcome {
 	BlockedUpdated(issuesChanged:Bool);
 	BlockedUpdateError(message:String);
+}
+
+/** Outcome of counting `is_blocked` row flips across a full fixpoint recompute (`issueops.RecomputeAllIsBlockedInTx`). */
+enum BlockedCountOutcome {
+	BlockedCountUpdated(rowsCorrected:Int, issuesChanged:Bool);
+	BlockedCountError(message:String);
 }
 
 /** Outcome of checking live direct blockers inside a transaction (`issueops.IsBlockedInTx`). */
@@ -458,6 +465,69 @@ final class SqlBlockedState {
 		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
 	}
 
+	/**
+		Computes surviving durable and ephemeral IDs whose `is_blocked` may
+		change after deleting `deletedIssues` and `deletedWisps`
+		(`issueops.AffectedByDeletionInTx`, `blocked_state.go:594-653`).
+
+		Must be called BEFORE deleting the rows so incoming edges and
+		parent-child relationships can still be queried.
+	**/
+	public static function affectedByDeletionInTx(tx:UnitOfWorkTx, deletedIssues:Array<String>, deletedWisps:Array<String>):AffectedBlockedLookup {
+		if (deletedIssues.length == 0 && deletedWisps.length == 0)
+			return AffectedFound({issueIds: [], wispIds: []});
+
+		final issueSeen = new Map<String, Bool>();
+		final wispSeen = new Map<String, Bool>();
+		for (id in deletedIssues)
+			issueSeen.set(id, true);
+		for (id in deletedWisps)
+			wispSeen.set(id, true);
+
+		final issueSeed = new Array<String>();
+		final wispSeed = new Array<String>();
+
+		final err1 = loadBlockingDependersForIdsInTx(tx, "depends_on_issue_id", deletedIssues, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err1 != null)
+			return AffectedError(err1);
+		final err2 = loadBlockingDependersForIdsInTx(tx, "depends_on_wisp_id", deletedWisps, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err2 != null)
+			return AffectedError(err2);
+
+		final err3 = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_issue_id", deletedIssues, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err3 != null)
+			return AffectedError(err3);
+		final err4 = loadWaitersOnSpawnerIdsByColInTx(tx, "depends_on_wisp_id", deletedWisps, issueSeed, issueSeen, wispSeed, wispSeen);
+		if (err4 != null)
+			return AffectedError(err4);
+
+		for (id in deletedIssues) {
+			final err = loadWaitersWhoseSpawnerIsParentOfInTx(tx, id, false, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return AffectedError(err);
+		}
+		for (id in deletedWisps) {
+			final err = loadWaitersWhoseSpawnerIsParentOfInTx(tx, id, true, issueSeed, issueSeen, wispSeed, wispSeen);
+			if (err != null)
+				return AffectedError(err);
+		}
+
+		final childErr1 = appendChildrenInTx(tx, "dependencies", "depends_on_issue_id", deletedIssues, issueSeen, issueSeed);
+		if (childErr1 != null)
+			return AffectedError(childErr1);
+		final childErr2 = appendChildrenInTx(tx, "wisp_dependencies", "depends_on_issue_id", deletedIssues, wispSeen, wispSeed);
+		if (childErr2 != null)
+			return AffectedError(childErr2);
+		final childErr3 = appendChildrenInTx(tx, "dependencies", "depends_on_wisp_id", deletedWisps, issueSeen, issueSeed);
+		if (childErr3 != null)
+			return AffectedError(childErr3);
+		final childErr4 = appendChildrenInTx(tx, "wisp_dependencies", "depends_on_wisp_id", deletedWisps, wispSeen, wispSeed);
+		if (childErr4 != null)
+			return AffectedError(childErr4);
+
+		return expandByParentChildDescendantsInTx(tx, issueSeed, wispSeed, issueSeen, wispSeen);
+	}
+
 	/** Monotonically marks `is_blocked = 1` across `affected` until fixpoint (`issueops.MarkIsBlockedInTx`). */
 	public static function markIsBlockedInTx(tx:UnitOfWorkTx, affected:AffectedBlockedIds):BlockedUpdateOutcome {
 		if (affected.issueIds.length == 0 && affected.wispIds.length == 0)
@@ -517,6 +587,40 @@ final class SqlBlockedState {
 			}
 			if (!changed)
 				return BlockedUpdated(issuesChanged);
+		}
+	}
+
+	/**
+		Recomputes `is_blocked` across `affected` until fixpoint and sums the
+		total rows corrected across every mark/unmark pass (`issueops.recomputeIsBlockedCounting`).
+	**/
+	public static function recomputeIsBlockedCountingInTx(tx:UnitOfWorkTx, affected:AffectedBlockedIds):BlockedCountOutcome {
+		if (affected.issueIds.length == 0 && affected.wispIds.length == 0)
+			return BlockedCountUpdated(0, false);
+		var total = 0;
+		var issuesChanged = false;
+		while (true) {
+			var passChanged = 0;
+			switch runMarkUnmarkBatchedCountingInTx(tx, markBlockedTemplate("issues", "dependencies"), unmarkBlockedTemplate("issues", "dependencies"),
+				affected.issueIds) {
+				case BatchedCount(n):
+					if (n > 0) {
+						passChanged += n;
+						issuesChanged = true;
+					}
+				case BatchedCountError(message):
+					return BlockedCountError(message);
+			}
+			switch runMarkUnmarkBatchedCountingInTx(tx, markBlockedTemplate("wisps", "wisp_dependencies"),
+				unmarkBlockedTemplate("wisps", "wisp_dependencies"), affected.wispIds) {
+				case BatchedCount(n):
+					passChanged += n;
+				case BatchedCountError(message):
+					return BlockedCountError(message);
+			}
+			total += passChanged;
+			if (passChanged == 0)
+				return BlockedCountUpdated(total, issuesChanged);
 		}
 	}
 
@@ -622,6 +726,46 @@ final class SqlBlockedState {
 			start = end;
 		}
 		return BatchedChanged(changed);
+	}
+
+	static function runMarkUnmarkBatchedCountingInTx(tx:UnitOfWorkTx, markTemplate:String, unmarkTemplate:String, ids:Array<String>):BatchedCountOutcome {
+		if (ids.length == 0)
+			return BatchedCount(0);
+		var changed = 0;
+		var start = 0;
+		while (start < ids.length) {
+			final end = start + QUERY_BATCH_SIZE < ids.length ? start + QUERY_BATCH_SIZE : ids.length;
+			final batch = ids.slice(start, end);
+			final ph = placeholders(batch.length);
+			final args = dynamicArgs(batch);
+
+			final markRes = tx.execNative(StringTools.replace(markTemplate, "%s", ph), ...args);
+			if (markRes.error != null)
+				return BatchedCountError('recompute is_blocked (mark): ${markRes.error.text()}');
+			if (markRes.result != null) {
+				final rowsRes = markRes.result.rowsAffected();
+				if (rowsRes.error != null)
+					return BatchedCountError('recompute is_blocked (mark rows affected): ${rowsRes.error.text()}');
+				changed += int64ToInt(rowsRes.value);
+			}
+
+			final unmarkRes = tx.execNative(StringTools.replace(unmarkTemplate, "%s", ph), ...args);
+			if (unmarkRes.error != null)
+				return BatchedCountError('recompute is_blocked (unmark): ${unmarkRes.error.text()}');
+			if (unmarkRes.result != null) {
+				final rowsRes = unmarkRes.result.rowsAffected();
+				if (rowsRes.error != null)
+					return BatchedCountError('recompute is_blocked (unmark rows affected): ${rowsRes.error.text()}');
+				changed += int64ToInt(rowsRes.value);
+			}
+			start = end;
+		}
+		return BatchedCount(changed);
+	}
+
+	static function int64ToInt(value:go.NativeInt64):Int {
+		final parsed = Std.parseInt(StrconvPkg.formatInt(value, 10));
+		return parsed != null ? parsed : 0;
 	}
 
 	static function isPositiveInt64(value:go.NativeInt64):Bool {
@@ -935,6 +1079,11 @@ final class SqlBlockedState {
 private enum BatchedUpdateOutcome {
 	BatchedChanged(changed:Bool);
 	BatchedError(message:String);
+}
+
+private enum BatchedCountOutcome {
+	BatchedCount(count:Int);
+	BatchedCountError(message:String);
 }
 
 private enum StatusMapLookup {

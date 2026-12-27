@@ -269,6 +269,103 @@ typedef Invocation = {
 
 	/** The `bd find-duplicates` (alias `find-dups`) flags as typed. */
 	final findDuplicates:FindDuplicatesInvocation;
+
+	/** The `bd purge` / `prune` / `compact` / `gc` / `admin cleanup` / `admin compact` flags as typed. */
+	final maintenance:MaintenanceInvocation;
+
+	/** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`). */
+	final doctorReq:DoctorInvocation;
+
+	/** The `bd dolt` subcommand arguments and flags as typed. */
+	final doltReq:DoltInvocation;
+
+	/** The `bd sync` flags as typed. */
+	final syncReq:SyncInvocation;
+
+	/** The `bd branch`, `bd diff`, and `bd vc` arguments and flags as typed. */
+	final vcReq:VcInvocation;
+
+	/** The `bd conflicts show` and `bd conflicts resolve` arguments and flags as typed. */
+	final conflictsReq:ConflictsInvocation;
+
+	/** The `bd merge-slot acquire` and `bd merge-slot release` flags as typed. */
+	final mergeSlot:MergeSlotInvocation;
+}
+
+/** The `bd merge-slot acquire` and `bd merge-slot release` flags (`cmd/bd/merge_slot.go:104-107`). */
+typedef MergeSlotInvocation = {
+	final holder:String;
+	final wait:Bool;
+}
+
+/** The `bd conflicts show` and `bd conflicts resolve` arguments and flags (`cmd/bd/conflicts.go`). */
+typedef ConflictsInvocation = {
+	final issueIds:Array<String>;
+	final allFields:Bool;
+	final table:String;
+	final ours:Bool;
+	final theirs:Bool;
+	final strategy:String;
+	final all:Bool;
+	final noCommit:Bool;
+	final conclude:Bool;
+}
+
+/** The `bd branch`, `bd diff`, and `bd vc` subcommand arguments and flags (`cmd/bd/{branch,diff,vc}.go`). */
+typedef VcInvocation = {
+	final branchName:String;
+	final branchNameSet:Bool;
+	final diffFromRef:String;
+	final diffToRef:String;
+	final message:String;
+	final stdinFlag:Bool;
+	final mergeBranch:String;
+	final strategy:String;
+}
+
+/** The `bd sync` flags (`cmd/bd/sync.go:683-688`). */
+typedef SyncInvocation = {
+	final remote:String;
+	final attempts:Int;
+	final yes:Bool;
+	final noAdopt:Bool;
+}
+
+/** The `bd dolt` subcommand arguments and flags (`cmd/bd/dolt.go`). */
+typedef DoltInvocation = {
+	final message:String;
+	final force:Bool;
+	final remote:String;
+	final yes:Bool;
+	final noAdopt:Bool;
+	final strategy:String;
+	final allowGitOrigin:Bool;
+	final dryRun:Bool;
+	final purgeDropped:Bool;
+	final remoteName:String;
+	final remoteUrl:String;
+}
+
+/** The `bd doctor` argument and flags as typed (`cmd/bd/doctor.go`, `cmd/bd/doctor_pollution.go`). */
+typedef DoctorInvocation = {
+	final pathArg:String;
+	final fix:Bool;
+	final yes:Bool;
+	final interactive:Bool;
+	final dryRun:Bool;
+	final fixChildParent:Bool;
+	final verbose:Bool;
+	final orchestrator:Bool;
+	final orchestratorDuplicatesThreshold:Int;
+	final server:Bool;
+	final migration:String;
+	final agent:Bool;
+	final perf:Bool;
+	final checkHealth:Bool;
+	final outputPath:String;
+	final checkFlag:String;
+	final clean:Bool;
+	final deep:Bool;
 }
 
 /** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */
@@ -403,6 +500,33 @@ typedef RulesInvocation = {
 	final group:Array<String>;
 	final auto:Bool;
 	final dryRun:Bool;
+}
+
+/** Parsed options for deterministic maintenance and GC commands (`cmd/bd/purge.go`, `prune.go`, `compact_dolt.go`, `gc.go`, `cleanup.go`, `compact.go`). */
+typedef MaintenanceInvocation = {
+	final force:Bool;
+	final dryRun:Bool;
+	final olderThanText:String;
+	final olderThanDays:Int;
+	final pattern:String;
+	final ignoreReferences:Bool;
+	final days:Int;
+	final skipDecay:Bool;
+	final skipDolt:Bool;
+	final cascade:Bool;
+	final ephemeral:Bool;
+	final dolt:Bool;
+	final tier:Int;
+	final all:Bool;
+	final id:String;
+	final batchSize:Int;
+	final workers:Int;
+	final stats:Bool;
+	final analyze:Bool;
+	final apply:Bool;
+	final auto:Bool;
+	final summary:String;
+	final limit:Int;
 }
 
 /** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */
