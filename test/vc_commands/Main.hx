@@ -158,12 +158,20 @@ class Main {
 		assertEq(VcRules.validateRef("not@valid!"), "invalid ref format: not@valid!", "punctuation rejected");
 		assertEq(VcRules.validateRef("main'; DROP TABLE issues;--"), "invalid ref format: main'; DROP TABLE issues;--", "SQL injection rejected");
 		assertEq(VcRules.validateRef("HEAD~1"), "invalid ref format: HEAD~1", "tilde rejected matching upstream ValidateRef");
+		assertEq(VcRules.validateRef("-sk"), "ref must not start with a dash", "leading dash short flag ref rejected");
+		assertEq(VcRules.validateRef("--force"), "ref must not start with a dash", "leading double-dash flag ref rejected");
+		assertEq(VcRules.validateRef("-"), "ref must not start with a dash", "bare dash ref rejected");
+		assertEq(VcRules.validateRef("feature-1"), null, "internal dash ref accepted");
 
 		// Branch name helper validation.
 		assertEq(VcRules.validateBranchName("feature-xyz"), null, "valid branch name");
 		assertEq(VcRules.validateBranchName("release/v2.0"), null, "valid slashed branch name");
+		assertEq(VcRules.validateBranchName("origin/main"), null, "valid tracking branch name");
 		assertEq(VcRules.validateBranchName(""), "branch name cannot be empty", "empty branch name");
 		assertEq(VcRules.validateBranchName("-bad"), "branch name must not start with a dash", "leading dash branch name");
+		assertEq(VcRules.validateBranchName("-dfeature"), "branch name must not start with a dash", "clustered -d delete flag injection rejected");
+		assertEq(VcRules.validateBranchName("-fother"), "branch name must not start with a dash", "clustered -f reset flag injection rejected");
+		assertEq(VcRules.validateBranchName("--abort"), "branch name must not start with a dash", "merge --abort flag injection rejected");
 		assertTrue(VcRules.validateBranchName("has space") != null, "space in branch name rejected");
 		assertTrue(VcRules.validateBranchName("a..b") != null, "double-dot branch name rejected");
 		assertEq(VcRules.validateBranchName(tooLong), "branch name too long", "too long branch name");

@@ -3,14 +3,17 @@ package beadshx.cli;
 import beadshx.cli.DoctorFixRules.ArtifactCleanupAction;
 import beadshx.cli.DoctorFixRules.InteractiveFixChoice;
 import beadshx.cli.DoctorRules.DoctorCheck;
+import beadshx.cli.DoctorRunner.BoundedFileRead;
 import beadshx.cli.DoctorServerView.ValidateCheckEntry;
 import beadshx.cli.ExportView.escapeJsonHtml;
 import beadshx.config.ConfigProbes;
 import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.config.LayeredConfig;
+import beadshx.config.LayeredConfig.environmentValue;
 import beadshx.nativeextern.bufio.BufioPkg;
 import beadshx.nativeextern.bufio.Scanner;
 import beadshx.nativeextern.bytes.BytesPkg;
+import beadshx.nativeextern.database.sql.NullString;
 import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.fs.FsPkg;
@@ -27,6 +30,7 @@ import beadshx.store.SqlBlockedState;
 import beadshx.store.SqlBlockedState.AffectedBlockedIds;
 import beadshx.store.SqlBlockedState.AffectedBlockedLookup;
 import beadshx.store.SqlBlockedState.BlockedUpdateOutcome;
+import beadshx.store.SqlDeleteWriter;
 import beadshx.store.StoreResult;
 import beadshx.store.uow.UnitOfWorkTx;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
@@ -41,6 +45,13 @@ typedef DoctorFixOptions = {
 	final interactive:Bool;
 	final verbose:Bool;
 	final fixChildParent:Bool;
+}
+
+/** Resolved SQL repair target distinguishing embedded Dolt, read-only server mode, and missing workspace. */
+private enum SqlFixTarget {
+	FixTargetEmbedded(beadsDir:String, database:String);
+	FixTargetServerUnsupported(database:String);
+	FixTargetNoWorkspace(path:String);
 }
 
 /**
@@ -63,6 +74,17 @@ final class DoctorFixRunner {
 	static inline final MODE_0700 = 0x1c0;
 	static inline final MODE_0600 = 0x180;
 	static inline final DEP_TARGET_EXPR = "COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external)";
+	static final ISSUE_DELETE_CASCADE_TABLES = [
+		"issues",
+		"dependencies",
+		"labels",
+		"comments",
+		"events",
+		"provenance_events",
+		"child_counters",
+		"issue_snapshots",
+		"compaction_snapshots"
+	];
 
 	/**
 		Reports whether `os.Stdin` is attached to an interactive terminal
@@ -107,6 +129,8 @@ final class DoctorFixRunner {
 		final rootStat = OsPkg.lstat(rootPath);
 		final rootInfo = rootStat.value1;
 		if (rootStat.value2 == null && rootInfo != null) {
+			if (rootInfo.mode().isSymlink())
+				return Failure('refusing to clean artifacts through symlinked root path: ${rootPath}');
 			walkCleanArtifacts(rootPath, rootInfo.isDir(), counts, writeStdout);
 		}
 		writeStdout('  Artifact cleanup: ${counts.removed} removed, ${counts.skipped} skipped, ${counts.errors} errors\n');
@@ -143,8 +167,10 @@ final class DoctorFixRunner {
 
 	/**
 		Deletes each flagged polluted issue ID via `EmbeddedWriteAccess.runTx`
-		matching `runPollutionCheck`'s per-issue delete loop
-		(`cmd/bd/doctor_pollution.go:130-137`).
+		delegating directly to `SqlDeleteWriter.deleteInTx` so pollution cleanup
+		gets full `bd_events_journal` recording, `[deleted:<id>]` neighbor text
+		rewriting, FK-cascade table dirty marking (never marking `leases` dirty),
+		and `is_blocked` recomputation (`cmd/bd/doctor_pollution.go:130-137`).
 
 		Logs individual delete errors to `writeStderr` and continues so partial
 		progress matches upstream.
@@ -152,16 +178,22 @@ final class DoctorFixRunner {
 		@param beadsDir Resolved `.beads` directory.
 		@param databaseName Dolt database name.
 		@param ids Polluted issue IDs to delete.
+		@param actor Resolved CLI actor recorded for neighbor reference rewrites.
 		@param commitNow Whether Dolt auto-commit is enabled for each deletion.
 		@param writeStderr Stderr sink for per-issue error lines.
 		@return Count of successfully deleted issues.
 	**/
-	public static function deletePollutedIssuesEmbedded(beadsDir:String, databaseName:String, ids:Array<String>, commitNow:Bool, writeStderr:String->Void):Int {
+	public static function deletePollutedIssuesEmbedded(beadsDir:String, databaseName:String, ids:Array<String>, actor:String, commitNow:Bool,
+			writeStderr:String->Void):Int {
 		var deleted = 0;
 		for (id in ids) {
-			switch EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> deleteSingleIssueInTx(tx, id, commitNow), "") {
-				case Success(_):
-					deleted++;
+			switch EmbeddedWriteAccess.runTx(beadsDir, databaseName,
+				tx -> SqlDeleteWriter.deleteInTx(tx, beadsDir, [id], actor, false, true, false, commitNow)) {
+				case Success(res):
+					if (res != null && res.deleted > 0)
+						deleted += res.deleted;
+					else
+						deleted++;
 				case Failure(message):
 					writeStderr('Error deleting ${id}: ${message}\n');
 			}
@@ -432,7 +464,9 @@ final class DoctorFixRunner {
 		final base = FilepathPkg.base(path);
 		if (base == ".git") {
 			final wtDir = FilepathPkg.join(path, "beads-worktrees");
-			if (isExistingDir(wtDir))
+			final wtStat = OsPkg.lstat(wtDir);
+			final wtInfo = wtStat.value1;
+			if (wtStat.value2 == null && wtInfo != null && !wtInfo.mode().isSymlink() && wtInfo.isDir())
 				walkCleanArtifacts(wtDir, true, counts, writeStdout);
 			return;
 		}
@@ -448,6 +482,8 @@ final class DoctorFixRunner {
 		final entries = readRes.value1;
 		for (i in 0...entries.length) {
 			final entry = entries[i];
+			if (entry.type().isSymlink())
+				continue;
 			walkCleanArtifacts(FilepathPkg.join(path, entry.name()), entry.isDir(), counts, writeStdout);
 		}
 	}
@@ -502,6 +538,8 @@ final class DoctorFixRunner {
 	}
 
 	static function cleanSqliteArtifacts(beadsDir:String, counts:{removed:Int, skipped:Int, errors:Int}, writeStdout:String->Void):Void {
+		if (InitRunner.refuseSymlink(beadsDir) != null)
+			return;
 		final readRes = OsPkg.readDir(beadsDir);
 		if (readRes.value2 != null)
 			return;
@@ -509,8 +547,14 @@ final class DoctorFixRunner {
 		for (i in 0...entries.length) {
 			final entry = entries[i];
 			final name = entry.name();
+			if (!DoctorFixRules.isSafeDirectChildName(name))
+				continue;
 			final path = FilepathPkg.join(beadsDir, name);
-			switch DoctorFixRules.classifySqliteCleanAction(name, entry.isDir()) {
+			final lstat = OsPkg.lstat(path);
+			final info = lstat.value1;
+			if (lstat.value2 != null || info == null || info.mode().isSymlink())
+				continue;
+			switch DoctorFixRules.classifySqliteCleanAction(name, info.isDir()) {
 				case ArtifactRemove(reason):
 					final rmErr = OsPkg.remove(path);
 					if (rmErr != null) {
@@ -603,20 +647,24 @@ final class DoctorFixRunner {
 	/** Append-merges missing required patterns into `.beads/.gitignore` (`doctor.FixGitignore`, `gitignore.go:181-238`). */
 	static function fixBeadsGitignore(absPath:String):Null<String> {
 		final beadsDir = DoctorRunner.resolveBeadsDirForRepo(absPath);
+		final dirSymErr = InitRunner.refuseSymlink(beadsDir);
+		if (dirSymErr != null)
+			return 'ensure .beads/.gitignore: ${dirSymErr}';
 		final path = FilepathPkg.join(beadsDir, ".gitignore");
 		final symErr = InitRunner.refuseSymlink(path);
 		if (symErr != null)
 			return 'ensure .beads/.gitignore: ${symErr}';
-		final read = OsPkg.readFile(path);
-		if (read.value2 != null) {
-			if (!OsPkg.isNotExist(read.value2))
-				return 'read .beads/.gitignore: ${read.value2.text()}';
-			return switch AtomicFileWriter.writeString(path, InitRules.BEADS_GITIGNORE_TEMPLATE, MODE_0600) {
-				case AtomicWritten: null;
-				case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): msg;
-			};
-		}
-		final existing = BytesPkg.newBuffer(read.value1).stringValue();
+		final existing = switch DoctorRunner.readBoundedRegularFile(path) {
+			case BoundedFileMissing:
+				return switch AtomicFileWriter.writeString(path, InitRules.BEADS_GITIGNORE_TEMPLATE, MODE_0600) {
+					case AtomicWritten: null;
+					case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): msg;
+				};
+			case BoundedFileError(err):
+				return 'read .beads/.gitignore: ${err}';
+			case BoundedFileContent(text):
+				text;
+		};
 		final missing = DoctorFixRules.missingBeadsGitignorePatterns(existing);
 		if (missing.length == 0)
 			return null;
@@ -675,22 +723,38 @@ final class DoctorFixRunner {
 			case _: FilepathPkg.join(resolved, "dolt");
 		};
 		final dbLstat = OsPkg.lstat(dbPath);
-		final dbInfo = dbLstat.value1;
-		if (dbLstat.value2 == null && dbInfo != null) {
-			if (dbInfo.mode().isSymlink())
+		if (dbLstat.value2 != null) {
+			if (OsPkg.isNotExist(dbLstat.value2))
 				return null;
-			if (dbInfo.isDir()) {
-				if (dbInfo.mode().perm().toString() != "-rwx------") {
-					final err = OsPkg.chmod(dbPath, FsPkg.fileMode(MODE_0700));
-					if (err != null)
-						return 'failed to fix database directory permissions: ${err.text()}';
-				}
-			} else {
-				if (dbInfo.mode().perm().toString() != "-rw-------") {
-					final err = OsPkg.chmod(dbPath, FsPkg.fileMode(MODE_0600));
-					if (err != null)
-						return 'failed to fix database permissions: ${err.text()}';
-				}
+			return 'failed to stat database path: ${dbLstat.value2.text()}';
+		}
+		final dbInfo = dbLstat.value1;
+		if (dbInfo == null)
+			return null;
+		if (dbInfo.mode().isSymlink())
+			return 'refusing to fix permissions on symlinked database path: ${dbPath}';
+
+		final beadsReal = FilepathPkg.evalSymlinks(resolved);
+		if (beadsReal.value2 != null)
+			return 'failed to resolve .beads directory path: ${beadsReal.value2.message}';
+		final dbReal = FilepathPkg.evalSymlinks(dbPath);
+		if (dbReal.value2 != null)
+			return 'failed to resolve database path: ${dbReal.value2.message}';
+		final relRes = FilepathPkg.rel(beadsReal.value1, dbReal.value1);
+		if (relRes.value2 != null || !DoctorRules.isStrictChildRelativePath(relRes.value1))
+			return 'refusing to fix permissions on database path outside .beads directory: ${dbPath}';
+
+		if (dbInfo.isDir()) {
+			if (dbInfo.mode().perm().toString() != "-rwx------") {
+				final err = OsPkg.chmod(dbReal.value1, FsPkg.fileMode(MODE_0700));
+				if (err != null)
+					return 'failed to fix database directory permissions: ${err.text()}';
+			}
+		} else {
+			if (dbInfo.mode().perm().toString() != "-rw-------") {
+				final err = OsPkg.chmod(dbReal.value1, FsPkg.fileMode(MODE_0600));
+				if (err != null)
+					return 'failed to fix database permissions: ${err.text()}';
 			}
 		}
 		return null;
@@ -737,30 +801,48 @@ final class DoctorFixRunner {
 		return null;
 	}
 
-	/** Untracks a runtime file from git index while keeping the local copy (`git rm --cached`). */
+	/** Untracks a runtime file from git index while keeping the local copy (`git rm --cached --`). */
 	static function fixGitUntrackFile(absPath:String, filePath:String, label:String):Null<String> {
-		final lsCmd = ExecPkg.command("git", "ls-files", filePath);
+		final lsCmd = ExecPkg.command("git", "ls-files", "--", filePath);
 		lsCmd.dir = absPath;
 		final lsRes = lsCmd.output();
 		if (lsRes.value2 != null)
 			return null;
 		if (goTrimSpace(BytesPkg.newBuffer(lsRes.value1).stringValue()) == "")
 			return null;
-		final rmCmd = ExecPkg.command("git", "rm", "--cached", filePath);
+		final rmCmd = ExecPkg.command("git", "rm", "--cached", "--", filePath);
 		rmCmd.dir = absPath;
 		final rmErr = rmCmd.run();
-		return rmErr != null ? 'failed to untrack ${label}: ${rmErr.toString()}' : null;
+		if (rmErr != null)
+			return 'failed to untrack ${label}: ${rmErr.toString()}';
+		return null;
 	}
 
-	/** Removes orphaned dependencies in embedded Dolt; fails closed on server mode until server write transport lands. */
+	/**
+		Removes orphaned dependencies in embedded Dolt, recomputing `is_blocked`
+		and emitting `bd_events_journal` rows when enabled. Fails closed with an
+		honest error on server-mode workspaces (read-only server transport in this build).
+	**/
 	static function fixOrphanedDependencies(absPath:String, verbose:Bool, writeStdout:String->Void):Null<String> {
-		final target = resolveEmbeddedFixTarget(absPath);
-		if (target == null)
-			return "server-mode SQL repair requires writable Dolt server transport (run 'bd repair-deps' or apply against the Dolt server)";
+		final target = switch resolveFixTarget(absPath) {
+			case FixTargetNoWorkspace(path):
+				return 'not a beads workspace: .beads directory not found for ${path}';
+			case FixTargetServerUnsupported(db):
+				return
+					'SQL repair of Orphaned Dependencies on server-mode database \'${db}\' is not available in this build (read-only server transport); run \'bd repair-deps\' or apply against the Dolt server directly';
+			case FixTargetEmbedded(beadsDir, database):
+				{beadsDir: beadsDir, database: database};
+		};
 		return switch EmbeddedWriteAccess.runTx(target.beadsDir, target.database, tx -> {
-			final orphans = new Array<{depTable:String, issueId:String, dependsOnId:String}>();
+			final orphans = new Array<{
+				depTable:String,
+				issueId:String,
+				dependsOnId:String,
+				depType:String,
+				metadata:String
+			}>();
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
-				final sql = 'SELECT issue_id, ${DEP_TARGET_EXPR} AS depends_on_id FROM ${depTable} '
+				final sql = 'SELECT issue_id, ${DEP_TARGET_EXPR} AS depends_on_id, type, COALESCE(metadata, \'\') FROM ${depTable} '
 					+ 'WHERE ${DEP_TARGET_EXPR} NOT LIKE \'external:%\' '
 					+ 'AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.id = ${DEP_TARGET_EXPR}) '
 					+ 'AND NOT EXISTS (SELECT 1 FROM wisps w WHERE w.id = ${DEP_TARGET_EXPR})';
@@ -772,10 +854,18 @@ final class DoctorFixRunner {
 				}
 				final rows = q.rows;
 				while (rows.next()) {
-					final iid = go.NativePointer.of("");
-					final did = go.NativePointer.of("");
-					if (rows.scan(iid, did) == null)
-						orphans.push({depTable: depTable, issueId: iid.get(), dependsOnId: did.get()});
+					final iid = new NullString();
+					final did = new NullString();
+					final dt = new NullString();
+					final meta = new NullString();
+					if (rows.scanNative(iid, did, dt, meta) == null && iid.valid && did.valid)
+						orphans.push({
+							depTable: depTable,
+							issueId: iid.string,
+							dependsOnId: did.string,
+							depType: dt.valid ? dt.string : "",
+							metadata: meta.valid ? meta.string : ""
+						});
 				}
 				rows.closeNative();
 			}
@@ -783,22 +873,53 @@ final class DoctorFixRunner {
 				writeStdout("  No orphaned dependencies to fix\n");
 				return TxCommit(0, null);
 			}
+			final affected = switch collectAffectedForDepRemovalsInTx(tx, orphans) {
+				case Failure(msg):
+					return TxAbort(StorageError, 'failed to compute affected is_blocked rows: ${msg}');
+				case Success(ids):
+					ids;
+			};
+			final journalOn = SqlDeleteWriter.isEventsJournalEnabled(target.beadsDir);
+			final beforeBlocked = journalOn ? SqlDeleteWriter.captureBlockedSnapshotInTx(tx,
+				affected) : {issues: new Map<String, Bool>(), wisps: new Map<String, Bool>()};
 			final showIndividual = verbose || orphans.length < 20;
 			var removed = 0;
 			for (o in orphans) {
-				final del = tx.execNative('DELETE FROM ${o.depTable} WHERE issue_id = ? AND ${DEP_TARGET_EXPR} = ?', o.issueId, o.dependsOnId);
+				final del = tx.execNative('DELETE FROM ${o.depTable} WHERE issue_id = ? AND ${DEP_TARGET_EXPR} = ? AND type = ?', o.issueId, o.dependsOnId,
+					o.depType);
 				if (del.error != null) {
 					writeStdout('  Warning: failed to remove ${o.issueId}→${o.dependsOnId}: ${del.error.text()}\n');
 				} else {
 					removed++;
 					if (o.depTable == "dependencies")
 						tx.markDirty("dependencies");
+					if (journalOn) {
+						final jErr = SqlDeleteWriter.recordDepEventJournalInTx(tx, "dep_remove", o.issueId, o.depType, o.dependsOnId, o.metadata);
+						if (jErr != null)
+							return TxAbort(StorageError, jErr);
+					}
 					if (showIndividual)
 						writeStdout('  Removed orphaned dependency: ${o.issueId}→${o.dependsOnId}\n');
 				}
 			}
+			if (removed > 0 && (affected.issueIds.length > 0 || affected.wispIds.length > 0)) {
+				switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
+					case BlockedUpdateError(message):
+						return TxAbort(StorageError, 'failed to recompute is_blocked after removing orphaned dependencies: ${message}');
+					case BlockedUpdated(issuesChanged):
+						if (issuesChanged) tx.markDirty("issues");
+				}
+				if (journalOn) {
+					final jErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+					if (jErr != null)
+						return TxAbort(StorageError, jErr);
+				}
+			}
 			writeStdout('  Fixed ${removed} orphaned dependency reference(s)\n');
-			return TxCommit(removed, removed > 0 ? "doctor: remove orphaned dependencies" : null);
+			var commitMsg:Null<String> = null;
+			if (removed > 0)
+				commitMsg = "doctor: remove orphaned dependencies";
+			return TxCommit(removed, commitMsg);
 		}, "") {
 			case Success(_): null;
 			case Failure(msg): msg;
@@ -807,9 +928,14 @@ final class DoctorFixRunner {
 
 	/** Removes stale `issues` rows whose IDs exist canonically in `wisps`. */
 	static function fixCrossTableDuplicates(absPath:String, verbose:Bool, writeStdout:String->Void):Null<String> {
-		final target = resolveEmbeddedFixTarget(absPath);
-		if (target == null)
-			return "server-mode SQL repair requires writable Dolt server transport";
+		final target = switch resolveFixTarget(absPath) {
+			case FixTargetNoWorkspace(path):
+				return 'not a beads workspace: .beads directory not found for ${path}';
+			case FixTargetServerUnsupported(db):
+				return 'SQL repair of Cross-Table Duplicates on server-mode database \'${db}\' is not available in this build (read-only server transport)';
+			case FixTargetEmbedded(beadsDir, database):
+				{beadsDir: beadsDir, database: database};
+		};
 		return switch EmbeddedWriteAccess.runTx(target.beadsDir, target.database, tx -> {
 			final q = tx.queryNative("SELECT id FROM issues WHERE id IN (SELECT id FROM wisps)");
 			if (q.error != null) {
@@ -840,35 +966,51 @@ final class DoctorFixRunner {
 				}
 				final del = tx.execNative("DELETE FROM issues WHERE id = ?", id);
 				if (del.error == null) {
-					tx.markDirty("issues");
 					removed++;
 					if (showIndividual)
 						writeStdout('  Removed stale issues-table copy of ${id} (canonical in wisps)\n');
 				}
 			}
+			if (removed > 0) {
+				for (table in ISSUE_DELETE_CASCADE_TABLES)
+					tx.markDirty(table);
+			}
 			writeStdout('  Fixed ${removed} cross-table duplicate(s)\n');
-			return TxCommit(removed, removed > 0 ? "doctor: remove stale issues copies of wisps" : null);
+			var commitMsg:Null<String> = null;
+			if (removed > 0)
+				commitMsg = "doctor: remove stale issues copies of wisps";
+			return TxCommit(removed, commitMsg);
 		}, "") {
 			case Success(_): null;
 			case Failure(msg): msg;
 		};
 	}
 
-	/** Removes child→parent blocking anti-pattern edges (only after opt-in guard passes). */
+	/**
+		Removes child→parent blocking anti-pattern edges (only after opt-in guard
+		passes), using wildcard-safe prefix comparison and recomputing `is_blocked`.
+	**/
 	static function fixChildParentDependencies(absPath:String, verbose:Bool, writeStdout:String->Void):Null<String> {
-		final target = resolveEmbeddedFixTarget(absPath);
-		if (target == null)
-			return "server-mode SQL repair requires writable Dolt server transport";
+		final target = switch resolveFixTarget(absPath) {
+			case FixTargetNoWorkspace(path):
+				return 'not a beads workspace: .beads directory not found for ${path}';
+			case FixTargetServerUnsupported(db):
+				return 'SQL repair of Child-Parent Dependencies on server-mode database \'${db}\' is not available in this build (read-only server transport)';
+			case FixTargetEmbedded(beadsDir, database):
+				{beadsDir: beadsDir, database: database};
+		};
 		return switch EmbeddedWriteAccess.runTx(target.beadsDir, target.database, tx -> {
 			final bad = new Array<{
 				depTable:String,
 				issueId:String,
 				dependsOnId:String,
-				depType:String
+				depType:String,
+				metadata:String
 			}>();
+			final prefixPred = DoctorRules.childParentPrefixSqlPredicate("issue_id", DEP_TARGET_EXPR);
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
-				final sql = 'SELECT issue_id, ${DEP_TARGET_EXPR} AS depends_on_id, type FROM ${depTable} '
-					+ 'WHERE issue_id LIKE CONCAT(${DEP_TARGET_EXPR}, \'.%\') '
+				final sql = 'SELECT issue_id, ${DEP_TARGET_EXPR} AS depends_on_id, type, COALESCE(metadata, \'\') FROM ${depTable} '
+					+ 'WHERE ${prefixPred} '
 					+ 'AND type IN (\'blocks\', \'conditional-blocks\', \'waits-for\')';
 				final q = tx.queryNative(sql);
 				if (q.error != null) {
@@ -877,15 +1019,17 @@ final class DoctorFixRunner {
 					return TxAbort(StorageError, 'failed to query child-parent dependencies: ${q.error.text()}');
 				}
 				while (q.rows.next()) {
-					final iid = go.NativePointer.of("");
-					final did = go.NativePointer.of("");
-					final dt = go.NativePointer.of("");
-					if (q.rows.scan(iid, did, dt) == null)
+					final iid = new NullString();
+					final did = new NullString();
+					final dt = new NullString();
+					final meta = new NullString();
+					if (q.rows.scanNative(iid, did, dt, meta) == null && iid.valid && did.valid && dt.valid)
 						bad.push({
 							depTable: depTable,
-							issueId: iid.get(),
-							dependsOnId: did.get(),
-							depType: dt.get()
+							issueId: iid.string,
+							dependsOnId: did.string,
+							depType: dt.string,
+							metadata: meta.valid ? meta.string : ""
 						});
 				}
 				q.rows.closeNative();
@@ -894,6 +1038,15 @@ final class DoctorFixRunner {
 				writeStdout("  No child→parent dependencies to fix\n");
 				return TxCommit(0, null);
 			}
+			final affected = switch collectAffectedForDepRemovalsInTx(tx, bad) {
+				case Failure(msg):
+					return TxAbort(StorageError, 'failed to compute affected is_blocked rows: ${msg}');
+				case Success(ids):
+					ids;
+			};
+			final journalOn = SqlDeleteWriter.isEventsJournalEnabled(target.beadsDir);
+			final beforeBlocked = journalOn ? SqlDeleteWriter.captureBlockedSnapshotInTx(tx,
+				affected) : {issues: new Map<String, Bool>(), wisps: new Map<String, Bool>()};
 			final showIndividual = verbose || bad.length < 20;
 			var removed = 0;
 			for (d in bad) {
@@ -903,12 +1056,33 @@ final class DoctorFixRunner {
 					removed++;
 					if (d.depTable == "dependencies")
 						tx.markDirty("dependencies");
+					if (journalOn) {
+						final jErr = SqlDeleteWriter.recordDepEventJournalInTx(tx, "dep_remove", d.issueId, d.depType, d.dependsOnId, d.metadata);
+						if (jErr != null)
+							return TxAbort(StorageError, jErr);
+					}
 					if (showIndividual)
 						writeStdout('  Removed child→parent dependency: ${d.issueId}→${d.dependsOnId}\n');
 				}
 			}
+			if (removed > 0 && (affected.issueIds.length > 0 || affected.wispIds.length > 0)) {
+				switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
+					case BlockedUpdateError(message):
+						return TxAbort(StorageError, 'failed to recompute is_blocked after removing child-parent dependencies: ${message}');
+					case BlockedUpdated(issuesChanged):
+						if (issuesChanged) tx.markDirty("issues");
+				}
+				if (journalOn) {
+					final jErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+					if (jErr != null)
+						return TxAbort(StorageError, jErr);
+				}
+			}
 			writeStdout('  Fixed ${removed} child→parent dependency anti-pattern(s)\n');
-			return TxCommit(removed, removed > 0 ? "doctor: remove child-parent dependency anti-patterns" : null);
+			var commitMsg:Null<String> = null;
+			if (removed > 0)
+				commitMsg = "doctor: remove child-parent dependency anti-patterns";
+			return TxCommit(removed, commitMsg);
 		}, "") {
 			case Success(_): null;
 			case Failure(msg): msg;
@@ -917,27 +1091,40 @@ final class DoctorFixRunner {
 
 	/** Full `is_blocked` recompute pinned last by `orderDoctorFixes` (`fix.RecomputeBlocked`, `fix/blocked.go`). */
 	static function fixRecomputeBlocked(absPath:String, writeStdout:String->Void):Null<String> {
-		final target = resolveEmbeddedFixTarget(absPath);
-		if (target == null)
-			return "server-mode SQL repair requires writable Dolt server transport (run 'bd recompute-blocked' or apply against the Dolt server)";
+		final target = switch resolveFixTarget(absPath) {
+			case FixTargetNoWorkspace(path):
+				return 'not a beads workspace: .beads directory not found for ${path}';
+			case FixTargetServerUnsupported(db):
+				return
+					'SQL repair of Blocked State on server-mode database \'${db}\' is not available in this build (read-only server transport); run \'bd recompute-blocked\' or apply against the Dolt server directly';
+			case FixTargetEmbedded(beadsDir, database):
+				{beadsDir: beadsDir, database: database};
+		};
 		return switch EmbeddedWriteAccess.runTx(target.beadsDir, target.database, tx -> {
 			final issueIds = loadAllIdsInTx(tx, "issues", false);
 			if (issueIds == null)
 				return TxAbort(StorageError, "failed to list issues for is_blocked recompute");
 			final wispIds = loadAllIdsInTx(tx, "wisps", true);
 			final affected:AffectedBlockedIds = {issueIds: issueIds, wispIds: wispIds != null ? wispIds : []};
-			return switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
+			final journalOn = SqlDeleteWriter.isEventsJournalEnabled(target.beadsDir);
+			final beforeBlocked = journalOn ? SqlDeleteWriter.captureBlockedSnapshotInTx(tx,
+				affected) : {issues: new Map<String, Bool>(), wisps: new Map<String, Bool>()};
+			switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 				case BlockedUpdateError(message):
-					TxAbort(StorageError, 'failed to recompute is_blocked: ${message}');
+					return TxAbort(StorageError, 'failed to recompute is_blocked: ${message}');
 				case BlockedUpdated(issuesChanged):
+					if (journalOn) {
+						final jErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+						if (jErr != null)
+							return TxAbort(StorageError, jErr);
+					}
 					if (issuesChanged) {
 						tx.markDirty("issues");
 						writeStdout("  Recomputed is_blocked flags across issues and wisps\n");
-						TxCommit(true, "doctor: recompute is_blocked for all issues");
-					} else {
-						writeStdout("  is_blocked already consistent — nothing to fix\n");
-						TxCommit(false, null);
+						return TxCommit(true, "doctor: recompute is_blocked for all issues");
 					}
+					writeStdout("  is_blocked already consistent — nothing to fix\n");
+					return TxCommit(false, null);
 			}
 		}, "") {
 			case Success(_): null;
@@ -945,79 +1132,39 @@ final class DoctorFixRunner {
 		};
 	}
 
-	/** Deletes a single issue (durable or wisp) inside a unit-of-work transaction, updating `is_blocked`. */
-	static function deleteSingleIssueInTx(tx:UnitOfWorkTx, id:String, commitNow:Bool):UnitOfWorkBodyOutcome<Bool> {
-		var isWisp = false;
-		final wispCheck = tx.queryNative("SELECT 1 FROM wisps WHERE id = ? LIMIT 1", id);
-		if (wispCheck.error == null) {
-			isWisp = wispCheck.rows.next();
-			wispCheck.rows.closeNative();
-		} else if (!isTableNotExist(wispCheck.error)) {
-			return TxAbort(StorageError, 'check wisp ${id}: ${wispCheck.error.text()}');
-		}
-
-		final affected = switch SqlBlockedState.affectedByStatusChangeInTx(tx, id, isWisp) {
-			case AffectedError(message):
-				return TxAbort(StorageError, 'affected by delete for ${id}: ${message}');
-			case AffectedFound(ids):
-				ids;
-		};
-
-		if (isWisp) {
-			for (sql in [
-				"DELETE FROM wisp_labels WHERE issue_id = ?",
-				"DELETE FROM wisp_comments WHERE issue_id = ?",
-				"DELETE FROM wisp_events WHERE issue_id = ?",
-				"DELETE FROM wisp_dependencies WHERE issue_id = ? OR depends_on_wisp_id = ?",
-				"DELETE FROM dependencies WHERE depends_on_wisp_id = ?"
-			]) {
-				final hasTwo = sql.indexOf("OR") >= 0;
-				final res = hasTwo ? tx.execNative(sql, id, id) : tx.execNative(sql, id);
-				if (res.error != null && !isTableNotExist(res.error))
-					return TxAbort(StorageError, 'delete wisp relations for ${id}: ${res.error.text()}');
-				if (res.error == null && sql.indexOf("FROM dependencies") >= 0)
-					tx.markDirty("dependencies");
+	/** Collects the deduplicated union of `AffectedBlockedIds` across a batch of removed dependency edges. */
+	static function collectAffectedForDepRemovalsInTx(tx:UnitOfWorkTx, edges:Array<{
+		depTable:String,
+		issueId:String,
+		dependsOnId:String,
+		depType:String,
+		metadata:String
+	}>):StoreResult<AffectedBlockedIds> {
+		final issueSeen = new Map<String, Bool>();
+		final wispSeen = new Map<String, Bool>();
+		final issueIds = new Array<String>();
+		final wispIds = new Array<String>();
+		for (edge in edges) {
+			final srcIsWisp = edge.depTable == "wisp_dependencies";
+			switch SqlBlockedState.affectedByDepChangeInTx(tx, edge.issueId, srcIsWisp, edge.dependsOnId, edge.depType) {
+				case AffectedError(message):
+					return Failure(message);
+				case AffectedFound(found):
+					for (id in found.issueIds) {
+						if (!issueSeen.exists(id)) {
+							issueSeen.set(id, true);
+							issueIds.push(id);
+						}
+					}
+					for (id in found.wispIds) {
+						if (!wispSeen.exists(id)) {
+							wispSeen.set(id, true);
+							wispIds.push(id);
+						}
+					}
 			}
-			final del = tx.execNative("DELETE FROM wisps WHERE id = ?", id);
-			if (del.error != null)
-				return TxAbort(StorageError, 'delete wisp ${id}: ${del.error.text()}');
-			final ra = del.result != null ? del.result.rowsAffected() : null;
-			if (ra != null && ra.error == null && StrconvPkg.formatInt(ra.value, 10) == "0")
-				return TxAbort(NotFound, 'not found: issue ${id}');
-		} else {
-			for (spec in [
-				{table: "labels", sql: "DELETE FROM labels WHERE issue_id = ?", two: false},
-				{table: "comments", sql: "DELETE FROM comments WHERE issue_id = ?", two: false},
-				{table: "events", sql: "DELETE FROM events WHERE issue_id = ?", two: false},
-				{table: "leases", sql: "DELETE FROM leases WHERE issue_id = ?", two: false},
-				{table: "dependencies", sql: "DELETE FROM dependencies WHERE issue_id = ? OR depends_on_issue_id = ?", two: true},
-				{table: "wisp_dependencies", sql: "DELETE FROM wisp_dependencies WHERE depends_on_issue_id = ?", two: false}
-			]) {
-				final res = spec.two ? tx.execNative(spec.sql, id, id) : tx.execNative(spec.sql, id);
-				if (res.error != null && !isTableNotExist(res.error))
-					return TxAbort(StorageError, 'delete issue relations for ${id}: ${res.error.text()}');
-				if (res.error == null && spec.table != "wisp_dependencies")
-					tx.markDirty(spec.table);
-			}
-			final del = tx.execNative("DELETE FROM issues WHERE id = ?", id);
-			if (del.error != null)
-				return TxAbort(StorageError, 'delete issue ${id}: ${del.error.text()}');
-			final ra = del.result != null ? del.result.rowsAffected() : null;
-			if (ra != null && ra.error == null && StrconvPkg.formatInt(ra.value, 10) == "0")
-				return TxAbort(NotFound, 'not found: issue ${id}');
-			tx.markDirty("issues");
 		}
-
-		final remaining = SqlBlockedState.removeSourceFromAffected(id, isWisp, affected);
-		switch SqlBlockedState.recomputeIsBlockedInTx(tx, remaining) {
-			case BlockedUpdateError(message):
-				return TxAbort(StorageError, 'recompute is_blocked after delete for ${id}: ${message}');
-			case BlockedUpdated(issuesChanged):
-				if (issuesChanged)
-					tx.markDirty("issues");
-		}
-
-		return TxCommit(true, commitNow ? 'bd: delete ${id}' : null);
+		return Success({issueIds: issueIds, wispIds: wispIds});
 	}
 
 	static function loadAllIdsInTx(tx:UnitOfWorkTx, table:String, ignoreMissing:Bool):Null<Array<String>> {
@@ -1037,20 +1184,24 @@ final class DoctorFixRunner {
 		return ids;
 	}
 
-	/** Returns embedded target info if workspace uses embedded Dolt; `null` if server mode. */
-	static function resolveEmbeddedFixTarget(absPath:String):Null<{beadsDir:String, database:String}> {
+	/** Classifies `absPath` into embedded writable Dolt, read-only server mode, or missing workspace. */
+	static function resolveFixTarget(absPath:String):SqlFixTarget {
 		final beadsDir = DoctorRunner.resolveBeadsDirForRepo(absPath);
 		if (!isExistingDir(beadsDir))
-			return null;
+			return FixTargetNoWorkspace(absPath);
 		final fields = switch readConfigFile(beadsDir) {
 			case ConfigFileFields(decoded): decoded;
 			case ConfigFileAbsent | ConfigFileUnreadable: new Map<String, String>();
 		};
+		var dbName = environmentValue("BEADS_DOLT_SERVER_DATABASE");
+		if (dbName == "") {
+			final configured = fields.get("dolt_database");
+			dbName = configured != null && configured != "" ? configured : "beads";
+		}
 		final cfg = LayeredConfig.forWorkspace(beadsDir);
 		if (doltServerMode(fields, cfg) || cfg.sharedServerMode())
-			return null;
-		final dbName = fields.get("dolt_database");
-		return {beadsDir: beadsDir, database: (dbName != null && dbName != "") ? dbName : "beads"};
+			return FixTargetServerUnsupported(dbName);
+		return FixTargetEmbedded(beadsDir, dbName);
 	}
 
 	/** Renders one compact `types.Issue` JSON line matching `json.Marshal(p.issue)` for `.beads/pollution-backup.jsonl`. */

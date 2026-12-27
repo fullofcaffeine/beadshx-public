@@ -18,6 +18,7 @@ import beadshx.store.MaintenanceRules.SweepCandidate;
 import beadshx.store.MaintenanceRules.SweepResultData;
 import beadshx.store.MaintenanceRules.SweepSkips;
 import beadshx.store.MaintenanceRules.SweepTier;
+import beadshx.store.uow.UnitOfWorkTypes.DirtyTableTracker;
 import haxe.Int64;
 
 /**
@@ -39,6 +40,7 @@ final class Main {
 		testCompactAndGcJsonFormatting();
 		testErrorStreamSeparation();
 		testHelpPages();
+		testDirtyTableTrackerIgnoresLocalTables();
 		Sys.println('maintenance_rules: ${passed} assertions passed');
 	}
 
@@ -506,6 +508,46 @@ final class Main {
 		assertTrue(globalSection.indexOf("--actor") < 0, "adminCompactHelp strips shadowed --actor from Global Flags");
 		assertTrue(globalSection.indexOf("--json") < 0, "adminCompactHelp strips shadowed --json from Global Flags");
 		assertTrue(globalSection.indexOf("--readonly") >= 0, "adminCompactHelp retains non-shadowed global flags");
+	}
+
+	/** Verifies `DirtyTableTracker` ignores `dolt_ignore`d tables so `CALL DOLT_ADD` never fails on them. */
+	static function testDirtyTableTrackerIgnoresLocalTables():Void {
+		final tracker = new DirtyTableTracker();
+		for (ignored in [
+			"",
+			"wisps",
+			"wisp_labels",
+			"wisp_events",
+			"leases",
+			"bd_events_journal",
+			"bd_events_seq",
+			"local_metadata",
+			"ignored_schema_migrations",
+			"repo_mtimes"
+		]) {
+			tracker.markDirty(ignored);
+			if (ignored != "")
+				assertTrue(DirtyTableTracker.isDoltIgnoredTable(ignored), 'isDoltIgnoredTable("${ignored}")');
+		}
+		assertTrue(!tracker.hasVersionedTables(), "ignored tables must not mark versioned dirty state");
+		assertEqual(0, tracker.tables().length, "ignored tables must not appear in tables()");
+
+		assertTrue(!DirtyTableTracker.isDoltIgnoredTable("issues"), "issues is versioned");
+		assertTrue(!DirtyTableTracker.isDoltIgnoredTable("dependencies"), "dependencies is versioned");
+		assertTrue(!DirtyTableTracker.isDoltIgnoredTable("labels"), "labels is versioned");
+		assertTrue(!DirtyTableTracker.isDoltIgnoredTable("events"), "events is versioned");
+
+		tracker.markDirty("issues");
+		tracker.markDirty("leases");
+		tracker.markDirty("dependencies");
+		tracker.markDirty("bd_events_journal");
+		tracker.markDirty("local_metadata");
+		tracker.markDirty("issues");
+		assertTrue(tracker.hasVersionedTables(), "versioned tables mark dirty state");
+		final tables = tracker.tables();
+		assertEqual(2, tables.length, "only versioned tables retained");
+		assertEqual("dependencies", tables[0], "sorted table[0]");
+		assertEqual("issues", tables[1], "sorted table[1]");
 	}
 
 	static function makeCandidate(id:String, status:String, pinned:Bool, hasClosedAt:Bool, closedAtMs:Int64):SweepCandidate {

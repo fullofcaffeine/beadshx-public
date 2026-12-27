@@ -104,14 +104,30 @@ enum IssuesMergeDecision {
 }
 
 /**
+	One `schema_migrations` conflict row whose empty/null local `content_hash`
+	must be backfilled from `their_content_hash` before resolving with `--ours`
+	(`resolveSchemaMigrationsVintageConflicts`, `mergesettle.go:739-776`).
+**/
+typedef SchemaMigrationHashBackfill = {
+	final version:String;
+	final contentHash:String;
+}
+
+/**
 	Outcome of inspecting `schema_migrations` conflicts
-	(`versioncontrolops/mergesettle.go:552-593`).
+	(`versioncontrolops/mergesettle.go:708-776`).
 **/
 enum SchemaMigrationConflictDecision {
-	/** Resolve with `--ours`, `--theirs`, or decline when both sides have distinct data. */
+	/** Resolve with `--ours` (all hashes match or ours already carries provenance). */
 	MigrationResolveOurs;
 
+	/** Backfill empty local `content_hash` values from theirs, then resolve with `--ours`. */
+	MigrationResolveOursWithBackfill(backfills:Array<SchemaMigrationHashBackfill>);
+
+	/** Resolve with `--theirs`. */
 	MigrationResolveTheirs;
+
+	/** Decline auto-resolution (missing side, version mismatch, or `#4259` hash skew). */
 	MigrationDecline;
 }
 
@@ -243,8 +259,8 @@ final class DoltRemoteRules {
 		"file"
 	];
 
-	/** `GIT_CONFIG_PARAMETERS` token that neutralizes user/global/repo hooks during remote ops (`internal/githooksenv/githooksenv.go:18`). */
-	public static inline final NO_HOOKS_PARAM = "'core.hooksPath='";
+	/** `GIT_CONFIG_PARAMETERS` token that neutralizes user/global/repo hooks during remote ops (`internal/githooksenv/githooksenv.go:33`). */
+	public static inline final NO_HOOKS_PARAM = "'core.hooksPath=/dev/null'";
 
 	/** Ref anchoring a git-backed Dolt remote's data plane (`cmd/bd/dolt_remote_reset_data.go:26`). */
 	public static inline final GIT_DOLT_DATA_REF = "refs/dolt/data";
@@ -255,16 +271,21 @@ final class DoltRemoteRules {
 	/** Config key prefix for `bd remember` convergent memory keys (`kvkeys.MemoryConfigKeyPrefix`). */
 	public static inline final MEMORY_CONFIG_KEY_PREFIX = "kv.memory.";
 
-	/** `GIT_TRACE*` variables whose path/fd values are kept unless pointing at stderr (`internal/gittraceenv/gittraceenv.go:23-32`). */
+	/** `GIT_TRACE*` variables whose file targets are kept unless pointing at stderr (`internal/gittraceenv/gittraceenv.go:44-58`). */
 	public static final GIT_TRACE_PATH_VARS:Array<String> = [
 		"GIT_TRACE",
-		"GIT_TRACE2",
-		"GIT_TRACE2_EVENT",
-		"GIT_TRACE2_PERF",
+		"GIT_TRACE_CURL",
+		"GIT_TRACE_FSMONITOR",
 		"GIT_TRACE_PACKET",
+		"GIT_TRACE_PACKFILE",
 		"GIT_TRACE_PACK_ACCESS",
 		"GIT_TRACE_PERFORMANCE",
-		"GIT_TRACE_SETUP"
+		"GIT_TRACE_REFS",
+		"GIT_TRACE_SETUP",
+		"GIT_TRACE_SHALLOW",
+		"GIT_TRACE2",
+		"GIT_TRACE2_EVENT",
+		"GIT_TRACE2_PERF"
 	];
 
 	/** `GIT_TRACE*` variables always scrubbed because they write unconditionally to stderr (`internal/gittraceenv/gittraceenv.go:36-38`). */
@@ -502,15 +523,24 @@ final class DoltRemoteRules {
 
 	/**
 		Reports whether `errMsg` indicates a missing/unconfigured Dolt remote
-		(`cmd/bd/dolt.go:1803-1812` & `cmd/bd/sync.go:343-367`).
+		(`cmd/bd/dolt.go:192-198` & `cmd/bd/sync.go:535-551`).
+
+		Matches remote-specific not-found wording (`"remote"` + `"not found"`,
+		`"unknown remote"`, `"no such remote"`, or bare `"no remote"`), never
+		matching generic `"does not exist"` errors.
+
+		@param errMsg Error text returned by Dolt remote operations.
+		@return `true` when the error describes a missing/unconfigured remote.
 	**/
 	public static function isRemoteNotFoundError(errMsg:String):Bool {
+		if (errMsg == null || errMsg == "")
+			return false;
 		final lower = errMsg.toLowerCase();
-		return lower.indexOf("unknown remote") >= 0
-			|| lower.indexOf("remote not found") >= 0
-			|| lower.indexOf("no remote") >= 0
-			|| lower.indexOf("does not exist") >= 0
+		final bareNoRemote = ~/\bno remote\b/;
+		return (lower.indexOf("remote") >= 0 && lower.indexOf("not found") >= 0)
+			|| lower.indexOf("unknown remote") >= 0
 			|| lower.indexOf("no such remote") >= 0
+			|| bareNoRemote.match(lower)
 			|| isBareNoRemoteError(errMsg);
 	}
 
@@ -525,16 +555,24 @@ final class DoltRemoteRules {
 	}
 
 	/**
-		Reports whether a push error indicates a non-fast-forward / diverged history
-		(`cmd/bd/dolt.go:1857-1865`).
+		Reports whether a push/pull error indicates local and remote Dolt
+		histories have diverged with no common ancestor (`isDivergedHistoryErr`,
+		`cmd/bd/dolt.go:353-361`).
+
+		Intentionally excludes ordinary `"non-fast-forward"` or `"rejected"` push
+		races so callers never recommend destructive force-push or re-init when a
+		local clone is simply behind origin.
+
+		@param errMsg Error text returned by Dolt push or pull.
+		@return `true` when local and remote share no common ancestor.
 	**/
 	public static function isDivergedHistoryError(errMsg:String):Bool {
+		if (errMsg == null || errMsg == "")
+			return false;
 		final lower = errMsg.toLowerCase();
-		return lower.indexOf("cannot update manifest: node is not a descendant") >= 0
-			|| lower.indexOf("non-fast-forward") >= 0
-			|| lower.indexOf("rejected") >= 0
-			|| lower.indexOf("not a descendant") >= 0
-			|| lower.indexOf("push failed: remote has diverged") >= 0;
+		return lower.indexOf("no common ancestor") >= 0
+			|| lower.indexOf("can't find common ancestor") >= 0
+			|| lower.indexOf("cannot find common ancestor") >= 0;
 	}
 
 	/**
@@ -623,9 +661,12 @@ final class DoltRemoteRules {
 	}
 
 	/**
-		Appends `'core.hooksPath='` to an existing `GIT_CONFIG_PARAMETERS` value,
-		neutralizing git hooks without dropping caller parameters
-		(`githooksenv.AppendNoHooksParam`, `internal/githooksenv/githooksenv.go:25-33`).
+		Appends `'core.hooksPath=/dev/null'` to an existing `GIT_CONFIG_PARAMETERS`
+		value, neutralizing git hooks without dropping caller parameters
+		(`githooksenv.AppendParameter`, `internal/githooksenv/githooksenv.go:33-43`).
+
+		@param existing Existing `GIT_CONFIG_PARAMETERS` value, or `null` when unset.
+		@return Combined `GIT_CONFIG_PARAMETERS` string with `NO_HOOKS_PARAM` appended.
 	**/
 	public static function appendNoHooksParam(existing:Null<String>):String {
 		final trimmed = existing == null ? "" : trimSpace(existing);
@@ -635,24 +676,66 @@ final class DoltRemoteRules {
 	}
 
 	/**
-		Reports whether a `GIT_TRACE*` path-valued variable writes to stderr and must
-		be scrubbed before invoking Dolt's git-remote helper
-		(`gittraceenv.shouldScrubPathTrace`, `internal/gittraceenv/gittraceenv.go:55-82`).
+		Reports whether a `GIT_TRACE*` path-valued variable writes to stderr (or
+		an inherited fd, or triggers a stderr warning for a relative/unknown
+		value) and must be scrubbed before invoking Dolt's git-remote helper
+		(`gittraceenv.stderrDirected`, `internal/gittraceenv/gittraceenv.go:84-101`).
 
-		Values `"1"`, `"2"`, `"true"` (case-insensitive) write to stderr and corrupt
-		Dolt's git-remote-helper protocol; `"0"`, `"false"`, `""`, file paths, or
-		other file descriptors are preserved.
+		`""`, `"0"`, `"false"` (disabled), absolute file paths (`/abs/path`,
+		Windows drive paths `C:/...` / `C:\...`, leading `\`), and `af_unix:...`
+		targets on `GIT_TRACE2*` variables are preserved; every other value
+		(`"1"`, `"2"`, `"true"`, `"yes"`, `"on"`, `"3"`, relative paths like
+		`"./rel.log"`, or `af_unix:...` on classic `GIT_TRACE*`) is scrubbed.
+
+		@param val Current environment variable value, or `null` when unset.
+		@param varName Optional variable name (e.g. `"GIT_TRACE2_EVENT"`) used to allow `af_unix:` on `GIT_TRACE2*`.
+		@return `true` when the variable must be scrubbed for git-remote plumbing.
 	**/
-	public static function shouldScrubGitTracePathValue(val:Null<String>):Bool {
-		if (val == null)
+	public static function shouldScrubGitTracePathValue(val:Null<String>, ?varName:String):Bool {
+		if (val == null || val == "")
 			return false;
-		final trimmed = trimSpace(val);
-		if (trimmed == "")
-			return false;
-		final lower = trimmed.toLowerCase();
+		final lower = val.toLowerCase();
 		if (lower == "0" || lower == "false")
 			return false;
-		return lower == "1" || lower == "2" || lower == "true";
+		if (StringTools.startsWith(val, "/") || StringTools.startsWith(val, "\\") || isWindowsDrivePath(val))
+			return false;
+		if (StringTools.startsWith(val, "af_unix:") && varName != null && StringTools.startsWith(varName, "GIT_TRACE2"))
+			return false;
+		return true;
+	}
+
+	/**
+		Reports whether `host` refers to the local machine (`isLocalHost`,
+		`cmd/bd/dolt.go:1208-1218`).
+
+		@param host Configured Dolt server hostname (empty defaults to local).
+		@return `true` for empty, `localhost`, `127.0.0.1`, `::1`, or `0.0.0.0`.
+	**/
+	public static function isLocalHost(host:String):Bool {
+		final h = trimSpace(host).toLowerCase();
+		return h == "" || h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "0.0.0.0";
+	}
+
+	/**
+		Reports whether `bd dolt status` should treat the server as externally
+		managed and probe via MySQL SQL instead of consulting a local PID file
+		(`shouldUseExternalDoltStatus`, `cmd/bd/dolt.go:1184-1204`).
+
+		@param isServerMode Whether Dolt server mode is active.
+		@param host Configured Dolt server hostname.
+		@param proxiedServer Whether proxied-server mode is active.
+		@param autoStartDisabled Whether `dolt.auto-start` / `BEADS_DOLT_AUTO_START` is disabled.
+		@param sharedServer Whether shared-server mode is active.
+		@return `true` when `bd dolt status` should use external SQL status reporting.
+	**/
+	public static function shouldUseExternalDoltStatus(isServerMode:Bool, host:String, proxiedServer:Bool, autoStartDisabled:Bool, sharedServer:Bool):Bool {
+		if (sharedServer && !proxiedServer)
+			return true;
+		if (!isServerMode)
+			return false;
+		if (!isLocalHost(host))
+			return true;
+		return autoStartDisabled;
 	}
 
 	/**
@@ -1194,26 +1277,45 @@ final class DoltRemoteRules {
 	}
 
 	/**
-		Evaluates a `schema_migrations` conflict set (`mergesettle.go:552-593`).
+		Evaluates a `schema_migrations` conflict set (`mergesettle.go:708-776`).
 
-		All rows must agree on migration identity (`version`/`filename`) where both
-		sides exist; vintage/duplicate timestamp-only conflicts resolve cleanly with
-		`--ours`. Missing-on-one-side conflicts decline so schema drift is never
-		silently dropped.
+		Every row must carry equal non-null `our_version` and `their_version`.
+		When `content_hash` columns are present:
+		- Two differing non-empty hashes (`#4259` schema fork) return `MigrationDecline`.
+		- Empty/null `our_content_hash` paired with non-empty `their_content_hash`
+		  records a backfill so provenance is preserved before `--ours` resolves the row.
+		- Equal hashes or `our_content_hash` already populated resolve with `--ours`.
+
+		@param rows Live conflict rows queried from `dolt_conflicts_schema_migrations`.
+		@return Resolution decision (`MigrationResolveOurs`, `MigrationResolveOursWithBackfill`, or `MigrationDecline`).
 	**/
 	public static function evaluateSchemaMigrationConflicts(rows:Array<ConflictRow>):SchemaMigrationConflictDecision {
 		if (rows.length == 0)
 			return MigrationResolveOurs;
+		final backfills = new Array<SchemaMigrationHashBackfill>();
 		for (row in rows) {
-			// Ensure every row is present on both sides (not a delete/modify mismatch).
-			final hasId = conflictRowValue(row, "our", "version").has || conflictRowValue(row, "our", "id").has;
-			final keyCol = conflictRowValue(row, "our", "version").has ? "version" : (conflictRowValue(row, "our", "id").has ? "id" : "");
-			if (!hasId || keyCol == "")
+			final ourVer = conflictRowValue(row, "our", "version");
+			final theirVer = conflictRowValue(row, "their", "version");
+			if (!ourVer.has || !theirVer.has || ourVer.value == null || theirVer.value == null)
 				return MigrationDecline;
-			final sides = conflictSidesPresent(row, [keyCol]);
-			if (!sides.ours || !sides.theirs)
+			if (ourVer.value != theirVer.value)
 				return MigrationDecline;
+
+			final ourHashCell = conflictRowValue(row, "our", "content_hash");
+			final theirHashCell = conflictRowValue(row, "their", "content_hash");
+			if (ourHashCell.has || theirHashCell.has) {
+				if (!ourHashCell.has || !theirHashCell.has)
+					return MigrationDecline;
+				final ours = ourHashCell.value == null ? "" : ourHashCell.value;
+				final theirs = theirHashCell.value == null ? "" : theirHashCell.value;
+				if (ours != "" && theirs != "" && ours != theirs)
+					return MigrationDecline;
+				if (ours == "" && theirs != "")
+					backfills.push({version: ourVer.value, contentHash: theirs});
+			}
 		}
+		if (backfills.length > 0)
+			return MigrationResolveOursWithBackfill(backfills);
 		return MigrationResolveOurs;
 	}
 
@@ -1335,7 +1437,36 @@ final class DoltRemoteRules {
 				if (host == "")
 					return "oci:// URL must include a namespace or bucket host";
 			case "file" | "git+file":
+				final filePathErr = validateFileRemotePath(scheme, afterScheme, authorityAndTail.authority, authorityAndTail.path);
+				if (filePathErr != null)
+					return filePathErr;
 			case _:
+		}
+		return null;
+	}
+
+	/**
+		Validates a `file://` or `git+file://` remote URL path: requires an
+		absolute path (POSIX `/...`, `localhost/...`, or Windows drive path) and
+		rejects any `..` traversal segment.
+	**/
+	static function validateFileRemotePath(scheme:String, afterScheme:String, authority:String, path:String):Null<String> {
+		if (afterScheme == "")
+			return '$scheme:// URL must include an absolute path';
+		var candidatePath = "";
+		if (StringTools.startsWith(afterScheme, "/")) {
+			candidatePath = afterScheme;
+		} else if (isWindowsDrivePath(afterScheme)) {
+			candidatePath = afterScheme;
+		} else if (authority.toLowerCase() == "localhost" && StringTools.startsWith(path, "/")) {
+			candidatePath = path;
+		} else {
+			return '$scheme:// URL must use an absolute path';
+		}
+		final normalized = StringTools.replace(candidatePath, "\\", "/");
+		for (seg in normalized.split("/")) {
+			if (seg == "..")
+				return '$scheme:// URL must not contain ".." path traversal segments';
 		}
 		return null;
 	}
@@ -1358,6 +1489,8 @@ final class DoltRemoteRules {
 		final hostPort = atIdx >= 0 ? authority.substr(atIdx + 1) : authority;
 		if (hostPort == "")
 			return "";
+		if (StringTools.startsWith(hostPort, "-"))
+			return null;
 		if (StringTools.startsWith(hostPort, "[")) {
 			final closeIdx = hostPort.indexOf("]");
 			if (closeIdx < 0)
@@ -1537,12 +1670,18 @@ final class DoltRemoteRules {
 	}
 
 	/**
-		Parses `git ls-remote <url> refs/dolt/data refs/heads/__dolt_remote_info__`
-		output into the list of present ref names (`lsRemoteDoltDataRefs`,
+		Parses `git ls-remote -- <url> refs/dolt/data refs/heads/__dolt_remote_info__`
+		output into the deduplicated list of present ref names, strictly filtering
+		to exact matches in `[GIT_DOLT_DATA_REF, GIT_DOLT_INFO_REF]` so suffix
+		matches or crafted server refs can never be deleted (`lsRemoteDoltDataRefs`,
 		`cmd/bd/dolt_remote_reset_data.go:128-135`).
+
+		@param output Raw stdout/stderr text from `git ls-remote`.
+		@return Strictly filtered Dolt data-plane ref names present on the remote.
 	**/
 	public static function parseLsRemoteRefsOutput(output:String):Array<String> {
 		final refs = new Array<String>();
+		final seen = new Map<String, Bool>();
 		final trimmed = trimSpace(output);
 		if (trimmed == "")
 			return refs;
@@ -1552,8 +1691,13 @@ final class DoltRemoteRules {
 			if (cleanLine == "")
 				continue;
 			final fields = ws.split(cleanLine);
-			if (fields.length == 2 && fields[1] != "")
-				refs.push(fields[1]);
+			if (fields.length == 2) {
+				final ref = fields[1];
+				if ((ref == GIT_DOLT_DATA_REF || ref == GIT_DOLT_INFO_REF) && !seen.exists(ref)) {
+					seen.set(ref, true);
+					refs.push(ref);
+				}
+			}
 		}
 		return refs;
 	}

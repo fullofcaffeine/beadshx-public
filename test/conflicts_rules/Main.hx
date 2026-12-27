@@ -527,10 +527,15 @@ class Main {
 		assertEq(DoltRemoteRules.resetDataGitUrl("file:///tmp/remote.git"), "file:///tmp/remote.git", "preserve file://");
 		assertEq(DoltRemoteRules.resetDataGitUrl("/tmp/remote.git"), "file:///tmp/remote.git", "add file:// to bare path");
 
-		// parseLsRemoteRefsOutput.
+		// parseLsRemoteRefsOutput (strict exact match against GIT_DOLT_DATA_REF / GIT_DOLT_INFO_REF only).
 		final parsedRefs = DoltRemoteRules.parseLsRemoteRefsOutput("aaaa1111\trefs/dolt/data\nbbbb2222\trefs/heads/__dolt_remote_info__\n");
 		assertEq(parsedRefs.join(","), "refs/dolt/data,refs/heads/__dolt_remote_info__", "parse both git dolt refs");
 		assertEq(DoltRemoteRules.parseLsRemoteRefsOutput("").length, 0, "parse empty ls-remote");
+
+		final noisyOutput = "aaaa1111\trefs/heads/refs/dolt/data\n" + "bbbb2222\trefs/heads/main\n" + "cccc3333\t--delete\n" + "dddd4444\trefs/dolt/data\n"
+			+ "eeee5555\trefs/dolt/data\n" + "ffff6666\trefs/tags/refs/heads/__dolt_remote_info__\n";
+		final filteredRefs = DoltRemoteRules.parseLsRemoteRefsOutput(noisyOutput);
+		assertEq(filteredRefs.join(","), "refs/dolt/data", "strictly filters suffix-matched, branch, flag, and duplicate refs");
 	}
 
 	static function testAllFiveHelpPages():Void {

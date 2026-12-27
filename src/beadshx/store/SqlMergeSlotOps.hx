@@ -29,12 +29,17 @@ import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkFailureKind;
 final class SqlMergeSlotOps {
 	/**
 		Creates the workspace merge-slot bead `<prefix>-merge-slot` idempotently
-		inside a single unit-of-work transaction (`storage.MergeSlotCreateImpl`,
+		inside a unit-of-work transaction (`storage.MergeSlotCreateImpl`,
 		`internal/storage/merge_slot.go:37-61`).
 
-		If the slot bead already exists, returns its existing ID and status
-		without mutating the store. Otherwise creates it as an open P0 task and
-		attaches the cosmetic `"gt:slot"` label (ignoring any label error).
+		Executes over `EmbeddedWriteAccess.runTx` (which runs under
+		`UnitOfWorkRetry.DEFAULT_POLICY` in `EmbeddedLabelWriter.runUnitOfWork`
+		for contention retries). If the slot bead already exists, returns its
+		existing ID and status without mutating the store. Otherwise creates it as
+		an open P0 task, records a `"create"` row in `bd_events_journal` when
+		journaling is enabled, and attaches the cosmetic `"gt:slot"` label in a
+		separate best-effort transaction so label failures never abort or poison
+		slot creation.
 
 		@param beadsDir Active `.beads` workspace directory.
 		@param databaseName Selected database name (empty uses workspace default).
@@ -46,7 +51,23 @@ final class SqlMergeSlotOps {
 	**/
 	public static function createSlot(beadsDir:String, databaseName:String, actor:String, yamlCustomStatuses:Array<String>, yamlCustomTypes:Array<String>,
 			yamlInfraTypes:Array<String>):StoreResult<MergeSlotCreateResult> {
-		return EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> createSlotInTx(tx, actor, yamlCustomStatuses, yamlCustomTypes, yamlInfraTypes), "");
+		final journalOn = SqlDeleteWriter.isEventsJournalEnabled(beadsDir);
+		final created = switch EmbeddedWriteAccess.runTx(beadsDir, databaseName,
+			tx -> createSlotInTx(tx, actor, yamlCustomStatuses, yamlCustomTypes, yamlInfraTypes, journalOn), "") {
+			case Failure(err):
+				return Failure(err);
+			case Success(result):
+				result;
+		};
+		if (created.created) {
+			// Cosmetic label runs in an isolated best-effort transaction so any SQL
+			// failure rolls back cleanly without poisoning slot creation
+			// (`internal/storage/merge_slot.go:56-59`).
+			switch EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> attachSlotLabelInTx(tx, created.id, actor, journalOn), "") {
+				case Success(_) | Failure(_):
+			}
+		}
+		return Success(created);
 	}
 
 	/**
@@ -54,10 +75,14 @@ final class SqlMergeSlotOps {
 		unit-of-work transaction (`storage.MergeSlotAcquireImpl`,
 		`internal/storage/merge_slot.go:83-150`).
 
-		When the slot is open, transitions it to `in_progress`, writes `holder`
-		while preserving existing `waiters`, and commits with upstream's exact
-		Dolt commit message (`"bd: acquire merge slot <id> for <holder>"`). When
-		held and `wait == true`, deduplicates and appends `holder` to `waiters`.
+		Executes over `EmbeddedWriteAccess.runTx` (backed by
+		`UnitOfWorkRetry.DEFAULT_POLICY` for contention retries). When the slot
+		is open, transitions it to `in_progress`, writes `holder` while preserving
+		existing `waiters`, records an `"update"` row in `bd_events_journal` when
+		enabled, and commits with upstream's exact Dolt commit message
+		(`"bd: acquire merge slot <id> for <holder>"`). When held and
+		`wait == true`, deduplicates and appends `holder` to `waiters` and
+		records an `"update"` journal row if waiters changed.
 
 		@param beadsDir Active `.beads` workspace directory.
 		@param databaseName Selected database name.
@@ -74,8 +99,9 @@ final class SqlMergeSlotOps {
 		if (holder == "")
 			return Failure("merge-slot acquire: holder must not be empty");
 
-		return EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> acquireSlotInTx(tx, holder, actor, nodeId, wait, yamlCustomStatuses, yamlCustomTypes),
-			"");
+		final journalOn = SqlDeleteWriter.isEventsJournalEnabled(beadsDir);
+		return EmbeddedWriteAccess.runTx(beadsDir, databaseName,
+			tx -> acquireSlotInTx(tx, holder, actor, nodeId, wait, yamlCustomStatuses, yamlCustomTypes, journalOn), "");
 	}
 
 	/**
@@ -83,9 +109,12 @@ final class SqlMergeSlotOps {
 		transaction (`storage.MergeSlotReleaseImpl`,
 		`internal/storage/merge_slot.go:153-186`).
 
-		Verifies `holder` against `meta.holder` BEFORE checking whether the slot
-		is already open, clears `holder` while preserving `waiters`, resets
-		`status` to `"open"`, and commits with `"bd: release merge slot <id>"`.
+		Executes over `EmbeddedWriteAccess.runTx` (backed by
+		`UnitOfWorkRetry.DEFAULT_POLICY` for contention retries). Verifies
+		`holder` against `meta.holder` BEFORE checking whether the slot is
+		already open, clears `holder` while preserving `waiters`, resets `status`
+		to `"open"`, records an `"update"` row in `bd_events_journal` when
+		enabled, and commits with `"bd: release merge slot <id>"`.
 
 		@param beadsDir Active `.beads` workspace directory.
 		@param databaseName Selected database name.
@@ -98,15 +127,29 @@ final class SqlMergeSlotOps {
 	**/
 	public static function releaseSlot(beadsDir:String, databaseName:String, holder:String, actor:String, nodeId:String, yamlCustomStatuses:Array<String>,
 			yamlCustomTypes:Array<String>):StoreResult<String> {
-		return EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> releaseSlotInTx(tx, holder, actor, nodeId, yamlCustomStatuses, yamlCustomTypes), "");
+		final journalOn = SqlDeleteWriter.isEventsJournalEnabled(beadsDir);
+		return EmbeddedWriteAccess.runTx(beadsDir, databaseName,
+			tx -> releaseSlotInTx(tx, holder, actor, nodeId, yamlCustomStatuses, yamlCustomTypes, journalOn), "");
 	}
 
 	// =========================================================================
 	// Transactional Bodies
 	// =========================================================================
 
+	/**
+		Creates the merge-slot bead inside `tx` if absent and journals `"create"`
+		when `journalOn` is active.
+
+		@param tx Active unit-of-work transaction.
+		@param actor Resolved actor for audit events.
+		@param yamlCustomStatuses Layered YAML custom status names.
+		@param yamlCustomTypes Layered YAML custom issue type names.
+		@param yamlInfraTypes Layered YAML infrastructure type names.
+		@param journalOn Whether `bd_events_journal` recording is active.
+		@return Commit outcome with created/existing slot summary, or abort.
+	**/
 	static function createSlotInTx(tx:UnitOfWorkTx, actor:String, yamlCustomStatuses:Array<String>, yamlCustomTypes:Array<String>,
-			yamlInfraTypes:Array<String>):UnitOfWorkBodyOutcome<MergeSlotCreateResult> {
+			yamlInfraTypes:Array<String>, journalOn:Bool):UnitOfWorkBodyOutcome<MergeSlotCreateResult> {
 		final slotId = readSlotIdInTx(tx);
 
 		switch SqlIssueReader.readIssueInTx(tx.context, tx.readTxForQuery(), slotId, false) {
@@ -173,17 +216,55 @@ final class SqlMergeSlotOps {
 				created.issue;
 		};
 
-		// Cosmetic label: upstream ignores AddLabel failures (`internal/storage/merge_slot.go:56-59`).
-		switch SqlLabelWriter.addLabelsInTx(tx, slotId, [MergeSlotRules.MERGE_SLOT_LABEL], actor, false) {
-			case TxCommit(_, _):
-			case TxAbort(_, _):
+		if (journalOn) {
+			final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "create", createdIssue.id);
+			if (jErr != null)
+				return TxAbort(StorageError, jErr);
 		}
 
 		return TxCommit({id: createdIssue.id, status: createdIssue.status, created: true}, "");
 	}
 
+	/**
+		Attaches the cosmetic `"gt:slot"` label in an isolated transaction and
+		journals `"update"` when `journalOn` is active and the label was added.
+
+		@param tx Active unit-of-work transaction.
+		@param slotId Canonical merge-slot bead ID.
+		@param actor Resolved actor for audit events.
+		@param journalOn Whether `bd_events_journal` recording is active.
+		@return Commit outcome on success, or abort to roll back cleanly.
+	**/
+	static function attachSlotLabelInTx(tx:UnitOfWorkTx, slotId:String, actor:String, journalOn:Bool):UnitOfWorkBodyOutcome<Bool> {
+		return switch SqlLabelWriter.addLabelsInTx(tx, slotId, [MergeSlotRules.MERGE_SLOT_LABEL], actor, false) {
+			case TxAbort(kind, msg):
+				TxAbort(kind, msg);
+			case TxCommit(labelOutcome, _):
+				if (journalOn && labelOutcome.changed) {
+					final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", slotId);
+					if (jErr != null)
+						return TxAbort(StorageError, jErr);
+				}
+				TxCommit(true, "");
+		};
+	}
+
+	/**
+		Acquires or queues a waiter on the merge-slot bead inside `tx` and
+		journals `"update"` when `journalOn` is active and the row changed.
+
+		@param tx Active unit-of-work transaction.
+		@param holder Requester identity.
+		@param actor Resolved actor for audit events.
+		@param nodeId Local node identity for `UpdateIssueRequest`.
+		@param wait Whether `--wait` was passed.
+		@param yamlCustomStatuses Layered YAML custom status names.
+		@param yamlCustomTypes Layered YAML custom issue type names.
+		@param journalOn Whether `bd_events_journal` recording is active.
+		@return Commit outcome with acquire/wait/held result, or abort.
+	**/
 	static function acquireSlotInTx(tx:UnitOfWorkTx, holder:String, actor:String, nodeId:String, wait:Bool, yamlCustomStatuses:Array<String>,
-			yamlCustomTypes:Array<String>):UnitOfWorkBodyOutcome<MergeSlotAcquireResult> {
+			yamlCustomTypes:Array<String>, journalOn:Bool):UnitOfWorkBodyOutcome<MergeSlotAcquireResult> {
 		final slotId = readSlotIdInTx(tx);
 		final slot = switch SqlIssueReader.readIssueInTx(tx.context, tx.readTxForQuery(), slotId, false) {
 			case Success(issue):
@@ -206,7 +287,12 @@ final class SqlMergeSlotOps {
 					switch SqlUpdateWriter.updateIssueInTx(tx, req, false) {
 						case TxAbort(kind, msg):
 							return TxAbort(kind, 'failed to add to waiters: ${msg}');
-						case TxCommit(_, _):
+						case TxCommit(updated, _):
+							if (journalOn && updated.changed) {
+								final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", slotId);
+								if (jErr != null)
+									return TxAbort(StorageError, jErr);
+							}
 					}
 				}
 				final commitMsg = tx.hasVersionedDirtyTables() ? 'bd: acquire merge slot ${slotId} for ${holder}' : "";
@@ -216,15 +302,33 @@ final class SqlMergeSlotOps {
 				switch SqlUpdateWriter.updateIssueInTx(tx, req, false) {
 					case TxAbort(kind, msg):
 						return TxAbort(kind, 'failed to acquire slot: ${msg}');
-					case TxCommit(_, _):
+					case TxCommit(updated, _):
+						if (journalOn && updated.changed) {
+							final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", slotId);
+							if (jErr != null)
+								return TxAbort(StorageError, jErr);
+						}
 				}
 				final commitMsg = tx.hasVersionedDirtyTables() ? 'bd: acquire merge slot ${slotId} for ${holder}' : "";
 				TxCommit(result, commitMsg);
 		};
 	}
 
+	/**
+		Releases the merge-slot bead inside `tx` and journals `"update"` when
+		`journalOn` is active and the row changed.
+
+		@param tx Active unit-of-work transaction.
+		@param holder Optional `--holder` verification identity.
+		@param actor Resolved actor for audit events.
+		@param nodeId Local node identity for `UpdateIssueRequest`.
+		@param yamlCustomStatuses Layered YAML custom status names.
+		@param yamlCustomTypes Layered YAML custom issue type names.
+		@param journalOn Whether `bd_events_journal` recording is active.
+		@return Commit outcome with canonical slot ID, or abort.
+	**/
 	static function releaseSlotInTx(tx:UnitOfWorkTx, holder:String, actor:String, nodeId:String, yamlCustomStatuses:Array<String>,
-			yamlCustomTypes:Array<String>):UnitOfWorkBodyOutcome<String> {
+			yamlCustomTypes:Array<String>, journalOn:Bool):UnitOfWorkBodyOutcome<String> {
 		final slotId = readSlotIdInTx(tx);
 		final slot = switch SqlIssueReader.readIssueInTx(tx.context, tx.readTxForQuery(), slotId, false) {
 			case Success(issue):
@@ -248,7 +352,12 @@ final class SqlMergeSlotOps {
 				switch SqlUpdateWriter.updateIssueInTx(tx, req, false) {
 					case TxAbort(kind, msg):
 						return TxAbort(kind, msg);
-					case TxCommit(_, _):
+					case TxCommit(updated, _):
+						if (journalOn && updated.changed) {
+							final jErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", slotId);
+							if (jErr != null)
+								return TxAbort(StorageError, jErr);
+						}
 				}
 				final commitMsg = tx.hasVersionedDirtyTables() ? 'bd: release merge slot ${slotId}' : "";
 				TxCommit(slotId, commitMsg);

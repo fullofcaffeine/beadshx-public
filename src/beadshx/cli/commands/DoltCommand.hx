@@ -5,6 +5,7 @@ import beadshx.cli.DoltView;
 import beadshx.cli.InitRunner;
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
+import beadshx.config.ConfigDrift.isFalsyBool;
 import beadshx.config.LayeredConfig;
 import beadshx.config.LayeredConfig.goQuote;
 import beadshx.diagnostic.Diagnostic.DiagnosticCause;
@@ -23,6 +24,7 @@ import beadshx.store.DoltRemoteStoreAccess;
 import beadshx.store.DoltRemoteStorePort.DoltPullOutcome;
 import beadshx.store.StoreResult;
 import beadshx.workspace.WorkspaceLocation;
+import haxe.Json;
 
 /**
 	Per-domain handler for `bd dolt` and its 9 Slice 1 subcommands:
@@ -149,7 +151,8 @@ final class DoltCommand implements CommandGroupSpec {
 
 		final config = LayeredConfig.forWorkspace(beadsDir);
 		final sharedServer = config.sharedServerMode();
-		final embedded = meta.doltMode != "server" && !meta.proxiedServer && !sharedServer;
+		final isServerMode = meta.doltMode == "server" || config.doltServerMode(meta.doltMode, meta.host);
+		final embedded = !isServerMode && !meta.proxiedServer && !sharedServer;
 		final localOnly = config.getBool("dolt.local-only");
 
 		if (embedded) {
@@ -166,22 +169,53 @@ final class DoltCommand implements CommandGroupSpec {
 			return 0;
 		}
 
-		// Server or proxied mode: perform read-only TCP reachability probe.
+		// Distinguish externally-managed servers from local bd-managed servers (`cmd/bd/dolt.go:1104-1204`).
+		final envHost = DoltRemoteRuntime.envValue("BEADS_DOLT_SERVER_HOST");
+		final effectiveHost = envHost != null && goTrimSpace(envHost) != "" ? goTrimSpace(envHost) : meta.host;
 		final showPort = DoltRemoteRuntime.resolveServerPort(beadsDir, meta.port, config.getString("dolt.port"));
-		final reachable = DoltRemoteRuntime.probeServerTcp(meta.host, showPort);
-		final extInput:DoltView.DoltExternalStatusInput = {
-			host: meta.host,
-			port: showPort,
-			user: meta.user,
-			database: meta.database,
-			tls: meta.tls,
-			running: reachable,
-			version: "",
-			errorMessage: reachable ? "" : 'cannot reach Dolt server at ${meta.host}:${showPort}'
+		final envAutoStart = DoltRemoteRuntime.envValue("BEADS_DOLT_AUTO_START");
+		final autoStartDisabled = (envAutoStart != null && isFalsyBool(envAutoStart)) || isFalsyBool(config.getString("dolt.auto-start"));
+		final useExternal = DoltRemoteRules.shouldUseExternalDoltStatus(isServerMode, effectiveHost, meta.proxiedServer, autoStartDisabled, sharedServer);
+
+		if (useExternal) {
+			final probe = DoltRemoteRuntime.probeServerMysqlStatus(effectiveHost, showPort, meta.user, meta.tls);
+			final extInput:DoltView.DoltExternalStatusInput = {
+				host: effectiveHost,
+				port: showPort,
+				user: meta.user,
+				database: meta.database,
+				tls: meta.tls,
+				running: probe.running,
+				version: probe.version,
+				errorMessage: probe.errorMessage
+			};
+			if (invocation.output == Json)
+				return ctx.writeRenderedJsonStdout(Success(DoltView.renderDoltStatusExternalJson(extInput)));
+			ctx.output.writeStdout(DoltView.renderDoltStatusExternalHuman(extInput));
+			return 0;
+		}
+
+		// Local bd-managed server mode: inspect PID file and confirm a real MySQL handshake.
+		final managedPid = DoltRemoteRuntime.probeLocalManagedServerPid(beadsDir);
+		final sqlRunning = managedPid > 0
+			&& showPort > 0
+			&& DoltRemoteRuntime.probeServerMysqlStatus(effectiveHost, showPort, meta.user, meta.tls).running;
+		final dataDir = DoltRemoteRuntime.joinPath(beadsDir, "dolt");
+		final localInput:DoltView.DoltLocalStatusInput = {
+			running: sqlRunning,
+			pid: sqlRunning ? managedPid : 0,
+			port: sqlRunning ? showPort : 0,
+			expectedPort: showPort,
+			dataDir: sqlRunning ? dataDir : "",
+			logPath: DoltRemoteRuntime.joinPath(beadsDir, "dolt-server.log"),
+			sharedServer: sharedServer,
+			debugMode: false,
+			debugProfileDir: "",
+			localOnly: localOnly
 		};
 		if (invocation.output == Json)
-			return ctx.writeRenderedJsonStdout(Success(DoltView.renderDoltStatusExternalJson(extInput)));
-		ctx.output.writeStdout(DoltView.renderDoltStatusExternalHuman(extInput));
+			return ctx.writeRenderedJsonStdout(Success(renderLocalStatusJson(localInput)));
+		ctx.output.writeStdout(DoltView.renderDoltStatusLocalHuman(localInput));
 		return 0;
 	}
 
@@ -239,7 +273,7 @@ final class DoltCommand implements CommandGroupSpec {
 
 		final config = LayeredConfig.forWorkspace(location.path);
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt commit", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt commit", false));
 
 		final databaseName = selectedDatabaseName(invocation, location);
 		var msg = invocation.doltReq.message;
@@ -288,7 +322,7 @@ final class DoltCommand implements CommandGroupSpec {
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(DoltView.DOLT_SERVER_ROUTE_UNAVAILABLE));
 
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt push", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt push", false));
 
 		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
@@ -375,7 +409,7 @@ final class DoltCommand implements CommandGroupSpec {
 		}
 
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt pull", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt pull", false));
 
 		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
@@ -438,8 +472,14 @@ final class DoltCommand implements CommandGroupSpec {
 		if (location.proxiedServer || ctx.opensServerStore(location))
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(DoltView.DOLT_SERVER_ROUTE_UNAVAILABLE));
 
-		if (ctx.strictReadonly(invocation, config))
+		if (ctx.strictReadonly(invocation, config)) {
+			if (invocation.output == Json) {
+				ctx.output.writeStderr(DoltView.renderDoltJsonError("operation 'dolt remote add' is not allowed in read-only mode", "remote_add_failed",
+					ctx.output.usesJsonEnvelope()));
+				return 1;
+			}
 			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt remote add", true));
+		}
 
 		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
@@ -506,8 +546,14 @@ final class DoltCommand implements CommandGroupSpec {
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(DoltView.DOLT_SERVER_ROUTE_UNAVAILABLE));
 
 		final config = LayeredConfig.forWorkspace(location.path);
-		if (ctx.strictReadonly(invocation, config))
+		if (ctx.strictReadonly(invocation, config)) {
+			if (invocation.output == Json) {
+				ctx.output.writeStderr(DoltView.renderDoltJsonError("operation 'dolt remote remove' is not allowed in read-only mode", "remote_remove_failed",
+					ctx.output.usesJsonEnvelope()));
+				return 1;
+			}
 			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("dolt remote remove", true));
+		}
 
 		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
@@ -585,6 +631,9 @@ final class DoltCommand implements CommandGroupSpec {
 			return runStderrErrorWithHint(ctx, invocation, UsageInvalidArguments, 'remote ${goQuote(name)} is not configured',
 				"Use 'bd dolt remote list' to see configured remotes.");
 		}
+		final urlErr = DoltRemoteRules.validateRemoteUrl(url);
+		if (urlErr != null)
+			return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage('invalid remote URL for ${goQuote(name)}: ${urlErr}')));
 
 		// 5. Refuse dirty working sets (`HasCommittablePending`) so uncommitted edits are never dropped.
 		switch DoltRemoteStoreAccess.hasCommittablePending(location.path, databaseName) {
@@ -609,6 +658,11 @@ final class DoltCommand implements CommandGroupSpec {
 			case ResetDataClassified(kind, filePath):
 				{kind: kind, filePath: filePath};
 		};
+		if (classified.kind == ResetDataFileStore && classified.filePath != null) {
+			final selfWipeErr = DoltRemoteRuntime.refuseResetTargetInsideBeadsDir(classified.filePath, location.path);
+			if (selfWipeErr != null)
+				return ctx.runFailure(invocation.output, handleError(UsageInvalidArguments, CauseMessage(selfWipeErr)));
+		}
 
 		// 7. Fail-closed confirmation unless `--yes`/`-y` is set.
 		if (!invocation.doltReq.yes) {
@@ -649,7 +703,7 @@ final class DoltCommand implements CommandGroupSpec {
 				}
 			case ResetDataFileStore:
 				final path = classified.filePath != null ? classified.filePath : "";
-				switch DoltRemoteRuntime.clearDoltFileStore(path) {
+				switch DoltRemoteRuntime.clearDoltFileStore(path, location.path) {
 					case Failure(err):
 						return ctx.runFailure(invocation.output, handleError(StorageOpenFailed, CauseMessage(err)));
 					case Success(_):
@@ -795,6 +849,18 @@ final class DoltCommand implements CommandGroupSpec {
 				return r.url;
 		}
 		return "";
+	}
+
+	/**
+		Renders local bd-managed `doltserver.State` JSON matching `cmd/bd/dolt.go:1127`
+		with keys sorted alphabetically for `writeRenderedJsonStdout`.
+
+		@param input Local server status values.
+		@return Indented JSON string with `schema_version: 1`.
+	**/
+	static function renderLocalStatusJson(input:DoltView.DoltLocalStatusInput):String {
+		return '{\n' + '  "data_dir": ${haxe.Json.stringify(input.dataDir)},\n' + '  "pid": ${input.pid},\n' + '  "port": ${input.port},\n'
+			+ '  "running": ${input.running ? "true" : "false"},\n' + '  "schema_version": 1\n' + '}\n';
 	}
 
 	static function selectedDatabaseName(invocation:Invocation, location:WorkspaceLocation):String {

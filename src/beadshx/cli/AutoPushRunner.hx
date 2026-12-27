@@ -44,13 +44,15 @@ final class AutoPushRunner {
 
 	/**
 		Runs the post-run Dolt auto-push pipeline for a command that is not
-		classified as read-only (`!isReadOnlyCommand(cmd)`).
+		classified as read-only (`!isReadOnlyCommand(cmd)`), honoring
+		`--sandbox`, `dolt.local-only`, `no-push` (`BD_NO_PUSH`),
+		`dolt.auto-push`, and configured `"origin"` presence in `dolt_remotes`.
 
 		Never throws or alters the CLI exit code.
 
 		@param beadsDir Active `.beads` workspace directory (may be `""` when no store opened).
 		@param databaseName Selected database name (empty uses workspace default).
-		@param hasOpenStore Whether an embedded writable store was opened for this command.
+		@param hasOpenStore Whether a mutating embedded store invocation ran for this command.
 		@param sandboxActive Whether `--sandbox` mode is active in command context.
 		@param config Workspace-bound (or startup) `LayeredConfig`.
 		@param quiet Whether `--quiet` is active.
@@ -60,10 +62,11 @@ final class AutoPushRunner {
 	**/
 	public static function maybeRun(beadsDir:String, databaseName:String, hasOpenStore:Bool, sandboxActive:Bool, config:LayeredConfig, quiet:Bool,
 			jsonOutput:Bool, writeStderr:String->Void, debugLog:String->Void):Void {
-		// Step 1: Opt-in and safety guards (`sandbox`, `dolt.local-only`, `dolt.auto-push`).
-		final guard = AutoPushRules.evaluateGuard(sandboxActive, config.getBool("dolt.local-only"), config.getBool("dolt.auto-push"));
+		// Step 1: Opt-in and safety guards (`sandbox`, `dolt.local-only`, `no-push`, `dolt.auto-push`).
+		final guard = AutoPushRules.evaluateGuard(sandboxActive, config.getBool("dolt.local-only"), config.getBool("dolt.auto-push"),
+			config.getBool("no-push"));
 		switch guard {
-			case GuardSkipSandbox | GuardSkipLocalOnly:
+			case GuardSkipSandbox | GuardSkipLocalOnly | GuardSkipNoPush:
 				final msg = AutoPushRules.guardDebugMessage(guard);
 				if (msg != null)
 					debugLog(msg);
@@ -104,7 +107,20 @@ final class AutoPushRunner {
 				}
 			}
 
-			// Step 5: Change detection via `SELECT HASHOF('HEAD')`.
+			// Step 5: Skip cleanly when "origin" is absent from `dolt_remotes` (no warning, no state write).
+			final hasOrigin = switch DoltRemoteStoreAccess.listRemotes(beadsDir, databaseName) {
+				case Failure(err):
+					debugLog('dolt auto-push: failed to list remotes: ${err}\n');
+					return;
+				case Success(remotes):
+					AutoPushRules.hasNamedRemote(remotes, AutoPushRules.DEFAULT_REMOTE);
+			};
+			if (!hasOrigin) {
+				debugLog('dolt auto-push: skipped (no ${AutoPushRules.DEFAULT_REMOTE} remote configured)\n');
+				return;
+			}
+
+			// Step 6: Change detection via `SELECT HASHOF('HEAD')`.
 			final currentCommit = switch DoltRemoteStoreAccess.currentCommit(beadsDir, databaseName, false) {
 				case Failure(err):
 					debugLog('dolt auto-push: failed to get current commit: ${err}\n');

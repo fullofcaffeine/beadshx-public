@@ -6,6 +6,10 @@ import beadshx.cli.Invocation;
 	Dispatches registered per-domain `CommandGroupSpec` handlers before falling
 	back to legacy `Application` command switches (Wave 0 Cut 1 / `beadshx-m10.2`).
 
+	Invariant: every `Command` variant MUST be handled by at most one entry in
+	`GROUPS` (for example, `MaintenanceCommand` owns `Command.Admin` /
+	`AdminCleanup` / `AdminCompact`, while `ResetCommand` owns `AdminReset`).
+
 	Future domain lanes (M10 workflow, M11 setup/hooks, M12 schema/doctor) add
 	their own `src/beadshx/cli/commands/<Group>Command.hx` file and register one
 	entry in `GROUPS` without editing `Application.hx` command bodies.

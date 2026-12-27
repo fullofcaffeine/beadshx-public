@@ -23,6 +23,7 @@ import beadshx.store.MaintenanceRules.GcPhaseSummary;
 import beadshx.store.MaintenanceRuntime;
 import beadshx.store.MaintenanceStoreAccess;
 import beadshx.store.MaintenanceStorePort.MaintenanceSweepRequest;
+import beadshx.store.SqlDeleteWriter;
 import beadshx.store.StoreResult;
 import beadshx.workspace.WorkspaceLocation;
 import haxe.Int64;
@@ -140,7 +141,7 @@ final class MaintenanceCommand implements CommandGroupSpec {
 			cutoffMs: cutoffMs,
 			yamlCustomStatuses: ctx.yamlCustomStatuses(config),
 			commitNow: ctx.shouldAutoCommitEmbedded(invocation, config),
-			eventsJournalEnabled: config.getBool("events-journal")
+			eventsJournalEnabled: SqlDeleteWriter.isEventsJournalEnabled(location.path)
 		};
 
 		final result = switch MaintenanceStoreAccess.sweep(location.path, databaseName, sweepRequest) {
@@ -345,7 +346,8 @@ final class MaintenanceCommand implements CommandGroupSpec {
 						"Use --force to confirm or --dry-run to preview."));
 			} else {
 				final ids = [for (c in closedIssues) c.id];
-				final deleteOutcome = switch MaintenanceStoreAccess.deleteIssuesForGc(location.path, databaseName, ids, config.getBool("events-journal")) {
+				final deleteOutcome = switch MaintenanceStoreAccess.deleteIssuesForGc(location.path, databaseName, ids,
+					SqlDeleteWriter.isEventsJournalEnabled(location.path)) {
 					case Failure(message):
 						return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(message));
 					case Success(res):
@@ -353,7 +355,8 @@ final class MaintenanceCommand implements CommandGroupSpec {
 				};
 				for (warning in deleteOutcome.warnings)
 					ctx.output.writeStderr('Warning: ${warning}\n');
-				didWrite = true;
+				if (deleteOutcome.deleted > 0)
+					didWrite = true;
 				if (human)
 					ctx.output.writeStdout('  Deleted ${deleteOutcome.deleted} issue(s)\n');
 				phases.push({name: "Decay", skipped: false, detail: '${deleteOutcome.deleted} issues deleted'});
@@ -472,9 +475,24 @@ final class MaintenanceCommand implements CommandGroupSpec {
 		return ctx.runFailure(invocation.output, ctx.unavailableInBuild(ADMIN_CLEANUP_ROUTE_UNAVAILABLE));
 	}
 
-	/** Executes `bd admin compact` (`--dolt` locally, upstream refusals, and explicit Slice 2 fail-closed guard). */
+	/**
+		Executes `bd admin compact` (`--dolt` locally, upstream refusals, and
+		explicit Slice 2 fail-closed guards).
+
+		Rejects combining `--dolt` with semantic/stats modes (`--stats`,
+		`--analyze`, `--apply`, `--auto`) and enforces both embedded-mode and
+		strict `--readonly` refusals before any non-dry-run Dolt GC runs.
+
+		@param ctx Confined runtime services provided by `Application`.
+		@param invocation Parsed CLI invocation.
+		@param location Resolved workspace location.
+		@return Process exit status (`0` on success, `1` on error or refusal).
+	**/
 	function runAdminCompact(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
 		final req = invocation.maintenance;
+		if (req.dolt && (req.stats || req.analyze || req.apply || req.auto)) {
+			return ctx.runFailure(Human, handleError(UsageInvalidArguments, CauseMessage("cannot combine --dolt with --stats, --analyze, --apply, or --auto")));
+		}
 		if (location.proxiedServer) {
 			if (req.dolt)
 				return ctx.runFailure(invocation.output, ctx.unavailableInBuild(ADMIN_COMPACT_DOLT_PROXIED_UNAVAILABLE));
@@ -482,18 +500,22 @@ final class MaintenanceCommand implements CommandGroupSpec {
 		}
 
 		ctx.checkStoreSchema();
-		if (!req.stats && !req.analyze && !req.dryRun && !ctx.opensServerStore(location))
+		final isMutating = req.dolt ? !req.dryRun : (!req.stats && !req.analyze && !req.dryRun);
+		if (isMutating && !ctx.opensServerStore(location))
 			return ctx.runFailure(Human, handleError(UsageInvalidArguments, CauseMessage("'bd admin compact' is not yet supported in embedded mode")));
 
 		final config = LayeredConfig.forWorkspace(location.path);
-		if (!req.stats && !req.analyze && !req.dryRun && ctx.strictReadonly(invocation, config))
+		if (isMutating && ctx.strictReadonly(invocation, config))
 			return ctx.runFailure(Human, ctx.readOnlyRefusal("compact", true));
 
 		if (req.stats)
 			return ctx.runFailure(invocation.output, ctx.unavailableInBuild(ADMIN_COMPACT_SEMANTIC_UNAVAILABLE));
 
-		if (req.dolt)
+		if (req.dolt) {
+			if (!req.dryRun && ctx.strictReadonly(invocation, config))
+				return ctx.runFailure(Human, ctx.readOnlyRefusal("compact", true));
 			return runAdminCompactDolt(ctx, invocation, location.path, req.dryRun);
+		}
 
 		var activeModes = 0;
 		if (req.analyze)

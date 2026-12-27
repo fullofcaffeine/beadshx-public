@@ -194,9 +194,10 @@ clone_b_right="$fixture_root/clone-b-right"
 cp -R "$left_ws" "$clone_b_left"
 cp -R "$right_ws" "$clone_b_right"
 
-# Clone A updates title, pushes; Clone B updates same issue title concurrently (different timestamp), pulls with --strategy theirs.
+# Clone A updates title, pushes; wait 1s so Clone B's update always gets a distinct `updated_at` second on both fast and slow runs.
 (cd "$left_ws" && "$upstream_bin" --actor alice update dr-1 --title "From clone A" >/dev/null && "$upstream_bin" dolt push >/dev/null)
 (cd "$right_ws" && "$bdhx_bin" --actor alice update dr-1 --title "From clone A" >/dev/null && "$bdhx_bin" dolt push >/dev/null)
+sleep 1
 
 (cd "$clone_b_left" && "$upstream_bin" --actor bob update dr-1 --notes "Local note B" >/dev/null)
 (cd "$clone_b_right" && "$bdhx_bin" --actor bob update dr-1 --notes "Local note B" >/dev/null)

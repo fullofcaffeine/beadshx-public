@@ -46,14 +46,20 @@ final class VcRules {
 		Validates a Dolt commit hash or branch ref before interpolating it into
 		`dolt_diff('<from>', '<to>', 'issues')` (`internal/storage/issueops/as_of.go:19-30`).
 
-		Accepts non-empty strings up to 128 characters matching `^[a-zA-Z0-9_./-]+$`.
-		Returns `null` when valid, or upstream's exact error message when invalid.
+		Accepts non-empty strings up to 128 characters matching `^[a-zA-Z0-9_./-]+$`
+		and rejects leading `-` so refs can never be parsed as Dolt CLI flags.
+		Returns `null` when valid, or an error message when invalid.
+
+		@param ref Commit hash, branch name, or Dolt ref to validate.
+		@return `null` when valid, or an error message when invalid.
 	**/
 	public static function validateRef(ref:String):Null<String> {
 		if (ref == "")
 			return "ref cannot be empty";
 		if (ref.length > MAX_REF_LEN)
 			return "ref too long";
+		if (StringTools.startsWith(ref, "-"))
+			return "ref must not start with a dash";
 		for (i in 0...ref.length) {
 			final c = ref.charCodeAt(i);
 			if (!isValidRefChar(c))

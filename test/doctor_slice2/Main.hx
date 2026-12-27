@@ -40,6 +40,7 @@ class Main {
 		validateViewContracts();
 		deepValidationViewContracts();
 		fullDoctorAndAgentViewContracts();
+		stealthPrefixAndServerInvariantContracts();
 		Sys.println('doctor_slice2 Haxe contracts: PASS (${checks} assertions)');
 	}
 
@@ -605,6 +606,99 @@ class Main {
 		equal(okAgent.summary, "All 1 checks passed. No issues found.");
 		assertTrue(DoctorServerView.renderAgentDiagnosticsHuman(okAgent).indexOf("All checks passed. No action needed.\n") >= 0, "all-ok agent human");
 		assertTrue(DoctorServerView.renderAgentResultJson(okAgent, true).indexOf('"diagnostics": null') >= 0, "empty agent diagnostics null");
+	}
+
+	static function stealthPrefixAndServerInvariantContracts():Void {
+		// 1. Stealth Project Gitignore / `.git/info/exclude` parity (`[P1-6 #2]`).
+		final fullExclude = ".dolt/\n*.db\n.beads-credential-key\n.beads/proxieddb/\n*.gate.lock*\n";
+		final stealthOk = DoctorRules.evaluateStealthProjectExclude(fullExclude, null);
+		equal(stealthOk.name, "Project Gitignore");
+		equal(stealthOk.status, "ok");
+		equal(stealthOk.message, "Dolt and credential files excluded via .git/info/exclude (stealth)");
+
+		final stealthMissing = DoctorRules.evaluateStealthProjectExclude(".dolt/\n*.db\n", null);
+		equal(stealthMissing.status, "warning");
+		assertTrue(stealthMissing.message.indexOf(".git/info/exclude missing") >= 0, "stealth missing message");
+		assertTrue(stealthMissing.detail.indexOf(".beads-credential-key") >= 0, "stealth missing detail lists patterns");
+
+		final leakedGitignore = "# Beads / Dolt files (added by bd init)\n.dolt/\n";
+		final stealthLeaked = DoctorRules.evaluateStealthProjectExclude(fullExclude, leakedGitignore);
+		equal(stealthLeaked.status, "warning");
+		assertTrue(stealthLeaked.message.indexOf("exposed in the tracked .gitignore") >= 0, "stealth leaked message");
+		assertTrue(stealthLeaked.detail.indexOf("bd doctor --fix") >= 0, "stealth leaked detail");
+
+		final stealthBoth = DoctorRules.evaluateStealthProjectExclude(".dolt/\n", leakedGitignore);
+		equal(stealthBoth.status, "warning");
+		assertTrue(stealthBoth.detail.indexOf("; ") >= 0, "stealth both missing and leaked joins details");
+
+		// 2. Wildcard-safe child-parent prefix matching with `_` and `%` IDs (`[P3-1]`).
+		final pred = DoctorRules.childParentPrefixSqlPredicate("d.issue_id", "d.depends_on_id");
+		equal(pred, "LEFT(d.issue_id, CHAR_LENGTH(d.depends_on_id) + 1) = CONCAT(d.depends_on_id, '.')");
+		assertTrue(pred.indexOf("LIKE") < 0, "prefix SQL predicate must not use LIKE");
+
+		assertTrue(DoctorRules.isChildOfParentId("proj_a.1", "proj_a"), "literal underscore prefix matches");
+		assertTrue(!DoctorRules.isChildOfParentId("projXa.1", "proj_a"), "underscore does not act as single-char wildcard");
+		assertTrue(DoctorRules.isChildOfParentId("proj%1.2", "proj%1"), "literal percent prefix matches");
+		assertTrue(!DoctorRules.isChildOfParentId("projXXX1.2", "proj%1"), "percent does not act as multi-char wildcard");
+		assertTrue(!DoctorRules.isChildOfParentId("proj_a", "proj_a"), "equal ID is not its own child");
+		assertTrue(!DoctorRules.isChildOfParentId("proj_a.1", ""), "empty parent ID never matches");
+
+		// 3. Fresh clone server evaluation (`[P1-6 #2]`).
+		final fcOk = DoctorRules.evaluateFreshCloneServer(true, true, "beads", "127.0.0.1", 3307, "", "");
+		equal(fcOk.status, "ok");
+		equal(fcOk.message, "Database exists on server");
+
+		final fcMissing = DoctorRules.evaluateFreshCloneServer(false, true, "beads_app", "127.0.0.1", 3307, "", "");
+		equal(fcMissing.status, "warning");
+		assertTrue(fcMissing.message.indexOf('database "beads_app" not found') >= 0, "fresh clone missing db message");
+		equal(fcMissing.fix, "bd bootstrap");
+
+		final fcMissingRemote = DoctorRules.evaluateFreshCloneServer(false, true, "beads_app", "127.0.0.1", 3307, "origin", "");
+		equal(fcMissingRemote.status, "warning");
+		assertTrue(fcMissingRemote.message.indexOf("sync.remote is configured (origin)") >= 0, "fresh clone mentions sync.remote");
+
+		final fcUnreach = DoctorRules.evaluateFreshCloneServer(false, false, "beads_app", "127.0.0.1", 3307, "", "connection refused");
+		equal(fcUnreach.status, "warning");
+		assertTrue(fcUnreach.message.indexOf("Dolt server unreachable") >= 0, "fresh clone unreachable message");
+		assertTrue(fcUnreach.detail.indexOf("connection refused") >= 0, "fresh clone unreachable includes error");
+
+		// 4. Repo fingerprint & project identity (`[P1-6 #2]`).
+		final fpOk = DoctorRules.classifyRepoFingerprint("0123456789abcdef", "0123456789abcdef", true);
+		equal(fpOk.status, "ok");
+		equal(fpOk.message, "Verified (01234567)");
+
+		final fpMismatchOrigin = DoctorRules.classifyRepoFingerprint("0123456789abcdef", "fedcba9876543210", true);
+		equal(fpMismatchOrigin.status, "error");
+		equal(fpMismatchOrigin.message, "Database belongs to different repository");
+
+		final fpMismatchNoOrigin = DoctorRules.classifyRepoFingerprint("0123456789abcdef", "fedcba9876543210", false);
+		equal(fpMismatchNoOrigin.status, "warning");
+		assertTrue(fpMismatchNoOrigin.message.indexOf("no origin remote") >= 0, "path-hash mismatch without origin is warning");
+
+		final pidOk = DoctorRules.classifyProjectIdentity("proj-123", "proj-123");
+		equal(pidOk.status, "ok");
+		equal(pidOk.message, "project_id: proj-123");
+
+		final pidMismatch = DoctorRules.classifyProjectIdentity("proj-123", "proj-999");
+		equal(pidMismatch.status, "error");
+		assertTrue(pidMismatch.message.indexOf("Project ID mismatch") >= 0, "project id mismatch is error");
+
+		final pidMissing = DoctorRules.classifyProjectIdentity("", "proj-999");
+		equal(pidMissing.status, "warning");
+		assertTrue(pidMissing.message.indexOf("metadata.json") >= 0, "missing local project id reported");
+
+		// 5. Dolt database config & hook migration markers (`[P1-6 #2]`).
+		equal(DoctorRules.evaluateDoltDatabaseConfig("beads_app", "server", true).status, "ok");
+		equal(DoctorRules.evaluateDoltDatabaseConfig("bad;db", "server", false).status, "error");
+		equal(DoctorRules.evaluateDoltDatabaseConfig("beads", "bogus", true).status, "error");
+
+		equal(DoctorRules.classifyHookMigrationMarkers("#!/bin/sh\n# BEGIN BEADS INTEGRATION\n# END BEADS INTEGRATION\n"), "valid");
+		equal(DoctorRules.classifyHookMigrationMarkers("#!/bin/sh\n# END BEADS INTEGRATION\n# BEGIN BEADS INTEGRATION\n"), "broken");
+		equal(DoctorRules.classifyHookMigrationMarkers("#!/bin/sh\n# BEGIN BEADS INTEGRATION\n"), "broken");
+		equal(DoctorRules.classifyHookMigrationMarkers("#!/bin/sh\necho hi\n"), "none");
+		assertTrue(DoctorRules.isLegacyBdHookContent("# bd-shim v2\n"), "bd-shim is legacy");
+		assertTrue(DoctorRules.isLegacyBdHookContent("# bd-hooks-version: 0.49.0\n"), "bd-hooks-version is legacy");
+		assertTrue(!DoctorRules.isLegacyBdHookContent("#!/bin/sh\necho custom\n"), "custom script is not legacy");
 	}
 
 	static function mkCheck(name:String, status:String, message:String, fix:String):DoctorCheck {

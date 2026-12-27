@@ -93,10 +93,13 @@ final class VcCommand implements CommandGroupSpec {
 
 		final config = LayeredConfig.forWorkspace(location.path);
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("branch", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("branch", false));
 
 		ctx.checkStoreSchema();
 		final branchName = invocation.vcReq.branchName;
+		final branchErr = VcRules.validateBranchName(branchName);
+		if (branchErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to create branch: ${branchErr}'));
 		return switch DoltRemoteStoreAccess.createBranch(location.path, databaseName, branchName, false) {
 			case Failure(err):
 				ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to create branch: ${err}'));
@@ -195,7 +198,7 @@ final class VcCommand implements CommandGroupSpec {
 
 		final config = LayeredConfig.forWorkspace(location.path);
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("vc commit", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("vc commit", false));
 
 		var message = invocation.vcReq.message;
 		if (invocation.vcReq.stdinFlag) {
@@ -258,11 +261,14 @@ final class VcCommand implements CommandGroupSpec {
 
 		final config = LayeredConfig.forWorkspace(location.path);
 		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("vc merge", true));
+			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("vc merge", false));
 
 		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
 		final branchName = invocation.vcReq.mergeBranch;
+		final branchErr = VcRules.validateBranchName(branchName);
+		if (branchErr != null)
+			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to merge branch: ${branchErr}'));
 		final strategy = invocation.vcReq.strategy;
 
 		if (strategy != "") {

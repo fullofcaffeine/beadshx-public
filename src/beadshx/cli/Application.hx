@@ -983,7 +983,7 @@ final class Application {
 				if (debugLogging && gitHook)
 					debugLog("auto-export: skipping — running as git hook\n");
 				final sandboxActive = invocation.sandbox && !invocation.helpCommand && usesStore(invocation.command) && !storeSkipped;
-				final hasOpenStore = location != null && canAutoBackup && !serverMode;
+				final hasOpenStore = location != null && canAutoBackup && !serverMode && !isReadOnlyInvocation(invocation);
 				AutoPushRunner.maybeRun(location != null ? location.path : "", databaseName, hasOpenStore, sandboxActive, config, invocation.quiet,
 					invocation.output == Json, text -> output.writeStderr(text), text -> debugLog(text));
 			}
@@ -994,22 +994,29 @@ final class Application {
 
 	/**
 		Reports whether `invocation` is a non-mutating preview invocation
-		(`create --dry-run`, `import --dry-run`, or `admin reset` without `--force`)
-		that must never run post-run auto-backup or events-journal pruning.
+		(`--dry-run` on mutating commands, `admin reset` without `--force`, or
+		`admin compact --stats`/`--analyze` without `--dolt`) that must never
+		run post-run auto-backup, auto-push, or events-journal pruning.
+
+		@param invocation Parsed CLI invocation.
+		@return `true` when `invocation` is a non-mutating preview.
 	**/
 	static function isPreviewInvocation(invocation:Invocation):Bool {
-		return switch invocation.command {
-			case Create: invocation.create.dryRun;
-			case Import: invocation.importReq.dryRun;
-			case AdminReset: !invocation.resetForce;
-			case RulesCompact: invocation.rulesReq.dryRun;
-			case Delete: invocation.deleteReq.dryRun;
-			case EpicCloseEligible: invocation.epicReq.dryRun;
-			case RenamePrefix: invocation.renamePrefix.dryRun;
-			case Duplicates: invocation.duplicates.dryRun;
-			case Purge | Prune | Compact | Gc | AdminCleanup | AdminCompact: invocation.maintenance.dryRun;
-			case _: false;
-		};
+		return AutoPushRules.isPreviewCommandInvocation(AutoPushRules.classifyInvocation(invocation));
+	}
+
+	/**
+		Reports whether `invocation` performs no database mutation across every
+		`Command` variant and flag-dependent mode (e.g. bare `branch`, `orphans`
+		without `--fix`, `doctor` without `--fix`/`--clean`/`--output`,
+		`admin compact --stats`/`--analyze`/`--dry-run`, `merge-slot check`,
+		`vc status`, `diff`, `status`, etc.).
+
+		@param invocation Parsed CLI invocation.
+		@return `true` when the invocation is read-only / non-mutating.
+	**/
+	static function isReadOnlyInvocation(invocation:Invocation):Bool {
+		return AutoPushRules.isReadOnlyCommandInvocation(AutoPushRules.classifyInvocation(invocation));
 	}
 
 	/**
@@ -10122,7 +10129,8 @@ final class Application {
 		final opened = store.openIssueQuery(location.path, serverStore, selectedDatabaseName(invocation, location), location.proxiedServer, invocation.global);
 		finishStoreOpen(opened.match(Success(_)));
 		switch opened {
-			case Success(_) if (!serverStore && !location.proxiedServer && !invocation.global && invocation.command != VcCommit):
+			case Success(_)
+				if (!serverStore && !location.proxiedServer && !invocation.global && invocation.command != VcCommit && invocation.command != DoltCommit):
 				uncheckedStore = {beadsDir: location.path, databaseName: selectedDatabaseName(invocation, location)};
 			case Success(_) | Failure(_):
 		}

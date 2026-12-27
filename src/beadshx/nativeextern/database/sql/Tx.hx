@@ -26,4 +26,9 @@ extern class Tx {
 	@:go.tupleReturn
 	@:go.name("QueryContext")
 	public function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
+
+	/** Lossless query errors with typed `go.NativeAny` bind arguments (no `Dynamic`). */
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	public function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
 }

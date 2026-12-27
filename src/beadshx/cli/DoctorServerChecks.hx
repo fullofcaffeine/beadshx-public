@@ -1,11 +1,13 @@
 package beadshx.cli;
 
 import beadshx.cli.DoctorRules.DoctorCheck;
+import beadshx.cli.DoctorRunner.BoundedFileRead;
 import beadshx.cli.DoctorServerView.DeepValidationResult;
 import beadshx.cli.DoctorServerView.DoctorDiagnosticResult;
 import beadshx.cli.DoctorServerView.ServerHealthResult;
 import beadshx.cli.DoctorServerView.ValidateCheckEntry;
 import beadshx.cli.Invocation.DoctorInvocation;
+import beadshx.config.ConfigProbes;
 import beadshx.config.ConfigShow.readLegacyConfigFields;
 import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.config.LayeredConfig;
@@ -42,6 +44,7 @@ import beadshx.store.ServerSessionRules.mysqlTlsConfig;
 import beadshx.store.SqlCustomConfigReader;
 import beadshx.store.SqlCycleReader;
 import beadshx.store.StoreResult;
+import beadshx.workspace.RedirectSource;
 import beadshx.workspace.WorkspaceConfigFile.doltBackend;
 import beadshx.workspace.WorkspaceConfigFile.doltServerMode;
 
@@ -522,16 +525,21 @@ final class DoctorServerChecks {
 		(`runDiagnostics`, `cmd/bd/doctor.go:440-1004`), applying
 		`doctor.suppress.<slug>` warning filters before returning.
 
+		Skips `.doctor-test-write-*` disk write probes when `readonlyMode` or
+		`req.dryRun` is active.
+
 		@param absPath Absolute target workspace path.
 		@param req Parsed `bd doctor` invocation flags.
 		@param skipNetwork Whether network update checks are disabled (`--json` or non-TTY).
+		@param readonlyMode Whether strict read-only mode (`--readonly` or `readonly: true`) is active.
 		@return Complete `DoctorDiagnosticResult`.
 	**/
-	public static function runFullDiagnostics(absPath:String, req:DoctorInvocation, skipNetwork:Bool):DoctorDiagnosticResult {
+	public static function runFullDiagnostics(absPath:String, req:DoctorInvocation, skipNetwork:Bool, readonlyMode:Bool = false):DoctorDiagnosticResult {
 		final cliVersion = InfoChanges.currentVersion;
 		final checks = new Array<DoctorCheck>();
 		var overallOk = true;
 		final beadsDir = DoctorRunner.resolveBeadsDirForRepo(absPath);
+		final skipWriteProbe = readonlyMode || req.dryRun;
 
 		var orchestrator = req.orchestrator;
 		if (!orchestrator && OsPkg.stat(FilepathPkg.join(beadsDir, "routes.jsonl")).value2 == null)
@@ -559,7 +567,13 @@ final class DoctorServerChecks {
 			};
 		}
 
-		// 3. Metadata Config (GH#2478)
+		final metaFields:Null<Map<String, String>> = switch readMetadataFields(beadsDir) {
+			case MetadataFields(decoded): decoded;
+			case MetadataFieldsLegacyOnly: readLegacyConfigFields(beadsDir);
+			case _: null;
+		};
+
+		// 3. Metadata Config (GH#2478) & Database Config
 		final metaPath = FilepathPkg.join(beadsDir, "metadata.json");
 		if (OsPkg.stat(metaPath).value2 != null) {
 			checks.push({
@@ -582,10 +596,19 @@ final class DoctorServerChecks {
 			});
 		}
 
+		final dbConfigCheck = checkDatabaseConfig(beadsDir, metaFields);
+		checks.push(dbConfigCheck);
+		if (dbConfigCheck.status == DoctorRules.STATUS_WARNING || dbConfigCheck.status == DoctorRules.STATUS_ERROR)
+			overallOk = false;
+
 		// 4. Shared ServerSession for all DB-backed checks (GH#2636)
 		final suppressed = new Map<String, Bool>();
 		switch ServerSession.open(beadsDir, false) {
 			case ServerSessionUnavailable(openErr, _):
+				final freshClone = checkFreshClone(beadsDir, metaFields, false, "", 0, openErr);
+				checks.push(freshClone);
+				if (freshClone.status == DoctorRules.STATUS_WARNING || freshClone.status == DoctorRules.STATUS_ERROR)
+					overallOk = false;
 				checks.push({
 					name: "Database",
 					status: DoctorRules.STATUS_ERROR,
@@ -604,6 +627,14 @@ final class DoctorServerChecks {
 					category: DoctorServerView.CATEGORY_CORE
 				});
 				checks.push({
+					name: "Repo Fingerprint",
+					status: DoctorRules.STATUS_OK,
+					message: "N/A (no database)",
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_CORE
+				});
+				checks.push({
 					name: "Database Integrity",
 					status: DoctorRules.STATUS_OK,
 					message: "N/A (no database)",
@@ -611,6 +642,10 @@ final class DoctorServerChecks {
 					fix: "",
 					category: DoctorServerView.CATEGORY_CORE
 				});
+				final projNoStore = checkProjectIdentityNoStore(metaFields);
+				checks.push(projNoStore);
+				if (projNoStore.status == DoctorRules.STATUS_WARNING || projNoStore.status == DoctorRules.STATUS_ERROR)
+					overallOk = false;
 				checks.push({
 					name: "Dolt Connection",
 					status: DoctorRules.STATUS_ERROR,
@@ -619,12 +654,21 @@ final class DoctorServerChecks {
 					fix: "Ensure dolt sql-server is running, or check server host/port configuration",
 					category: DoctorServerView.CATEGORY_CORE
 				});
-				checks.push(checkPermissions(beadsDir, false));
+				final permFail = checkPermissions(beadsDir, false, skipWriteProbe);
+				checks.push(permFail);
+				if (permFail.status == DoctorRules.STATUS_ERROR)
+					overallOk = false;
 			case ServerSessionOpened(session, resolved):
+				final freshClone = checkFreshClone(beadsDir, metaFields, true, resolved.host, resolved.port, "");
+				checks.push(freshClone);
+				if (freshClone.status == DoctorRules.STATUS_WARNING || freshClone.status == DoctorRules.STATUS_ERROR)
+					overallOk = false;
 				final readRes = session.read(ContextPkg.background(), (ctx, tx) -> {
 					final dbVer = checkDatabaseVersionTx(ctx, tx, cliVersion);
 					final schema = checkSchemaCompatTx(ctx, tx);
+					final fingerprint = checkRepoFingerprintTx(ctx, tx, absPath);
 					final integrity = checkDatabaseIntegrityTx(ctx, tx);
+					final projectId = checkProjectIdentityTx(ctx, tx, metaFields);
 					final doltConn:DoctorCheck = {
 						name: "Dolt Connection",
 						status: DoctorRules.STATUS_OK,
@@ -663,7 +707,9 @@ final class DoctorServerChecks {
 						dbChecks: [
 							dbVer,
 							schema,
+							fingerprint,
 							integrity,
+							projectId,
 							doltConn,
 							doltIssues,
 							cycles,
@@ -685,13 +731,14 @@ final class DoctorServerChecks {
 						for (c in bundle.dbChecks) {
 							checks.push(c);
 							if (c.status == DoctorRules.STATUS_ERROR
-								|| (c.name == "Dependency Cycles" && c.status == DoctorRules.STATUS_WARNING))
+								|| (c.name == "Dependency Cycles" && c.status == DoctorRules.STATUS_WARNING)
+								|| (c.name == "Project Identity" && c.status == DoctorRules.STATUS_WARNING))
 								overallOk = false;
 						}
 						final parsedSupp = DoctorFixRules.extractSuppressedSlugs(bundle.configMap);
 						for (k => v in parsedSupp)
 							suppressed.set(k, v);
-						final perm = checkPermissions(beadsDir, true);
+						final perm = checkPermissions(beadsDir, true, skipWriteProbe);
 						checks.push(perm);
 						if (perm.status == DoctorRules.STATUS_ERROR) overallOk = false;
 					case ServerReadNotStarted(errMsg, _):
@@ -723,16 +770,36 @@ final class DoctorServerChecks {
 		if (lockCheck.status == DoctorRules.STATUS_WARNING || lockCheck.status == DoctorRules.STATUS_ERROR)
 			overallOk = false;
 
-		// 7. Gitignore & Project Gitignore & Redirect/Last-Touched Tracking
+		// 7. Gitignore, Project Gitignore (stealth-aware), Redirect & Last-Touched checks
 		checks.push(checkBeadsGitignore(beadsDir));
 		checks.push(checkProjectGitignore(absPath));
 		checks.push(checkGitUntrackedRuntimeFile(absPath, FilepathPkg.join(absPath, ".beads", "redirect"), "Redirect Tracking", "redirect"));
+		final redirectValidCheck = checkRedirectTargetValid(absPath);
+		checks.push(redirectValidCheck);
+		if (redirectValidCheck.status == DoctorRules.STATUS_ERROR)
+			overallOk = false;
 		checks.push(checkGitUntrackedRuntimeFile(absPath, FilepathPkg.join(absPath, ".beads", "last-touched"), "Last-Touched Tracking", "last-touched"));
 
-		// 8. Classic Artifacts summary
+		// 8. Pending Migrations (managed git hooks & markers)
+		final migrationsCheck = checkPendingMigrations(absPath);
+		checks.push(migrationsCheck);
+		if (migrationsCheck.status == DoctorRules.STATUS_ERROR)
+			overallOk = false;
+
+		// 9. Classic Artifacts summary
 		checks.push(checkClassicArtifactsSummary(absPath));
 
-		// 9. GH#1095 warning suppression (`doctor.suppress.<slug> = true`)
+		// 10. Honest scope notice for optional ecosystem checks outside this build
+		checks.push({
+			name: "Check Coverage",
+			status: DoctorRules.STATUS_OK,
+			message: "Core, data, git, and integrity checks evaluated (ecosystem checks for Claude/Cursor/federation/btrfs are not implemented in this build)",
+			detail: "",
+			fix: "",
+			category: DoctorServerView.CATEGORY_MAINTENANCE
+		});
+
+		// 11. GH#1095 warning suppression (`doctor.suppress.<slug> = true`)
 		final filtered = DoctorFixRules.applySuppressedWarnings(checks, suppressed, overallOk);
 		return {
 			path: absPath,
@@ -1427,8 +1494,9 @@ final class DoctorServerChecks {
 	}
 
 	static function checkChildParentDependenciesTx(ctx:Context, tx:Tx):DoctorCheck {
+		final prefixPred = DoctorRules.childParentPrefixSqlPredicate("d.issue_id", "d.depends_on_id");
 		final sql = 'SELECT d.issue_id, d.depends_on_id FROM (${dependencyUnionSql()}) d '
-			+ 'WHERE d.issue_id LIKE CONCAT(d.depends_on_id, \'.%\') '
+			+ 'WHERE ${prefixPred} '
 			+ 'AND d.type IN (\'blocks\', \'conditional-blocks\', \'waits-for\')';
 		final q = tx.queryNativeContext(ctx, sql);
 		if (q.error != null) {
@@ -1826,13 +1894,13 @@ final class DoctorServerChecks {
 
 		final broken = new Array<String>();
 		final ph = [for (_ in molIds) "?"].join(",");
-		final args:Array<Dynamic> = [for (id in molIds) (id : Dynamic)];
+		final args:Array<go.NativeAny> = [for (id in molIds) go.NativeAny.ofString(id)];
 		final brokenSql = 'SELECT d.depends_on_id, COUNT(*) AS orphan_count FROM (${dependencyUnionSql()}) d '
 			+ 'WHERE d.depends_on_id IN (${ph}) AND d.type = \'parent-child\' '
 			+ 'AND NOT EXISTS (SELECT 1 FROM issues WHERE id = d.issue_id) '
 			+ 'AND NOT EXISTS (SELECT 1 FROM wisps WHERE id = d.issue_id) '
 			+ 'GROUP BY d.depends_on_id';
-		final bq = tx.queryNativeContext(ctx, brokenSql, ...args);
+		final bq = tx.queryAnyContext(ctx, brokenSql, ...args);
 		if (bq.error == null) {
 			while (bq.rows.next()) {
 				final mid = go.NativePointer.of("");
@@ -2121,7 +2189,69 @@ final class DoctorServerChecks {
 			+ 'OR (${alias}.is_blocked = 1 AND (${alias}.status = \'closed\' OR ${alias}.status = \'pinned\' OR NOT (${disj})))';
 	}
 
-	static function checkPermissions(beadsDir:String, storeAccessible:Bool):DoctorCheck {
+	/**
+		Checks `.beads/` permissions without touching disk when `skipWriteProbe`
+		(`--readonly` or `--dry-run`) is active (`cmd/bd/doctor/installation.go:95-158`).
+	**/
+	static function checkPermissions(beadsDir:String, storeAccessible:Bool, skipWriteProbe:Bool = false):DoctorCheck {
+		if (skipWriteProbe) {
+			final lstat = OsPkg.lstat(beadsDir);
+			var info = lstat.value1;
+			if (lstat.value2 != null || info == null) {
+				return {
+					name: "Permissions",
+					status: DoctorRules.STATUS_ERROR,
+					message: ".beads/ directory is not writable",
+					detail: lstat.value2 != null ? lstat.value2.text() : "",
+					fix: "Run 'bd doctor --fix' to fix permissions",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			}
+			if (info.mode().isSymlink()) {
+				final st = OsPkg.stat(beadsDir);
+				if (st.value2 != null || st.value1 == null) {
+					return {
+						name: "Permissions",
+						status: DoctorRules.STATUS_ERROR,
+						message: ".beads/ directory is not writable",
+						detail: st.value2 != null ? st.value2.text() : "",
+						fix: "Run 'bd doctor --fix' to fix permissions",
+						category: DoctorServerView.CATEGORY_CORE
+					};
+				}
+				info = st.value1;
+			}
+			final permText = info.mode().perm().toString();
+			if (!info.isDir() || !DoctorRules.hasOwnerReadWriteExecPerm(permText)) {
+				return {
+					name: "Permissions",
+					status: DoctorRules.STATUS_ERROR,
+					message: ".beads/ directory is not writable",
+					detail: 'mode ${permText} (write probe skipped in read-only/dry-run mode)',
+					fix: "Run 'bd doctor --fix' to fix permissions",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			}
+			if (!storeAccessible) {
+				return {
+					name: "Permissions",
+					status: DoctorRules.STATUS_ERROR,
+					message: "Unable to verify Dolt server-backed database permissions",
+					detail: "Write probe skipped in read-only/dry-run mode",
+					fix: "Check 'bd dolt status' for server availability, then re-run 'bd doctor'",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			}
+			return {
+				name: "Permissions",
+				status: DoctorRules.STATUS_OK,
+				message: "All permissions OK",
+				detail: "Write probe skipped in read-only/dry-run mode",
+				fix: "",
+				category: DoctorServerView.CATEGORY_CORE
+			};
+		}
+
 		final created = OsPkg.createTemp(beadsDir, ".doctor-test-write-*");
 		var probeOk = false;
 		if (created.value2 == null && created.value1 != null) {
@@ -2159,6 +2289,505 @@ final class DoctorServerChecks {
 			detail: "",
 			fix: "",
 			category: DoctorServerView.CATEGORY_CORE
+		};
+	}
+
+	/** Checks `Fresh Clone` state for JSONL-bearing workspaces without a local/server DB (`cmd/bd/doctor/legacy.go:435-552`). */
+	static function checkFreshClone(beadsDir:String, metaFields:Null<Map<String, String>>, dbOpened:Bool, openHost:String, openPort:Int,
+			openErr:String):DoctorCheck {
+		var jsonlPath = "";
+		var jsonlName = "";
+		for (candidate in ["issues.jsonl", "beads.jsonl"]) {
+			final p = FilepathPkg.join(beadsDir, candidate);
+			final st = OsPkg.lstat(p);
+			if (st.value2 == null && st.value1 != null && !st.value1.mode().isSymlink() && st.value1.mode().isRegular()) {
+				jsonlPath = p;
+				jsonlName = candidate;
+				break;
+			}
+		}
+		if (jsonlPath == "") {
+			return {
+				name: "Fresh Clone",
+				status: DoctorRules.STATUS_OK,
+				message: "N/A (no JSONL file)",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_CORE
+			};
+		}
+
+		final fields = metaFields != null ? metaFields : new Map<String, String>();
+		if (doltBackend(fields)) {
+			final localDolt = ConfigProbes.doltDirectory(beadsDir, fields);
+			final doltStat = OsPkg.stat(localDolt);
+			if (doltStat.value2 == null && doltStat.value1 != null && doltStat.value1.isDir()) {
+				return {
+					name: "Fresh Clone",
+					status: DoctorRules.STATUS_OK,
+					message: "Database exists",
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			}
+			final cfg = LayeredConfig.forWorkspace(beadsDir);
+			if (doltServerMode(fields, cfg) || cfg.sharedServerMode()) {
+				var database = environmentValue("BEADS_DOLT_SERVER_DATABASE");
+				if (database == "")
+					database = mapField(fields, "dolt_database");
+				if (database == "")
+					database = DEFAULT_DATABASE;
+				var syncRemote = cfg.getString("sync.remote");
+				if (syncRemote == "")
+					syncRemote = cfg.getString("sync.git-remote");
+				if (dbOpened)
+					return DoctorRules.evaluateFreshCloneServer(true, true, database, openHost, openPort, syncRemote, "");
+				final host = resolveServerHost(environmentValue("BEADS_DOLT_SERVER_HOST"), mapField(fields, "dolt_server_host"), cfg.getString("dolt.host"));
+				final warnings = new Array<String>();
+				final port = ServerOpen.resolveDefaultPort(beadsDir, fields, cfg, warnings).port;
+				if (port == 0)
+					return DoctorRules.evaluateFreshCloneServer(false, false, database, host, port, syncRemote, openErr);
+				var user = environmentValue("BEADS_DOLT_SERVER_USER");
+				if (user == "")
+					user = mapField(fields, "dolt_server_user");
+				if (user == "")
+					user = DEFAULT_SERVER_USER;
+				var password = environmentValue("BEADS_DOLT_PASSWORD");
+				if (password == "")
+					password = readCredentialsPasswordForHostPort(host, port);
+				final tlsEnv = environmentValue("BEADS_DOLT_SERVER_TLS");
+				final tls = tlsEnv != "" ? (tlsEnv == "1" || tlsEnv.toLowerCase() == "true") : mapField(fields, "dolt_server_tls") == "true";
+				final probe = probeDatabaseExistsOnServer(host, port, user, password, database, tls);
+				return DoctorRules.evaluateFreshCloneServer(probe.exists, probe.reachable, database, host, port, syncRemote, probe.error);
+			}
+		}
+
+		final issueCount = countJsonlIssueLines(jsonlPath);
+		if (issueCount == 0) {
+			return {
+				name: "Fresh Clone",
+				status: DoctorRules.STATUS_OK,
+				message: 'JSONL exists but is empty (${jsonlName})',
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_CORE
+			};
+		}
+		return {
+			name: "Fresh Clone",
+			status: DoctorRules.STATUS_WARNING,
+			message: 'Fresh clone detected (${issueCount} issues in ${jsonlName}, no database)',
+			detail: "This appears to be a freshly cloned repository.\n" + "  The JSONL file contains issues but no local database exists.\n" +
+			"  Run 'bd bootstrap' as the safe entry point for recovering existing state.",
+			fix: "Run 'bd bootstrap' to recover the existing database and import tracked issues",
+			category: DoctorServerView.CATEGORY_CORE
+		};
+	}
+
+	/** Probes a Dolt SQL server via `SHOW DATABASES` without selecting a database (`checkFreshCloneDB`). */
+	static function probeDatabaseExistsOnServer(host:String, port:Int, user:String, password:String, database:String,
+			tls:Bool):{exists:Bool, reachable:Bool, error:String} {
+		final opened = openRawMysqlDB(host, port, user, password, "", tls);
+		if (opened.db == null)
+			return {exists: false, reachable: false, error: opened.error != null ? opened.error : "failed to open connection"};
+		final db = opened.db;
+		final timed = ContextPkg.withTimeout(ContextPkg.background(), TimePkg.parseDuration("5s").value1);
+		final pingErr = db.pingContext(timed.context);
+		if (pingErr != null) {
+			timed.cancel();
+			db.close();
+			return {exists: false, reachable: false, error: pingErr.message};
+		}
+		final begun = db.beginTx(timed.context, new TxOptions());
+		if (begun.value2 != null) {
+			timed.cancel();
+			db.close();
+			return {exists: false, reachable: true, error: begun.value2.message};
+		}
+		final tx = begun.value1;
+		final q = tx.queryContext(timed.context, "SHOW DATABASES");
+		if (q.value2 != null) {
+			tx.rollback();
+			timed.cancel();
+			db.close();
+			return {exists: false, reachable: true, error: q.value2.toString()};
+		}
+		var found = false;
+		while (q.value1.next()) {
+			final name = new NullString();
+			if (q.value1.scan(name) == null && name.valid && name.string == database) {
+				found = true;
+				break;
+			}
+		}
+		q.value1.close();
+		tx.rollback();
+		timed.cancel();
+		db.close();
+		return {exists: found, reachable: true, error: ""};
+	}
+
+	/** Counts non-empty JSON objects with an `"id"` field in a bounded JSONL file. */
+	static function countJsonlIssueLines(jsonlPath:String):Int {
+		return switch DoctorRunner.readBoundedRegularFile(jsonlPath) {
+			case BoundedFileContent(text):
+				var count = 0;
+				for (raw in text.split("\n")) {
+					final trimmed = goTrimSpace(raw);
+					if (trimmed != "" && trimmed.indexOf('"id"') >= 0)
+						count++;
+				}
+				count;
+			case BoundedFileMissing | BoundedFileError(_):
+				0;
+		};
+	}
+
+	/** Validates `metadata.json` database configuration (`cmd/bd/doctor/legacy.go:369-430`). */
+	static function checkDatabaseConfig(beadsDir:String, metaFields:Null<Map<String, String>>):DoctorCheck {
+		if (metaFields == null) {
+			return {
+				name: "Database Config",
+				status: DoctorRules.STATUS_OK,
+				message: "Using default configuration",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_DATA
+			};
+		}
+		if (doltBackend(metaFields)) {
+			final doltDb = mapField(metaFields, "dolt_database");
+			final doltMode = mapField(metaFields, "dolt_mode");
+			final validDb = doltDb == "" || DoctorFixRules.isValidSqlIdentifier(doltDb) || DoctorFixRules.isHyphenatedLegacyDbName(doltDb);
+			return DoctorRules.evaluateDoltDatabaseConfig(doltDb, doltMode, validDb);
+		}
+		final dbName = mapField(metaFields, "database");
+		if (dbName != "") {
+			final dbPath = FilepathPkg.isAbs(dbName) ? dbName : FilepathPkg.join(beadsDir, dbName);
+			if (OsPkg.stat(dbPath).value2 != null) {
+				final otherDbs = new Array<String>();
+				final rd = OsPkg.readDir(beadsDir);
+				if (rd.value2 == null) {
+					for (i in 0...rd.value1.length) {
+						final entry = rd.value1[i];
+						if (!entry.isDir() && StringTools.endsWith(entry.name(), ".db"))
+							otherDbs.push(entry.name());
+					}
+				}
+				if (otherDbs.length > 0) {
+					return {
+						name: "Database Config",
+						status: DoctorRules.STATUS_WARNING,
+						message: "Configuration mismatch detected",
+						detail: 'Configured database \'${dbName}\' not found, but found: ${otherDbs.join(", ")}',
+						fix: "Run 'bd doctor --fix' to auto-detect and fix mismatches",
+						category: DoctorServerView.CATEGORY_DATA
+					};
+				}
+			}
+		}
+		return {
+			name: "Database Config",
+			status: DoctorRules.STATUS_OK,
+			message: "Configuration matches existing files",
+			detail: "",
+			fix: "",
+			category: DoctorServerView.CATEGORY_DATA
+		};
+	}
+
+	/** Validates database `metadata.repo_id` against the target repository fingerprint (`cmd/bd/doctor/integrity.go:593-671`). */
+	static function checkRepoFingerprintTx(ctx:Context, tx:Tx, absPath:String):DoctorCheck {
+		return switch SqlCustomConfigReader.readMetadata(ctx, tx, "repo_id") {
+			case Failure(err):
+				{
+					name: "Repo Fingerprint",
+					status: DoctorRules.STATUS_WARNING,
+					message: "Unable to read repo fingerprint",
+					detail: err,
+					fix: "",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			case Success(storedRepoId):
+				if (storedRepoId == "") {
+					{
+						name: "Repo Fingerprint",
+						status: DoctorRules.STATUS_WARNING,
+						message: "Missing repo fingerprint metadata",
+						detail: "Storage: Dolt",
+						fix: "Run 'bd doctor --fix' to repair metadata",
+						category: DoctorServerView.CATEGORY_CORE
+					};
+				} else if (!InitRunner.isGitRepo(absPath)) {
+					{
+						name: "Repo Fingerprint",
+						status: DoctorRules.STATUS_OK,
+						message: "N/A (not a git repository)",
+						detail: "",
+						fix: "",
+						category: DoctorServerView.CATEGORY_CORE
+					};
+				} else {
+					final currentRepoId = InitRunner.computeRepoId(absPath);
+					if (currentRepoId == "") {
+						{
+							name: "Repo Fingerprint",
+							status: DoctorRules.STATUS_WARNING,
+							message: "Unable to compute current repo ID",
+							detail: "",
+							fix: "",
+							category: DoctorServerView.CATEGORY_CORE
+						};
+					} else {
+						final hasOrigin = InitRunner.gitOriginGetUrl(absPath) != "";
+						DoctorRules.classifyRepoFingerprint(storedRepoId, currentRepoId, hasOrigin);
+					}
+				}
+		};
+	}
+
+	/** Checks `metadata.json` `project_id` vs database `_project_id` (`cmd/bd/doctor/database.go:369-462`). */
+	static function checkProjectIdentityTx(ctx:Context, tx:Tx, metaFields:Null<Map<String, String>>):DoctorCheck {
+		if (metaFields == null) {
+			return {
+				name: "Project Identity",
+				status: DoctorRules.STATUS_OK,
+				message: "N/A (no metadata.json)",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_DATA
+			};
+		}
+		final localId = mapField(metaFields, "project_id");
+		final dbId = switch SqlCustomConfigReader.readMetadata(ctx, tx, "_project_id") {
+			case Success(val): val;
+			case Failure(_): "";
+		};
+		return DoctorRules.classifyProjectIdentity(localId, dbId);
+	}
+
+	/** Reports `Project Identity` status from `metadata.json` alone when the database could not be opened. */
+	static function checkProjectIdentityNoStore(metaFields:Null<Map<String, String>>):DoctorCheck {
+		if (metaFields == null) {
+			return {
+				name: "Project Identity",
+				status: DoctorRules.STATUS_OK,
+				message: "N/A (no metadata.json)",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_DATA
+			};
+		}
+		if (mapField(metaFields, "project_id") == "") {
+			return {
+				name: "Project Identity",
+				status: DoctorRules.STATUS_WARNING,
+				message: "Missing project_id in metadata.json (unable to check database)",
+				detail: "",
+				fix: "Run 'bd doctor --fix' to generate and backfill project identity",
+				category: DoctorServerView.CATEGORY_DATA
+			};
+		}
+		return {
+			name: "Project Identity",
+			status: DoctorRules.STATUS_OK,
+			message: "metadata.json has project_id (unable to verify database)",
+			detail: "",
+			fix: "",
+			category: DoctorServerView.CATEGORY_DATA
+		};
+	}
+
+	/** Validates `<absPath>/.beads/redirect` target existence and database presence (`cmd/bd/doctor/gitignore.go:393-499`). */
+	static function checkRedirectTargetValid(absPath:String):DoctorCheck {
+		final redirectPath = FilepathPkg.join(absPath, ".beads", "redirect");
+		final content = switch DoctorRunner.readBoundedRegularFile(redirectPath) {
+			case BoundedFileMissing:
+				return {
+					name: "Redirect Target Valid",
+					status: DoctorRules.STATUS_OK,
+					message: "No redirect configured",
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			case BoundedFileError(err):
+				return {
+					name: "Redirect Target Valid",
+					status: DoctorRules.STATUS_WARNING,
+					message: "Cannot read redirect file",
+					detail: err,
+					fix: "",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			case BoundedFileContent(text):
+				text;
+		};
+		final target = DoctorRules.parseRedirectTargetLine(content);
+		if (target == "") {
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_WARNING,
+				message: "Redirect file is empty",
+				detail: "",
+				fix: "Remove the empty redirect file or add a valid path",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		final joined = FilepathPkg.isAbs(target) ? FilepathPkg.clean(target) : FilepathPkg.clean(FilepathPkg.join(absPath, target));
+		final absRes = FilepathPkg.abs(joined);
+		final resolvedTarget = absRes.value2 == null ? absRes.value1 : joined;
+
+		final stat = OsPkg.stat(resolvedTarget);
+		if (stat.value2 != null) {
+			if (OsPkg.isNotExist(stat.value2)) {
+				return {
+					name: "Redirect Target Valid",
+					status: DoctorRules.STATUS_ERROR,
+					message: "Redirect target does not exist",
+					detail: 'Target: ${resolvedTarget}',
+					fix: "Fix the redirect path or create the target directory",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			}
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_WARNING,
+				message: "Cannot access redirect target",
+				detail: stat.value2.text(),
+				fix: "",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		final info = stat.value1;
+		if (info == null || !info.isDir()) {
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_ERROR,
+				message: "Redirect target is not a directory",
+				detail: 'Target: ${resolvedTarget}',
+				fix: "",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		switch DoctorRunner.readBoundedRegularFile(FilepathPkg.join(resolvedTarget, "metadata.json")) {
+			case BoundedFileContent(metaText):
+				if (metaText.indexOf('"backend"') >= 0 && metaText.indexOf('"dolt"') >= 0) {
+					return {
+						name: "Redirect Target Valid",
+						status: DoctorRules.STATUS_OK,
+						message: 'Redirect target valid (dolt backend): ${resolvedTarget}',
+						detail: "",
+						fix: "",
+						category: DoctorServerView.CATEGORY_GIT
+					};
+				}
+			case BoundedFileMissing | BoundedFileError(_):
+		}
+		final doltStat = OsPkg.stat(FilepathPkg.join(resolvedTarget, "dolt"));
+		if (doltStat.value2 == null && doltStat.value1 != null && doltStat.value1.isDir()) {
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_OK,
+				message: 'Redirect target valid (dolt directory): ${resolvedTarget}',
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		final embStat = OsPkg.stat(FilepathPkg.join(resolvedTarget, "embeddeddolt"));
+		if (embStat.value2 == null && embStat.value1 != null && embStat.value1.isDir()) {
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_OK,
+				message: 'Redirect target valid (embedded dolt directory): ${resolvedTarget}',
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		if (RedirectSource.hasDatabaseFile(resolvedTarget)) {
+			return {
+				name: "Redirect Target Valid",
+				status: DoctorRules.STATUS_OK,
+				message: 'Redirect target valid (legacy): ${resolvedTarget}',
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_GIT
+			};
+		}
+		return {
+			name: "Redirect Target Valid",
+			status: DoctorRules.STATUS_WARNING,
+			message: "Redirect target has no beads database",
+			detail: 'Target: ${resolvedTarget} (no dolt directory or .db file found)',
+			fix: "Run 'bd init' in the target directory or check redirect path",
+			category: DoctorServerView.CATEGORY_GIT
+		};
+	}
+
+	/** Checks managed git hooks for broken BEGIN/END markers or pending legacy migrations (`cmd/bd/doctor/migration.go`). */
+	static function checkPendingMigrations(absPath:String):DoctorCheck {
+		final hooksDir = GitHooksRunner.resolveHooksDir(absPath);
+		if (hooksDir == null) {
+			return {
+				name: "Pending Migrations",
+				status: DoctorRules.STATUS_OK,
+				message: "None required",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_MAINTENANCE
+			};
+		}
+		final managedHooks = ["pre-commit", "post-merge", "pre-push", "post-checkout", "prepare-commit-msg"];
+		var needsMigrationCount = 0;
+		var brokenMarkerCount = 0;
+		for (hookName in managedHooks) {
+			final hookPath = FilepathPkg.join(hooksDir, hookName);
+			final hasOld = OsPkg.lstat(hookPath + ".old").value2 == null;
+			final hasBackup = OsPkg.lstat(hookPath + ".backup").value2 == null;
+			switch DoctorRunner.readBoundedRegularFile(hookPath) {
+				case BoundedFileContent(text):
+					final markerState = DoctorRules.classifyHookMigrationMarkers(text);
+					if (markerState == "broken") {
+						needsMigrationCount++;
+						brokenMarkerCount++;
+					} else if (markerState != "valid") {
+						if (DoctorRules.isLegacyBdHookContent(text) || hasOld || hasBackup)
+							needsMigrationCount++;
+					}
+				case BoundedFileMissing:
+					if (hasOld || hasBackup)
+						needsMigrationCount++;
+				case BoundedFileError(_):
+			}
+		}
+		if (needsMigrationCount == 0) {
+			return {
+				name: "Pending Migrations",
+				status: DoctorRules.STATUS_OK,
+				message: "None required",
+				detail: "",
+				fix: "",
+				category: DoctorServerView.CATEGORY_MAINTENANCE
+			};
+		}
+		var desc = 'Git hook migration needed for ${needsMigrationCount} hook(s)';
+		var status = DoctorRules.STATUS_WARNING;
+		var priorityTag = " [recommended]";
+		if (brokenMarkerCount > 0) {
+			desc = '${desc} (${brokenMarkerCount} with broken markers)';
+			status = DoctorRules.STATUS_ERROR;
+			priorityTag = " [critical]";
+		}
+		return {
+			name: "Pending Migrations",
+			status: status,
+			message: "1 available",
+			detail: '• hooks: ${desc}${priorityTag}',
+			fix: "bd doctor --fix",
+			category: DoctorServerView.CATEGORY_MAINTENANCE
 		};
 	}
 
@@ -2204,18 +2833,29 @@ final class DoctorServerChecks {
 	}
 
 	static function checkBeadsGitignore(beadsDir:String):DoctorCheck {
-		final read = OsPkg.readFile(FilepathPkg.join(beadsDir, ".gitignore"));
-		if (read.value2 != null) {
-			return {
-				name: "Gitignore",
-				status: DoctorRules.STATUS_WARNING,
-				message: ".beads/.gitignore not found",
-				detail: "",
-				fix: "Run: bd init (safe to re-run) or bd doctor --fix",
-				category: DoctorServerView.CATEGORY_GIT
-			};
-		}
-		final missing = DoctorFixRules.missingBeadsGitignorePatterns(BytesPkg.newBuffer(read.value1).stringValue());
+		final content = switch DoctorRunner.readBoundedRegularFile(FilepathPkg.join(beadsDir, ".gitignore")) {
+			case BoundedFileMissing:
+				return {
+					name: "Gitignore",
+					status: DoctorRules.STATUS_WARNING,
+					message: ".beads/.gitignore not found",
+					detail: "",
+					fix: "Run: bd init (safe to re-run) or bd doctor --fix",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			case BoundedFileError(err):
+				return {
+					name: "Gitignore",
+					status: DoctorRules.STATUS_WARNING,
+					message: 'Cannot read .beads/.gitignore: ${err}',
+					detail: "",
+					fix: "Run: bd init (safe to re-run) or bd doctor --fix",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			case BoundedFileContent(text):
+				text;
+		};
+		final missing = DoctorFixRules.missingBeadsGitignorePatterns(content);
 		if (missing.length > 0) {
 			return {
 				name: "Gitignore",
@@ -2236,11 +2876,39 @@ final class DoctorServerChecks {
 		};
 	}
 
+	/**
+		Checks project-root `.gitignore` (or `<git-common-dir>/info/exclude` for
+		stealth/`no-git-ops` repos), matching `cmd/bd/doctor.go:813-818` and
+		`cmd/bd/init_stealth.go:248-300`.
+	**/
 	static function checkProjectGitignore(absPath:String):DoctorCheck {
+		if (DoctorRunner.isStealthRepo(absPath)) {
+			final excludePath = DoctorRunner.resolveGitExcludePath(absPath);
+			if (excludePath == null) {
+				return {
+					name: "Project Gitignore",
+					status: DoctorRules.STATUS_OK,
+					message: "N/A (not a git repository)",
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			}
+			final excludeContent = switch DoctorRunner.readBoundedRegularFile(excludePath) {
+				case BoundedFileContent(text): text;
+				case BoundedFileMissing | BoundedFileError(_): "";
+			};
+			var trackedContent:Null<String> = null;
+			switch DoctorRunner.readBoundedRegularFile(FilepathPkg.join(absPath, ".gitignore")) {
+				case BoundedFileContent(text):
+					trackedContent = text;
+				case BoundedFileMissing | BoundedFileError(_):
+			}
+			return DoctorRules.evaluateStealthProjectExclude(excludeContent, trackedContent);
+		}
 		final path = FilepathPkg.join(absPath, ".gitignore");
-		final read = OsPkg.readFile(path);
-		if (read.value2 != null) {
-			if (OsPkg.isNotExist(read.value2)) {
+		final content = switch DoctorRunner.readBoundedRegularFile(path) {
+			case BoundedFileMissing:
 				return {
 					name: "Project Gitignore",
 					status: DoctorRules.STATUS_WARNING,
@@ -2249,17 +2917,19 @@ final class DoctorServerChecks {
 					fix: "Run: bd init (safe to re-run) or bd doctor --fix",
 					category: DoctorServerView.CATEGORY_GIT
 				};
-			}
-			return {
-				name: "Project Gitignore",
-				status: DoctorRules.STATUS_WARNING,
-				message: 'Cannot read project .gitignore: ${read.value2.text()}',
-				detail: "",
-				fix: "",
-				category: DoctorServerView.CATEGORY_GIT
-			};
-		}
-		final missing = DoctorFixRules.missingProjectGitignorePatterns(BytesPkg.newBuffer(read.value1).stringValue());
+			case BoundedFileError(err):
+				return {
+					name: "Project Gitignore",
+					status: DoctorRules.STATUS_WARNING,
+					message: 'Cannot read project .gitignore: ${err}',
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_GIT
+				};
+			case BoundedFileContent(text):
+				text;
+		};
+		final missing = DoctorFixRules.missingProjectGitignorePatterns(content);
 		if (missing.length > 0) {
 			return {
 				name: "Project Gitignore",
@@ -2291,7 +2961,7 @@ final class DoctorServerChecks {
 				category: DoctorServerView.CATEGORY_GIT
 			};
 		}
-		final cmd = ExecPkg.command("git", "ls-files", filePath);
+		final cmd = ExecPkg.command("git", "ls-files", "--", filePath);
 		cmd.dir = absPath;
 		final out = cmd.output();
 		if (out.value2 != null) {
@@ -2402,9 +3072,11 @@ final class DoctorServerChecks {
 		}
 		if (credPath == "")
 			return "";
-		final read = OsPkg.readFile(credPath);
-		if (read.value2 != null)
-			return "";
-		return parseCredentialsPassword(BytesPkg.newBuffer(read.value1).stringValue(), '${host}:${port}');
+		return switch DoctorRunner.readBoundedRegularFile(credPath) {
+			case BoundedFileContent(text):
+				parseCredentialsPassword(text, '${host}:${port}');
+			case BoundedFileMissing | BoundedFileError(_):
+				"";
+		};
 	}
 }

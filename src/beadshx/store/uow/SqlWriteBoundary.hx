@@ -142,6 +142,14 @@ extern class WriteConn {
 	@:go.name("QueryContext")
 	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
 
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
+
 	@:go.name("Close")
 	private function closeNative():go.NativeError;
 }
@@ -192,6 +200,14 @@ extern class WriteDB {
 	@:go.tupleReturn
 	@:go.name("QueryContext")
 	private function queryNativeContext(context:Context, query:String, arguments:haxe.Rest<Dynamic>):NativeTxQueryResult;
+
+	@:go.tupleReturn
+	@:go.name("ExecContext")
+	private function execAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):WriteExecResult;
+
+	@:go.tupleReturn
+	@:go.name("QueryContext")
+	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
 
 	@:go.name("Close")
 	private function closeNative():go.NativeError;

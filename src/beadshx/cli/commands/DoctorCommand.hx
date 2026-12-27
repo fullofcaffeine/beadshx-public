@@ -89,8 +89,13 @@ final class DoctorCommand implements CommandGroupSpec {
 				return ctx.runFailure(Human, handleError(StorageConfigUnreadable, CauseMessage(message)));
 		}
 
-		// 3. Detect storage mode & route (`doctor.go:221-298`).
-		final storageMode = DoctorRunner.detectStorageMode(invocation.directory, invocation.databasePath);
+		// 3. Scope Invocation to explicit positional `[path]` when no explicit `--db` overrides it (`[P0-2]`),
+		//    then detect storage mode & route (`doctor.go:221-298`).
+		final effectiveInvocation = DoctorRules.shouldScopeInvocationToTargetPath(req.pathArg, invocation.databasePath,
+			invocation.databaseFlag) ? scopeInvocationToDirectory(invocation, absPath) : invocation;
+		final workspaceConfig = DoctorRunner.loadWorkspaceConfig(absPath, effectiveInvocation.directory);
+		final readonlyMode = ctx.strictReadonly(effectiveInvocation, workspaceConfig);
+		final storageMode = DoctorRunner.detectStorageMode(effectiveInvocation.directory, effectiveInvocation.databasePath, absPath);
 		final orchestratorRoot = req.fix && DoctorRunner.isOrchestratorRoot(absPath);
 		final route = DoctorRules.resolveExecutionRoute({
 			proxiedServer: storageMode.proxiedServer,
@@ -116,7 +121,7 @@ final class DoctorCommand implements CommandGroupSpec {
 					"Run the orchestrator's doctor command from workspace root, or run 'bd doctor --fix' inside a specific project clone", jsonMode, envelope));
 				1;
 			case ExecCheckHealth:
-				runCheckHealth(ctx, invocation, absPath, storageMode.embeddedMode);
+				runCheckHealth(ctx, effectiveInvocation, absPath, storageMode.embeddedMode);
 			case ExecEmbeddedUnsupported(commandLabel):
 				emitEmbeddedUnsupported(ctx, commandLabel, jsonMode || req.agent, envelope);
 				0;
@@ -128,21 +133,22 @@ final class DoctorCommand implements CommandGroupSpec {
 				ctx.runFailure(Human,
 					handleError(UsageInvalidFlagValue, CauseMessage('invalid migration phase ${DoctorRules.goQuotePure(phase)} (use \'pre\' or \'post\')')));
 			case ExecServerUnavailable(featureLabel):
-				ctx.runFailure(invocation.output, ctx.unavailableInBuild('${featureLabel} is not available yet for server-mode workspaces in this build'));
+				ctx.runFailure(effectiveInvocation.output,
+					ctx.unavailableInBuild('${featureLabel} is not available yet for server-mode workspaces in this build'));
 			case ExecArtifacts(clean, yes):
-				runArtifactsCheck(ctx, invocation, absPath, clean, yes);
+				runArtifactsCheck(ctx, effectiveInvocation, absPath, clean, yes, readonlyMode);
 			case ExecConventions:
-				runConventionsCheck(ctx, invocation, absPath);
+				runConventionsCheck(ctx, effectiveInvocation, absPath);
 			case ExecPollution(clean, yes):
-				runPollutionCheck(ctx, invocation, clean, yes);
+				runPollutionCheck(ctx, effectiveInvocation, absPath, clean, yes, readonlyMode);
 			case ExecValidate:
-				runValidateCheck(ctx, invocation, absPath);
+				runValidateCheck(ctx, effectiveInvocation, absPath, readonlyMode);
 			case ExecDeep:
-				runDeepValidation(ctx, invocation, absPath);
+				runDeepValidation(ctx, effectiveInvocation, absPath);
 			case ExecServerHealth:
-				runServerHealth(ctx, invocation, absPath);
+				runServerHealth(ctx, effectiveInvocation, absPath);
 			case ExecFullDiagnostics:
-				runFullDiagnostics(ctx, invocation, absPath);
+				runFullDiagnostics(ctx, effectiveInvocation, absPath, readonlyMode);
 		};
 	}
 
@@ -170,7 +176,7 @@ final class DoctorCommand implements CommandGroupSpec {
 			if (extras.versionIssue != "")
 				issues.push(extras.versionIssue);
 		}
-		final hookIssue = DoctorRunner.checkHooksQuick(invocation.directory, InfoChanges.currentVersion);
+		final hookIssue = DoctorRunner.checkHooksQuick(absPath, InfoChanges.currentVersion);
 		if (hookIssue != "")
 			issues.push(hookIssue);
 		if (issues.length == 0)
@@ -182,8 +188,13 @@ final class DoctorCommand implements CommandGroupSpec {
 	/**
 		Executes `bd doctor --check=artifacts [--clean] [--yes]`
 		(`cmd/bd/doctor_artifacts.go:14-130`, `cmd/bd/doctor/fix/artifacts.go`).
+
+		Enforces `--readonly` before mutating when `clean` is requested without `--dry-run`.
 	**/
-	function runArtifactsCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool):Int {
+	function runArtifactsCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool, readonlyMode:Bool):Int {
+		if (clean && !invocation.doctorReq.dryRun && readonlyMode)
+			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
+
 		var report = switch DoctorRunner.scanForArtifacts(absPath) {
 			case Failure(message):
 				return ctx.runFailure(Human, handleError(StorageReadFailed, CauseMessage('scanning artifacts: ${message}')));
@@ -242,7 +253,7 @@ final class DoctorCommand implements CommandGroupSpec {
 		by lazily opening the read-only issue query session (`cmd/bd/doctor_conventions.go`).
 	**/
 	function runConventionsCheck(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
-		if (DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
+		if (invocation.databasePath == "" && DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
 			return ctx.runFailure(Human,
 				handleError(NotFoundWorkspace, CauseMessage("no beads database found.\nHint: run 'bd init' to create a database in the current directory")));
 		}
@@ -352,13 +363,16 @@ final class DoctorCommand implements CommandGroupSpec {
 		Executes `bd doctor --check=pollution [--clean] [--yes]`
 		(`cmd/bd/doctor_pollution.go:16-142`, `cmd/bd/detect_pollution.go`).
 
-		Preserves upstream's JSON quirk: `--json` returns immediately BEFORE
-		cleaning even when `--clean` is passed. In human mode with `--clean`,
-		prompts `[y/N]` unless `--yes`, backs up detected issues to
-		`.beads/pollution-backup.jsonl`, and deletes via `EmbeddedWriteAccess.runTx`.
+		Enforces `--readonly` before mutating when `clean` is requested without
+		`--dry-run`, scopes workspace discovery to `invocation` (already bound to
+		`absPath` when positional `[path]` was provided), writes the backup file
+		inside `location.path`, and delegates deletion to `SqlDeleteWriter.deleteInTx`.
 	**/
-	function runPollutionCheck(ctx:CommandContext, invocation:Invocation, clean:Bool, yes:Bool):Int {
-		if (DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
+	function runPollutionCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool, readonlyMode:Bool):Int {
+		if (clean && !invocation.doctorReq.dryRun && readonlyMode)
+			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
+
+		if (invocation.databasePath == "" && DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
 			return ctx.runFailure(Human,
 				handleError(NotFoundWorkspace, CauseMessage("no beads database found.\nHint: run 'bd init' to create a database in the current directory")));
 		}
@@ -417,8 +431,12 @@ final class DoctorCommand implements CommandGroupSpec {
 				}
 			}
 
+			final cfg = LayeredConfig.forWorkspace(location.path);
+			if (!invocation.doctorReq.dryRun && ctx.strictReadonly(invocation, cfg))
+				return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
+
 			final backupDisplayPath = ".beads/pollution-backup.jsonl";
-			final backupDiskPath = DoctorRunner.resolvePollutionBackupPath(invocation.directory);
+			final backupDiskPath = DoctorRunner.joinPath(location.path, "pollution-backup.jsonl");
 			final pollutedItems = new Array<IssueListItem>();
 			final pollutedIds = new Array<String>();
 			for (entry in polluted) {
@@ -440,9 +458,10 @@ final class DoctorCommand implements CommandGroupSpec {
 				return ctx.runFailure(Human,
 					ctx.unavailableInBuild("doctor --check=pollution --clean deletion requires embedded Dolt or writable server transport"));
 			}
-			final cfg = LayeredConfig.forWorkspace(location.path);
 			final commitNow = ctx.shouldAutoCommitEmbedded(invocation, cfg);
-			final deleted = DoctorFixRunner.deletePollutedIssuesEmbedded(location.path, location.databaseName, pollutedIds, commitNow, ctx.output.writeStderr);
+			final currentActor = ctx.actor.resolve(invocation.actor);
+			final deleted = DoctorFixRunner.deletePollutedIssuesEmbedded(location.path, location.databaseName, pollutedIds, currentActor, commitNow,
+				ctx.output.writeStderr);
 			ctx.output.writeStdout(DoctorServerView.renderPollutionCleanSummary(deleted, backupDisplayPath, ctx.terminalStyles()));
 			return 0;
 		});
@@ -458,9 +477,15 @@ final class DoctorCommand implements CommandGroupSpec {
 		return result.overallOk ? 0 : 1;
 	}
 
-	/** Executes server-mode `bd doctor --check=validate [--fix]` (`cmd/bd/doctor_validate.go`). */
-	function runValidateCheck(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+	/**
+		Executes server-mode `bd doctor --check=validate [--fix]` (`cmd/bd/doctor_validate.go`).
+
+		Enforces `--readonly` before mutating when `--fix` is active without `--dry-run`.
+	**/
+	function runValidateCheck(ctx:CommandContext, invocation:Invocation, absPath:String, readonlyMode:Bool):Int {
 		final req = invocation.doctorReq;
+		if (req.fix && !req.dryRun && readonlyMode)
+			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 		var entries = DoctorServerChecks.collectValidateChecks(absPath, req.orchestrator, req.orchestratorDuplicatesThreshold);
 		if (req.fix) {
 			DoctorFixRunner.applyValidateFixes(absPath, entries, req.yes, req.verbose, ctx.output, ctx.terminalStyles());
@@ -491,12 +516,18 @@ final class DoctorCommand implements CommandGroupSpec {
 	/**
 		Executes full server-mode `bd doctor [--dry-run] [--fix] [--output <file>] [--agent]`
 		(`cmd/bd/doctor.go:297-339`).
+
+		Enforces `--readonly` before any non-`--dry-run` `--fix` or `--output` file
+		export, and forwards `readonlyMode` to `DoctorServerChecks.runFullDiagnostics`
+		so permission checks avoid disk write probes under `--readonly` / `--dry-run`.
 	**/
-	function runFullDiagnostics(ctx:CommandContext, invocation:Invocation, absPath:String):Int {
+	function runFullDiagnostics(ctx:CommandContext, invocation:Invocation, absPath:String, readonlyMode:Bool):Int {
 		final req = invocation.doctorReq;
+		if (readonlyMode && ((req.fix && !req.dryRun) || req.outputPath != ""))
+			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 		final jsonMode = invocation.output == Json;
 		final skipNetwork = jsonMode || !ctx.output.isStdoutTerminal();
-		var result:DoctorDiagnosticResult = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork);
+		var result:DoctorDiagnosticResult = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork, readonlyMode);
 
 		if (req.dryRun) {
 			ctx.output.writeStdout(DoctorFixRules.renderDryRunPlan(result.checks, ctx.terminalStyles()));
@@ -508,7 +539,7 @@ final class DoctorCommand implements CommandGroupSpec {
 				fixChildParent: req.fixChildParent
 			}, ctx.output, ctx.terminalStyles());
 			ctx.output.writeStdout("\nVerifying fixes...\n");
-			result = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork);
+			result = DoctorServerChecks.runFullDiagnostics(absPath, req, skipNetwork, readonlyMode);
 		}
 
 		if (req.outputPath != "" || jsonMode) {
@@ -550,6 +581,135 @@ final class DoctorCommand implements CommandGroupSpec {
 		}
 
 		return result.overallOk ? 0 : 1;
+	}
+
+	/**
+		Returns a shallow copy of `invocation` whose `directory` is bound to
+		`directory`, scoping workspace discovery and store queries to a positional
+		`bd doctor <path>` target without mutating the original invocation.
+
+		@param invocation Original parsed CLI invocation.
+		@param directory Resolved absolute target directory path.
+		@return Target-scoped `Invocation` copy.
+	**/
+	static function scopeInvocationToDirectory(invocation:Invocation, directory:String):Invocation {
+		return {
+			command: invocation.command,
+			output: invocation.output,
+			actor: invocation.actor,
+			directory: directory,
+			databasePath: invocation.databasePath,
+			databaseVariable: invocation.databaseVariable,
+			databaseName: invocation.databaseName,
+			global: invocation.global,
+			readonly: invocation.readonly,
+			ignoreSchemaSkew: invocation.ignoreSchemaSkew,
+			quiet: invocation.quiet,
+			noColor: invocation.noColor,
+			sandbox: invocation.sandbox,
+			verbose: invocation.verbose,
+			jsonFlag: invocation.jsonFlag,
+			databaseFlag: invocation.databaseFlag,
+			actorFlag: invocation.actorFlag,
+			cpuProfile: invocation.cpuProfile,
+			memProfilePath: invocation.memProfilePath,
+			showHelp: invocation.showHelp,
+			helpCommand: invocation.helpCommand,
+			helpTopic: invocation.helpTopic,
+			rootCommand: invocation.rootCommand,
+			infoSchema: invocation.infoSchema,
+			infoWhatsNew: invocation.infoWhatsNew,
+			infoThanks: invocation.infoThanks,
+			statusSkipBlocked: invocation.statusSkipBlocked,
+			statusAssigned: invocation.statusAssigned,
+			countRequest: invocation.countRequest,
+			countGroup: invocation.countGroup,
+			readyRequest: invocation.readyRequest,
+			readyPretty: invocation.readyPretty,
+			readyPlain: invocation.readyPlain,
+			readyClaim: invocation.readyClaim,
+			readyGated: invocation.readyGated,
+			readyMolecule: invocation.readyMolecule,
+			readyExplain: invocation.readyExplain,
+			searchQuery: invocation.searchQuery,
+			queryRequest: invocation.queryRequest,
+			staleRequest: invocation.staleRequest,
+			orphansDetails: invocation.orphansDetails,
+			orphansFix: invocation.orphansFix,
+			listRequest: invocation.listRequest,
+			listWarning: invocation.listWarning,
+			deferredCheck: invocation.deferredCheck,
+			readyModeCheck: invocation.readyModeCheck,
+			maxRowsCheck: invocation.maxRowsCheck,
+			readyFilterCheck: invocation.readyFilterCheck,
+			doltAutoCommit: invocation.doltAutoCommit,
+			listFlat: invocation.listFlat,
+			listLong: invocation.listLong,
+			listNoPager: invocation.listNoPager,
+			listDepsMode: invocation.listDepsMode,
+			agentMode: invocation.agentMode,
+			showShort: invocation.showShort,
+			showLong: invocation.showLong,
+			showCurrent: invocation.showCurrent,
+			watchMode: invocation.watchMode,
+			showThread: invocation.showThread,
+			showRefs: invocation.showRefs,
+			showChildren: invocation.showChildren,
+			showIncludeDependents: invocation.showIncludeDependents,
+			showIncludeComments: invocation.showIncludeComments,
+			showBriefDependencies: invocation.showBriefDependencies,
+			showIds: invocation.showIds,
+			depType: invocation.depType,
+			depWrite: invocation.depWrite,
+			closeWrite: invocation.closeWrite,
+			reopenReason: invocation.reopenReason,
+			depListSelection: invocation.depListSelection,
+			depTree: invocation.depTree,
+			graph: invocation.graph,
+			comments: invocation.comments,
+			create: invocation.create,
+			history: invocation.history,
+			events: invocation.events,
+			typesSections: invocation.typesSections,
+			configKey: invocation.configKey,
+			configSource: invocation.configSource,
+			note: invocation.note,
+			unclaim: invocation.unclaim,
+			assign: invocation.assign,
+			priority: invocation.priority,
+			deferReq: invocation.deferReq,
+			undefer: invocation.undefer,
+			reclaim: invocation.reclaim,
+			update: invocation.update,
+			exportReq: invocation.exportReq,
+			importReq: invocation.importReq,
+			hooksRun: invocation.hooksRun,
+			quick: invocation.quick,
+			todo: invocation.todo,
+			hooksInstall: invocation.hooksInstall,
+			initReq: invocation.initReq,
+			bootstrapReq: invocation.bootstrapReq,
+			backupPath: invocation.backupPath,
+			backupRestoreForce: invocation.backupRestoreForce,
+			resetForce: invocation.resetForce,
+			primeReq: invocation.primeReq,
+			rulesReq: invocation.rulesReq,
+			deleteReq: invocation.deleteReq,
+			relationReq: invocation.relationReq,
+			promoteReq: invocation.promoteReq,
+			epicReq: invocation.epicReq,
+			rename: invocation.rename,
+			renamePrefix: invocation.renamePrefix,
+			duplicates: invocation.duplicates,
+			findDuplicates: invocation.findDuplicates,
+			maintenance: invocation.maintenance,
+			doctorReq: invocation.doctorReq,
+			doltReq: invocation.doltReq,
+			syncReq: invocation.syncReq,
+			vcReq: invocation.vcReq,
+			conflictsReq: invocation.conflictsReq,
+			mergeSlot: invocation.mergeSlot
+		};
 	}
 
 	/** Builds a clean `IssueListRequest` for doctor's unfiltered / status-only `SearchIssues` reads. */

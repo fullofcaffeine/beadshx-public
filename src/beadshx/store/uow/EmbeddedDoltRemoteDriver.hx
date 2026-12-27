@@ -6,6 +6,7 @@ import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.database.sql.NullInt64;
 import beadshx.nativeextern.database.sql.NullString;
+import beadshx.nativeextern.database.sql.Rows.ScanDestination;
 import beadshx.nativeextern.doltdriver.Config;
 import beadshx.nativeextern.doltdriver.Connector;
 import beadshx.nativeextern.doltdriver.DoltDriverPkg;
@@ -26,6 +27,7 @@ import beadshx.remote.DoltRemoteRules.IssuesMergeDecision;
 import beadshx.remote.DoltRemoteRules.IssuesRowMergePlan;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.remote.DoltRemoteRules.SchemaMigrationConflictDecision;
+import beadshx.remote.DoltRemoteRules.SchemaMigrationHashBackfill;
 import beadshx.remote.SyncLoopRules;
 import beadshx.remote.SyncLoopRules.SyncConstraintViolation;
 import beadshx.remote.SyncLoopRules.SyncMergeBlockers;
@@ -60,6 +62,7 @@ import beadshx.store.uow.SqlWriteBoundary.WriteSqlPkg;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkFailureKind;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
+import go.NativeAny;
 import haxe.io.Path;
 
 /** Internal classification of `SettleMerge` outcome on the pinned pull connection. */
@@ -72,6 +75,7 @@ private enum SettleMergeOutcome {
 /** Internal plan built during `TryAutoResolveMergeConflicts` all-or-nothing pre-screen. */
 private enum TableResolveAction {
 	ResolveTableStrategy(table:String, strategy:String, noticeKeys:Array<String>);
+	ResolveSchemaMigrationsWithBackfill(backfills:Array<SchemaMigrationHashBackfill>);
 	ResolveIssuesFieldMerge(plan:Array<IssuesRowMergePlan>);
 	ResolveUnionTable(table:String, keyCols:Array<String>, rows:Array<ConflictRow>);
 }
@@ -137,7 +141,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	}
 
 	/**
-		Registers a Dolt remote via `CALL DOLT_REMOTE('add', ?, ?)`
+		Registers a Dolt remote via `CALL DOLT_REMOTE('--', 'add', ?, ?)`
 		(`EmbeddedDoltStore.AddRemote`).
 	**/
 	public function addRemote(beadsDir:String, databaseName:String, name:String, url:String, readOnly:Bool):StoreResult<Bool> {
@@ -149,7 +153,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return Failure(urlErr);
 
 		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
-			final res = database.execNativeContext(context, "CALL DOLT_REMOTE('add', ?, ?)", name, url);
+			final res = database.execNativeContext(context, "CALL DOLT_REMOTE('--', 'add', ?, ?)", name, url);
 			if (res.error != null)
 				return Failure('add remote ${name}: ${res.error.text()}');
 			Success(true);
@@ -157,12 +161,22 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	}
 
 	/**
-		Unregisters a Dolt remote via `CALL DOLT_REMOTE('remove', ?)`
-		(`versioncontrolops.RemoveRemote`).
+		Unregisters a Dolt remote via `CALL DOLT_REMOTE('--', 'remove', ?)`
+		(`versioncontrolops.RemoveRemote`), validating `name` before execution.
+
+		@param beadsDir Active `.beads` workspace directory.
+		@param databaseName Selected database name.
+		@param name Remote name to remove.
+		@param readOnly Whether the store is read-only.
+		@return `Success(true)` on removal, or an error message.
 	**/
 	public function removeRemote(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool> {
+		final nameErr = DoltRemoteRules.validateRemoteName(name);
+		if (nameErr != null)
+			return Failure(nameErr);
+
 		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
-			final res = database.execNativeContext(context, "CALL DOLT_REMOTE('remove', ?)", name);
+			final res = database.execNativeContext(context, "CALL DOLT_REMOTE('--', 'remove', ?)", name);
 			if (res.error != null)
 				return Failure('remove remote ${name}: ${res.error.text()}');
 			Success(true);
@@ -210,7 +224,8 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	/**
 		Pushes the active branch to `remote` (or `"origin"` when empty) via
-		`CALL DOLT_PUSH(...)`, wrapped in git hooks and trace environment guards
+		`CALL DOLT_PUSH(..., '--', ?, ?)`, validating `targetRemote` at entry and
+		wrapping execution in git hooks and trace environment guards
 		(`versioncontrolops.Push` / `ForcePush`).
 	**/
 	public function push(beadsDir:String, databaseName:String, remote:String, force:Bool, readOnly:Bool):StoreResult<Bool> {
@@ -218,16 +233,20 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return Failure(ERR_READ_ONLY);
 
 		final targetRemote = goTrimSpace(remote) == "" ? DEFAULT_REMOTE : goTrimSpace(remote);
+		final remoteErr = DoltRemoteRules.validateRemoteName(targetRemote);
+		if (remoteErr != null)
+			return Failure(remoteErr);
+
 		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
 			final branch = queryActiveBranchOnDB(database, context);
 			final user = remoteAuthUser();
 			final pushResult = withRemoteEnvGuards(() -> {
 				final res = if (force) {
-					user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--force', '--user', ?, ?, ?)", user, targetRemote,
-						branch) : database.execNativeContext(context, "CALL DOLT_PUSH('--force', ?, ?)", targetRemote, branch);
+					user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--force', '--user', ?, '--', ?, ?)", user, targetRemote,
+						branch) : database.execNativeContext(context, "CALL DOLT_PUSH('--force', '--', ?, ?)", targetRemote, branch);
 				} else {
-					user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--user', ?, ?, ?)", user, targetRemote,
-						branch) : database.execNativeContext(context, "CALL DOLT_PUSH(?, ?)", targetRemote, branch);
+					user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--user', ?, '--', ?, ?)", user, targetRemote,
+						branch) : database.execNativeContext(context, "CALL DOLT_PUSH('--', ?, ?)", targetRemote, branch);
 				};
 				if (res.error != null) {
 					final verb = force ? "force push" : "push";
@@ -241,9 +260,15 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	/**
 		Pushes the active branch to `remote` (or `"origin"` when empty) under a
-		bounded `context.WithTimeout` deadline (`cmd/bd/dolt_autopush.go:89-101,163-171`).
+		bounded `context.WithTimeout` deadline (`cmd/bd/dolt_autopush.go:89-101,163-171`),
+		validating `targetRemote` at entry and terminating flags with `'--'`.
 	**/
 	public function pushWithTimeout(beadsDir:String, databaseName:String, remote:String, timeoutSeconds:Float):StoreResult<Bool> {
+		final targetRemote = goTrimSpace(remote) == "" ? DEFAULT_REMOTE : goTrimSpace(remote);
+		final remoteErr = DoltRemoteRules.validateRemoteName(targetRemote);
+		if (remoteErr != null)
+			return Failure(remoteErr);
+
 		final effectiveSecs = timeoutSeconds > 0.0 ? timeoutSeconds : 30.0;
 		final timeoutMs = Math.round(effectiveSecs * 1000.0);
 		final parsedDur = TimePkg.parseDuration('${timeoutMs > 0 ? timeoutMs : 1}ms');
@@ -251,15 +276,14 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		final bounded = ContextPkg.withTimeout(ContextPkg.background(), timeoutDur);
 		final pushCtx = bounded.context;
 		final cancel = bounded.cancel;
-		final targetRemote = goTrimSpace(remote) == "" ? DEFAULT_REMOTE : goTrimSpace(remote);
 
 		return try {
 			final outcome = withDBConnContext(beadsDir, databaseName, false, true, false, pushCtx, (database, context) -> {
 				final branch = queryActiveBranchOnDB(database, context);
 				final user = remoteAuthUser();
 				withRemoteEnvGuards(() -> {
-					final res = user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--user', ?, ?, ?)", user, targetRemote,
-						branch) : database.execNativeContext(context, "CALL DOLT_PUSH(?, ?)", targetRemote, branch);
+					final res = user != "" ? database.execNativeContext(context, "CALL DOLT_PUSH('--user', ?, '--', ?, ?)", user, targetRemote,
+						branch) : database.execNativeContext(context, "CALL DOLT_PUSH('--', ?, ?)", targetRemote, branch);
 					if (res.error != null) {
 						final ctxErr = context.errNative();
 						if (ctxErr != null && Errors.matches(ctxErr, ContextPkg.deadlineExceeded))
@@ -286,13 +310,14 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	/**
 		Pulls commits from `remote` (or `"origin"` when empty):
-		1. Commits pending local working-set changes first (GH#2474).
-		2. Captures pre-merge HEAD commit hash.
-		3. On a **pinned single `*sql.Conn`**, fetches `remote/<branch>` under
+		1. Validates `strategy` and `targetRemote` at entry.
+		2. Commits pending local working-set changes first (GH#2474).
+		3. Captures pre-merge HEAD commit hash.
+		4. On a **pinned single `*sql.Conn`**, fetches `remote/<branch>` under
 		   `withRemoteEnvGuards`, enables conflict/force-commit session flags,
 		   merges `remote/<branch>`, runs `SettleMerge` (auto-merge + optional
 		   `--strategy` + FK cascade repair + commit).
-		4. Recomputes `issues.is_blocked` / `wisps.is_blocked` across merged diffs
+		5. Recomputes `issues.is_blocked` / `wisps.is_blocked` across merged diffs
 		   and selectively commits `issues` if any `is_blocked` flag changed.
 	**/
 	public function pull(beadsDir:String, databaseName:String, remote:String, strategy:String, readOnly:Bool, onNotice:String->Void):DoltPullOutcome {
@@ -304,6 +329,9 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return PullFailed(stratErr);
 
 		final targetRemote = goTrimSpace(remote) == "" ? DEFAULT_REMOTE : goTrimSpace(remote);
+		final remoteErr = DoltRemoteRules.validateRemoteName(targetRemote);
+		if (remoteErr != null)
+			return PullFailed(remoteErr);
 
 		// Step 1: commit pending local working-set changes before pulling (GH#2474).
 		switch EmbeddedWriteSession.commitPending({
@@ -526,15 +554,19 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	}
 
 	/**
-		Creates a new Dolt branch from HEAD via `CALL DOLT_BRANCH(?)`
-		(`versioncontrolops.CreateBranch`, `internal/storage/versioncontrolops/branches.go:37-42`).
+		Creates a new Dolt branch from HEAD via `CALL DOLT_BRANCH('--', ?)`
+		(`versioncontrolops.CreateBranch`, `internal/storage/versioncontrolops/branches.go:37-42`),
+		validating `name` with `VcRules.validateBranchName` at entry.
 	**/
 	public function createBranch(beadsDir:String, databaseName:String, name:String, readOnly:Bool):StoreResult<Bool> {
 		if (readOnly)
 			return Failure(ERR_READ_ONLY);
+		final nameErr = VcRules.validateBranchName(name);
+		if (nameErr != null)
+			return Failure(nameErr);
 
 		return withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
-			final res = database.execNativeContext(context, "CALL DOLT_BRANCH(?)", name);
+			final res = database.execNativeContext(context, "CALL DOLT_BRANCH('--', ?)", name);
 			if (res.error != null)
 				return Failure('create branch ${name}: ${res.error.text()}');
 			Success(true);
@@ -617,12 +649,16 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	/**
 		Merges `branch` into the active branch without a conflict strategy
-		(`EmbeddedDoltStore.Merge`, `versioncontrolops.Merge`), recomputing
+		(`EmbeddedDoltStore.Merge`, `versioncontrolops.Merge`), validating
+		`branch` at entry, terminating flags with `'--'`, and recomputing
 		`is_blocked` after any conflict-free merge.
 	**/
 	public function mergeBranch(beadsDir:String, databaseName:String, branch:String, readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
 		if (readOnly)
 			return Failure(ERR_READ_ONLY);
+		final branchErr = VcRules.validateBranchName(branch);
+		if (branchErr != null)
+			return Failure(branchErr);
 
 		var preHead = "";
 		final mergeRes = withDBConn(beadsDir, databaseName, readOnly, true, false, (database, context) -> {
@@ -630,7 +666,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 				case Success(h): h;
 				case Failure(_): "";
 			};
-			final res = database.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, ?)", COMMIT_AUTHOR, branch);
+			final res = database.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, '--', ?)", COMMIT_AUTHOR, branch);
 			if (res.error != null) {
 				final text = res.error.text();
 				switch getConflictsOnDB(database, context) {
@@ -664,14 +700,18 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	/**
 		Merges `branch` into the active branch on a pinned single `*sql.Conn` with
 		conflict-tolerant session flags (`EmbeddedDoltStore.MergeWithStrategy`,
-		`versioncontrolops.MergeWithStrategy`), resolving every conflicted table
-		with `strategy` (`"ours"` or `"theirs"`), repairing FK cascade violations,
-		staging/committing, and recomputing `is_blocked`.
+		`versioncontrolops.MergeWithStrategy`), validating `branch` and `strategy`
+		at entry, resolving every conflicted table with `strategy` (`"ours"` or
+		`"theirs"`), repairing FK cascade violations, staging/committing, and
+		recomputing `is_blocked`.
 	**/
 	public function mergeBranchWithStrategy(beadsDir:String, databaseName:String, branch:String, strategy:String,
 			readOnly:Bool):StoreResult<Array<DoltMergeConflictSummary>> {
 		if (readOnly)
 			return Failure(ERR_READ_ONLY);
+		final branchErr = VcRules.validateBranchName(branch);
+		if (branchErr != null)
+			return Failure(branchErr);
 
 		final stratErr = VcRules.validateMergeStrategy(strategy);
 		if (stratErr != null)
@@ -917,8 +957,11 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	static function runPinnedMergeWithStrategy(conn:WriteConn, context:Context, resolvedDb:String, branch:String, strategy:String,
 			setPreHead:String->Void):StoreResult<Array<DoltMergeConflictSummary>> {
-		if (resolvedDb != "") {
-			final used = conn.execNativeContext(context, 'USE `$resolvedDb`');
+		final trimmedDb = goTrimSpace(resolvedDb);
+		if (trimmedDb != "") {
+			if (!isEmbeddedDatabaseIdentifier(trimmedDb))
+				return Failure(InvalidDatabaseName.error(resolvedDb, OpenSqlName));
+			final used = conn.execNativeContext(context, 'USE `$trimmedDb`');
 			if (used.error != null)
 				return Failure('select database on pinned merge connection: ${used.error.text()}');
 		}
@@ -934,7 +977,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		if (forceRes.error != null)
 			return Failure('set dolt_force_transaction_commit: ${forceRes.error.text()}');
 
-		final mergeRes = conn.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, ?)", COMMIT_AUTHOR, branch);
+		final mergeRes = conn.execNativeContext(context, "CALL DOLT_MERGE('--author', ?, '--', ?)", COMMIT_AUTHOR, branch);
 		var mergeErr:Null<String> = null;
 		if (mergeRes.error != null) {
 			final text = mergeRes.error.text();
@@ -1016,8 +1059,11 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	static function runPinnedPull(conn:WriteConn, context:Context, resolvedDb:String, remote:String, strategy:String, onNotice:String->Void,
 			setPreHead:String->Void):SettleMergeOutcome {
-		if (resolvedDb != "") {
-			final used = conn.execNativeContext(context, 'USE `$resolvedDb`');
+		final trimmedDb = goTrimSpace(resolvedDb);
+		if (trimmedDb != "") {
+			if (!isEmbeddedDatabaseIdentifier(trimmedDb))
+				return SettleFailed(InvalidDatabaseName.error(resolvedDb, OpenSqlName));
+			final used = conn.execNativeContext(context, 'USE `$trimmedDb`');
 			if (used.error != null)
 				return SettleFailed('select database on pinned pull connection: ${used.error.text()}');
 		}
@@ -1030,8 +1076,8 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 		// Fetch remote branch under remote environment guards.
 		final fetchErr:Null<String> = withRemoteEnvGuards(() -> {
-			final res = user != "" ? conn.execNativeContext(context, "CALL DOLT_FETCH('--user', ?, ?, ?)", user, remote,
-				branch) : conn.execNativeContext(context, "CALL DOLT_FETCH(?, ?)", remote, branch);
+			final res = user != "" ? conn.execNativeContext(context, "CALL DOLT_FETCH('--user', ?, '--', ?, ?)", user, remote,
+				branch) : conn.execNativeContext(context, "CALL DOLT_FETCH('--', ?, ?)", remote, branch);
 			if (res.error != null)
 				return 'fetch from ${remote}/${branch}: ${res.error.text()}';
 			return null;
@@ -1050,7 +1096,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return SettleFailed('set dolt_force_transaction_commit: ${forceRes.error.text()}');
 
 		final trackingRef = remote + "/" + branch;
-		final mergeRes = conn.execNativeContext(context, "CALL DOLT_MERGE(?)", trackingRef);
+		final mergeRes = conn.execNativeContext(context, "CALL DOLT_MERGE('--', ?)", trackingRef);
 		var mergeErr:Null<String> = null;
 		if (mergeRes.error != null) {
 			final text = mergeRes.error.text();
@@ -1122,7 +1168,14 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		}
 
 		if (resolved || strategyResolved || repairedViol) {
-			final commitRes = conn.execNativeContext(context, "CALL DOLT_COMMIT('-Am', ?)", "Merge remote changes (auto-resolved)");
+			final commitMsg = if (strategyResolved) {
+				'Resolve merge conflicts using \'${strategy}\' strategy';
+			} else if (resolved) {
+				"auto-resolve merge conflicts: metadata, dependencies, schema_migrations, config, issues (field-level three-way merge), labels/comments/events (union)";
+			} else {
+				"Merge remote changes (repaired FK cascade violations)";
+			};
+			final commitRes = conn.execAnyContext(context, "CALL DOLT_COMMIT('-m', ?)", NativeAny.ofString(commitMsg));
 			if (commitRes.error != null) {
 				final commitErrText = commitRes.error.text();
 				if (!DoltRemoteRules.isNothingToCommitError(commitErrText)) {
@@ -1181,6 +1234,8 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 					switch DoltRemoteRules.evaluateSchemaMigrationConflicts(rows) {
 						case MigrationResolveOurs:
 							actions.push(ResolveTableStrategy("schema_migrations", "ours", []));
+						case MigrationResolveOursWithBackfill(backfills):
+							actions.push(ResolveSchemaMigrationsWithBackfill(backfills));
 						case MigrationResolveTheirs:
 							actions.push(ResolveTableStrategy("schema_migrations", "theirs", []));
 						case MigrationDecline:
@@ -1254,21 +1309,36 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 					final resolveErr = resolveConflictsWithStrategyOnConn(conn, context, table, strategy);
 					if (resolveErr != null)
 						return AutoError('auto-resolve ${table}: ${resolveErr}');
-					final addRes = conn.execNativeContext(context, "CALL DOLT_ADD(?)", table);
+					final addRes = conn.execAnyContext(context, "CALL DOLT_ADD(?)", NativeAny.ofString(table));
 					if (addRes.error != null)
 						return AutoError('stage auto-resolved ${table}: ${addRes.error.text()}');
+				case ResolveSchemaMigrationsWithBackfill(backfills):
+					for (bf in backfills) {
+						final parsedVer = StrconvPkg.parseInt(bf.version, 10, 64);
+						final verArg:NativeAny = parsedVer.value2 == null ? ofInt64(parsedVer.value1) : NativeAny.ofString(bf.version);
+						final upRes = conn.execAnyContext(context, "UPDATE `schema_migrations` SET `content_hash` = ? WHERE `version` = ?",
+							NativeAny.ofString(bf.contentHash), verArg);
+						if (upRes.error != null)
+							return AutoError('backfill content_hash for migration ${bf.version}: ${upRes.error.text()}');
+					}
+					final resolveErr = resolveConflictsWithStrategyOnConn(conn, context, "schema_migrations", "ours");
+					if (resolveErr != null)
+						return AutoError('auto-resolve schema_migrations: ${resolveErr}');
+					final addRes = conn.execAnyContext(context, "CALL DOLT_ADD(?)", NativeAny.ofString("schema_migrations"));
+					if (addRes.error != null)
+						return AutoError('stage auto-resolved schema_migrations: ${addRes.error.text()}');
 				case ResolveIssuesFieldMerge(plans):
 					final applyErr = applyIssuesFieldMergeOnConn(conn, context, plans, onNotice);
 					if (applyErr != null)
 						return AutoError(applyErr);
-					final addRes = conn.execNativeContext(context, "CALL DOLT_ADD(?)", "issues");
+					final addRes = conn.execAnyContext(context, "CALL DOLT_ADD(?)", NativeAny.ofString("issues"));
 					if (addRes.error != null)
 						return AutoError('stage auto-merged issues: ${addRes.error.text()}');
 				case ResolveUnionTable(table, keyCols, rows):
 					final applyErr = applyUnionConflictDeletesOnConn(conn, context, table, keyCols, rows);
 					if (applyErr != null)
 						return AutoError(applyErr);
-					final addRes = conn.execNativeContext(context, "CALL DOLT_ADD(?)", table);
+					final addRes = conn.execAnyContext(context, "CALL DOLT_ADD(?)", NativeAny.ofString(table));
 					if (addRes.error != null)
 						return AutoError('stage auto-merged ${table}: ${addRes.error.text()}');
 			}
@@ -1284,26 +1354,29 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			}
 			if (m.columns.length > 0) {
 				final sets = new Array<String>();
-				final args = new Array<Dynamic>();
+				final args = new Array<NativeAny>();
 				for (i in 0...m.columns.length) {
 					final col = m.columns[i];
 					if (!DoltRemoteRules.isValidSqlIdentifier(col))
 						return 'refusing to write unexpected column "${col}" of issues';
 					sets.push('`$col` = ?');
 					final v = m.values[i];
-					args.push(v == null ? (null : Dynamic) : (v : Dynamic));
+					if (v == null)
+						args.push(NativeAny.nil());
+					else
+						args.push(NativeAny.ofString(v));
 				}
 				if (m.needsRowLockRefresh) {
 					sets.push("`row_lock` = ?");
-					args.push(freshRowLockDistinctFrom(m.ourRowLock, m.theirRowLock));
+					args.push(ofInt64(freshRowLockDistinctFrom(m.ourRowLock, m.theirRowLock)));
 				}
-				args.push(m.ourKey);
+				args.push(NativeAny.ofString(m.ourKey));
 				final stmt = 'UPDATE `issues` SET ${sets.join(", ")} WHERE `id` = ?';
-				final execRes = conn.execNativeContext(context, stmt, ...args);
+				final execRes = conn.execAnyContext(context, stmt, ...args);
 				if (execRes.error != null)
 					return 'apply merged values for issue ${m.ourKey}: ${execRes.error.text()}';
 			}
-			final delRes = conn.execNativeContext(context, "DELETE FROM `dolt_conflicts_issues` WHERE `our_id` = ?", m.ourKey);
+			final delRes = conn.execAnyContext(context, "DELETE FROM `dolt_conflicts_issues` WHERE `our_id` = ?", NativeAny.ofString(m.ourKey));
 			if (delRes.error != null)
 				return 'clear conflict row for issue ${m.ourKey}: ${delRes.error.text()}';
 		}
@@ -1322,14 +1395,14 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		}
 		final delSql = 'DELETE FROM `dolt_conflicts_${table}` WHERE ${whereParts.join(" AND ")}';
 		for (row in rows) {
-			final args = new Array<Dynamic>();
+			final args = new Array<NativeAny>();
 			for (k in keyCols) {
 				final v = DoltRemoteRules.conflictRowValue(row, "our", k).value;
 				if (v == null)
 					return 'missing key column ${k} in union conflict row for ${table}';
-				args.push(v);
+				args.push(NativeAny.ofString(v));
 			}
-			final res = conn.execNativeContext(context, delSql, ...args);
+			final res = conn.execAnyContext(context, delSql, ...args);
 			if (res.error != null)
 				return 'clear union conflict row in ${table}: ${res.error.text()}';
 		}
@@ -1339,43 +1412,30 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 	/**
 		Repairs foreign-key cascade violations left by a merge when child rows
 		reference issues deleted on the remote side (`TryRepairFKCascadeViolations`,
-		`versioncontrolops/mergesettle.go`).
+		`versioncontrolops/mergesettle.go:806-887`).
+
+		Pre-screens EVERY violating table (`WHERE num_violations > 0`) before
+		mutating ANY table, covers all 7 upstream FK child tables (`dependencies`,
+		`labels`, `comments`, `events`, `issue_snapshots`, `compaction_snapshots`,
+		`child_counters`), and re-queries `dolt_constraint_violations` after
+		repair to confirm zero remaining violations.
 	**/
 	static function tryRepairFkCascadeViolationsOnConn(conn:WriteConn, context:Context):FkRepairOutcome {
-		final queried = conn.queryNativeContext(context, "SELECT `table`, num_violations FROM dolt_constraint_violations");
-		if (queried.error != null) {
-			if (isTableNotExist(queried.error))
-				return FkRepairResult(false, false);
-			return FkRepairError('query dolt_constraint_violations: ${queried.error.text()}');
-		}
-		final rows = queried.rows;
-		final tables = new Array<String>();
-		while (rows.next()) {
-			final tbl = new NullString();
-			final count = new NullInt64();
-			final scanErr = rows.scanNative(tbl, count);
-			if (scanErr != null) {
-				rows.closeNative();
-				return FkRepairError('scan dolt_constraint_violations: ${scanErr.text()}');
-			}
-			if (tbl.valid && tbl.string != "")
-				tables.push(tbl.string);
-		}
-		final rowErr = rows.errNative();
-		final closeErr = rows.closeNative();
-		if (rowErr != null)
-			return FkRepairError('iterate dolt_constraint_violations: ${rowErr.text()}');
-		if (closeErr != null)
-			return FkRepairError('close dolt_constraint_violations: ${closeErr.text()}');
+		final tables = switch queryConstraintViolationTablesOnConn(conn, context) {
+			case Failure(err):
+				return FkRepairError(err);
+			case Success(list):
+				list;
+		};
 
 		if (tables.length == 0)
 			return FkRepairResult(false, false);
 
+		// Pass 1: validate EVERY violating table before touching any table.
 		for (table in tables) {
-			if (!DoltRemoteRules.isValidSqlIdentifier(table))
+			if (!DoltRemoteRules.isValidSqlIdentifier(table) || fkCascadeRepairDeleteSql(table) == "")
 				return FkRepairResult(false, true);
 
-			// Verify every violation in this table is a repairable FK violation targeting `issues`.
 			final vQuery = conn.queryNativeContext(context, 'SELECT violation_type, CAST(violation_info AS CHAR) FROM `dolt_constraint_violations_${table}`');
 			if (vQuery.error != null)
 				return FkRepairError('inspect constraint violations for ${table}: ${vQuery.error.text()}');
@@ -1394,22 +1454,19 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 					break;
 				}
 			}
-			vRows.closeNative();
+			final vRowErr = vRows.errNative();
+			final vCloseErr = vRows.closeNative();
+			if (vRowErr != null)
+				return FkRepairError('iterate constraint violations for ${table}: ${vRowErr.text()}');
+			if (vCloseErr != null)
+				return FkRepairError('close constraint violations for ${table}: ${vCloseErr.text()}');
 			if (!allRepairable)
 				return FkRepairResult(false, true);
+		}
 
-			final delOrphanSql = switch table {
-				case "dependencies":
-					"DELETE FROM `dependencies` WHERE issue_id NOT IN (SELECT id FROM issues) " +
-					"OR (depends_on_issue_id IS NOT NULL AND depends_on_issue_id NOT IN (SELECT id FROM issues))";
-				case "labels" | "comments" | "events":
-					'DELETE FROM `${table}` WHERE issue_id NOT IN (SELECT id FROM issues)';
-				case _:
-					"";
-			};
-			if (delOrphanSql == "")
-				return FkRepairResult(false, true);
-
+		// Pass 2: delete orphaned child rows, clear violation markers, and stage each table.
+		for (table in tables) {
+			final delOrphanSql = fkCascadeRepairDeleteSql(table);
 			final delRes = conn.execNativeContext(context, delOrphanSql);
 			if (delRes.error != null)
 				return FkRepairError('delete orphaned rows in ${table}: ${delRes.error.text()}');
@@ -1418,11 +1475,80 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			if (clearRes.error != null)
 				return FkRepairError('clear constraint violations for ${table}: ${clearRes.error.text()}');
 
-			final addRes = conn.execNativeContext(context, "CALL DOLT_ADD(?)", table);
+			final addRes = conn.execAnyContext(context, "CALL DOLT_ADD(?)", NativeAny.ofString(table));
 			if (addRes.error != null)
 				return FkRepairError('stage repaired ${table}: ${addRes.error.text()}');
 		}
+
+		// Pass 3: confirm zero residual constraint violations remain.
+		switch queryConstraintViolationTablesOnConn(conn, context) {
+			case Failure(err):
+				return FkRepairError(err);
+			case Success(remaining) if (remaining.length > 0):
+				return FkRepairResult(false, true);
+			case Success(_):
+		}
 		return FkRepairResult(true, true);
+	}
+
+	/**
+		Lists tables with `num_violations > 0` in `dolt_constraint_violations`
+		on a pinned connection (`constraintViolationTables`, `mergesettle.go:891-907`).
+	**/
+	static function queryConstraintViolationTablesOnConn(conn:WriteConn, context:Context):StoreResult<Array<String>> {
+		final queried = conn.queryNativeContext(context, "SELECT `table` FROM dolt_constraint_violations WHERE num_violations > 0");
+		if (queried.error != null) {
+			if (isTableNotExist(queried.error))
+				return Success([]);
+			return Failure('query dolt_constraint_violations: ${queried.error.text()}');
+		}
+		final rows = queried.rows;
+		final tables = new Array<String>();
+		while (rows.next()) {
+			final tbl = new NullString();
+			final scanErr = rows.scanNative(tbl);
+			if (scanErr != null) {
+				rows.closeNative();
+				return Failure('scan dolt_constraint_violations: ${scanErr.text()}');
+			}
+			if (tbl.valid && tbl.string != "")
+				tables.push(tbl.string);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return Failure('iterate dolt_constraint_violations: ${rowErr.text()}');
+		if (closeErr != null)
+			return Failure('close dolt_constraint_violations: ${closeErr.text()}');
+		return Success(tables);
+	}
+
+	/**
+		Returns the orphan-cleanup `DELETE` statement for one of the 7 upstream
+		synced child tables holding a foreign key to `issues(id)`
+		(`fkCascadeRepairDeletes`, `mergesettle.go:806-816`), or `""` for any
+		other table.
+	**/
+	static function fkCascadeRepairDeleteSql(table:String):String {
+		return switch table {
+			case "dependencies":
+				"DELETE FROM `dependencies` WHERE issue_id NOT IN (SELECT id FROM issues) " +
+				"OR (depends_on_issue_id IS NOT NULL AND depends_on_issue_id NOT IN (SELECT id FROM issues))";
+			case "labels":
+				"DELETE FROM `labels` WHERE issue_id NOT IN (SELECT id FROM issues)";
+			case "comments":
+				"DELETE FROM `comments` WHERE issue_id NOT IN (SELECT id FROM issues)";
+			case "events":
+				"DELETE FROM `events` WHERE issue_id NOT IN (SELECT id FROM issues)";
+			case "issue_snapshots":
+				"DELETE FROM `issue_snapshots` WHERE issue_id NOT IN (SELECT id FROM issues)";
+			case "compaction_snapshots":
+				"DELETE FROM `compaction_snapshots` WHERE issue_id NOT IN (SELECT id FROM issues)";
+			case "child_counters":
+				"DELETE FROM `child_counters` WHERE parent_id NOT IN (SELECT id FROM issues)";
+			case _:
+				"";
+		};
 	}
 
 	static function abortMergeOnConn(conn:WriteConn, context:Context, preMergeClean:Bool):Void {
@@ -1436,7 +1562,9 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return 'invalid conflict table: ${table}';
 		final flag = strategy == "theirs" ? "--theirs" : "--ours";
 		final res = conn.execNativeContext(context, "CALL DOLT_CONFLICTS_RESOLVE(?, ?)", flag, table);
-		return res.error != null ? res.error.text() : null;
+		if (res.error != null)
+			return res.error.text();
+		return null;
 	}
 
 	static function loadConflictRowsOnConn(conn:WriteConn, context:Context, table:String):StoreResult<Array<ConflictRow>> {
@@ -1459,15 +1587,19 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		final out = new Array<ConflictRow>();
 		while (rows.next()) {
 			final holders = [for (_ in 0...colCount) new NullString()];
-			final dests = [for (h in holders) (h : Dynamic)];
-			final scanErr = rows.scanNative(...dests);
+			final dests:Array<ScanDestination> = [for (h in holders) h];
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.closeNative();
 				return Failure('scan conflict row for table ${table}: ${scanErr.text()}');
 			}
 			final vals = new Array<Null<String>>();
-			for (h in holders)
-				vals.push(h.valid ? h.string : null);
+			for (h in holders) {
+				var cell:Null<String> = null;
+				if (h.valid)
+					cell = h.string;
+				vals.push(cell);
+			}
 			out.push({cols: cols, vals: vals});
 		}
 		final rowErr = rows.errNative();
@@ -1573,13 +1705,16 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 				errs.push(e);
 		}
 
+		var errText:Null<String> = null;
+		if (errs.length > 0)
+			errText = errs.join("\n");
 		return {
 			blockers: {
 				merging: merging,
 				schemaConflictTables: schemaTables,
 				constraintViolations: violations
 			},
-			error: errs.length > 0 ? errs.join("\n") : null
+			error: errText
 		};
 	}
 
@@ -1604,8 +1739,8 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		final out = new Array<ParsedConflictRow>();
 		while (rows.next()) {
 			final holders = [for (_ in 0...colCount) new NullString()];
-			final dests = [for (h in holders) (h : Dynamic)];
-			final scanErr = rows.scanNative(...dests);
+			final dests:Array<ScanDestination> = [for (h in holders) h];
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.closeNative();
 				return Failure('scan conflict row for table ${table}: ${scanErr.text()}');
@@ -1613,7 +1748,10 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			final vals = new Array<Null<String>>();
 			for (i in 0...colCount) {
 				final h = holders[i];
-				vals.push(h.valid ? normalizeConflictDisplayCell(cols[i], h.string) : null);
+				var cell:Null<String> = null;
+				if (h.valid)
+					cell = normalizeConflictDisplayCell(cols[i], h.string);
+				vals.push(cell);
 			}
 			out.push(ConflictResolutionRules.buildConflictRow(table, cols, vals));
 		}
@@ -1641,8 +1779,11 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	static function runPinnedResolveConflictRows(conn:WriteConn, context:Context, resolvedDb:String, table:String, keyCol:String, keys:Array<String>,
 			strategy:String):RowResolveOutcome {
-		if (resolvedDb != "") {
-			final used = conn.execNativeContext(context, 'USE `$resolvedDb`');
+		final trimmedDb = goTrimSpace(resolvedDb);
+		if (trimmedDb != "") {
+			if (!isEmbeddedDatabaseIdentifier(trimmedDb))
+				return RowResolveFailed(0, InvalidDatabaseName.error(resolvedDb, OpenSqlName));
+			final used = conn.execNativeContext(context, 'USE `$trimmedDb`');
 			if (used.error != null)
 				return RowResolveFailed(0, 'select database on pinned resolve connection: ${used.error.text()}');
 		}
@@ -1694,15 +1835,19 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			return Failure('no live conflict for ${table} ${key}');
 		}
 		final holders = [for (_ in 0...colCount) new NullString()];
-		final dests = [for (h in holders) (h : Dynamic)];
-		final scanErr = rows.scanNative(...dests);
+		final dests:Array<ScanDestination> = [for (h in holders) h];
+		final scanErr = rows.scanTyped(...dests);
 		if (scanErr != null) {
 			rows.closeNative();
 			return Failure('scan conflict for ${table} ${key}: ${scanErr.text()}');
 		}
 		final vals = new Array<Null<String>>();
-		for (h in holders)
-			vals.push(h.valid ? h.string : null);
+		for (h in holders) {
+			var cell:Null<String> = null;
+			if (h.valid)
+				cell = h.string;
+			vals.push(cell);
+		}
 
 		if (rows.next()) {
 			rows.closeNative();
@@ -1729,15 +1874,18 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 		if (strategy == ConflictResolutionRules.STRATEGY_THEIRS) {
 			final sets = new Array<String>();
-			final args = new Array<Dynamic>();
+			final args = new Array<NativeAny>();
 			for (i in 0...plan.theirCols.length) {
 				sets.push('`${plan.theirCols[i]}` = ?');
 				final v = plan.theirVals[i];
-				args.push(v == null ? (null : Dynamic) : (v : Dynamic));
+				if (v == null)
+					args.push(NativeAny.nil());
+				else
+					args.push(NativeAny.ofString(v));
 			}
-			args.push(plan.ourKey);
+			args.push(NativeAny.ofString(plan.ourKey));
 			final stmt = 'UPDATE `${table}` SET ${sets.join(", ")} WHERE `${keyCol}` = ?';
-			final execRes = conn.execNativeContext(context, stmt, ...args);
+			final execRes = conn.execAnyContext(context, stmt, ...args);
 			if (execRes.error != null)
 				return 'apply their values for ${table} ${key}: ${execRes.error.text()}';
 			final ra = execRes.result != null ? execRes.result.rowsAffected() : null;
@@ -1958,15 +2106,19 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		final rowVals = new Array<Array<Null<String>>>();
 		while (rows.next()) {
 			final holders = [for (_ in 0...colCount) new NullString()];
-			final dests = [for (h in holders) (h : Dynamic)];
-			final scanErr = rows.scanNative(...dests);
+			final dests:Array<ScanDestination> = [for (h in holders) h];
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.closeNative();
 				return Failure(scanErr.text());
 			}
 			final vals = new Array<Null<String>>();
-			for (h in holders)
-				vals.push(h.valid ? h.string : null);
+			for (h in holders) {
+				var cell:Null<String> = null;
+				if (h.valid)
+					cell = h.string;
+				vals.push(cell);
+			}
 			rowVals.push(vals);
 		}
 		final rowErr = rows.errNative();
@@ -2253,7 +2405,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 	/**
 		Wraps Dolt push/fetch calls so child git processes never fire user/repo git
-		hooks (`GIT_CONFIG_PARAMETERS='core.hooksPath='`) and never corrupt
+		hooks (`GIT_CONFIG_PARAMETERS='core.hooksPath=/dev/null'`) and never corrupt
 		git-remote-helper protocol output with stderr `GIT_TRACE*` / `GIT_CURL_VERBOSE`.
 		Always restores every modified variable in `try / catch`.
 	**/
@@ -2272,12 +2424,12 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		// 2. Scrub stderr-directed GIT_TRACE* variables.
 		for (name in DoltRemoteRules.GIT_TRACE_PATH_VARS) {
 			final current = Sys.getEnv(name);
-			if (DoltRemoteRules.shouldScrubGitTracePathValue(current))
+			if (DoltRemoteRules.shouldScrubGitTracePathValue(current, name))
 				saveAndSet(name, null);
 		}
 		for (name in DoltRemoteRules.GIT_TRACE_ALWAYS_VARS) {
 			final current = Sys.getEnv(name);
-			if (current != null && current != "")
+			if (current != null)
 				saveAndSet(name, null);
 		}
 
@@ -2332,7 +2484,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		driverConfig.database = resolveEmbeddedDatabaseName(beadsDir, databaseName);
 		driverConfig.commitName = COMMIT_NAME;
 		driverConfig.commitEmail = COMMIT_EMAIL;
-		driverConfig.multiStatements = true;
+		driverConfig.multiStatements = false;
 		driverConfig.backOff = openRetryPolicy();
 
 		final created = DoltDriverPkg.newConnector(driverConfig);
@@ -2510,6 +2662,11 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		}
 		rows.closeNative();
 		return clean;
+	}
+
+	/** Stores a Go `int64` directly into `any` without a Haxe carrier. */
+	static inline function ofInt64(value:go.NativeInt64):NativeAny {
+		return cast value;
 	}
 
 	static function freshRowLockDistinctFrom(ourLock:Null<String>, theirLock:Null<String>):go.NativeInt64 {

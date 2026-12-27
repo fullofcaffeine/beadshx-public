@@ -84,6 +84,8 @@ class Main {
 		assertEq(DoltRemoteRules.validateRemoteName("upstream_2-prod"), null, "alnum + _ + - valid");
 		assertTrue(DoltRemoteRules.validateRemoteName("") != null, "empty name rejected");
 		assertTrue(DoltRemoteRules.validateRemoteName("-flag") != null, "leading dash rejected");
+		assertTrue(DoltRemoteRules.validateRemoteName("-forigin") != null, "clustered force-push remote injection rejected");
+		assertTrue(DoltRemoteRules.validateRemoteName("-porigin") != null, "clustered prune fetch remote injection rejected");
 		assertTrue(DoltRemoteRules.validateRemoteName("1remote") != null, "leading digit rejected");
 		assertTrue(DoltRemoteRules.validateRemoteName("bad/name") != null, "slash rejected");
 		var longName = "a";
@@ -94,6 +96,8 @@ class Main {
 		// Remote URLs.
 		assertEq(DoltRemoteRules.validateRemoteUrl("file:///tmp/dolt-remote"), null, "file url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("git+file:///tmp/bare.git"), null, "git+file url valid");
+		assertEq(DoltRemoteRules.validateRemoteUrl("file://localhost/tmp/dolt-remote"), null, "file localhost url valid");
+		assertEq(DoltRemoteRules.validateRemoteUrl("file://C:/repos/beads"), null, "file windows drive url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("dolthub://myorg/myrepo"), null, "dolthub url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("git+https://example.invalid/org/repo.git"), null, "git+https valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("git+ssh://git@example.invalid/org/repo.git"), null, "git+ssh valid");
@@ -105,6 +109,14 @@ class Main {
 
 		assertTrue(DoltRemoteRules.validateRemoteUrl("") != null, "empty url rejected");
 		assertTrue(DoltRemoteRules.validateRemoteUrl("--upload-pack=sh") != null, "leading dash url rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("ssh://-oProxyCommand=id/repo") != null, "leading dash ssh host rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("git+ssh://git@-badhost/repo.git") != null, "leading dash host after userinfo rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("https://-bad.example/repo") != null, "leading dash https host rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("file://../escape") != null, "relative file:// traversal rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("file://relative/path") != null, "relative file:// path rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("file:///tmp/../etc") != null, "file:// .. segment traversal rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("git+file:///tmp/a/../b") != null, "git+file:// .. segment traversal rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("file://") != null, "empty file:// path rejected");
 		assertTrue(DoltRemoteRules.validateRemoteUrl("https://example.invalid/a\nb") != null, "newline control char rejected");
 		assertTrue(DoltRemoteRules.validateRemoteUrl("https://example.invalid/a\x00b") != null, "null byte rejected");
 		assertTrue(DoltRemoteRules.validateRemoteUrl("https://example.invalid/a\x7fb") != null, "DEL control char rejected");
@@ -150,8 +162,20 @@ class Main {
 
 		assertTrue(DoltRemoteRules.isRemoteNotFoundError("unknown remote: origin"), "unknown remote");
 		assertTrue(DoltRemoteRules.isRemoteNotFoundError("remote 'origin' not found"), "remote not found");
+		assertTrue(DoltRemoteRules.isRemoteNotFoundError("Error 1105: no remote"), "bare no remote");
+		assertTrue(DoltRemoteRules.isRemoteNotFoundError("no such remote: origin"), "no such remote");
+		assertTrue(!DoltRemoteRules.isRemoteNotFoundError("table issues does not exist"), "generic does not exist rejected");
+		assertTrue(!DoltRemoteRules.isRemoteNotFoundError("branch foo does not exist"), "branch does not exist rejected");
 		assertTrue(DoltRemoteRules.isBareNoRemoteError("Remote 'origin' not found"), "bare no remote regex");
-		assertTrue(DoltRemoteRules.isDivergedHistoryError("cannot update manifest: node is not a descendant"), "diverged history");
+
+		assertTrue(DoltRemoteRules.isDivergedHistoryError("Error 1105: unknown push error; no common ancestor"), "no common ancestor");
+		assertTrue(DoltRemoteRules.isDivergedHistoryError("can't find common ancestor for merge"), "can't find common ancestor");
+		assertTrue(DoltRemoteRules.isDivergedHistoryError("cannot find common ancestor"), "cannot find common ancestor");
+		assertTrue(!DoltRemoteRules.isDivergedHistoryError("push failed: non-fast-forward"), "non-fast-forward not misclassified as diverged");
+		assertTrue(!DoltRemoteRules.isDivergedHistoryError("push rejected by remote"), "rejected not misclassified as diverged");
+		assertTrue(!DoltRemoteRules.isDivergedHistoryError("cannot update manifest: node is not a descendant"),
+			"not a descendant not misclassified as diverged");
+
 		assertTrue(DoltRemoteRules.isPushRaceError("cannot update manifest: optimistic lock failed"), "push race");
 		assertTrue(DoltRemoteRules.isAncestorPkMismatchError("cannot merge with different primary key sets on table 'issues'"), "pk mismatch");
 		assertEq(DoltRemoteRules.ancestorPkMismatchTable("cannot merge with different primary key sets on table 'issues'"), "issues", "pk mismatch table");
@@ -166,17 +190,57 @@ class Main {
 	}
 
 	static function testEnvGuardsAndConfigHelpers():Void {
-		assertEq(DoltRemoteRules.appendNoHooksParam(null), "'core.hooksPath='", "appendNoHooksParam null");
-		assertEq(DoltRemoteRules.appendNoHooksParam("  "), "'core.hooksPath='", "appendNoHooksParam blank");
-		assertEq(DoltRemoteRules.appendNoHooksParam("'http.sslVerify=false'"), "'http.sslVerify=false' 'core.hooksPath='", "appendNoHooksParam preserves");
+		assertEq(DoltRemoteRules.NO_HOOKS_PARAM, "'core.hooksPath=/dev/null'", "NO_HOOKS_PARAM targets /dev/null");
+		assertEq(DoltRemoteRules.appendNoHooksParam(null), "'core.hooksPath=/dev/null'", "appendNoHooksParam null");
+		assertEq(DoltRemoteRules.appendNoHooksParam("  "), "'core.hooksPath=/dev/null'", "appendNoHooksParam blank");
+		assertEq(DoltRemoteRules.appendNoHooksParam("'http.sslVerify=false'"), "'http.sslVerify=false' 'core.hooksPath=/dev/null'",
+			"appendNoHooksParam preserves");
+
+		for (expectedVar in [
+			"GIT_TRACE",
+			"GIT_TRACE_CURL",
+			"GIT_TRACE_FSMONITOR",
+			"GIT_TRACE_PACKET",
+			"GIT_TRACE_PACKFILE",
+			"GIT_TRACE_PACK_ACCESS",
+			"GIT_TRACE_PERFORMANCE",
+			"GIT_TRACE_REFS",
+			"GIT_TRACE_SETUP",
+			"GIT_TRACE_SHALLOW",
+			"GIT_TRACE2",
+			"GIT_TRACE2_EVENT",
+			"GIT_TRACE2_PERF"
+		]) {
+			assertTrue(DoltRemoteRules.GIT_TRACE_PATH_VARS.indexOf(expectedVar) >= 0, 'GIT_TRACE_PATH_VARS includes $expectedVar');
+		}
+		assertEq(DoltRemoteRules.GIT_TRACE_PATH_VARS.length, 13, "all 13 upstream GIT_TRACE path vars present");
 
 		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("1"), "scrub trace 1");
 		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("2"), "scrub trace 2");
+		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("3"), "scrub trace fd 3");
 		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("TRUE"), "scrub trace TRUE");
+		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("yes"), "scrub trace yes");
+		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("on"), "scrub trace on");
+		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("./rel.log"), "scrub relative trace path");
+		assertTrue(DoltRemoteRules.shouldScrubGitTracePathValue("af_unix:/tmp/t.sock", "GIT_TRACE"), "scrub af_unix on classic GIT_TRACE");
+		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("af_unix:/tmp/t2.sock", "GIT_TRACE2"), "keep af_unix on GIT_TRACE2");
+		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("af_unix:/tmp/t2.sock", "GIT_TRACE2_EVENT"), "keep af_unix on GIT_TRACE2_EVENT");
 		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("0"), "keep trace 0");
 		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("false"), "keep trace false");
-		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("/tmp/git.trace"), "keep trace file path");
+		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("/tmp/git.trace"), "keep trace absolute file path");
+		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue("C:/temp/git.trace"), "keep trace windows absolute path");
+		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue(""), "keep empty trace");
 		assertTrue(!DoltRemoteRules.shouldScrubGitTracePathValue(null), "keep null trace");
+
+		// External vs local managed status routing (`cmd/bd/dolt.go:1184-1218`).
+		assertTrue(DoltRemoteRules.isLocalHost("127.0.0.1"), "127.0.0.1 is local");
+		assertTrue(DoltRemoteRules.isLocalHost("localhost"), "localhost is local");
+		assertTrue(!DoltRemoteRules.isLocalHost("db.example.invalid"), "remote host is not local");
+		assertTrue(!DoltRemoteRules.shouldUseExternalDoltStatus(true, "127.0.0.1", false, false, false), "local managed server is NOT mislabeled external");
+		assertTrue(DoltRemoteRules.shouldUseExternalDoltStatus(true, "127.0.0.1", false, true, false), "local server with auto-start disabled is external");
+		assertTrue(DoltRemoteRules.shouldUseExternalDoltStatus(true, "db.example.invalid", false, false, false), "remote server host is external");
+		assertTrue(DoltRemoteRules.shouldUseExternalDoltStatus(false, "127.0.0.1", false, false, true), "shared server overrides embedded metadata");
+		assertTrue(!DoltRemoteRules.shouldUseExternalDoltStatus(false, "127.0.0.1", true, false, true), "proxied server excluded from shared external");
 
 		// repo_state.json parsing.
 		switch DoltRemoteRules.parseRepoStateRemotesJson('{"remotes":{"z":{"name":"z","url":"file:///z"},"origin":{"name":"origin","url":"file:///a"}}}') {
@@ -412,12 +476,55 @@ class Main {
 		assertTrue(DoltRemoteRules.configConflictIsMemoryConvergent(memCfg), "kv.memory.* config safe");
 		assertTrue(!DoltRemoteRules.configConflictIsMemoryConvergent(prefixCfg), "issue_prefix config declined");
 
-		// Schema migrations.
+		// Schema migrations (#4259 schema-fork guard + vintage content_hash backfill).
 		final migRow:ConflictRow = {
 			cols: ["our_version", "their_version"],
 			vals: ["0054", "0054"]
 		};
 		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migRow]), MigrationResolveOurs, "schema_migrations resolves ours");
+
+		final migEqualHash:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", "54", "sha256-same", "sha256-same"]
+		};
+		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migEqualHash]), MigrationResolveOurs, "equal content_hash resolves ours");
+
+		final migOursHasHash:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", "54", "sha256-ours", null]
+		};
+		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migOursHasHash]), MigrationResolveOurs, "ours hash with null theirs resolves ours");
+
+		final migNeedsBackfill:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", "54", null, "sha256-theirs"]
+		};
+		switch DoltRemoteRules.evaluateSchemaMigrationConflicts([migNeedsBackfill]) {
+			case MigrationResolveOursWithBackfill(backfills):
+				assertEq(backfills.length, 1, "one backfill entry emitted");
+				assertEq(backfills[0].version, "54", "backfill version matches");
+				assertEq(backfills[0].contentHash, "sha256-theirs", "backfill content_hash carries theirs");
+			case _:
+				throw "expected MigrationResolveOursWithBackfill when our_content_hash is null and theirs is populated";
+		}
+
+		final migForkSkew:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", "54", "sha256-fork-a", "sha256-fork-b"]
+		};
+		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migForkSkew]), MigrationDecline, "#4259 differing non-empty hashes must decline");
+
+		final migVersionMismatch:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", "55", "sha256-a", "sha256-a"]
+		};
+		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migVersionMismatch]), MigrationDecline, "differing versions must decline");
+
+		final migDeleteRace:ConflictRow = {
+			cols: ["our_version", "their_version", "our_content_hash", "their_content_hash"],
+			vals: ["54", null, "sha256-a", null]
+		};
+		assertEq(DoltRemoteRules.evaluateSchemaMigrationConflicts([migDeleteRace]), MigrationDecline, "missing side in schema_migrations must decline");
 
 		// FK cascade repair detection.
 		assertTrue(DoltRemoteRules.isRepairableIssueFkViolation("foreign key", '{"ReferencedTable":"issues"}'), "repairable issues FK violation");

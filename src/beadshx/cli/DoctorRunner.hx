@@ -9,8 +9,10 @@ import beadshx.config.LayeredConfig;
 import beadshx.git.GitRepositoryHistory;
 import beadshx.git.GoGitHistory;
 import beadshx.nativeextern.bytes.BytesPkg;
+import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.StoreResult;
@@ -21,6 +23,19 @@ import beadshx.workspace.WorkspaceConfigFile.doltBackend;
 import beadshx.workspace.WorkspaceConfigFile.doltProxiedServerMode;
 import beadshx.workspace.WorkspaceConfigFile.doltServerMode;
 import beadshx.workspace.WorkspaceConfigFile.readConfigFile;
+import haxe.Int64;
+
+/** Outcome of a bounded `lstat`-guarded regular-file read (default cap 1 MiB). */
+enum BoundedFileRead {
+	/** Target file does not exist (`os.IsNotExist`). */
+	BoundedFileMissing;
+
+	/** Target is a regular non-symlink file within the byte cap, read as UTF-8 text. */
+	BoundedFileContent(content:String);
+
+	/** Target is a symlink, non-regular file (FIFO/socket/dir), exceeds the byte cap, or failed I/O. */
+	BoundedFileError(message:String);
+}
 
 /** Outcome of `validateDoctorWorkspaceBackend` (`cmd/bd/doctor.go:215-219, 365-375`). */
 enum DoctorWorkspaceCheck {
@@ -52,9 +67,99 @@ typedef DoctorStorageMode = {
 **/
 @:goNative
 final class DoctorRunner {
+	/** Default maximum file size for bounded doctor config/hook/redirect/gitignore reads (1 MiB). */
+	public static inline final MAX_DOCTOR_READ_BYTES = 1024 * 1024;
+
 	/** Reads a process environment variable (`os.Getenv`). */
 	public static function envValue(name:String):String {
 		return OsPkg.getenv(name);
+	}
+
+	/**
+		Joins `base` and `child` using platform path rules (`filepath.Join`).
+
+		@param base Parent directory path.
+		@param child Direct child path segment.
+		@return Cleaned joined path.
+	**/
+	public static function joinPath(base:String, child:String):String {
+		return FilepathPkg.join(base, child);
+	}
+
+	/**
+		Reads a regular non-symlink file into UTF-8 text after verifying via
+		`os.Lstat` that the path is not a symbolic link, is a regular file (never a
+		FIFO, socket, device, or directory), and does not exceed `maxBytes`.
+
+		@param path Target file path to read.
+		@param maxBytes Maximum permitted file size in bytes (defaults to 1 MiB).
+		@return `BoundedFileMissing`, `BoundedFileContent`, or `BoundedFileError`.
+	**/
+	public static function readBoundedRegularFile(path:String, maxBytes:Int = MAX_DOCTOR_READ_BYTES):BoundedFileRead {
+		final lstat = OsPkg.lstat(path);
+		final lstatErr = lstat.value2;
+		if (lstatErr != null) {
+			if (OsPkg.isNotExist(lstatErr))
+				return BoundedFileMissing;
+			return BoundedFileError(lstatErr.text());
+		}
+		final info = lstat.value1;
+		if (info == null)
+			return BoundedFileError('missing file metadata for ${path}');
+		final mode = info.mode();
+		if (mode.isSymlink())
+			return BoundedFileError('refusing to read symlink: ${path}');
+		if (!mode.isRegular())
+			return BoundedFileError('refusing to read non-regular file: ${path}');
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(maxBytes)) > 0)
+			return BoundedFileError('file exceeds ${maxBytes} bytes: ${path}');
+		final read = OsPkg.readFile(path);
+		final readErr = read.value2;
+		if (readErr != null) {
+			if (OsPkg.isNotExist(readErr))
+				return BoundedFileMissing;
+			return BoundedFileError(readErr.text());
+		}
+		return BoundedFileContent(BytesPkg.newBuffer(read.value1).stringValue());
+	}
+
+	/**
+		Loads the workspace-bound `LayeredConfig` for a resolved doctor target,
+		falling back to startup config when no `.beads` workspace exists.
+
+		@param absPath Absolute target path resolved for `bd doctor`.
+		@param directory Effective invocation directory (target-scoped when `[path]` is passed).
+		@return Workspace-scoped `LayeredConfig` when found, otherwise startup config.
+	**/
+	public static function loadWorkspaceConfig(absPath:String, directory:String):LayeredConfig {
+		var beadsDir = findDirectBeadsDir(directory);
+		if (beadsDir == "" && absPath != "") {
+			final candidate = resolveBeadsDirForRepo(absPath);
+			if (isExistingDir(candidate))
+				beadsDir = candidate;
+		}
+		return beadsDir != "" ? LayeredConfig.forWorkspace(beadsDir) : LayeredConfig.atStartup();
+	}
+
+	/**
+		Resolves `<git-common-dir>/info/exclude` for `repoPath` so stealth-mode
+		exclude checks work across both standard checkouts and linked worktrees.
+
+		@param repoPath Target repository directory path.
+		@return Absolute path to `info/exclude`, or `null` outside a git repository.
+	**/
+	public static function resolveGitExcludePath(repoPath:String):Null<String> {
+		final cmd = ExecPkg.command("git", "rev-parse", "--git-common-dir");
+		cmd.dir = repoPath;
+		final res = cmd.output();
+		if (res.value2 != null)
+			return null;
+		final gitDir = goTrimSpace(BytesPkg.newBuffer(res.value1).stringValue());
+		if (gitDir == "")
+			return null;
+		final absGitDir = FilepathPkg.isAbs(gitDir) ? FilepathPkg.clean(gitDir) : FilepathPkg.clean(FilepathPkg.join(repoPath, gitDir));
+		return FilepathPkg.join(absGitDir, "info", "exclude");
 	}
 
 	/**
@@ -167,12 +272,20 @@ final class DoctorRunner {
 		embedded mode (`loadServerModeFromBeadsDir` + `isEmbeddedMode`,
 		`cmd/bd/main.go:460-486`, `cmd/bd/store_factory.go:21-38`).
 
-		@param directory Global `-C`/`--directory` flag value, or `""`.
+		@param directory Effective `-C`/`--directory` or target-scoped `[path]` value, or `""`.
 		@param databasePath Global `--db` flag or `BEADS_DB` path, or `""`.
+		@param targetPath Optional resolved absolute target path fallback when `directory` is empty.
 		@return Storage mode flags (`proxiedServer` and `embeddedMode`).
 	**/
-	public static function detectStorageMode(directory:String, databasePath:String):DoctorStorageMode {
-		var beadsDir = findDirectBeadsDir(directory);
+	public static function detectStorageMode(directory:String, databasePath:String, targetPath:String = ""):DoctorStorageMode {
+		var beadsDir = "";
+		if (goTrimSpace(directory) != "") {
+			beadsDir = findDirectBeadsDir(directory);
+		} else if (databasePath == "") {
+			beadsDir = findDirectBeadsDir("");
+			if (beadsDir == "" && targetPath != "")
+				beadsDir = findDirectBeadsDir(targetPath);
+		}
 		if (beadsDir == "" && databasePath != "") {
 			final parent = FilepathPkg.dir(databasePath);
 			final candidate = FilepathPkg.base(parent) == ".beads" ? parent : FilepathPkg.join(parent, ".beads");
@@ -232,9 +345,11 @@ final class DoctorRunner {
 			return "";
 		final contents = new Map<String, String>();
 		for (hookName in DoctorRules.QUICK_HOOK_NAMES) {
-			final read = OsPkg.readFile(FilepathPkg.join(hooksDir, hookName));
-			if (read.value2 == null)
-				contents.set(hookName, BytesPkg.newBuffer(read.value1).stringValue());
+			switch readBoundedRegularFile(FilepathPkg.join(hooksDir, hookName)) {
+				case BoundedFileContent(text):
+					contents.set(hookName, text);
+				case BoundedFileMissing | BoundedFileError(_):
+			}
 		}
 		return DoctorRules.checkHooksQuickFromContents(contents, cliVersion);
 	}
@@ -244,10 +359,11 @@ final class DoctorRunner {
 		(`doctor.ScanForArtifacts`, `cmd/bd/doctor/artifacts.go:97-147`).
 
 		Skips `node_modules`, `vendor`, `__pycache__`, and `.git` internals (while
-		scanning `.git/beads-worktrees`), and does not descend inside `.beads/` dirs.
+		scanning non-symlinked `.git/beads-worktrees`), refuses a symlinked
+		`rootPath`, and does not descend inside `.beads/` dirs.
 
 		@param rootPath Absolute root path to scan.
-		@return Completed `ArtifactReport` (matching upstream's tolerant walk semantics).
+		@return Completed `ArtifactReport`, or `Failure` if `rootPath` is a symlink.
 	**/
 	public static function scanForArtifacts(rootPath:String):StoreResult<ArtifactReport> {
 		final sqliteArtifacts = new Array<ArtifactFinding>();
@@ -257,6 +373,8 @@ final class DoctorRunner {
 		final rootStat = OsPkg.lstat(rootPath);
 		final rootInfo = rootStat.value1;
 		if (rootStat.value2 == null && rootInfo != null) {
+			if (rootInfo.mode().isSymlink())
+				return Failure('refusing to scan artifacts through symlinked root path: ${rootPath}');
 			walkForArtifacts(rootPath, rootInfo.isDir(), sqliteArtifacts, cruftBeadsDirs, redirectIssues);
 		}
 		return Success(DoctorRules.buildArtifactReport(sqliteArtifacts, cruftBeadsDirs, redirectIssues));
@@ -323,15 +441,15 @@ final class DoctorRunner {
 	}
 
 	/**
-		Resolves the target file path for `.beads/pollution-backup.jsonl`,
-		honoring `-C`/`--directory` when supplied.
+		Resolves the target file path for `pollution-backup.jsonl` inside a
+		resolved `.beads` workspace directory.
 
-		@param directory Global `-C`/`--directory` flag value, or `""`.
+		@param beadsDir Resolved `.beads` workspace directory path.
 		@return Path to write `pollution-backup.jsonl`.
 	**/
-	public static function resolvePollutionBackupPath(directory:String):String {
-		final trimmed = goTrimSpace(directory);
-		return trimmed != "" ? FilepathPkg.join(trimmed, ".beads", "pollution-backup.jsonl") : ".beads/pollution-backup.jsonl";
+	public static function resolvePollutionBackupPath(beadsDir:String):String {
+		final trimmed = goTrimSpace(beadsDir);
+		return trimmed != "" ? FilepathPkg.join(trimmed, "pollution-backup.jsonl") : ".beads/pollution-backup.jsonl";
 	}
 
 	/** Recursive directory walker matching `filepath.Walk` in `ScanForArtifacts`. */
@@ -356,18 +474,20 @@ final class DoctorRunner {
 		final entries = readRes.value1;
 		for (i in 0...entries.length) {
 			final entry = entries[i];
+			if (entry.type().isSymlink())
+				continue;
 			final childPath = FilepathPkg.join(path, entry.name());
 			walkForArtifacts(childPath, entry.isDir(), sqliteArtifacts, cruftBeadsDirs, redirectIssues);
 		}
 	}
 
-	/** Scans `.git/beads-worktrees` for `.beads` directories (`cmd/bd/doctor/artifacts.go:152-169`). */
+	/** Scans `.git/beads-worktrees` for `.beads` directories (`cmd/bd/doctor/artifacts.go:152-169`), refusing symlinks. */
 	static function scanGitWorktreeArtifacts(gitDir:String, sqliteArtifacts:Array<ArtifactFinding>, cruftBeadsDirs:Array<ArtifactFinding>,
 			redirectIssues:Array<ArtifactFinding>):Void {
 		final worktreesDir = FilepathPkg.join(gitDir, "beads-worktrees");
-		final stat = OsPkg.stat(worktreesDir);
+		final stat = OsPkg.lstat(worktreesDir);
 		final info = stat.value1;
-		if (stat.value2 != null || info == null || !info.isDir())
+		if (stat.value2 != null || info == null || info.mode().isSymlink() || !info.isDir())
 			return;
 		walkWorktreesForBeads(worktreesDir, sqliteArtifacts, cruftBeadsDirs, redirectIssues);
 	}
@@ -384,7 +504,7 @@ final class DoctorRunner {
 		final entries = readRes.value1;
 		for (i in 0...entries.length) {
 			final entry = entries[i];
-			if (!entry.isDir())
+			if (entry.type().isSymlink() || !entry.isDir())
 				continue;
 			walkWorktreesForBeads(FilepathPkg.join(dir, entry.name()), sqliteArtifacts, cruftBeadsDirs, redirectIssues);
 		}
@@ -445,17 +565,19 @@ final class DoctorRunner {
 
 	static function validateRedirect(beadsDir:String, out:Array<ArtifactFinding>):Void {
 		final redirectPath = FilepathPkg.join(beadsDir, "redirect");
-		final read = OsPkg.readFile(redirectPath);
-		if (read.value2 != null) {
-			out.push({
-				path: redirectPath,
-				type: "redirect",
-				description: "redirect file unreadable",
-				safeDelete: false
-			});
-			return;
-		}
-		final target = DoctorRules.parseRedirectTargetLine(BytesPkg.newBuffer(read.value1).stringValue());
+		final content = switch readBoundedRegularFile(redirectPath) {
+			case BoundedFileContent(text):
+				text;
+			case BoundedFileMissing | BoundedFileError(_):
+				out.push({
+					path: redirectPath,
+					type: "redirect",
+					description: "redirect file unreadable",
+					safeDelete: false
+				});
+				return;
+		};
+		final target = DoctorRules.parseRedirectTargetLine(content);
 		if (target == "") {
 			out.push({
 				path: redirectPath,

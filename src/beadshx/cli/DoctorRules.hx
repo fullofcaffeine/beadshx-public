@@ -2,6 +2,9 @@ package beadshx.cli;
 
 import beadshx.cli.CommentsView.rfc3339Millis;
 import beadshx.cli.ExportView.isPollutionTitle;
+import beadshx.cli.InitRules.PROJECT_GITIGNORE_HEADER;
+import beadshx.cli.InitRules.PROJECT_GITIGNORE_PATTERNS;
+import beadshx.cli.InitRules.containsExactPattern;
 import beadshx.domain.IssueTemplate.lintIssue;
 import beadshx.domain.IssueType;
 import beadshx.store.CustomConfig.goTrimSpace;
@@ -928,6 +931,382 @@ final class DoctorRules {
 		}
 		out.add('"');
 		return out.toString();
+	}
+
+	/**
+		Reports whether `bd doctor` should rebind its `Invocation.directory` to the
+		resolved positional `[path]` argument (`[P0-2]`).
+
+		Returns `true` only when a non-empty positional `[path]` was supplied and no
+		explicit `--db` flag or `BEADS_DB`/`BD_DB` override pins the store elsewhere.
+
+		@param pathArg First positional `[path]` argument passed to `bd doctor`, or `""`.
+		@param databasePath Effective `--db` / `BEADS_DB` / `BD_DB` value, or `""`.
+		@param databaseFlag Explicit `--db` flag value as typed, or `null`.
+		@return `true` when store discovery and checks must bind to the resolved `[path]`.
+	**/
+	public static function shouldScopeInvocationToTargetPath(pathArg:String, databasePath:String, databaseFlag:Null<String>):Bool {
+		if (goTrimSpace(pathArg) == "")
+			return false;
+		if (goTrimSpace(databasePath) != "")
+			return false;
+		if (databaseFlag != null && goTrimSpace(databaseFlag) != "")
+			return false;
+		return true;
+	}
+
+	/**
+		Reports whether a relative path returned by `filepath.Rel` identifies a
+		strict descendant inside its base directory (never the base directory itself,
+		empty, an absolute path, or a `..` escape).
+
+		Used by `DoctorFixRunner.fixPermissions` to verify that a resolved database
+		path stays strictly inside the resolved `.beads/` directory before `chmod`.
+
+		@param relPath Relative path string (with `/` or `\` separators).
+		@return `true` iff `relPath` is strictly beneath the base directory.
+	**/
+	public static function isStrictChildRelativePath(relPath:String):Bool {
+		if (relPath == "" || relPath == ".")
+			return false;
+		final normalized = StringTools.replace(relPath, "\\", "/");
+		if (normalized == "." || normalized == ".." || StringTools.startsWith(normalized, "../"))
+			return false;
+		if (StringTools.startsWith(normalized, "/"))
+			return false;
+		return true;
+	}
+
+	/**
+		Reports whether a Go `fs.FileMode.Perm().String()` string (e.g. `"-rwx------"`)
+		grants owner read, write, and execute bits (`rwx`) on a directory.
+
+		Used by read-only and `--dry-run` permission checks so no `.doctor-test-write-*`
+		file is created on disk.
+
+		@param permText Ten-character permission text from `info.mode().perm().toString()`.
+		@return `true` when owner `r`, `w`, and `x` bits are all set.
+	**/
+	public static function hasOwnerReadWriteExecPerm(permText:String):Bool {
+		if (permText.length < 4)
+			return false;
+		return permText.charAt(1) == "r" && permText.charAt(2) == "w" && permText.charAt(3) == "x";
+	}
+
+	/**
+		Builds a wildcard-safe SQL prefix predicate matching `<issueCol>` values
+		that begin with `<targetCol> + "."`, avoiding SQL `LIKE` wildcard expansion
+		when issue IDs contain `_` or `%`.
+
+		@param issueCol SQL expression for the dependent (child) issue ID column.
+		@param targetCol SQL expression for the target (parent) issue ID column.
+		@return Exact SQL boolean predicate string.
+	**/
+	public static function childParentPrefixSqlPredicate(issueCol:String, targetCol:String):String {
+		return 'LEFT(${issueCol}, CHAR_LENGTH(${targetCol}) + 1) = CONCAT(${targetCol}, \'.\')';
+	}
+
+	/**
+		Reports whether `issueId` is a strict dot-delimited child ID of `parentId`
+		using literal prefix comparison (never treating `_` or `%` as wildcards).
+
+		@param issueId Candidate child issue ID (e.g. `"proj_a.1"`).
+		@param parentId Candidate parent issue ID (e.g. `"proj_a"`).
+		@return `true` iff `parentId` is non-empty and `issueId` starts with `parentId + "."`.
+	**/
+	public static function isChildOfParentId(issueId:String, parentId:String):Bool {
+		if (parentId == "")
+			return false;
+		return StringTools.startsWith(issueId, parentId + ".");
+	}
+
+	/**
+		Evaluates the stealth-mode `Project Gitignore` check against `.git/info/exclude`
+		and optional tracked `.gitignore` contents (`cmd/bd/init_stealth.go:248-300`).
+
+		@param excludeContent Contents of `<git-common-dir>/info/exclude` (or `""` if absent).
+		@param trackedGitignoreContent Contents of project-root `.gitignore`, or `null` if absent/unreadable.
+		@return `DoctorCheck` named `"Project Gitignore"` in category `"Git Integration"`.
+	**/
+	public static function evaluateStealthProjectExclude(excludeContent:String, trackedGitignoreContent:Null<String>):DoctorCheck {
+		final missing = new Array<String>();
+		for (pattern in PROJECT_GITIGNORE_PATTERNS) {
+			if (!containsExactPattern(excludeContent, pattern))
+				missing.push(pattern);
+		}
+		final leaked = trackedGitignoreContent != null && containsExactPattern(trackedGitignoreContent, PROJECT_GITIGNORE_HEADER);
+
+		if (missing.length > 0 || leaked) {
+			final details = new Array<String>();
+			var message = "Stealth mode: .git/info/exclude missing Dolt exclusion patterns";
+			if (missing.length > 0)
+				details.push('Missing from .git/info/exclude: ${missing.join(", ")}');
+			if (leaked) {
+				message = "Stealth mode: Dolt patterns are exposed in the tracked .gitignore";
+				details.push("Tracked .gitignore contains the beads section; bd doctor --fix will move it into .git/info/exclude");
+			}
+			return {
+				name: "Project Gitignore",
+				status: STATUS_WARNING,
+				message: message,
+				detail: details.join("; "),
+				fix: "Run: bd doctor --fix",
+				category: "Git Integration"
+			};
+		}
+		return {
+			name: "Project Gitignore",
+			status: STATUS_OK,
+			message: "Dolt and credential files excluded via .git/info/exclude (stealth)",
+			detail: "",
+			fix: "",
+			category: "Git Integration"
+		};
+	}
+
+	/**
+		Builds the server-mode `Fresh Clone` diagnostic check
+		(`cmd/bd/doctor/fresh_clone_server.go:81-144`).
+
+		@param dbExists Whether the configured database exists on the Dolt server.
+		@param reachable Whether the Dolt server responded to ping.
+		@param dbName Configured Dolt database name.
+		@param host Configured Dolt server host.
+		@param port Configured Dolt server port.
+		@param syncRemote Configured `sync.remote` / `sync.git-remote`, or `""`.
+		@param connErr Underlying connection error when `!reachable`, or `""`.
+		@return `DoctorCheck` named `"Fresh Clone"` in category `"Core System"`.
+	**/
+	public static function evaluateFreshCloneServer(dbExists:Bool, reachable:Bool, dbName:String, host:String, port:Int, syncRemote:String,
+			connErr:String):DoctorCheck {
+		if (!reachable) {
+			final msg = 'Dolt server unreachable at ${host}:${port} (database ${goQuotePure(dbName)}, server mode configured).'
+				+ " The local database directory is not expected in server mode, so this is not a fresh clone — it's a connectivity or auth problem.";
+			final detail = new StringBuf();
+			detail.add("dolt_mode=server is configured but the doctor check could not reach the server.\n");
+			detail.add("  In server mode, beads stores data on the Dolt server, so no local .beads/dolt directory is expected.\n");
+			if (connErr != "")
+				detail.add('  Underlying error: ${connErr}\n');
+			detail.add("  Common causes: server not running, wrong host/port, TLS misconfiguration, or invalid credentials.");
+			return {name: "Fresh Clone",
+				status: STATUS_WARNING,
+				message: msg,
+				detail: detail.toString(),
+				fix: "Verify Dolt server connectivity:\n"
+				+ "  1. Confirm the server is running and reachable from this host\n"
+				+ "  2. Check .beads/metadata.json: dolt_server_host, dolt_server_port, dolt_server_tls\n"
+				+ "  3. Verify credentials in ~/.config/beads/credentials (or BEADS_DOLT_PASSWORD)\n"
+				+ "  4. Try a CRUD command (e.g. 'bd ready') to confirm the server is usable\n"
+				+ "  5. Re-run 'bd doctor' once connectivity is restored",
+				category: "Core System"
+			};
+		}
+		if (dbExists) {
+			return {
+				name: "Fresh Clone",
+				status: STATUS_OK,
+				message: "Database exists on server",
+				detail: "",
+				fix: "",
+				category: "Core System"
+			};
+		}
+		final msg = new StringBuf();
+		msg.add('Fresh clone detected: database ${goQuotePure(dbName)} not found on server at ${host}:${port}.');
+		if (syncRemote == "") {
+			msg.add(" Run bd bootstrap first as the safe recovery entry point. It may recover existing state or initialize if no prior state can be found. If bootstrap cannot find the expected remote automatically, then set sync.remote in .beads/config.yaml and rerun bd bootstrap.");
+		} else {
+			msg.add(' sync.remote is configured (${syncRemote}) — run bd bootstrap to recover from the remote, or use --dry-run to inspect the plan first.');
+		}
+		return {
+			name: "Fresh Clone",
+			status: STATUS_WARNING,
+			message: msg.toString(),
+			detail: "",
+			fix: "bd bootstrap",
+			category: "Core System"
+		};
+	}
+
+	/**
+		Classifies stored vs current repository fingerprint comparison
+		(`cmd/bd/doctor/integrity.go:639-671`).
+
+		@param storedRepoId `repo_id` value read from database `metadata` table.
+		@param currentRepoId Computed 32-char hex fingerprint for the target repository.
+		@param hasOriginRemote Whether the local checkout has a configured git `origin` remote.
+		@return `DoctorCheck` named `"Repo Fingerprint"` in category `"Core System"`.
+	**/
+	public static function classifyRepoFingerprint(storedRepoId:String, currentRepoId:String, hasOriginRemote:Bool):DoctorCheck {
+		final storedShort = truncateShortId(storedRepoId);
+		final currentShort = truncateShortId(currentRepoId);
+		if (storedRepoId != currentRepoId) {
+			if (!hasOriginRemote) {
+				return {
+					name: "Repo Fingerprint",
+					status: STATUS_WARNING,
+					message: "Fingerprint differs, but this checkout has no origin remote",
+					detail: 'stored: ${storedShort}, current (path hash): ${currentShort} — on a synced clone the stored id is the canonical shared value and this mismatch is cosmetic',
+					fix: "On a synced clone, leave it (or add the canonical origin remote). Only run 'bd migrate --update-repo-id' if this checkout is the canonical repository — the new id propagates to every clone on the next sync",
+					category: "Core System"
+				};
+			}
+			return {
+				name: "Repo Fingerprint",
+				status: STATUS_ERROR,
+				message: "Database belongs to different repository",
+				detail: 'stored: ${storedShort}, current: ${currentShort}',
+				fix: "Run 'bd migrate --update-repo-id' if URL changed, or 'rm -rf .beads && bd init' if wrong database",
+				category: "Core System"
+			};
+		}
+		return {
+			name: "Repo Fingerprint",
+			status: STATUS_OK,
+			message: 'Verified (${currentShort})',
+			detail: "",
+			fix: "",
+			category: "Core System"
+		};
+	}
+
+	/**
+		Classifies `metadata.json` `project_id` vs database `metadata._project_id`
+		(`cmd/bd/doctor/database.go:419-462`).
+
+		@param localProjectId `project_id` from `.beads/metadata.json`, or `""` when absent.
+		@param dbProjectId `_project_id` from database `metadata` table, or `""` when absent.
+		@return `DoctorCheck` named `"Project Identity"` in category `"Data & Config"`.
+	**/
+	public static function classifyProjectIdentity(localProjectId:String, dbProjectId:String):DoctorCheck {
+		final hasLocal = localProjectId != "";
+		final hasDb = dbProjectId != "";
+		if (hasLocal && hasDb) {
+			if (localProjectId != dbProjectId) {
+				return {
+					name: "Project Identity",
+					status: STATUS_ERROR,
+					message: 'Project ID mismatch: metadata.json=${localProjectId}, database=${dbProjectId}',
+					detail: "This may indicate cross-project data leakage (GH#2372)",
+					fix: "Run 'bd doctor --fix' or 'bd bootstrap' to reconcile metadata.json with the authoritative database. If unexpected, run 'bd dolt status' first. Do NOT run 'bd init'",
+					category: "Data & Config"
+				};
+			}
+			return {
+				name: "Project Identity",
+				status: STATUS_OK,
+				message: 'project_id: ${localProjectId}',
+				detail: "",
+				fix: "",
+				category: "Data & Config"
+			};
+		}
+		final missing = new Array<String>();
+		if (!hasLocal)
+			missing.push("metadata.json");
+		if (!hasDb)
+			missing.push("database");
+		return {
+			name: "Project Identity",
+			status: STATUS_WARNING,
+			message: 'Missing project_id in: ${missing.join(", ")} (pre-GH#2372 project)',
+			detail: "Without project identity, cross-project data leakage cannot be detected",
+			fix: "Run 'bd doctor --fix' to generate and backfill project identity",
+			category: "Data & Config"
+		};
+	}
+
+	/**
+		Validates Dolt `metadata.json` database configuration fields (`dolt_mode` and
+		`dolt_database`), returning `STATUS_ERROR` when either is malformed
+		(`cmd/bd/doctor/legacy.go:369-390`).
+
+		@param doltDatabase Configured `dolt_database` field value (or `""` for default).
+		@param doltMode Configured `dolt_mode` field value (or `""` for default).
+		@param validDbName Whether `doltDatabase` passes SQL identifier / legacy hyphenated validation.
+		@return `DoctorCheck` named `"Database Config"` in category `"Data & Config"`.
+	**/
+	public static function evaluateDoltDatabaseConfig(doltDatabase:String, doltMode:String, validDbName:Bool):DoctorCheck {
+		if (doltMode != "" && doltMode != "embedded" && doltMode != "server" && doltMode != "proxied") {
+			return {
+				name: "Database Config",
+				status: STATUS_ERROR,
+				message: 'Unknown dolt_mode ${goQuotePure(doltMode)} in metadata.json',
+				detail: "Expected 'embedded', 'server', or 'proxied'",
+				fix: "Update dolt_mode in .beads/metadata.json to a supported Dolt mode",
+				category: "Data & Config"
+			};
+		}
+		if (doltDatabase != "" && !validDbName) {
+			return {
+				name: "Database Config",
+				status: STATUS_ERROR,
+				message: 'Invalid dolt_database ${goQuotePure(doltDatabase)} in metadata.json',
+				detail: "Database name must be a valid SQL identifier",
+				fix: "Update dolt_database in .beads/metadata.json to an alphanumeric/underscore identifier",
+				category: "Data & Config"
+			};
+		}
+		return {
+			name: "Database Config",
+			status: STATUS_OK,
+			message: "Dolt backend (data on server)",
+			detail: "",
+			fix: "",
+			category: "Data & Config"
+		};
+	}
+
+	/**
+		Classifies `BEGIN BEADS INTEGRATION` / `END BEADS INTEGRATION` marker
+		integrity in a git hook file (`cmd/bd/doctor/hooks_migration.go:189-206`).
+
+		@param content Raw hook file text.
+		@return `"valid"`, `"none"`, or `"broken"`.
+	**/
+	public static function classifyHookMigrationMarkers(content:String):String {
+		final beginTag = "BEGIN BEADS INTEGRATION";
+		final endTag = "END BEADS INTEGRATION";
+		final beginCount = countSubstringOccurrences(content, beginTag);
+		final endCount = countSubstringOccurrences(content, endTag);
+		if (beginCount == 1 && endCount == 1) {
+			return content.indexOf(beginTag) < content.indexOf(endTag) ? "valid" : "broken";
+		}
+		if (beginCount == 0 && endCount == 0)
+			return "none";
+		return "broken";
+	}
+
+	/**
+		Reports whether hook file text contains legacy Beads hook markers
+		(`cmd/bd/doctor/hooks_migration.go:208-212`).
+
+		@param content Raw hook file text.
+		@return `true` when any legacy hook marker appears.
+	**/
+	public static function isLegacyBdHookContent(content:String):Bool {
+		return content.indexOf("# bd-shim") >= 0 || content.indexOf("bd-hooks-version:") >= 0 || content.indexOf("# bd (beads)") >= 0;
+	}
+
+	/** Truncates an identifier to at most 8 characters for fingerprint diagnostics (`truncateID`). */
+	static function truncateShortId(id:String):String {
+		return id.length <= 8 ? id : id.substr(0, 8);
+	}
+
+	/** Counts non-overlapping occurrences of `needle` in `haystack`. */
+	static function countSubstringOccurrences(haystack:String, needle:String):Int {
+		if (needle == "")
+			return 0;
+		var count = 0;
+		var offset = 0;
+		while (true) {
+			final idx = haystack.indexOf(needle, offset);
+			if (idx < 0)
+				break;
+			count++;
+			offset = idx + needle.length;
+		}
+		return count;
 	}
 
 	/** Computes the Unix minute bucket key matching Go's `issue.CreatedAt.Unix() / 60`. */

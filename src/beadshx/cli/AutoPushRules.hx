@@ -1,6 +1,7 @@
 package beadshx.cli;
 
 import beadshx.remote.DoltRemoteRules;
+import beadshx.remote.DoltRemoteRules.RemoteEntry;
 import beadshx.store.JsonValue;
 import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.StoreResult;
@@ -29,8 +30,41 @@ enum AutoPushGuardDecision {
 	/** `dolt.local-only=true`; log debug skip and do not push. */
 	GuardSkipLocalOnly;
 
+	/** `no-push=true` (`BD_NO_PUSH`); log debug skip and do not push. */
+	GuardSkipNoPush;
+
 	/** `dolt.auto-push` not opted in (default false); silent skip. */
 	GuardSkipDisabled;
+}
+
+/**
+	Minimal target-neutral flag slice used to classify whether a parsed CLI
+	invocation is read-only or a non-mutating `--dry-run` preview.
+**/
+typedef InvocationClassification = {
+	final command:Command;
+	final branchNameSet:Bool;
+	final orphansFix:Bool;
+	final readyClaim:Bool;
+	final duplicatesAutoMerge:Bool;
+	final duplicatesDryRun:Bool;
+	final doctorFix:Bool;
+	final doctorClean:Bool;
+	final doctorOutputPath:String;
+	final doctorDryRun:Bool;
+	final maintenanceDolt:Bool;
+	final maintenanceStats:Bool;
+	final maintenanceAnalyze:Bool;
+	final maintenanceDryRun:Bool;
+	final resetForce:Bool;
+	final bootstrapDryRun:Bool;
+	final createDryRun:Bool;
+	final importDryRun:Bool;
+	final deleteDryRun:Bool;
+	final epicDryRun:Bool;
+	final renamePrefixDryRun:Bool;
+	final rulesDryRun:Bool;
+	final doltDryRun:Bool;
 }
 
 /**
@@ -57,21 +91,25 @@ final class AutoPushRules {
 	public static inline final DEFAULT_REMOTE = "origin";
 
 	/**
-		Evaluates the exact upstream guard order (`cmd/bd/dolt_autopush.go:106-116`):
+		Evaluates the opt-in and safety guard order (`cmd/bd/dolt_autopush.go:106-116`):
 		1. `--sandbox` skips first with a debug message.
 		2. `dolt.local-only=true` skips second with a debug message.
-		3. Explicit opt-in `dolt.auto-push=true` (`BD_DOLT_AUTO_PUSH`) is required.
+		3. `no-push=true` (`BD_NO_PUSH`) skips third with a debug message.
+		4. Explicit opt-in `dolt.auto-push=true` (`BD_DOLT_AUTO_PUSH`) is required.
 
 		@param sandboxMode Whether `--sandbox` is active for this store command.
 		@param localOnly Value of `dolt.local-only`.
 		@param autoPushEnabled Value of `dolt.auto-push` (`BD_DOLT_AUTO_PUSH`).
+		@param noPush Value of `no-push` (`BD_NO_PUSH`, default `false`).
 		@return Guard decision governing whether auto-push proceeds.
 	**/
-	public static function evaluateGuard(sandboxMode:Bool, localOnly:Bool, autoPushEnabled:Bool):AutoPushGuardDecision {
+	public static function evaluateGuard(sandboxMode:Bool, localOnly:Bool, autoPushEnabled:Bool, noPush:Bool = false):AutoPushGuardDecision {
 		if (sandboxMode)
 			return GuardSkipSandbox;
 		if (localOnly)
 			return GuardSkipLocalOnly;
+		if (noPush)
+			return GuardSkipNoPush;
 		if (!autoPushEnabled)
 			return GuardSkipDisabled;
 		return GuardProceed;
@@ -88,7 +126,128 @@ final class AutoPushRules {
 		return switch decision {
 			case GuardSkipSandbox: "dolt auto-push: skipped (sandbox mode)\n";
 			case GuardSkipLocalOnly: "dolt auto-push: skipped (dolt.local-only=true)\n";
+			case GuardSkipNoPush: "dolt auto-push: skipped (no-push=true)\n";
 			case GuardSkipDisabled | GuardProceed: null;
+		};
+	}
+
+	/**
+		Reports whether `remotes` contains an entry matching `remoteName`.
+
+		@param remotes Configured Dolt remotes queried from `dolt_remotes`.
+		@param remoteName Expected remote name (e.g. `"origin"`).
+		@return `true` when a remote named `remoteName` is configured.
+	**/
+	public static function hasNamedRemote(remotes:Array<RemoteEntry>, remoteName:String):Bool {
+		for (entry in remotes) {
+			if (entry.name == remoteName)
+				return true;
+		}
+		return false;
+	}
+
+	/**
+		Extracts the minimal pure flag slice needed for mutability and preview
+		classification from a parsed `Invocation`.
+
+		@param invocation Parsed CLI invocation.
+		@return Pure `InvocationClassification` record.
+	**/
+	public static function classifyInvocation(invocation:Invocation):InvocationClassification {
+		return {
+			command: invocation.command,
+			branchNameSet: invocation.vcReq.branchNameSet,
+			orphansFix: invocation.orphansFix,
+			readyClaim: invocation.readyClaim,
+			duplicatesAutoMerge: invocation.duplicates.autoMerge,
+			duplicatesDryRun: invocation.duplicates.dryRun,
+			doctorFix: invocation.doctorReq.fix,
+			doctorClean: invocation.doctorReq.clean,
+			doctorOutputPath: invocation.doctorReq.outputPath,
+			doctorDryRun: invocation.doctorReq.dryRun,
+			maintenanceDolt: invocation.maintenance.dolt,
+			maintenanceStats: invocation.maintenance.stats,
+			maintenanceAnalyze: invocation.maintenance.analyze,
+			maintenanceDryRun: invocation.maintenance.dryRun,
+			resetForce: invocation.resetForce,
+			bootstrapDryRun: invocation.bootstrapReq.dryRun,
+			createDryRun: invocation.create.dryRun,
+			importDryRun: invocation.importReq.dryRun,
+			deleteDryRun: invocation.deleteReq.dryRun,
+			epicDryRun: invocation.epicReq.dryRun,
+			renamePrefixDryRun: invocation.renamePrefix.dryRun,
+			rulesDryRun: invocation.rulesReq.dryRun,
+			doltDryRun: invocation.doltReq.dryRun
+		};
+	}
+
+	/**
+		Reports whether `c` is a non-mutating preview invocation (`--dry-run`,
+		`admin reset` without `--force`, or `admin compact --stats`/`--analyze`
+		without `--dolt`) that must never trigger post-run auto-backup,
+		auto-push, or events-journal pruning.
+
+		@param c Extracted invocation classification flags.
+		@return `true` for preview/read-only-mode flags on mutating commands.
+	**/
+	public static function isPreviewCommandInvocation(c:InvocationClassification):Bool {
+		return switch c.command {
+			case Create: c.createDryRun;
+			case Import: c.importDryRun;
+			case AdminReset: !c.resetForce;
+			case RulesCompact: c.rulesDryRun;
+			case Delete: c.deleteDryRun;
+			case EpicCloseEligible: c.epicDryRun;
+			case RenamePrefix: c.renamePrefixDryRun;
+			case Duplicates: c.duplicatesDryRun;
+			case Purge | Prune | Compact | Gc | AdminCleanup: c.maintenanceDryRun;
+			case AdminCompact: c.maintenanceDryRun || (!c.maintenanceDolt && (c.maintenanceStats || c.maintenanceAnalyze));
+			case Doctor: c.doctorDryRun;
+			case DoltCleanDatabases: c.doltDryRun;
+			case Bootstrap: c.bootstrapDryRun;
+			case _: false;
+		};
+	}
+
+	/**
+		Exhaustively classifies whether a parsed CLI invocation is read-only /
+		non-mutating so post-run `AutoPushRunner` never executes network
+		`DOLT_PUSH` or writes `.beads/push-state.json` after read-only commands.
+
+		@param c Extracted invocation classification flags.
+		@return `true` when the invocation performs no database mutation.
+	**/
+	public static function isReadOnlyCommandInvocation(c:InvocationClassification):Bool {
+		return switch c.command {
+			// Always read-only queries, status views, and help groups:
+			case RootHelp | Admin | Version | Where | Info | Ping | Status | Count | FindDuplicates | Search | Query | Stale | Children | Epic | EpicStatus |
+				DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Comments | History | Hooks | HooksList | Backup | BackupStatus | Dolt |
+				DoltRemote | DoltRemoteList | DoltShow | DoltStatus | Events | EventsTail | EventsExport | Export | Types | Statuses | Config | ConfigGet |
+				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Conflicts | ConflictsList | ConflictsShow | Context | Label | LabelList |
+				LabelListAll | List | MergeSlot | MergeSlotCheck | Prime | Rules | RulesAudit | Show | Todo | TodoList | Vc | VcStatus | Snapshot: true;
+			// Flag-dependent read-only / preview commands:
+			case Branch: !c.branchNameSet;
+			case Orphans: !c.orphansFix;
+			case Ready: !c.readyClaim;
+			case Duplicates: !c.duplicatesAutoMerge || c.duplicatesDryRun;
+			case Doctor: c.doctorDryRun || (!c.doctorFix && !c.doctorClean && c.doctorOutputPath == "");
+			case AdminCompact: c.maintenanceDryRun || (!c.maintenanceDolt && (c.maintenanceStats || c.maintenanceAnalyze));
+			case AdminCleanup | Purge | Prune | Compact | Gc: c.maintenanceDryRun;
+			case AdminReset: !c.resetForce;
+			case Bootstrap: c.bootstrapDryRun;
+			case Create: c.createDryRun;
+			case Import: c.importDryRun;
+			case Delete: c.deleteDryRun;
+			case EpicCloseEligible: c.epicDryRun;
+			case RenamePrefix: c.renamePrefixDryRun;
+			case RulesCompact: c.rulesDryRun;
+			case DoltCleanDatabases: c.doltDryRun;
+			// Always mutating or remote-effect commands:
+			case Assign | Defer | Priority | Reclaim | Rename | Reopen | Close | Duplicate | Supersede | Link | Promote | DepAdd | DepRemove | DepRelate |
+				DepUnrelate | DepBlocks | CommentsAdd | HooksInstall | HooksUninstall | HooksRun | Init | BackupInit | BackupSync | BackupRemove |
+				BackupRestore | DoltRemoteAdd | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush | DoltPull | Sync | ConflictsResolve |
+				LabelAdd | LabelRemove | MergeSlotCreate | MergeSlotAcquire | MergeSlotRelease | Note | Quick | TodoAdd | TodoDone | Unclaim | Undefer |
+				Update | VcCommit | VcMerge: false;
 		};
 	}
 

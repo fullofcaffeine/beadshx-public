@@ -1,5 +1,6 @@
 import beadshx.cli.AutoPushRules;
 import beadshx.cli.AutoPushRules.AutoPushGuardDecision;
+import beadshx.cli.AutoPushRules.InvocationClassification;
 import beadshx.cli.AutoPushRules.PushStateRecord;
 import beadshx.cli.Command;
 import beadshx.cli.CommandRegistry.OWNED_COMMANDS;
@@ -165,6 +166,7 @@ final class Main {
 		testMergeSlotHelpViews();
 		testMergeSlotHumanAndJsonViews();
 		testAutoPushGuards();
+		testAutoPushRemoteAndInvocationClassification();
 		testAutoPushStateCodec();
 		testAutoPushDurations();
 		testAutoPushDebounceAndChangeDetection();
@@ -512,18 +514,205 @@ final class Main {
 		assertEquals(GuardSkipSandbox, AutoPushRules.evaluateGuard(true, true, true), "sandbox takes precedence over local-only and opt-in");
 		assertEquals("dolt auto-push: skipped (sandbox mode)\n", AutoPushRules.guardDebugMessage(GuardSkipSandbox), "sandbox debug msg");
 
-		// Local-only wins over auto-push opt-in
+		// Local-only wins over no-push and auto-push opt-in
 		assertEquals(GuardSkipLocalOnly, AutoPushRules.evaluateGuard(false, true, false), "local-only skips when disabled");
 		assertEquals(GuardSkipLocalOnly, AutoPushRules.evaluateGuard(false, true, true), "local-only skips even when auto-push=true");
+		assertEquals(GuardSkipLocalOnly, AutoPushRules.evaluateGuard(false, true, true, true), "local-only takes precedence over no-push");
 		assertEquals("dolt auto-push: skipped (dolt.local-only=true)\n", AutoPushRules.guardDebugMessage(GuardSkipLocalOnly), "local-only debug msg");
+
+		// no-push (`BD_NO_PUSH=true` / `no-push: true`) skips even when auto-push=true
+		assertEquals(GuardSkipNoPush, AutoPushRules.evaluateGuard(false, false, false, true), "no-push skips when disabled");
+		assertEquals(GuardSkipNoPush, AutoPushRules.evaluateGuard(false, false, true, true), "no-push skips even when auto-push=true");
+		assertEquals("dolt auto-push: skipped (no-push=true)\n", AutoPushRules.guardDebugMessage(GuardSkipNoPush), "no-push debug msg");
 
 		// Explicit opt-in required (default off)
 		assertEquals(GuardSkipDisabled, AutoPushRules.evaluateGuard(false, false, false), "default opt-in off skips silently");
+		assertEquals(GuardSkipDisabled, AutoPushRules.evaluateGuard(false, false, false, false), "default opt-in off with no-push=false skips silently");
 		assertEquals(null, AutoPushRules.guardDebugMessage(GuardSkipDisabled), "disabled guard emits no debug line");
 
-		// Enabled when neither sandbox nor local-only
+		// Enabled when neither sandbox, local-only, nor no-push
 		assertEquals(GuardProceed, AutoPushRules.evaluateGuard(false, false, true), "explicit opt-in proceeds");
+		assertEquals(GuardProceed, AutoPushRules.evaluateGuard(false, false, true, false), "explicit opt-in proceeds with no-push=false");
 		assertEquals(null, AutoPushRules.guardDebugMessage(GuardProceed), "proceed emits no guard debug line");
+	}
+
+	/**
+		Verifies `"origin"` remote detection, exhaustive read-only invocation
+		classification, and preview `--dry-run` detection in `AutoPushRules`.
+	**/
+	static function testAutoPushRemoteAndInvocationClassification():Void {
+		// Remote lookup (`origin` absent vs present)
+		assertTrue(!AutoPushRules.hasNamedRemote([], "origin"), "empty remotes list has no origin");
+		assertTrue(!AutoPushRules.hasNamedRemote([{name: "upstream", url: "file:///tmp/up"}], "origin"), "non-origin remote does not match origin");
+		assertTrue(AutoPushRules.hasNamedRemote([
+			{name: "upstream", url: "file:///tmp/up"},
+			{name: "origin", url: "file:///tmp/orig"}
+		], "origin"), "origin remote detected");
+
+		// Unconditionally read-only commands must never trigger auto-push
+		final readOnlyCommands:Array<Command> = [
+			MergeSlotCheck,
+			VcStatus,
+			Diff,
+			RulesAudit,
+			EpicStatus,
+			FindDuplicates,
+			Status,
+			Info,
+			Stale,
+			Children,
+			DepTree,
+			DepCycles,
+			GraphCheck,
+			History,
+			ConfigGet,
+			ConfigValidate,
+			ConfigDrift,
+			LabelListAll,
+			ConflictsList,
+			ConflictsShow,
+			DoltShow,
+			DoltStatus,
+			DoltRemoteList,
+			Types,
+			Statuses,
+			BackupStatus,
+			Todo,
+			TodoList,
+			List,
+			Show,
+			Count,
+			Search,
+			Query,
+			Graph,
+			Blocked,
+			Comments,
+			Ping,
+			DepList,
+			ConfigList,
+			ConfigShow,
+			LabelList,
+			HooksList,
+			EventsTail,
+			EventsExport,
+			Export,
+			Snapshot
+		];
+		for (cmd in readOnlyCommands)
+			assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(cmd)), 'command ${Std.string(cmd)} must be read-only');
+
+		// Flag-dependent read-only vs mutating commands
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Branch)), "bare branch is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Branch, {branchNameSet: true})), "branch <name> is mutating");
+
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Orphans)), "bare orphans is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Orphans, {orphansFix: true})), "orphans --fix is mutating");
+
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Ready)), "bare ready is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Ready, {readyClaim: true})), "ready --claim is mutating");
+
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Duplicates)), "bare duplicates is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Duplicates, {duplicatesAutoMerge: true})),
+			"duplicates --auto-merge is mutating");
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Duplicates, {duplicatesAutoMerge: true, duplicatesDryRun: true})),
+			"duplicates --auto-merge --dry-run is read-only");
+
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Doctor)), "bare doctor is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Doctor, {doctorFix: true})), "doctor --fix is mutating");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Doctor, {doctorClean: true})), "doctor --clean is mutating");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Doctor, {doctorOutputPath: "report.json"})), "doctor --output is mutating");
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(Doctor, {doctorFix: true, doctorDryRun: true})),
+			"doctor --fix --dry-run is read-only");
+
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(AdminCompact, {maintenanceStats: true})), "admin compact --stats is read-only");
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(AdminCompact, {maintenanceAnalyze: true})),
+			"admin compact --analyze is read-only");
+		assertTrue(AutoPushRules.isReadOnlyCommandInvocation(classificationFor(AdminCompact, {maintenanceDolt: true, maintenanceDryRun: true})),
+			"admin compact --dolt --dry-run is read-only");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(AdminCompact, {maintenanceDolt: true})), "admin compact --dolt is mutating");
+		assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(AdminCompact, {maintenanceDolt: true, maintenanceAnalyze: true})),
+			"admin compact --dolt --analyze is NOT read-only");
+
+		// Mutating commands remain eligible for auto-push
+		final mutatingCommands:Array<Command> = [
+			Create,
+			Update,
+			Close,
+			MergeSlotCreate,
+			MergeSlotAcquire,
+			MergeSlotRelease,
+			VcCommit,
+			VcMerge,
+			DoltCommit,
+			ConflictsResolve
+		];
+		for (cmd in mutatingCommands)
+			assertTrue(!AutoPushRules.isReadOnlyCommandInvocation(classificationFor(cmd)), 'command ${Std.string(cmd)} must be mutating');
+
+		// Preview `--dry-run` coverage (including Doctor, DoltCleanDatabases, Bootstrap)
+		assertTrue(AutoPushRules.isPreviewCommandInvocation(classificationFor(Doctor, {doctorDryRun: true})), "doctor --dry-run is preview");
+		assertTrue(!AutoPushRules.isPreviewCommandInvocation(classificationFor(Doctor)), "bare doctor is not preview");
+		assertTrue(AutoPushRules.isPreviewCommandInvocation(classificationFor(DoltCleanDatabases, {doltDryRun: true})),
+			"dolt clean-databases --dry-run is preview");
+		assertTrue(!AutoPushRules.isPreviewCommandInvocation(classificationFor(DoltCleanDatabases)), "dolt clean-databases without --dry-run is not preview");
+		assertTrue(AutoPushRules.isPreviewCommandInvocation(classificationFor(Bootstrap, {bootstrapDryRun: true})), "bootstrap --dry-run is preview");
+		assertTrue(!AutoPushRules.isPreviewCommandInvocation(classificationFor(Bootstrap)), "bootstrap without --dry-run is not preview");
+		assertTrue(AutoPushRules.isPreviewCommandInvocation(classificationFor(AdminCompact, {maintenanceStats: true})), "admin compact --stats is preview");
+		assertTrue(!AutoPushRules.isPreviewCommandInvocation(classificationFor(AdminCompact, {maintenanceDolt: true, maintenanceStats: true})),
+			"admin compact --dolt --stats is not preview");
+		assertTrue(AutoPushRules.isPreviewCommandInvocation(classificationFor(AdminReset)), "admin reset without --force is preview");
+		assertTrue(!AutoPushRules.isPreviewCommandInvocation(classificationFor(AdminReset, {resetForce: true})), "admin reset --force is not preview");
+	}
+
+	/** Builds a default `InvocationClassification` for `command` with optional flag overrides. */
+	static function classificationFor(command:Command, ?overrides:{
+		?branchNameSet:Bool,
+		?orphansFix:Bool,
+		?readyClaim:Bool,
+		?duplicatesAutoMerge:Bool,
+		?duplicatesDryRun:Bool,
+		?doctorFix:Bool,
+		?doctorClean:Bool,
+		?doctorOutputPath:String,
+		?doctorDryRun:Bool,
+		?maintenanceDolt:Bool,
+		?maintenanceStats:Bool,
+		?maintenanceAnalyze:Bool,
+		?maintenanceDryRun:Bool,
+		?resetForce:Bool,
+		?bootstrapDryRun:Bool,
+		?createDryRun:Bool,
+		?importDryRun:Bool,
+		?deleteDryRun:Bool,
+		?epicDryRun:Bool,
+		?renamePrefixDryRun:Bool,
+		?rulesDryRun:Bool,
+		?doltDryRun:Bool
+	}):InvocationClassification {
+		return {
+			command: command,
+			branchNameSet: overrides != null && overrides.branchNameSet == true,
+			orphansFix: overrides != null && overrides.orphansFix == true,
+			readyClaim: overrides != null && overrides.readyClaim == true,
+			duplicatesAutoMerge: overrides != null && overrides.duplicatesAutoMerge == true,
+			duplicatesDryRun: overrides != null && overrides.duplicatesDryRun == true,
+			doctorFix: overrides != null && overrides.doctorFix == true,
+			doctorClean: overrides != null && overrides.doctorClean == true,
+			doctorOutputPath: overrides != null && overrides.doctorOutputPath != null ? overrides.doctorOutputPath : "",
+			doctorDryRun: overrides != null && overrides.doctorDryRun == true,
+			maintenanceDolt: overrides != null && overrides.maintenanceDolt == true,
+			maintenanceStats: overrides != null && overrides.maintenanceStats == true,
+			maintenanceAnalyze: overrides != null && overrides.maintenanceAnalyze == true,
+			maintenanceDryRun: overrides != null && overrides.maintenanceDryRun == true,
+			resetForce: overrides != null && overrides.resetForce == true,
+			bootstrapDryRun: overrides != null && overrides.bootstrapDryRun == true,
+			createDryRun: overrides != null && overrides.createDryRun == true,
+			importDryRun: overrides != null && overrides.importDryRun == true,
+			deleteDryRun: overrides != null && overrides.deleteDryRun == true,
+			epicDryRun: overrides != null && overrides.epicDryRun == true,
+			renamePrefixDryRun: overrides != null && overrides.renamePrefixDryRun == true,
+			rulesDryRun: overrides != null && overrides.rulesDryRun == true,
+			doltDryRun: overrides != null && overrides.doltDryRun == true};
 	}
 
 	// =========================================================================
@@ -658,10 +847,15 @@ final class Main {
 		assertEquals("Warning: dolt auto-push failed: push to origin/main: network down\n", plainWarn, "plain failure warning");
 
 		// Diverged history guidance appended via DoltRemoteRules + DoltView
-		final divergedWarn = AutoPushRules.formatFailureWarning("cannot update manifest: node is not a descendant", "30s");
-		assertContains(divergedWarn, "Warning: dolt auto-push failed: cannot update manifest: node is not a descendant\n", "diverged header");
+		final divergedWarn = AutoPushRules.formatFailureWarning("push failed: no common ancestor", "30s");
+		assertContains(divergedWarn, "Warning: dolt auto-push failed: push failed: no common ancestor\n", "diverged header");
 		assertContains(divergedWarn, "Local and remote Dolt histories have diverged.", "diverged guidance");
 		assertContains(divergedWarn, "bd dolt push --force", "diverged force push recovery");
+
+		// Ordinary non-fast-forward race must NOT advise --force
+		final raceWarn = AutoPushRules.formatFailureWarning("cannot update manifest: node is not a descendant", "30s");
+		assertEquals("Warning: dolt auto-push failed: cannot update manifest: node is not a descendant\n", raceWarn,
+			"non-fast-forward race omits diverged force-push guidance");
 
 		// Ancestor PK mismatch guidance appended via DoltRemoteRules + DoltView
 		final pkWarn = AutoPushRules.formatFailureWarning("cannot merge because table dependencies has different primary keys in its common ancestor", "30s");

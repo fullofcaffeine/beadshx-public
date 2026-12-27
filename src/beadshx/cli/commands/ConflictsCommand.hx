@@ -154,16 +154,18 @@ final class ConflictsCommand implements CommandGroupSpec {
 	// `bd conflicts resolve [<issue-id>...]` (`cmd/bd/conflicts.go:224-534`)
 	// =========================================================================
 
+	/**
+		Executes `bd conflicts resolve [<issue-id>...]`, validating flag
+		combinations before enforcing `--readonly` so invalid flags fail
+		consistently, no-op `--conclude` / zero-conflict `--all` complete
+		without mutating, and mutating refusals respect `--json`.
+	**/
 	function runResolve(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation):Int {
 		final supportErr = checkConflictSupport(ctx, invocation, location);
 		if (supportErr != null)
 			return supportErr;
 
 		final config = LayeredConfig.forWorkspace(location.path);
-		if (ctx.strictReadonly(invocation, config))
-			return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("conflicts resolve", true));
-
-		ctx.checkStoreSchema();
 		final databaseName = selectedDatabaseName(invocation, location);
 		final req = invocation.conflictsReq;
 
@@ -171,7 +173,8 @@ final class ConflictsCommand implements CommandGroupSpec {
 			final flagErr = ConflictResolutionRules.concludeFlagConflict(req.issueIds, req.all, req.ours, req.theirs, req.strategy, req.table, req.noCommit);
 			if (flagErr != null)
 				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(flagErr));
-			return runConclude(ctx, invocation, location, databaseName);
+			ctx.checkStoreSchema();
+			return runConclude(ctx, invocation, location, databaseName, config);
 		}
 
 		final strategy = switch ConflictResolutionRules.resolveStrategy(req.ours, req.theirs, req.strategy) {
@@ -184,6 +187,8 @@ final class ConflictsCommand implements CommandGroupSpec {
 		final targetErr = ConflictResolutionRules.validateResolveTarget(req.issueIds, req.all);
 		if (targetErr != null)
 			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(targetErr));
+
+		ctx.checkStoreSchema();
 
 		final preHead = switch DoltRemoteStoreAccess.currentCommit(location.path, databaseName, false) {
 			case Success(h): h;
@@ -208,6 +213,8 @@ final class ConflictsCommand implements CommandGroupSpec {
 				ctx.output.writeStdout("No merge conflicts.\n");
 				return 0;
 			}
+			if (ctx.strictReadonly(invocation, config))
+				return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("conflicts resolve", false));
 			for (table in tables) {
 				final rows = switch DoltRemoteStoreAccess.getConflictRows(location.path, databaseName, table) {
 					case Failure(err):
@@ -228,6 +235,8 @@ final class ConflictsCommand implements CommandGroupSpec {
 				return ctx.runFailure(invocation.output,
 					ctx.untypedErrorRespectJson('per-issue resolution is not supported for table ${table}; use --all --table ${table}'));
 			}
+			if (ctx.strictReadonly(invocation, config))
+				return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("conflicts resolve", false));
 			switch DoltRemoteStoreAccess.resolveConflictRows(location.path, databaseName, table, req.issueIds, strategy, false) {
 				case RowResolveSucceeded(n):
 					resolved = n;
@@ -274,7 +283,12 @@ final class ConflictsCommand implements CommandGroupSpec {
 		return 0;
 	}
 
-	function runConclude(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation, databaseName:String):Int {
+	/**
+		Concludes a resolved merge (`bd conflicts resolve --conclude`), allowing
+		read-only no-op checks when no merge is open and refusing mutation under
+		`--readonly` while respecting `--json`.
+	**/
+	function runConclude(ctx:CommandContext, invocation:Invocation, location:WorkspaceLocation, databaseName:String, config:LayeredConfig):Int {
 		final remaining = switch countTotalConflicts(location.path, databaseName) {
 			case Failure(err):
 				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson('failed to read conflicts: ${err}'));
@@ -304,6 +318,8 @@ final class ConflictsCommand implements CommandGroupSpec {
 				ctx.output.writeStdout("No merge is in progress; nothing to conclude.\n");
 				return 0;
 			case ConcludeCommit:
+				if (ctx.strictReadonly(invocation, config))
+					return ctx.runFailure(invocation.output, ctx.readOnlyRefusal("conflicts resolve", false));
 		}
 
 		final preHead = switch DoltRemoteStoreAccess.currentCommit(location.path, databaseName, false) {

@@ -141,17 +141,25 @@ typedef RetryPolicy = {
 	Tracks SQL tables dirtied during one transaction so post-commit Dolt staging
 	touches only those tables (`versioncontrolops.DirtyTableTracker`).
 
-	Why: Dolt-ignored tables (`wisps`, `wisp_*`) are never staged by `DOLT_ADD`;
-	selective staging avoids sweeping unrelated working-set edits into a commit.
+	Why: Dolt-ignored tables (`wisps`, `wisp_*`, `leases`, `bd_events_journal`,
+	`bd_events_seq`, `local_metadata`, `ignored_schema_migrations`,
+	`repo_mtimes`) are never staged by `DOLT_ADD`; selective staging avoids
+	sweeping unrelated working-set edits or failing on ignored tables.
 **/
 final class DirtyTableTracker {
 	final dirty:Map<String, Bool> = new Map<String, Bool>();
 
 	public function new() {}
 
-	/** Records `table` as dirty unless it is empty or a Dolt-ignored wisp table. */
+	/**
+		Records `table` as dirty unless it is empty or a Dolt-ignored table
+		(`wisps`, `wisp_*`, `leases`, `bd_events_journal`, `bd_events_seq`,
+		`local_metadata`, `ignored_schema_migrations`, `repo_mtimes`).
+
+		@param table SQL table name modified inside the active transaction.
+	**/
 	public function markDirty(table:String):Void {
-		if (table == "" || isIgnoredWispTable(table))
+		if (table == "" || isDoltIgnoredTable(table))
 			return;
 		dirty.set(table, true);
 	}
@@ -168,6 +176,22 @@ final class DirtyTableTracker {
 		final result = [for (table in dirty.keys()) table];
 		result.sort((left, right) -> left < right ? -1 : left == right ? 0 : 1);
 		return result;
+	}
+
+	/**
+		Reports whether `table` belongs to the canonical clone-local `dolt_ignore`
+		table set that must never be passed to `CALL DOLT_ADD`.
+
+		@param table SQL table name to classify.
+		@return `true` for wisp tables and clone-local ignored tables.
+	**/
+	public static function isDoltIgnoredTable(table:String):Bool {
+		if (isIgnoredWispTable(table))
+			return true;
+		return switch table {
+			case "leases" | "bd_events_journal" | "bd_events_seq" | "local_metadata" | "ignored_schema_migrations" | "repo_mtimes": true;
+			case _: false;
+		};
 	}
 
 	/** Matches upstream `DirtyTableTracker.MarkDirty`: `wisps` and `wisp_*` are Dolt-ignored. */

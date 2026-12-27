@@ -29,6 +29,7 @@ class Main {
 		artifactsClassificationAndViewContracts();
 		conventionsRulesAndViewContracts();
 		pollutionScoringAndViewContracts();
+		targetScopingAndSafetyRuleContracts();
 		Sys.println('doctor_rules Haxe contracts: PASS (${checks} assertions)');
 	}
 
@@ -564,6 +565,34 @@ class Main {
 		assertTrue(json.indexOf('"score": 1.8') >= 0, "high score rendered cleanly");
 
 		equal(DoctorRules.goQuotePure('say "hi"\n'), '"say \\"hi\\"\\n"');
+	}
+
+	static function targetScopingAndSafetyRuleContracts():Void {
+		// Target path scoping (`[P0-2]`): rebind Invocation.directory only when positional `[path]` is given without explicit `--db` / `BEADS_DB`.
+		assertTrue(DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other-repo", "", null), "positional path without --db scopes invocation");
+		assertTrue(DoctorRules.shouldScopeInvocationToTargetPath("./sibling", "", ""), "relative positional path without --db scopes invocation");
+		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("", "", null), "empty pathArg does not rebind");
+		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("   ", "", null), "whitespace pathArg does not rebind");
+		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other", "/explicit/.beads/beads.db", null), "explicit databasePath prevents rebind");
+		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other", "", "/explicit/db"), "explicit databaseFlag prevents rebind");
+
+		// Strict child containment for `fixPermissions` (`[P0-3 #2]`).
+		assertTrue(DoctorRules.isStrictChildRelativePath("dolt"), "direct child dolt allowed");
+		assertTrue(DoctorRules.isStrictChildRelativePath("embeddeddolt/beads"), "nested child allowed");
+		assertTrue(!DoctorRules.isStrictChildRelativePath(""), "empty rel path rejected");
+		assertTrue(!DoctorRules.isStrictChildRelativePath("."), "dot (beadsDir itself) rejected");
+		assertTrue(!DoctorRules.isStrictChildRelativePath(".."), "dot-dot rejected");
+		assertTrue(!DoctorRules.isStrictChildRelativePath("../outside"), "posix escape rejected");
+		assertTrue(!DoctorRules.isStrictChildRelativePath("..\\outside"), "windows escape rejected");
+		assertTrue(!DoctorRules.isStrictChildRelativePath("/etc/passwd"), "absolute path rejected");
+
+		// Read-only / dry-run directory permission check (`[P0-4 #3]`).
+		assertTrue(DoctorRules.hasOwnerReadWriteExecPerm("-rwx------"), "0700 grants owner rwx");
+		assertTrue(DoctorRules.hasOwnerReadWriteExecPerm("-rwxr-xr-x"), "0755 grants owner rwx");
+		assertTrue(!DoctorRules.hasOwnerReadWriteExecPerm("-r-x------"), "0500 lacks owner write");
+		assertTrue(!DoctorRules.hasOwnerReadWriteExecPerm("-rw-------"), "0600 lacks owner execute");
+		assertTrue(!DoctorRules.hasOwnerReadWriteExecPerm("----------"), "0000 rejected");
+		assertTrue(!DoctorRules.hasOwnerReadWriteExecPerm(""), "empty perm string rejected");
 	}
 
 	static function baseRoute(overrides:{

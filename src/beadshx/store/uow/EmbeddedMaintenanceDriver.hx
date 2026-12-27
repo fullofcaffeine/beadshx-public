@@ -12,13 +12,17 @@ import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.CustomConfig.CustomStatus;
+import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.CustomConfig.parseCustomStatusConfig;
 import beadshx.store.CustomConfig.parseStatusFallback;
 import beadshx.store.DatabaseErrors.isDuplicateKey;
 import beadshx.store.DatabaseErrors.isTableNotExist;
+import beadshx.store.EmbeddedDatabaseLookup.isEmbeddedDatabaseIdentifier;
 import beadshx.store.EmbeddedDatabaseName.resolveEmbeddedDatabaseName;
 import beadshx.store.EmbeddedSession;
 import beadshx.store.EmbeddedSession.EmbeddedReadWording;
+import beadshx.store.InvalidDatabaseName;
+import beadshx.store.InvalidDatabaseName.InvalidDatabaseNameStep;
 import beadshx.store.MaintenanceRules;
 import beadshx.store.MaintenanceRules.DoltCommitLogEntry;
 import beadshx.store.MaintenanceRules.SweepCandidate;
@@ -35,6 +39,7 @@ import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
 import beadshx.store.SqlBlockedState;
 import beadshx.store.SqlBlockedState.AffectedBlockedLookup;
 import beadshx.store.SqlBlockedState.BlockedUpdateOutcome;
+import beadshx.store.SqlDeleteWriter;
 import beadshx.store.SqlIssueRow;
 import beadshx.store.SqlWispRouting;
 import beadshx.store.StoreResult;
@@ -44,8 +49,8 @@ import beadshx.store.uow.SqlWriteBoundary.WriteDB;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkFailureKind;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
+import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
 import haxe.Int64;
-import haxe.Json;
 
 /** Planned deletion partition and preview counts computed inside one snapshot. */
 private typedef SweepPlan = {
@@ -129,7 +134,11 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			}));
 		}
 
-		final config:EmbeddedWriteConfig = {beadsDir: beadsDir, selectedDatabase: databaseName};
+		final config:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
 		return switch EmbeddedWriteSession.run(config, tx -> {
 			final plan = switch planSweepInTx(tx.context, tx.readTxForQuery(), request) {
 				case Failure(message):
@@ -195,7 +204,11 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		@return `Success({deleted, warnings})`.
 	**/
 	public function deleteIssuesForGc(beadsDir:String, databaseName:String, ids:Array<String>, eventsJournalEnabled:Bool):StoreResult<GcDeleteResult> {
-		final config:EmbeddedWriteConfig = {beadsDir: beadsDir, selectedDatabase: databaseName};
+		final config:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
 		var deleted = 0;
 		final warnings = new Array<String>();
 		for (id in ids) {
@@ -225,7 +238,11 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		@return `Success(true)` if committed, `Success(false)` if nothing to commit, or `Failure`.
 	**/
 	public function commitPending(beadsDir:String, databaseName:String, message:String):StoreResult<Bool> {
-		final config:EmbeddedWriteConfig = {beadsDir: beadsDir, selectedDatabase: databaseName};
+		final config:EmbeddedWriteConfig = {
+			beadsDir: beadsDir,
+			selectedDatabase: databaseName,
+			retryPolicy: UnitOfWorkRetry.DEFAULT_POLICY
+		};
 		return switch EmbeddedWriteSession.commitPending(config, message) {
 			case UoWCommitted(committed, _, _): Success(committed);
 			case UoWFailed(failure): Failure(failure.formattedMessage());
@@ -383,12 +400,19 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		Measures the approximate on-disk size in bytes of the active embedded
 		Dolt database directory (`<beadsDir>/embeddeddolt/<db>`).
 
+		Fails closed when the resolved database name is not a valid embedded
+		Dolt identifier (`^[a-zA-Z_][a-zA-Z0-9_]*$`) so crafted names cannot
+		traverse outside `<beadsDir>/embeddeddolt`.
+
 		@param beadsDir Active `.beads` workspace directory.
 		@param databaseName Selected database name.
 		@return `Success(bytes)` or `Failure`.
 	**/
 	public function activeDatabaseSize(beadsDir:String, databaseName:String):StoreResult<Int64> {
-		final dbName = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+		final resolved = resolveEmbeddedDatabaseName(beadsDir, databaseName);
+		final dbName = goTrimSpace(resolved);
+		if (!isEmbeddedDatabaseIdentifier(dbName))
+			return Failure(InvalidDatabaseName.error(resolved, OpenSqlName));
 		final dir = FilepathPkg.join(beadsDir, "embeddeddolt", dbName);
 		return MaintenanceRuntime.measureDirectorySize(dir);
 	}
@@ -661,18 +685,18 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 	static function queryCandidatesFromTableInTx(context:Context, readTx:Tx, table:String, ephemeralFilter:Null<Bool>, hasCutoff:Bool,
 			cutoffRfc3339:String):StoreResult<Array<SweepCandidate>> {
 		final clauses = ["status = 'closed'"];
-		final args = new Array<Dynamic>();
+		final args = new Array<go.NativeAny>();
 		if (ephemeralFilter == true)
 			clauses.push("ephemeral = 1");
 		else if (ephemeralFilter == false)
 			clauses.push("(ephemeral = 0 OR ephemeral IS NULL)");
 		if (hasCutoff) {
 			clauses.push("closed_at < ?");
-			args.push(cutoffRfc3339);
+			args.push(go.NativeAny.ofString(cutoffRfc3339));
 		}
 		final sql = 'SELECT id, status, pinned, closed_at, priority, created_at FROM ${table} WHERE ${clauses.join(" AND ")} '
 			+ 'ORDER BY priority ASC, created_at DESC, id ASC';
-		final queried = readTx.queryNativeContext(context, sql, ...args);
+		final queried = readTx.queryAnyContext(context, sql, ...args);
 		if (queried.error != null) {
 			if (table == "wisps" && isTableNotExist(queried.error))
 				return Success([]);
@@ -846,7 +870,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		if (statuses.length == 0)
 			return Success([]);
 		final ph = placeholders(statuses.length);
-		final args = dynamicArgs(statuses);
+		final args = nativeStringArgs(statuses);
 
 		final issueRows = switch queryTextRowsFromTableInTx(context, readTx, "issues", false, ph, args) {
 			case Failure(message): return Failure(message);
@@ -873,9 +897,9 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 
 	/** Reads non-done text columns from one issue table (`issues` or `wisps`). */
 	static function queryTextRowsFromTableInTx(context:Context, readTx:Tx, table:String, isWisp:Bool, statusPlaceholders:String,
-			statusArgs:Array<Dynamic>):StoreResult<Array<NotDoneTextRow>> {
+			statusArgs:Array<go.NativeAny>):StoreResult<Array<NotDoneTextRow>> {
 		final sql = 'SELECT id, description, notes FROM ${table} WHERE status IN (${statusPlaceholders})';
-		final queried = readTx.queryNativeContext(context, sql, ...statusArgs);
+		final queried = readTx.queryAnyContext(context, sql, ...statusArgs);
 		if (queried.error != null) {
 			if (isWisp && isTableNotExist(queried.error))
 				return Success([]);
@@ -915,8 +939,8 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final queried = readTx.queryNativeContext(context, 'SELECT text FROM ${table} WHERE issue_id IN (${ph})', ...args);
+			final args = nativeStringArgs(batch);
+			final queried = readTx.queryAnyContext(context, 'SELECT text FROM ${table} WHERE issue_id IN (${ph})', ...args);
 			if (queried.error != null) {
 				if (table == "wisp_comments" && isTableNotExist(queried.error))
 					return Success(true);
@@ -951,8 +975,8 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final queried = readTx.queryNativeContext(context, 'SELECT id FROM wisps WHERE id IN (${ph})', ...args);
+			final args = nativeStringArgs(batch);
+			final queried = readTx.queryAnyContext(context, 'SELECT id FROM wisps WHERE id IN (${ph})', ...args);
 			if (queried.error != null) {
 				if (isTableNotExist(queried.error))
 					break;
@@ -1045,10 +1069,10 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < allIds.length ? start + DELETE_BATCH_SIZE : allIds.length;
 			final batch = allIds.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
+			final args = nativeStringArgs(batch);
 			for (depTable in ["dependencies", "wisp_dependencies"]) {
 				final sql = 'SELECT issue_id FROM ${depTable} WHERE ${DEP_TARGET_EXPR} IN (${ph})';
-				final queried = readTx.queryNativeContext(context, sql, ...args);
+				final queried = readTx.queryAnyContext(context, sql, ...args);
 				if (queried.error != null) {
 					if (depTable == "wisp_dependencies" && isTableNotExist(queried.error))
 						continue;
@@ -1086,8 +1110,8 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final queried = readTx.queryNativeContext(context, 'SELECT COUNT(*) FROM ${table} WHERE issue_id IN (${ph})', ...args);
+			final args = nativeStringArgs(batch);
+			final queried = readTx.queryAnyContext(context, 'SELECT COUNT(*) FROM ${table} WHERE issue_id IN (${ph})', ...args);
 			if (queried.error != null) {
 				if (optional && isTableNotExist(queried.error))
 					return Success(0);
@@ -1157,8 +1181,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < regularIds.length ? start + DELETE_BATCH_SIZE : regularIds.length;
 			final batch = regularIds.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final delRes = tx.execNative('DELETE FROM issues WHERE id IN (${ph})', ...args);
+			final delRes = tx.execStrings('DELETE FROM issues WHERE id IN (${ph})', batch);
 			if (delRes.error != null)
 				return Failure('delete issues: ${delRes.error.text()}');
 			if (delRes.result != null) {
@@ -1167,7 +1190,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 					totalRegularsDeleted += Int64.toInt(nativeInt64ToHaxe(rowsRes.value));
 			}
 
-			final leaseRes = tx.execNative('DELETE FROM leases WHERE issue_id IN (${ph})', ...args);
+			final leaseRes = tx.execStrings('DELETE FROM leases WHERE issue_id IN (${ph})', batch);
 			if (leaseRes.error != null)
 				return Failure('delete leases: ${leaseRes.error.text()}');
 			start = end;
@@ -1175,7 +1198,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 
 		if (eventsJournalEnabled) {
 			for (id in journalRegulars) {
-				switch insertJournalRowInTx(tx, "delete", id, null) {
+				switch insertDeleteJournalRowInTx(tx, id) {
 					case Failure(message):
 						return Failure(message);
 					case Success(_):
@@ -1183,10 +1206,18 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			}
 		}
 
+		var beforeBlocked:Null<{issues:Map<String, Bool>, wisps:Map<String, Bool>}> = null;
+		if (eventsJournalEnabled)
+			beforeBlocked = SqlDeleteWriter.captureBlockedSnapshotInTx(tx, affected);
 		switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 			case BlockedUpdateError(message):
 				return Failure('recompute is_blocked after batch delete: ${message}');
 			case BlockedUpdated(_):
+		}
+		if (beforeBlocked != null) {
+			final bErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+			if (bErr != null)
+				return Failure(bErr);
 		}
 
 		return Success(totalRegularsDeleted + wispIds.length);
@@ -1194,7 +1225,13 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 
 	/**
 		Deletes a single issue or wisp inside `tx` (`issueops.DeleteIssueInTx`,
-		used by `bd gc` Phase 1).
+		used by `bd gc` Phase 1), journaling `dep_remove`, `delete`, and derived
+		`is_blocked` `update` rows when `eventsJournalEnabled` is active.
+
+		@param tx Active unit-of-work transaction.
+		@param id Target issue or wisp ID.
+		@param eventsJournalEnabled Whether `bd_events_journal` recording is active.
+		@return `Success(true)` or `Failure`.
 	**/
 	static function deleteSingleIssueInTx(tx:UnitOfWorkTx, id:String, eventsJournalEnabled:Bool):StoreResult<Bool> {
 		final isWisp = SqlWispRouting.isActiveWispInTx(tx.context, tx.readTxForQuery(), id);
@@ -1221,10 +1258,18 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			case Success(_):
 		}
 
+		var beforeBlocked:Null<{issues:Map<String, Bool>, wisps:Map<String, Bool>}> = null;
+		if (eventsJournalEnabled)
+			beforeBlocked = SqlDeleteWriter.captureBlockedSnapshotInTx(tx, affected);
 		switch SqlBlockedState.recomputeIsBlockedInTx(tx, affected) {
 			case BlockedUpdateError(message):
 				return Failure('recompute is_blocked after delete for ${id}: ${message}');
 			case BlockedUpdated(_):
+		}
+		if (beforeBlocked != null) {
+			final bErr = SqlDeleteWriter.recordBlockedJournalChangesInTx(tx, beforeBlocked, affected);
+			if (bErr != null)
+				return Failure(bErr);
 		}
 		return Success(true);
 	}
@@ -1243,7 +1288,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 				return Failure('not found: issue ${id}');
 		}
 		if (eventsJournalEnabled) {
-			switch insertJournalRowInTx(tx, "delete", id, null) {
+			switch insertDeleteJournalRowInTx(tx, id) {
 				case Failure(message):
 					return Failure(message);
 				case Success(_):
@@ -1271,8 +1316,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 			final batch = ids.slice(start, end);
 			final ph = placeholders(batch.length);
-			final args = dynamicArgs(batch);
-			final queried = tx.queryNative('SELECT id FROM ${table} WHERE id IN (${ph})', ...args);
+			final queried = tx.queryStrings('SELECT id FROM ${table} WHERE id IN (${ph})', batch);
 			if (queried.error != null)
 				return Failure(queried.error.text());
 			final rows = queried.rows;
@@ -1301,7 +1345,16 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		return Success(actual);
 	}
 
-	/** Records deterministic `dep_remove` rows in `bd_events_journal` for all edges touching `ids`. */
+	/**
+		Records deterministic `dep_remove` rows in `bd_events_journal` for all
+		edges touching `ids`, delegating each row to
+		`SqlDeleteWriter.recordDepEventJournalInTx` so surviving-issue snapshots
+		and HTML-escaped `dep_json` match upstream `issueops.RecordDepEventInTx`.
+
+		@param tx Active unit-of-work transaction.
+		@param ids Issue/wisp IDs about to be deleted.
+		@return `Success(true)` or `Failure`.
+	**/
 	static function recordDependencyRemovalsForIssuesInTx(tx:UnitOfWorkTx, ids:Array<String>):StoreResult<Bool> {
 		if (ids.length == 0)
 			return Success(true);
@@ -1312,14 +1365,10 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 				final end = start + DELETE_BATCH_SIZE < ids.length ? start + DELETE_BATCH_SIZE : ids.length;
 				final batch = ids.slice(start, end);
 				final ph = placeholders(batch.length);
-				final args = new Array<Dynamic>();
-				for (id in batch)
-					args.push(id);
-				for (id in batch)
-					args.push(id);
+				final doubled = batch.concat(batch);
 				final sql = 'SELECT issue_id, ${DEP_TARGET_EXPR} AS target, type, metadata FROM ${table} '
 					+ 'WHERE issue_id IN (${ph}) OR ${DEP_TARGET_EXPR} IN (${ph})';
-				final queried = tx.queryNative(sql, ...args);
+				final queried = tx.queryStrings(sql, doubled);
 				if (queried.error != null) {
 					if (table == "wisp_dependencies" && isTableNotExist(queried.error))
 						break;
@@ -1369,28 +1418,29 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		});
 
 		for (edge in edges) {
-			final depJson = '{"kind":${Json.stringify(edge.kind)},"target":${Json.stringify(edge.target)},"metadata":${Json.stringify(edge.metadata)}}';
-			switch insertJournalRowInTx(tx, "dep_remove", edge.source, depJson) {
-				case Failure(message):
-					return Failure(message);
-				case Success(_):
-			}
+			final jErr = SqlDeleteWriter.recordDepEventJournalInTx(tx, "dep_remove", edge.source, edge.kind, edge.target, edge.metadata);
+			if (jErr != null)
+				return Failure(jErr);
 		}
 		return Success(true);
 	}
 
-	/** Inserts one `bd_events_journal` row allocating `seq` from `bd_events_seq` with self-heal on duplicate/missing counter. */
-	static function insertJournalRowInTx(tx:UnitOfWorkTx, op:String, issueId:String, depJson:Null<String>):StoreResult<Bool> {
+	/**
+		Inserts one `"delete"` row into `bd_events_journal` (`issue_json = NULL`,
+		`dep_json = NULL`, `comment_json = NULL`), allocating `seq` from
+		`bd_events_seq` with self-heal on duplicate/missing counter
+		(`issueops.RecordDeleteInTx`).
+
+		@param tx Active unit-of-work transaction.
+		@param issueId Deleted issue or wisp ID.
+		@return `Success(true)` or `Failure`.
+	**/
+	static function insertDeleteJournalRowInTx(tx:UnitOfWorkTx, issueId:String):StoreResult<Bool> {
 		final nowText = TimePkg.now().utc().format(GO_MYSQL_DATETIME);
 		final doInsert = (seq:Int64) -> {
-			if (depJson == null) {
-				return tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) '
-					+ 'VALUES (${Int64.toStr(seq)}, ?, ?, ?, NULL, NULL, NULL)',
-					nowText, op, issueId);
-			}
 			return tx.execNative('INSERT INTO bd_events_journal (seq, ts, op, issue_id, issue_json, dep_json, comment_json) '
-				+ 'VALUES (${Int64.toStr(seq)}, ?, ?, ?, NULL, ?, NULL)',
-				nowText, op, issueId, depJson);
+				+ 'VALUES (${Int64.toStr(seq)}, ?, \'delete\', ?, NULL, NULL, NULL)',
+				nowText, issueId);
 		};
 
 		var seq = switch nextEventSeqInTx(tx) {
@@ -1400,7 +1450,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		final firstRes = doInsert(seq);
 		if (firstRes.error != null) {
 			if (!isDuplicateKey(firstRes.error))
-				return Failure('journal: record ${op} for ${issueId}: ${firstRes.error.text()}');
+				return Failure('journal: record delete for ${issueId}: ${firstRes.error.text()}');
 			switch healEventSeqCounterInTx(tx) {
 				case Failure(message):
 					return Failure(message);
@@ -1412,7 +1462,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 			};
 			final retryRes = doInsert(seq);
 			if (retryRes.error != null)
-				return Failure('journal: record ${op} for ${issueId} after seq counter heal: ${retryRes.error.text()}');
+				return Failure('journal: record delete for ${issueId} after seq counter heal: ${retryRes.error.text()}');
 		}
 		return Success(true);
 	}
@@ -1544,8 +1594,14 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 		return items.join(",");
 	}
 
-	/** Converts typed string arguments into `Array<Dynamic>` for variadic SQL calls. */
-	static function dynamicArgs(items:Array<String>):Array<Dynamic> {
-		return [for (item in items) (item : Dynamic)];
+	/**
+		Converts typed string arguments into `Array<go.NativeAny>` for variadic
+		`database/sql` bind calls.
+
+		@param items Typed SQL bind string values.
+		@return Boxed `go.NativeAny` array in identical order.
+	**/
+	static function nativeStringArgs(items:Array<String>):Array<go.NativeAny> {
+		return [for (item in items) go.NativeAny.ofString(item)];
 	}
 }
