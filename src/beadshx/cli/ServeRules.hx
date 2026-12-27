@@ -42,6 +42,9 @@ final SERVE_MAX_TOKEN_FILE_BYTES = 1048576;
 /** Default database concurrency semaphore slots (`internal/httpapi/server.go`). */
 final SERVE_DEFAULT_CONCURRENCY = 16;
 
+/** Maximum page/scan row limit enforced on non-loopback `bd serve` binds. */
+final SERVE_MAX_LIMIT = 1000;
+
 /** Media type required on body-carrying HTTP mutations. */
 final SERVE_CONTENT_TYPE_JSON = "application/json";
 
@@ -162,24 +165,24 @@ function splitHostPortPure(addr:String):StoreResult<{host:String, portStr:String
 	if (StringTools.startsWith(addr, "[")) {
 		final closeIdx = addr.indexOf("]");
 		if (closeIdx < 0)
-			return Failure("missing ']' in address");
+			return Failure('address ${addr}: missing \']\' in address');
 		final host = addr.substr(1, closeIdx - 1);
 		final rest = addr.substr(closeIdx + 1);
 		if (rest == "")
-			return Failure("missing port in address");
+			return Failure('address ${addr}: missing port in address');
 		if (!StringTools.startsWith(rest, ":"))
-			return Failure("missing port in address");
+			return Failure('address ${addr}: missing port in address');
 		final portStr = rest.substr(1);
 		if (portStr.indexOf(":") >= 0)
-			return Failure("too many colons in address");
+			return Failure('address ${addr}: too many colons in address');
 		return Success({host: host, portStr: portStr});
 	}
 	final lastColon = addr.lastIndexOf(":");
 	if (lastColon < 0)
-		return Failure("missing port in address");
+		return Failure('address ${addr}: missing port in address');
 	final firstColon = addr.indexOf(":");
 	if (firstColon != lastColon)
-		return Failure("too many colons in address");
+		return Failure('address ${addr}: too many colons in address');
 	return Success({host: addr.substr(0, lastColon), portStr: addr.substr(lastColon + 1)});
 }
 
@@ -1056,8 +1059,8 @@ function problemProjectMismatch(gotProjectId:String, serverProjectId:String, req
 	};
 }
 
-/** Constructs a 409 `already_claimed` problem carrying the current assignee if known. */
-function problemAlreadyClaimed(detail:String, assignee:Null<String>, requestId:String):ServeProblem {
+/** Constructs a 409 `already_claimed` problem carrying the current assignee and status if known. */
+function problemAlreadyClaimed(detail:String, assignee:Null<String>, requestId:String, ?issueStatus:Null<String>):ServeProblem {
 	return {
 		status: 409,
 		title: "Conflict",
@@ -1068,7 +1071,7 @@ function problemAlreadyClaimed(detail:String, assignee:Null<String>, requestId:S
 		reason: null,
 		serverProjectId: null,
 		assignee: assignee,
-		issueStatus: null,
+		issueStatus: issueStatus,
 		retryAfterSeconds: null,
 		wwwAuthenticate: null
 	};

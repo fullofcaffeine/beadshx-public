@@ -4,10 +4,12 @@ import beadshx.cli.ServeRules.SERVE_CONTENT_TYPE_JSON;
 import beadshx.cli.ServeRules.SERVE_CONTENT_TYPE_PROBLEM;
 import beadshx.cli.ServeRules.SERVE_DEFAULT_CONCURRENCY;
 import beadshx.cli.ServeRules.SERVE_MAX_JSON_BODY_BYTES;
+import beadshx.cli.ServeRules.SERVE_MAX_LIMIT;
 import beadshx.cli.ServeRules.SERVE_MAX_TOKEN_FILE_BYTES;
 import beadshx.cli.ServeRules.SERVE_PROJECT_ID_HEADER;
 import beadshx.cli.ServeRules.SERVE_SCHEMA_VERSION;
 import beadshx.cli.ServeRules.ServeContextInfo;
+import beadshx.cli.ServeRules.ServeCursorPosition;
 import beadshx.cli.ServeRules.ServeHostPolicy;
 import beadshx.cli.ServeRules.ServeProblem;
 import beadshx.cli.ServeRules.buildHostPolicy;
@@ -47,17 +49,19 @@ import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.errors.Errors;
+import beadshx.nativeextern.http.Handler;
 import beadshx.nativeextern.http.HttpIoPkg;
 import beadshx.nativeextern.http.HttpPkg;
+import beadshx.nativeextern.http.Listener;
 import beadshx.nativeextern.http.NetListenPkg;
 import beadshx.nativeextern.http.Request;
 import beadshx.nativeextern.http.ResponseWriter;
-import beadshx.nativeextern.http.Server as HttpServer;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.os.Signal;
 import beadshx.nativeextern.os.signal.SignalPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.syscall.SyscallPkg;
+import beadshx.nativeextern.time.Duration;
 import beadshx.nativeextern.time.Time;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.nativeextern.uuid.UuidPkg;
@@ -81,8 +85,12 @@ import beadshx.store.ServerIssueDetailsReader;
 import beadshx.store.ServerIssueListReader;
 import beadshx.store.ServerReadyReader;
 import beadshx.store.ServerSession;
+import beadshx.store.ServerSession.ServerRead;
 import beadshx.store.SqlClaimWriter;
+import beadshx.store.SqlClaimWriter.ClaimConflictInfo;
+import beadshx.store.SqlIssueFilter;
 import beadshx.store.SqlIssueFilter.IssueListConfigLayers;
+import beadshx.store.SqlIssueListReader;
 import beadshx.store.StoreResult;
 import beadshx.store.uow.ProxiedWriteSession;
 import beadshx.store.uow.ServerWriteSession;
@@ -130,7 +138,10 @@ private enum QueryDecode<T> {
 **/
 @:goNative
 private final class TokenFileVerifier {
+	static inline final TOKEN_MODTIME_LAYOUT = "2006-01-02T15:04:05.999999999Z";
+
 	final path:String;
+	final lock:NativeChan<Int>;
 	var digests:Array<String>;
 	var lastCheck:Time;
 	var lastModText:String;
@@ -139,6 +150,8 @@ private final class TokenFileVerifier {
 
 	function new(path:String, initialDigests:Array<String>, modText:String, sizeText:String, logWarn:String->Void) {
 		this.path = path;
+		this.lock = NativeChan.make(1);
+		this.lock.send(1);
 		this.digests = initialDigests;
 		this.lastCheck = TimePkg.now();
 		this.lastModText = modText;
@@ -159,58 +172,86 @@ private final class TokenFileVerifier {
 
 	/** Verifies an incoming `Authorization` header value, refreshing the token file when stale. */
 	public function verifyHeader(authHeader:String):Bool {
-		maybeReload();
+		final currentDigests = maybeReloadAndSnapshot();
 		final credential = extractBearerCredential(authHeader);
 		if (credential == null)
 			return false;
-		return verifyBearerTokenAgainstDigests(credential, digests);
+		return verifyBearerTokenAgainstDigests(credential, currentDigests);
 	}
 
-	function maybeReload():Void {
+	function maybeReloadAndSnapshot():Array<String> {
+		var warning:Null<String> = null;
+		lock.recv();
+		final currentDigests = try {
+			warning = maybeReloadLocked();
+			digests;
+		} catch (e:haxe.Exception) {
+			lock.send(1);
+			throw e;
+		};
+		lock.send(1);
+		if (warning != null)
+			logWarn(warning);
+		return currentDigests;
+	}
+
+	function maybeReloadLocked():Null<String> {
 		final elapsed = TimePkg.since(lastCheck);
 		final oneSec = TimePkg.parseDuration("1s").value1;
 		if (elapsed.seconds() < oneSec.seconds())
-			return;
+			return null;
 		lastCheck = TimePkg.now();
-		final stat = OsPkg.stat(path);
-		if (stat.value2 != null || stat.value1 == null) {
-			logWarn('bd serve: token-file reload warning: stat failed; keeping previous token set\n');
-			return;
-		}
-		final curSizeText = StrconvPkg.formatInt(stat.value1.size(), 10);
-		final curModText = StrconvPkg.formatInt(stat.value1.modTime().unix(), 10);
+		final stat = OsPkg.lstat(path);
+		if (stat.value2 != null || stat.value1 == null)
+			return 'bd serve: token-file reload warning: stat failed; keeping previous token set\n';
+		final info = stat.value1;
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return 'bd serve: token-file reload warning: auth token file is not a regular file; keeping previous token set\n';
+		final curSizeText = StrconvPkg.formatInt(info.size(), 10);
+		final curModText = info.modTime().utc().format(TOKEN_MODTIME_LAYOUT);
 		if (curSizeText == lastSizeText && curModText == lastModText)
-			return;
+			return null;
+		var warning:Null<String> = null;
 		switch readTokenFile(path) {
 			case Failure(err):
-				logWarn('bd serve: token-file reload warning: $err; keeping previous token set\n');
+				warning = 'bd serve: token-file reload warning: $err; keeping previous token set\n';
 			case Success(loaded):
 				if (loaded.digests.length == 0) {
-					logWarn('bd serve: token-file reload warning: file is empty; keeping previous token set\n');
-					return;
+					warning = 'bd serve: token-file reload warning: file is empty; keeping previous token set\n';
+				} else {
+					digests = loaded.digests;
+					lastModText = loaded.modText;
+					lastSizeText = loaded.sizeText;
 				}
-				digests = loaded.digests;
-				lastModText = loaded.modText;
-				lastSizeText = loaded.sizeText;
 		}
+		return warning;
 	}
 
 	static function readTokenFile(path:String):StoreResult<{digests:Array<String>, modText:String, sizeText:String}> {
-		final stat = OsPkg.stat(path);
+		final stat = OsPkg.lstat(path);
 		if (stat.value2 != null || stat.value1 == null)
 			return Failure('open auth token file "${path}": ${stat.value2 != null ? stat.value2.text() : "not found"}');
-		if (stat.value1.isDir())
+		final info = stat.value1;
+		final mode = info.mode();
+		if (mode.isSymlink())
+			return Failure('auth token file "${path}" is a symbolic link');
+		if (info.isDir())
 			return Failure('auth token file "${path}" is a directory');
-		final sizeText = StrconvPkg.formatInt(stat.value1.size(), 10);
+		if (!mode.isRegular())
+			return Failure('auth token file "${path}" is not a regular file');
+		final sizeText = StrconvPkg.formatInt(info.size(), 10);
 		if (Int64.compare(Int64.parseString(sizeText), Int64.ofInt(SERVE_MAX_TOKEN_FILE_BYTES)) > 0)
 			return Failure('auth token file "${path}" exceeds maximum size of ${SERVE_MAX_TOKEN_FILE_BYTES} bytes');
 		final read = OsPkg.readFile(path);
 		if (read.value2 != null)
 			return Failure('read auth token file "${path}": ${read.value2.text()}');
+		if (read.value1.length > SERVE_MAX_TOKEN_FILE_BYTES)
+			return Failure('auth token file "${path}" exceeds maximum size of ${SERVE_MAX_TOKEN_FILE_BYTES} bytes');
 		final content = BytesPkg.newBuffer(read.value1).stringValue();
 		return Success({
 			digests: hashTokenLinesSha256(content),
-			modText: StrconvPkg.formatInt(stat.value1.modTime().unix(), 10),
+			modText: info.modTime().utc().format(TOKEN_MODTIME_LAYOUT),
 			sizeText: sizeText
 		});
 	}
@@ -284,7 +325,7 @@ final class ServeHttpServer {
 				case ServerSessionOpened(session, _): session;
 			};
 		} else {
-			switch ServerSession.open(cfg.beadsDir, true) {
+			switch ServerSession.open(cfg.beadsDir, true, cfg.databaseOverride) {
 				case ServerSessionUnavailable(msg, _): return Failure(msg);
 				case ServerSessionOpened(session, _): session;
 			};
@@ -323,7 +364,7 @@ final class ServeHttpServer {
 			bdVersion: cfg.bdVersion,
 			backend: "dolt",
 			doltMode: cfg.doltMode,
-			database: cfg.database,
+			database: readSession.config.database != "" ? readSession.config.database : cfg.database,
 			beadsDir: cfg.beadsDir,
 			repoRoot: cfg.repoRoot,
 			projectId: cfg.projectId,
@@ -334,11 +375,12 @@ final class ServeHttpServer {
 		final semaphore:NativeChan<Int> = NativeChan.make(SERVE_DEFAULT_CONCURRENCY);
 		final mux = buildMux(cfg, contextInfo, hostPolicy, verifier, readSession, writePool, semaphore);
 
-		final server = new HttpServer();
+		final server = new ServeHttpServerNative();
 		server.addr = boundAddr;
 		server.handler = mux;
 		server.readHeaderTimeout = TimePkg.parseDuration("5s").value1;
 		server.readTimeout = TimePkg.parseDuration("30s").value1;
+		server.writeTimeout = TimePkg.parseDuration("30s").value1;
 		server.idleTimeout = TimePkg.parseDuration("120s").value1;
 		server.maxHeaderBytes = MAX_HEADER_BYTES;
 
@@ -349,6 +391,7 @@ final class ServeHttpServer {
 
 		final signals:NativeChan<Signal> = NativeChan.make(2);
 		final done:NativeChan<Int> = NativeChan.make(1);
+		final shutdownDone:NativeChan<Int> = NativeChan.make(1);
 		SignalPkg.notify(signals, OsPkg.interrupt, SyscallPkg.sigterm, ServeSignalPkg.sighup);
 
 		Go.spawn(() -> {
@@ -359,12 +402,17 @@ final class ServeHttpServer {
 				drain.cancel();
 				if (shutdownErr != null)
 					server.close();
-			}), recvDiscard(done, () -> {}));
+				shutdownDone.send(1);
+			}), recvDiscard(done, () -> {
+				shutdownDone.send(1);
+			}));
 		});
 
 		final serveErr = server.serve(listener);
 		SignalPkg.stop(signals);
 		Select.run(send(done, 1, () -> {}), onDefault(() -> {}));
+		if (serveErr != null && Errors.matches(serveErr, HttpPkg.errServerClosed))
+			shutdownDone.recv();
 		closePools(readSession, writePool);
 
 		if (serveErr != null && !Errors.matches(serveErr, HttpPkg.errServerClosed))
@@ -599,9 +647,16 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
-		if (cfg.allowNonLoopback && limit.match(IntPresent(0))) {
-			writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
-			return;
+		if (cfg.allowNonLoopback) {
+			switch limit {
+				case IntPresent(0):
+					writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
+					return;
+				case IntPresent(v) if (v > SERVE_MAX_LIMIT):
+					writeProblem(w, problemInvalidArgument("limit", "invalid_value", 'limit exceeds maximum of $SERVE_MAX_LIMIT on non-loopback binds', reqId));
+					return;
+				case _:
+			}
 		}
 
 		final req:ReadyRequest = {
@@ -740,6 +795,12 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
+		final includeEphemeral = switch optBool(q, "include_ephemeral", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
 		final limit = switch optLimit(q, reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
@@ -752,33 +813,73 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
-		final cursorPos = if (cursorRaw != "") {
+		var cursorPos:Null<ServeCursorPosition> = null;
+		var cursorUpperBound = "";
+		if (cursorRaw != "") {
 			final decoded = decodeCursorToken(cursorRaw);
 			if (decoded == null) {
 				writeProblem(w, problemInvalidCursor(reqId));
 				return;
 			}
-			decoded;
-		} else {
-			null;
-		};
+			final parsedCursorTime = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", decoded.createdAt);
+			if (parsedCursorTime.value2 != null) {
+				writeProblem(w, problemInvalidCursor(reqId));
+				return;
+			}
+			final oneSec = TimePkg.parseDuration("1s").value1;
+			cursorUpperBound = parsedCursorTime.value1.utc().truncate(oneSec).add(oneSec).format("2006-01-02T15:04:05Z07:00");
+			cursorPos = decoded;
+		}
 		if (cfg.allowNonLoopback && limit.match(IntPresent(0))) {
 			writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
+			return;
+		}
+		final requestedLimit = switch limit {
+			case IntAbsent: 50;
+			case IntPresent(v): v;
+		};
+		if (cfg.allowNonLoopback && requestedLimit > SERVE_MAX_LIMIT) {
+			writeProblem(w, problemInvalidArgument("limit", "invalid_value", 'limit exceeds maximum of $SERVE_MAX_LIMIT on non-loopback binds', reqId));
 			return;
 		}
 
 		final timeFilters = new Array<IssueListTimeFilter>();
 		if (createdAfter != "")
 			timeFilters.push(CreatedAfter(createdAfter));
-		if (createdBefore != "")
-			timeFilters.push(CreatedBefore(createdBefore));
+		var effectiveCreatedBefore = createdBefore;
+		if (cursorUpperBound != "") {
+			if (effectiveCreatedBefore == "" || SqlIssueListReader.compareTimes(cursorUpperBound, effectiveCreatedBefore) < 0)
+				effectiveCreatedBefore = cursorUpperBound;
+		}
+		if (effectiveCreatedBefore != "")
+			timeFilters.push(CreatedBefore(effectiveCreatedBefore));
 
-		final requestedLimit = switch limit {
-			case IntAbsent: 50;
-			case IntPresent(v): v;
+		// Bound SQL fetch size even during cursor pagination so non-loopback requests
+		// can never force an unbounded full-table SQL scan into memory.
+		final queryLimit = if (cursorPos != null) {
+			if (cfg.allowNonLoopback) {
+				final bounded = requestedLimit + 256;
+				bounded < SERVE_MAX_LIMIT ? bounded : SERVE_MAX_LIMIT;
+			} else if (requestedLimit == 0) {
+				0;
+			} else {
+				final bounded = requestedLimit + 256;
+				bounded < SERVE_MAX_LIMIT ? SERVE_MAX_LIMIT : bounded;
+			}
+		} else {
+			requestedLimit > 0 ? requestedLimit : 0;
 		};
-		// Fetch full created-ordered page when cursor paging so keyset filtering is exact.
-		final queryLimit = cursorPos != null ? 0 : (requestedLimit > 0 ? requestedLimit + 1 : 0);
+
+		var excludeTypes = new Array<String>();
+		if (includeEphemeral && !includeInfra) {
+			final infraTypes = switch readSession.read(r.context(),
+				(context, transaction) -> SqlIssueFilter.loadInfraTypes(context, transaction, cfg.configLayers)) {
+				case ServerReadFinished(value, cleanup) if (cleanup.length == 0): value;
+				case ServerReadFinished(_, _) | ServerReadNotStarted(_, _): SqlIssueFilter.fallbackInfraTypes([], cfg.configLayers);
+			};
+			if (issueType == "" || infraTypes.indexOf(issueType) < 0)
+				excludeTypes = infraTypes;
+		}
 
 		final req:IssueListRequest = {
 			status: multiStr(q, "status").join(","),
@@ -812,8 +913,8 @@ final class ServeHttpServer {
 			noPinned: false,
 			includeTemplates: includeTemplates,
 			includeGates: includeGates,
-			includeInfra: includeInfra,
-			excludeTypes: [],
+			includeInfra: includeInfra || includeEphemeral,
+			excludeTypes: excludeTypes,
 			parentId: parentId,
 			noParent: false,
 			moleculeType: "",
@@ -842,11 +943,13 @@ final class ServeHttpServer {
 			case ListSuccess(page):
 				var filtered = page.items;
 				if (cursorPos != null) {
-					filtered = [
-						for (item in filtered)
-							if (item.createdAt < cursorPos.createdAt
-								|| (item.createdAt == cursorPos.createdAt && item.id > cursorPos.id)) item
-					];
+					final afterCursor = new Array<IssueListItem>();
+					for (item in filtered) {
+						final cmp = SqlIssueListReader.compareTimes(item.createdAt, cursorPos.createdAt);
+						if (cmp < 0 || (cmp == 0 && item.id > cursorPos.id))
+							afterCursor.push(item);
+					}
+					filtered = afterCursor;
 				}
 				var hasMore = page.hasMore;
 				if (requestedLimit > 0 && filtered.length > requestedLimit) {
@@ -929,11 +1032,11 @@ final class ServeHttpServer {
 			writeProblem(w, problemInvalidArgument(null, "invalid_value", "request body must be a JSON object", reqId));
 			return;
 		}
-		final rawBody = BytesPkg.newBuffer(readRes.value1).stringValue();
-		if (rawBody.length > SERVE_MAX_JSON_BODY_BYTES) {
+		if (readRes.value1.length > SERVE_MAX_JSON_BODY_BYTES) {
 			writeProblem(w, problemInvalidArgument(null, "invalid_value", 'request body is larger than $SERVE_MAX_JSON_BODY_BYTES bytes', reqId));
 			return;
 		}
+		final rawBody = BytesPkg.newBuffer(readRes.value1).stringValue();
 		final fields = switch JsonValue.parseTyped(goTrimSpace(rawBody)) {
 			case ObjectValue(members): members;
 			case _:
@@ -966,11 +1069,20 @@ final class ServeHttpServer {
 		final actor = validated.trimmed;
 		final commitMsg = 'bd: claim $issueId by $actor';
 
+		var conflictInfo:Null<ClaimConflictInfo> = null;
 		final txResult:UnitOfWorkResult<beadshx.store.SqlClaimWriter.ClaimTxResult> = switch writePool {
 			case ServeDirectWrite(ws):
-				ws.runTx(tx -> SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg), r.context());
+				ws.runTx(tx -> {
+					conflictInfo = null;
+					return SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg, null, null, cfg.beadsDir,
+						info -> conflictInfo = info);
+				}, r.context());
 			case ServeProxiedWrite(ws):
-				ws.runTx(tx -> SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg), r.context());
+				ws.runTx(tx -> {
+					conflictInfo = null;
+					return SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg, null, null, cfg.beadsDir,
+						info -> conflictInfo = info);
+				}, r.context());
 		};
 
 		switch txResult {
@@ -985,11 +1097,25 @@ final class ServeHttpServer {
 					case ValidationFailed:
 						writeProblem(w, problemInvalidArgument("actor", "invalid_value", failure.message, reqId));
 					case CallbackFailed:
-						final lower = failure.message.toLowerCase();
-						if (lower.indexOf("already claimed") >= 0 || lower.indexOf("already assigned") >= 0) {
-							writeProblem(w, problemAlreadyClaimed(failure.message, null, reqId));
+						if (conflictInfo != null) {
+							var statusOpt:Null<String> = null;
+							if (conflictInfo.status != "")
+								statusOpt = conflictInfo.status;
+							if (conflictInfo.alreadyClaimed) {
+								var assigneeOpt:Null<String> = null;
+								if (conflictInfo.assignee != "")
+									assigneeOpt = conflictInfo.assignee;
+								writeProblem(w, problemAlreadyClaimed(conflictInfo.message, assigneeOpt, reqId, statusOpt));
+							} else {
+								writeProblem(w, problemNotClaimable(conflictInfo.message, statusOpt, reqId));
+							}
 						} else {
-							writeProblem(w, problemNotClaimable(failure.message, null, reqId));
+							final lower = failure.message.toLowerCase();
+							if (lower.indexOf("already claimed") >= 0 || lower.indexOf("already assigned") >= 0) {
+								writeProblem(w, problemAlreadyClaimed(failure.message, null, reqId));
+							} else {
+								writeProblem(w, problemNotClaimable(failure.message, null, reqId));
+							}
 						}
 					case StorageError | StoreClosed | Cancelled:
 						writeProblem(w, problemDbUnavailable(reqId));
@@ -1050,14 +1176,15 @@ final class ServeHttpServer {
 			writeProblem(w, problemBusy(reqId));
 			return;
 		}
+		var failed = false;
 		try {
 			body();
 		} catch (e:haxe.Exception) {
-			Select.run(recvDiscard(semaphore, () -> {}), onDefault(() -> {}));
-			writeProblem(w, problemInternal(reqId));
-			return;
+			failed = true;
 		}
 		Select.run(recvDiscard(semaphore, () -> {}), onDefault(() -> {}));
+		if (failed && w.header().get("Content-Type") == "")
+			writeProblem(w, problemInternal(reqId));
 	}
 
 	static function writeJsonBody(w:ResponseWriter, status:Int, body:String):Void {
@@ -1285,6 +1412,28 @@ final class ServeHttpServer {
 			fields.push('"molecule_type":${Json.stringify(rec.moleculeType)}');
 		return fields;
 	}
+}
+
+/** Package-local `net/http.Server` extern exposing `WriteTimeout` without modifying `http/Server.hx`. */
+@:go.import("net/http")
+@:go.package("http")
+@:go.name("Server")
+@:go.struct
+@:goNative
+private extern class ServeHttpServerNative {
+	public function new();
+
+	@:go.name("Addr") public var addr:String;
+	@:go.name("Handler") public var handler:Null<Handler>;
+	@:go.name("ReadHeaderTimeout") @:go.valueField public var readHeaderTimeout:Duration;
+	@:go.name("ReadTimeout") @:go.valueField public var readTimeout:Duration;
+	@:go.name("WriteTimeout") @:go.valueField public var writeTimeout:Duration;
+	@:go.name("IdleTimeout") @:go.valueField public var idleTimeout:Duration;
+	@:go.name("MaxHeaderBytes") public var maxHeaderBytes:Int;
+
+	@:go.name("Serve") public function serve(listener:Listener):Null<go.NativeError>;
+	@:go.name("Shutdown") public function shutdown(ctx:Context):Null<go.NativeError>;
+	@:go.name("Close") public function close():Null<go.NativeError>;
 }
 
 /** Package-local `syscall.SIGHUP` extern so `bd serve` shuts down cleanly on terminal hangup without modifying `SyscallPkg.hx`. */

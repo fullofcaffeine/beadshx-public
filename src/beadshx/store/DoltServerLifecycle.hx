@@ -24,11 +24,13 @@ import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.os.File;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.syscall.SyscallPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.uow.ServerWriteSession;
 import beadshx.workspace.GateLocks.GateLock;
 import beadshx.workspace.GateLocks.GateLockAccess;
+import haxe.Int64;
 #end
 
 /** Snapshot of a locally managed `dolt sql-server` process (`doltserver.State`). */
@@ -109,8 +111,60 @@ final class DoltServerLifecycle {
 	/** Sentinel message returned when `bd dolt stop` finds no running server. */
 	public static inline final ERR_SERVER_NOT_RUNNING = "dolt server is not running";
 
+	/** Refusal message returned when `bd dolt start` is invoked in `proxied-server` mode. */
+	public static inline final ERR_SERVER_START_PROXIED = "'bd dolt start' is not supported in proxied-server mode; the proxy manages its own Dolt server lifecycle";
+
+	/** Maximum byte size for `.beads/dolt-server.pid` and `.beads/dolt-server.port` reads. */
+	static inline final MAX_PID_OR_PORT_FILE_BYTES = 64;
+
+	/** Maximum byte size for bounded small-file reads in server lifecycle helpers. */
+	static inline final MAX_LIFECYCLE_FILE_BYTES = 64 * 1024;
+
 	/** Valid keys advertised by `bd dolt set` error messages (`cmd/bd/dolt.go:2129`). */
 	public static final VALID_SET_KEYS:Array<String> = ["database", "host", "port", "socket", "user", "data-dir", "shared-server"];
+
+	/**
+		Refuses `bd dolt start` when the workspace uses `proxied-server` mode
+		(where the proxy owns the backend `dolt sql-server` lifecycle).
+
+		@param isProxied Whether the workspace uses `proxied-server` mode.
+		@return Refusal message in proxied mode, or `null` when direct start is allowed.
+	**/
+	public static function validateStartMode(isProxied:Bool):Null<String> {
+		if (isProxied)
+			return ERR_SERVER_START_PROXIED;
+		return null;
+	}
+
+	/**
+		Validates a CLI/config value passed to `dolt sql-server` or saved via
+		`bd dolt set` (`host`, `user`, `socket`, `profDir`).
+
+		Rejects leading `-` (CLI flag injection), ASCII whitespace, and ASCII
+		control characters (`< 0x20` or `0x7F`).
+
+		@param fieldName Field label used in validation errors.
+		@param value Candidate string value.
+		@param allowEmpty Whether `""` is permitted (e.g. clearing `socket`).
+		@return Validation error message, or `null` when safe.
+	**/
+	public static function validateDoltCliValue(fieldName:String, value:String, allowEmpty:Bool = false):Null<String> {
+		if (value == "") {
+			if (allowEmpty)
+				return null;
+			return '${fieldName} cannot be empty';
+		}
+		if (StringTools.startsWith(value, "-"))
+			return '${fieldName} cannot start with \'-\'';
+		for (i in 0...value.length) {
+			final c = StringTools.fastCodeAt(value, i);
+			if (c == " ".code || c == "\t".code || c == "\r".code || c == "\n".code)
+				return '${fieldName} cannot contain whitespace';
+			if (c < 0x20 || c == 0x7F)
+				return '${fieldName} contains control characters';
+		}
+		return null;
+	}
 
 	/**
 		Refuses `bd dolt start` when a non-proxied workspace points at a remote
@@ -163,10 +217,12 @@ final class DoltServerLifecycle {
 				DoltSetInvalid("mode is not yet configurable; embedded mode is coming soon");
 
 			case "database":
-				if (value == "") DoltSetInvalid("database name cannot be empty"); else DoltSetValid("dolt.database", value, false, null);
+				final dbErr = ServerSessionRules.validateDatabaseName(value);
+				if (dbErr != null) DoltSetInvalid(dbErr); else DoltSetValid("dolt.database", value, false, null);
 
 			case "host":
-				if (value == "") DoltSetInvalid("host cannot be empty"); else DoltSetValid("dolt.host", value, false, null);
+				final hostErr = validateDoltCliValue("host", value, false);
+				if (hostErr != null) DoltSetInvalid(hostErr); else DoltSetValid("dolt.host", value, false, null);
 
 			case "port":
 				final parsed = parseStrictDecimalInt(value);
@@ -174,10 +230,12 @@ final class DoltServerLifecycle {
 					DoltSetValid("dolt.port", Std.string(parsed), false, null);
 
 			case "socket":
-				DoltSetValid("dolt.socket", value, false, null);
+				final socketErr = validateDoltCliValue("socket", value, true);
+				if (socketErr != null) DoltSetInvalid(socketErr); else DoltSetValid("dolt.socket", value, false, null);
 
 			case "user":
-				if (value == "") DoltSetInvalid("user cannot be empty"); else DoltSetValid("dolt.user", value, false, null);
+				final userErr = validateDoltCliValue("user", value, false);
+				if (userErr != null) DoltSetInvalid(userErr); else DoltSetValid("dolt.user", value, false, null);
 
 			case "data-dir":
 				if (value != "" && isServerMode) {
@@ -291,13 +349,21 @@ final class DoltServerLifecycle {
 		@return Single newline-terminated audit log entry.
 	**/
 	public static function formatDoltConfigAuditEntry(utcRfc3339:String, actor:String, key:String, value:String, beadsDir:String):String {
-		final effectiveActor = actor != "" ? actor : "unknown";
-		return '${utcRfc3339} actor=${effectiveActor} key=${key} value=${value} beads_dir=${beadsDir}\n';
+		final cleanActor = stripAuditNewlines(actor);
+		final effectiveActor = cleanActor != "" ? cleanActor : "unknown";
+		final cleanKey = stripAuditNewlines(key);
+		final cleanValue = stripAuditNewlines(value);
+		final cleanBeadsDir = stripAuditNewlines(beadsDir);
+		return '${utcRfc3339} actor=${effectiveActor} key=${cleanKey} value=${cleanValue} beads_dir=${cleanBeadsDir}\n';
 	}
 
 	/**
 		Parses matching, non-defunct `dolt sql-server` PIDs from a Unix
 		`ps -axo pid=,state=,command=` snapshot (`doltserver_unix.go:58-89`).
+
+		Requires `pid > 1`, executable basename equal to `dolt` (never matching
+		commands such as `grep dolt sql-server`), and an exact `sql-server`
+		subcommand token.
 
 		@param snapshot Raw stdout from `ps -axo pid=,state=,command=`.
 		@return PIDs in snapshot order, excluding zombie (`Z`) and dead (`X`) entries.
@@ -316,15 +382,18 @@ final class DoltServerLifecycle {
 				continue;
 
 			final pid = parseStrictDecimalInt(first.field);
-			if (pid == null || pid <= 0)
+			if (pid == null || pid <= 1)
 				continue;
 			final stateChar = second.field.charAt(0);
 			if (stateChar == "Z" || stateChar == "X")
 				continue;
 
-			final command = second.rest;
-			final doltIdx = command.indexOf("dolt");
-			if (doltIdx >= 0 && command.substr(doltIdx + 4).indexOf("sql-server") >= 0)
+			final cmdSplit = splitPsField(second.rest);
+			if (cmdSplit == null)
+				continue;
+			if (!isDoltExecutableToken(cmdSplit.field))
+				continue;
+			if (containsSqlServerArg(cmdSplit.rest))
 				pids.push(pid);
 		}
 		return pids;
@@ -352,7 +421,7 @@ final class DoltServerLifecycle {
 		if (allPids.length == 0 || canonicalPid <= 0)
 			return orphans;
 		for (pid in allPids) {
-			if (pid == selfPid || pid == canonicalPid)
+			if (pid <= 1 || pid == selfPid || pid == canonicalPid)
 				continue;
 			if (!inOwnedDir(pid))
 				continue;
@@ -467,6 +536,36 @@ final class DoltServerLifecycle {
 		return out;
 	}
 
+	static function stripAuditNewlines(text:String):String {
+		if (text == null || text == "")
+			return "";
+		return StringTools.replace(StringTools.replace(text, "\r", ""), "\n", "");
+	}
+
+	static function isDoltExecutableToken(token:String):Bool {
+		var base = token;
+		final slash = base.lastIndexOf("/");
+		if (slash >= 0)
+			base = base.substr(slash + 1);
+		final backslash = base.lastIndexOf("\\");
+		if (backslash >= 0)
+			base = base.substr(backslash + 1);
+		return base == "dolt" || base.toLowerCase() == "dolt.exe";
+	}
+
+	static function containsSqlServerArg(argsText:String):Bool {
+		var rest = goTrimSpace(argsText);
+		while (rest != "") {
+			final next = splitPsField(rest);
+			if (next == null)
+				return rest == "sql-server";
+			if (next.field == "sql-server")
+				return true;
+			rest = next.rest;
+		}
+		return false;
+	}
+
 	#if (go || go_output)
 	/**
 		Resolves the canonical server directory (`beadsDir` or shared server dir)
@@ -529,31 +628,14 @@ final class DoltServerLifecycle {
 		final debug = isDebugMode();
 		final profDir = debugProfileDir(serverDir);
 		final pidFile = FilepathPkg.join(serverDir, PID_FILE_NAME);
-		final read = OsPkg.readFile(pidFile);
-		if (read.value2 != null) {
-			return Success({
-				running: false,
-				pid: 0,
-				port: resolveConfiguredPort(serverDir, metadata, cfg),
-				dataDir: dataDir,
-				logPath: logPath(serverDir),
-				sharedServer: shared,
-				debugMode: debug,
-				profileDir: profDir
-			});
-		}
-		final pid = parsePidFileText(BytesPkg.newBuffer(read.value1).stringValue());
-		if (pid <= 0 || !isProcessAlive(pid)) {
-			return Success({
-				running: false,
-				pid: 0,
-				port: resolveConfiguredPort(serverDir, metadata, cfg),
-				dataDir: dataDir,
-				logPath: logPath(serverDir),
-				sharedServer: shared,
-				debugMode: debug,
-				profileDir: profDir
-			});
+		final pidText = switch readRegularFileBoundedNative(pidFile, MAX_PID_OR_PORT_FILE_BYTES) {
+			case Success(content) if (content != null): content;
+			case Success(_) | Failure(_):
+				return Success(notRunningState(resolveConfiguredPort(serverDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
+		};
+		final pid = parsePidFileText(pidText);
+		if (pid <= 1 || pid == OsPkg.getpid() || !isManagedDoltProcessNative(pid, dataDir)) {
+			return Success(notRunningState(resolveConfiguredPort(serverDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
 		}
 		var port = readPortFileNative(serverDir);
 		if (port <= 0)
@@ -589,6 +671,9 @@ final class DoltServerLifecycle {
 		final host = ServerOpenRules.resolveServerHost(environmentValue("BEADS_DOLT_SERVER_HOST"), mapField(metadata, "dolt_server_host"),
 			layered.getString("dolt.host"));
 		final isProxied = mapField(metadata, "dolt_mode").toLowerCase() == "proxied-server";
+		final modeRefusal = validateStartMode(isProxied);
+		if (modeRefusal != null)
+			return Failure(modeRefusal);
 		final hostRefusal = validateStartHostOwnership(host, isProxied);
 		if (hostRefusal != null)
 			return Failure(hostRefusal);
@@ -605,7 +690,7 @@ final class DoltServerLifecycle {
 
 		final outcome = try {
 			startServerLocked(serverDir, metadata, layered, host);
-		} catch (thrown:Dynamic) {
+		} catch (thrown:haxe.Exception) {
 			if (lock != null)
 				lock.release();
 			throw thrown;
@@ -645,7 +730,7 @@ final class DoltServerLifecycle {
 			case Failure(message): return message;
 			case Success(s): s;
 		};
-		if (!state.running) {
+		if (!state.running || state.pid <= 1 || state.pid == OsPkg.getpid()) {
 			cleanupStateFiles(serverDir);
 			return ERR_SERVER_NOT_RUNNING;
 		}
@@ -659,6 +744,12 @@ final class DoltServerLifecycle {
 			case Failure(flushErr):
 				if (warnSink != null)
 					warnSink('Warning: could not flush working set before stop: $flushErr\n');
+		}
+
+		// Re-verify process ownership right before signaling so a recycled PID is never signaled.
+		if (state.pid <= 1 || state.pid == OsPkg.getpid() || !isManagedDoltProcessNative(state.pid, state.dataDir)) {
+			cleanupStateFiles(serverDir);
+			return ERR_SERVER_NOT_RUNNING;
 		}
 
 		final stopErr = gracefulStopProcess(state.pid, force ? 1.0 : 5.0);
@@ -705,22 +796,22 @@ final class DoltServerLifecycle {
 			return Success([]);
 
 		final serverDir = resolveServerDir(beadsDir);
-		final pidRead = OsPkg.readFile(FilepathPkg.join(serverDir, PID_FILE_NAME));
-		if (pidRead.value2 != null)
-			return Success([]);
-		final canonicalPid = parsePidFileText(BytesPkg.newBuffer(pidRead.value1).stringValue());
-		if (canonicalPid <= 0)
+		final pidText = switch readRegularFileBoundedNative(FilepathPkg.join(serverDir, PID_FILE_NAME), MAX_PID_OR_PORT_FILE_BYTES) {
+			case Success(content) if (content != null): content;
+			case Success(_) | Failure(_): return Success([]);
+		};
+		final canonicalPid = parsePidFileText(pidText);
+		if (canonicalPid <= 1)
 			return Success([]);
 
 		final doltDir = ConfigProbes.doltDirectory(serverDir, metadata);
-		final absDoltDirRes = FilepathPkg.abs(doltDir);
-		final absDoltDir = absDoltDirRes.value2 == null ? absDoltDirRes.value1 : doltDir;
+		final resolvedDoltDir = canonicalizeDirNative(doltDir);
 
 		final psOut = ExecPkg.command("ps", "-axo", "pid=,state=,command=").output();
 		if (psOut.value2 != null)
 			return Success([]);
 		final allPids = parseDoltProcessPids(BytesPkg.newBuffer(psOut.value1).stringValue());
-		final orphans = selectOrphanDoltPids(allPids, OsPkg.getpid(), canonicalPid, pid -> isProcessInDirNative(pid, absDoltDir));
+		final orphans = selectOrphanDoltPids(allPids, OsPkg.getpid(), canonicalPid, pid -> isProcessInDirNative(pid, resolvedDoltDir));
 
 		final killed = new Array<Int>();
 		for (pid in orphans) {
@@ -747,6 +838,8 @@ final class DoltServerLifecycle {
 		final ts = TimePkg.now().utc().format("2006-01-02T15:04:05Z07:00");
 		final line = formatDoltConfigAuditEntry(ts, effectiveActor, key, value, beadsDir);
 		final path = FilepathPkg.join(beadsDir, CONFIG_AUDIT_LOG_NAME);
+		if (AtomicFileWriter.refuseSymlink(path) != null)
+			return;
 		final opened = DoltOsOpenFile.openFile(path, DoltOsOpenFile.oAppend | DoltOsOpenFile.oCreate | DoltOsOpenFile.oWronly, FsPkg.fileMode(0x180));
 		if (opened.value2 != null || opened.value1 == null)
 			return;
@@ -829,6 +922,32 @@ final class DoltServerLifecycle {
 	}
 
 	static function startServerLocked(serverDir:String, metadata:Map<String, String>, layered:LayeredConfig, host:String):StoreResult<DoltServerState> {
+		final hostArgErr = validateDoltCliValue("host", host, false);
+		if (hostArgErr != null)
+			return Failure('invalid server host: ${hostArgErr}');
+
+		final envDb = environmentValue("BEADS_DOLT_SERVER_DATABASE");
+		final configuredDb = envDb != "" ? envDb : (mapField(metadata, "dolt_database") != "" ? mapField(metadata, "dolt_database") : DEFAULT_DATABASE);
+		final dbErr = ServerSessionRules.validateDatabaseName(configuredDb);
+		if (dbErr != null)
+			return Failure('invalid database name: ${dbErr}');
+
+		final envUser = environmentValue("BEADS_DOLT_SERVER_USER");
+		final configuredUser = envUser != "" ? envUser : mapField(metadata, "dolt_server_user");
+		if (configuredUser != "") {
+			final userErr = validateDoltCliValue("user", configuredUser, false);
+			if (userErr != null)
+				return Failure('invalid server user: ${userErr}');
+		}
+
+		final envSocket = environmentValue("BEADS_DOLT_SERVER_SOCKET");
+		final configuredSocket = envSocket != "" ? envSocket : mapField(metadata, "dolt_server_socket");
+		if (configuredSocket != "") {
+			final socketErr = validateDoltCliValue("socket", configuredSocket, false);
+			if (socketErr != null)
+				return Failure('invalid server socket: ${socketErr}');
+		}
+
 		// Double-check running state under lock.
 		switch isRunning(serverDir) {
 			case Success(existing) if (existing.running):
@@ -852,6 +971,9 @@ final class DoltServerLifecycle {
 		final debug = isDebugMode();
 		final profDir = debugProfileDir(serverDir);
 		if (debug) {
+			final profErr = validateDoltCliValue("profile directory", profDir, false);
+			if (profErr != null)
+				return Failure('invalid pprof directory: ${profErr}');
 			final mkProfErr = OsPkg.mkdirAll(profDir, FsPkg.fileMode(0x1c0));
 			if (mkProfErr != null)
 				return Failure('creating pprof directory ${profDir}: ${mkProfErr.text()}');
@@ -861,6 +983,9 @@ final class DoltServerLifecycle {
 		final explicitPort = port > 0;
 		final attempts = explicitPort ? 1 : 5;
 		final logFilePath = logPath(serverDir);
+		final logLinkErr = AtomicFileWriter.refuseSymlink(logFilePath);
+		if (logLinkErr != null)
+			return Failure('opening log file: ${logLinkErr}');
 		final openedLog = DoltOsOpenFile.openFile(logFilePath, DoltOsOpenFile.oCreate | DoltOsOpenFile.oAppend | DoltOsOpenFile.oWronly, FsPkg.fileMode(0x180));
 		if (openedLog.value2 != null || openedLog.value1 == null)
 			return Failure('opening log file: ${openedLog.value2 != null ? openedLog.value2.text() : logFilePath}');
@@ -902,7 +1027,7 @@ final class DoltServerLifecycle {
 		}
 		logFile.close();
 
-		if (lastErr != null || pid <= 0)
+		if (lastErr != null || pid <= 1)
 			return Failure('failed to start dolt server after ${attempts} attempts: ${lastErr}\nCheck logs: ${logFilePath}');
 
 		final pidPath = FilepathPkg.join(serverDir, PID_FILE_NAME);
@@ -998,10 +1123,82 @@ final class DoltServerLifecycle {
 	}
 
 	static function readPortFileNative(serverDir:String):Int {
-		final read = OsPkg.readFile(FilepathPkg.join(serverDir, PORT_FILE_NAME));
-		if (read.value2 != null)
-			return 0;
-		return parsePortFileText(BytesPkg.newBuffer(read.value1).stringValue());
+		final portFilePath = FilepathPkg.join(serverDir, PORT_FILE_NAME);
+		return switch readRegularFileBoundedNative(portFilePath, MAX_PID_OR_PORT_FILE_BYTES) {
+			case Success(content) if (content != null): parsePortFileText(content);
+			case Success(_) | Failure(_): 0;
+		};
+	}
+
+	static function readRegularFileBoundedNative(path:String, maxBytes:Int):StoreResult<Null<String>> {
+		final limit = maxBytes > 0 && maxBytes <= MAX_LIFECYCLE_FILE_BYTES ? maxBytes : MAX_LIFECYCLE_FILE_BYTES;
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		if (lstat.value2 != null) {
+			if (OsPkg.isNotExist(lstat.value2))
+				return Success(null);
+			return Failure(lstat.value2.text());
+		}
+		final info = lstat.value1;
+		if (info == null)
+			return Failure('missing file metadata for ${cleaned}');
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return Failure('refusing non-regular or symlinked file: ${cleaned}');
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(limit)) > 0)
+			return Failure('file exceeds ${limit} bytes: ${cleaned}');
+		final read = OsPkg.readFile(cleaned);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return Success(null);
+			return Failure(read.value2.text());
+		}
+		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		if (raw.length > limit)
+			return Failure('file exceeds ${limit} bytes: ${cleaned}');
+		return Success(raw);
+	}
+
+	static function notRunningState(port:Int, dataDir:String, serverDir:String, shared:Bool, debug:Bool, profDir:String):DoltServerState {
+		return {
+			running: false,
+			pid: 0,
+			port: port,
+			dataDir: dataDir,
+			logPath: logPath(serverDir),
+			sharedServer: shared,
+			debugMode: debug,
+			profileDir: profDir
+		};
+	}
+
+	static function canonicalizeDirNative(dir:String):String {
+		final absRes = FilepathPkg.abs(dir);
+		final absDir = absRes.value2 == null ? absRes.value1 : dir;
+		final evalRes = FilepathPkg.evalSymlinks(absDir);
+		return evalRes.value2 == null ? evalRes.value1 : absDir;
+	}
+
+	static function isManagedDoltProcessNative(pid:Int, doltDir:String):Bool {
+		if (pid <= 1 || pid == OsPkg.getpid())
+			return false;
+		if (!isProcessAlive(pid))
+			return false;
+		final psOut = ExecPkg.command("ps", "-axo", "pid=,state=,command=").output();
+		if (psOut.value2 != null)
+			return false;
+		final liveDoltPids = parseDoltProcessPids(BytesPkg.newBuffer(psOut.value1).stringValue());
+		var matched = false;
+		for (candidate in liveDoltPids) {
+			if (candidate == pid) {
+				matched = true;
+				break;
+			}
+		}
+		if (!matched)
+			return false;
+		return isProcessInDirNative(pid, canonicalizeDirNative(doltDir));
 	}
 
 	static function cleanupStateFiles(serverDir:String):Void {
@@ -1010,6 +1207,8 @@ final class DoltServerLifecycle {
 	}
 
 	static function isProcessAlive(pid:Int):Bool {
+		if (pid <= 1)
+			return false;
 		final found = OsPkg.findProcess(pid);
 		if (found.value2 != null || found.value1 == null)
 			return false;
@@ -1017,6 +1216,8 @@ final class DoltServerLifecycle {
 	}
 
 	static function gracefulStopProcess(pid:Int, timeoutSeconds:Float):Null<String> {
+		if (pid <= 1 || pid == OsPkg.getpid())
+			return 'refusing to signal protected PID ${pid}';
 		final found = OsPkg.findProcess(pid);
 		if (found.value2 != null || found.value1 == null)
 			return 'finding process ${pid}: ${found.value2 != null ? found.value2.text() : "not found"}';
@@ -1036,6 +1237,8 @@ final class DoltServerLifecycle {
 	}
 
 	static function killProcessHard(pid:Int):Bool {
+		if (pid <= 1 || pid == OsPkg.getpid())
+			return false;
 		final found = OsPkg.findProcess(pid);
 		if (found.value2 != null || found.value1 == null)
 			return false;
@@ -1043,10 +1246,24 @@ final class DoltServerLifecycle {
 	}
 
 	static function isProcessInDirNative(pid:Int, absDir:String):Bool {
+		if (pid <= 1 || pid == OsPkg.getpid())
+			return false;
+		final expectedDir = canonicalizeDirNative(absDir);
 		final out = ExecPkg.command("lsof", "-a", "-p", Std.string(pid), "-d", "cwd", "-Fn").output();
 		if (out.value2 != null)
 			return false;
-		return lsofOutputMatchesDir(BytesPkg.newBuffer(out.value1).stringValue(), absDir);
+		final raw = BytesPkg.newBuffer(out.value1).stringValue();
+		if (lsofOutputMatchesDir(raw, expectedDir))
+			return true;
+		final want = stripTrailingSlash(expectedDir);
+		for (line in raw.split("\n")) {
+			if (StringTools.startsWith(line, "n")) {
+				final cwd = goTrimSpace(line.substr(1));
+				if (cwd != "" && stripTrailingSlash(canonicalizeDirNative(cwd)) == want)
+					return true;
+			}
+		}
+		return false;
 	}
 
 	static function loadMetadataQuiet(beadsDir:String):Map<String, String> {

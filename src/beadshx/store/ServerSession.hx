@@ -153,14 +153,20 @@ final class ServerSession {
 		Returns `ServerSessionUnavailable` with upstream's exact
 		`failed to open database: ...` error wording on any failure.
 	**/
-	public static function open(beadsDir:String, emitWarningsOnReachable = true):ServerSessionOpen {
+	public static function open(beadsDir:String, emitWarningsOnReachable = true, databaseOverride:String = ""):ServerSessionOpen {
 		return switch ServerOpen.checkWorkspace(beadsDir, {
 			readOnly: true,
 			disableAutoStart: true,
 			emitWarningsOnReachable: emitWarningsOnReachable
 		}) {
 			case ServerOpenFailed(message): ServerSessionUnavailable(message, []);
-			case ServerOpenReachable(resolved): openResolved(resolved);
+			case ServerOpenReachable(resolved):
+				final effective = if (databaseOverride != null && databaseOverride != "" && databaseOverride != resolved.database) {
+					overrideDatabase(resolved, databaseOverride);
+				} else {
+					resolved;
+				};
+				openResolved(effective);
 		};
 	}
 
@@ -455,7 +461,10 @@ final class ServerSession {
 					parts.push('close database: ${error.message}');
 			}
 		}
-		return parts.length == 0 ? null : parts.join("; ");
+		var joined:Null<String> = null;
+		if (parts.length > 0)
+			joined = parts.join("; ");
+		return joined;
 	}
 
 	/**
@@ -470,7 +479,7 @@ final class ServerSession {
 		cfg.addr = resolved.socket != "" ? resolved.socket : NetPkg.joinHostPort(resolved.host, Std.string(resolved.port));
 		cfg.dbName = database;
 		cfg.parseTime = true;
-		cfg.multiStatements = true;
+		cfg.multiStatements = false;
 		cfg.interpolateParams = true;
 		cfg.allowNativePasswords = true;
 		cfg.tlsConfig = mysqlTlsConfig(resolved.tls);
@@ -595,6 +604,25 @@ final class ServerSession {
 				return true;
 		}
 		return false;
+	}
+
+	static function overrideDatabase(base:ResolvedServerConfig, database:String):ResolvedServerConfig {
+		return {
+			beadsDir: base.beadsDir,
+			path: base.path,
+			database: database,
+			host: base.host,
+			port: base.port,
+			portSource: base.portSource,
+			portSharedServer: base.portSharedServer,
+			socket: base.socket,
+			user: base.user,
+			password: base.password,
+			tls: base.tls,
+			gateway: base.gateway,
+			autoStart: base.autoStart,
+			disableAutoStart: base.disableAutoStart
+		};
 	}
 
 	static function closeDatabase(db:DB):Array<ServerSessionCleanupFailure> {

@@ -3,6 +3,7 @@ package beadshx.store.uow;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.database.sql.NullString;
+import beadshx.nativeextern.database.sql.TxOptions;
 import beadshx.nativeextern.errors.Errors;
 import beadshx.nativeextern.errors.Errors.ErrorMatch;
 import beadshx.nativeextern.mysql.MySqlError;
@@ -10,6 +11,10 @@ import beadshx.nativeextern.mysql.MysqlPkg;
 import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.SchemaSkew.SchemaSkewAbort;
+import beadshx.store.SchemaSkew.SchemaSkewChecks;
+import beadshx.store.SchemaSkew.SchemaSkewRefusal;
+import beadshx.store.SchemaSkew.schemaSkewRefusalError;
 import beadshx.store.ServerOpen;
 import beadshx.store.ServerOpen.ResolvedServerConfig;
 import beadshx.store.ServerOpen.ServerOpenOutcome;
@@ -135,6 +140,33 @@ final class ServerWriteSession {
 			return Failure('failed to open database: failed to ping Dolt database: ${pingErr.text()}');
 		}
 
+		// Enforce direct-server forward schema drift check (same check as ServerSession.checkDirectServerSchema).
+		if (resolved.beadsDir == "" || !SchemaSkewChecks.isChecked(resolved.beadsDir)) {
+			final begun = db.beginWriteTx(ctx, new TxOptions());
+			if (begun.error != null) {
+				db.closeNative();
+				return Failure('failed to open database: failed to check schema drift: ${begun.error.text()}');
+			}
+			final tx = begun.tx;
+			final refusal = try {
+				ServerSession.checkDirectServerSchemaInTx(ctx, tx, resolved.beadsDir);
+			} catch (thrown:haxe.Exception) {
+				tx.rollbackNative();
+				db.closeNative();
+				throw thrown;
+			};
+			tx.rollbackNative();
+			if (refusal != null) {
+				db.closeNative();
+				switch refusal {
+					case DatabaseAhead(_, _):
+						throw new SchemaSkewAbort(refusal);
+					case _:
+						return Failure('failed to open database: ${schemaSkewRefusalError(refusal)}');
+				}
+			}
+		}
+
 		return Success(new ServerWriteSession(db, resolved));
 	}
 
@@ -195,16 +227,13 @@ final class ServerWriteSession {
 		@return `UoWCommitted(true, ...)` when a commit landed, `false` on no-op, or failure.
 	**/
 	public function commitPending(message:String, ?context:Context):UnitOfWorkResult<Bool> {
-		return runTx(tx -> {
-			final res = tx.execNative("CALL DOLT_COMMIT('-Am', ?)", message);
-			if (res.error != null) {
-				final text = res.error.text();
-				if (UnitOfWorkRetry.isNothingToCommitError(text))
-					return TxCommit(false, "");
-				return TxAbort(StorageError, 'dolt commit: $text');
-			}
-			return TxCommit(true, "");
-		}, context, UnitOfWorkRetry.NO_RETRY_POLICY, true);
+		final effectiveMessage = message != "" ? message : "bd: commit";
+		return switch runTx(_ -> TxCommit(true, effectiveMessage), context, UnitOfWorkRetry.NO_RETRY_POLICY, false) {
+			case UoWCommitted(_, revision, doltCommitted):
+				UoWCommitted(doltCommitted, revision, doltCommitted);
+			case UoWFailed(failure):
+				UoWFailed(failure);
+		};
 	}
 
 	/**
@@ -217,7 +246,10 @@ final class ServerWriteSession {
 			return null;
 		closed = true;
 		final err = database.closeNative();
-		return err != null ? err.text() : null;
+		var errText:Null<String> = null;
+		if (err != null)
+			errText = err.text();
+		return errText;
 	}
 
 	/**
@@ -247,7 +279,7 @@ final class ServerWriteSession {
 
 		final outcome = try {
 			session.runTx(body, ctx, config.retryPolicy, config.ephemeral == true, config.captureHeadRevisionOnNoOp == true);
-		} catch (thrown:Dynamic) {
+		} catch (thrown:haxe.Exception) {
 			session.close();
 			throw thrown;
 		};
@@ -291,7 +323,7 @@ final class ServerWriteSession {
 		cfg.addr = NetPkg.joinHostPort(host, Std.string(port));
 		cfg.dbName = "";
 		cfg.parseTime = true;
-		cfg.multiStatements = true;
+		cfg.multiStatements = false;
 		cfg.allowNativePasswords = true;
 		cfg.tlsConfig = tls ? "true" : "false";
 		cfg.timeout = TimePkg.parseDuration("5s").value1;

@@ -4,7 +4,9 @@ import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.store.AtomicFileWriter;
+import haxe.Int64;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.StoreResult;
@@ -50,6 +52,12 @@ final class VersionTracker {
 	/** Mode `0o600` matching upstream `writeLocalVersion` and `configfile.Config.Save`. */
 	static inline final MODE_0600 = 384;
 
+	/** Upper bound for `.beads/.local_version` reads (256 bytes). */
+	static inline final MAX_LOCAL_VERSION_BYTES = 256;
+
+	/** Upper bound for `.beads/metadata.json` / `.beads/config.json` reads (64 KiB). */
+	static inline final MAX_METADATA_FILE_BYTES = 64 * 1024;
+
 	/**
 		Reads the trimmed version string from `<beadsDir>/.local_version`,
 		returning `""` if the directory is empty or the file cannot be read
@@ -62,10 +70,10 @@ final class VersionTracker {
 		if (beadsDir == "")
 			return "";
 		final path = FilepathPkg.join(beadsDir, LOCAL_VERSION_FILE);
-		final read = OsPkg.readFile(path);
-		if (read.value2 != null)
-			return "";
-		return goTrimSpace(BytesPkg.newBuffer(read.value1).stringValue());
+		return switch readRegularFileBounded(path, MAX_LOCAL_VERSION_BYTES) {
+			case Success(content) if (content != null): goTrimSpace(content);
+			case Success(_) | Failure(_): "";
+		};
 	}
 
 	/**
@@ -156,55 +164,47 @@ final class VersionTracker {
 		`autoMigrateOnVersionBump` (`cmd/bd/version_tracking.go:169-283`,
 		`cmd/bd/main.go:1420-1422`).
 
-		Runs only when an upgrade was detected (`state.upgraded`), not in
-		`strictReadonly` or `previewMode`, on embedded Dolt (not server or proxied
-		mode), and when `<beadsDir>/embeddeddolt` exists on disk. Never aborts
-		the command on error; outcomes are logged via `debugLog` when provided.
+		Mirrors upstream `autoMigrateOnVersionBump` exactly:
+		- Skips when no upgrade was detected, under `strictReadonly`, or under
+		  `previewMode`.
+		- Skips in proxied-server mode (handled after UOW provider init).
+		- Checks `cfg.DatabasePath(beadsDir)` (`<beadsDir>/dolt`) rather than
+		  `<beadsDir>/embeddeddolt`, so embedded workspaces are never mutated
+		  during pre-run (matching `bd-upstream` where `dolt.NewFromConfig`
+		  opens only Dolt SQL server stores).
 
 		@param beadsDir Active `.beads` directory path.
-		@param databaseName Selected embedded Dolt database name.
+		@param databaseName Selected database name.
 		@param cliVersion Running CLI version (e.g. `"1.2.1"`).
 		@param state Per-invocation upgrade state from `trackLocalVersion`.
 		@param strictReadonly `true` when strict read-only mode forbids mutations.
 		@param previewMode `true` when `--dry-run` or `--inspect` is active.
 		@param serverMode `true` when the workspace opens a Dolt SQL server.
 		@param proxiedServer `true` when the workspace runs in proxied-server mode.
-		@param debugLog Optional debug sink (receives newline-terminated log lines).
+		@param debugLog Optional debug sink (receives upstream `debug.Logf` strings).
 	**/
 	public static function autoMigrateOnVersionBump(beadsDir:String, databaseName:String, cliVersion:String, state:UpgradeSessionState, strictReadonly:Bool,
 			previewMode:Bool, serverMode:Bool, proxiedServer:Bool, ?debugLog:String->Void):Void {
 		if (!state.upgraded || strictReadonly || previewMode)
 			return;
 		if (beadsDir == "") {
-			logDebug(debugLog, "auto-migrate: skipping migration, no beads directory\n");
+			logDebug(debugLog, "auto-migrate: skipping migration, no beads directory");
 			return;
 		}
 		if (proxiedServer) {
-			logDebug(debugLog, "auto-migrate: skipping embedded migration, proxied-server handled after UOW provider init\n");
+			logDebug(debugLog, "auto-migrate: skipping embedded migration, proxied-server handled after UOW provider init");
 			return;
 		}
-		if (serverMode)
-			return;
 
-		final embeddedDir = FilepathPkg.join(beadsDir, "embeddeddolt");
-		final stat = OsPkg.stat(embeddedDir);
+		final doltDir = FilepathPkg.join(beadsDir, "dolt");
+		final stat = OsPkg.stat(doltDir);
 		if (stat.value2 != null || stat.value1 == null || !stat.value1.isDir()) {
-			logDebug(debugLog, 'auto-migrate: skipping migration, database does not exist: ${embeddedDir}\n');
+			logDebug(debugLog, 'auto-migrate: skipping migration, database does not exist: ${doltDir}');
 			return;
 		}
-
-		final outcome = try reconcileEmbeddedVersion(beadsDir, databaseName, cliVersion) catch (err:haxe.Exception) Failure(err.message);
-		switch outcome {
-			case Failure(message):
-				logDebug(debugLog, 'auto-migrate: failed to reconcile database version: ${message}\n');
-			case Success(plan):
-				if (plan.downgrade)
-					logDebug(debugLog, 'auto-migrate: refusing downgrade from ${plan.previous} to ${cliVersion}\n');
-				else if (plan.migrated)
-					logDebug(debugLog, 'auto-migrate: successfully migrated database from ${plan.previous} to version ${plan.current}\n');
-				else
-					logDebug(debugLog, 'auto-migrate: database already at version ${cliVersion}\n');
-		}
+		// Upstream `dolt.NewFromConfig` never opens `<beadsDir>/embeddeddolt`.
+		if (!serverMode)
+			return;
 	}
 
 	/**
@@ -223,23 +223,20 @@ final class VersionTracker {
 		var raw:Null<String> = null;
 		var fromLegacy = false;
 
-		final read = OsPkg.readFile(configPath);
-		final readErr = read.value2;
-		if (readErr != null) {
-			if (!OsPkg.isNotExist(readErr))
-				return MetadataLoadFailed('reading config: ${readErr.text()}');
-
-			final legacyRead = OsPkg.readFile(legacyPath);
-			final legacyErr = legacyRead.value2;
-			if (legacyErr != null) {
-				if (!OsPkg.isNotExist(legacyErr))
-					return MetadataLoadFailed('reading legacy config: ${legacyErr.text()}');
-			} else {
-				raw = BytesPkg.newBuffer(legacyRead.value1).stringValue();
-				fromLegacy = true;
-			}
-		} else {
-			raw = BytesPkg.newBuffer(read.value1).stringValue();
+		switch readRegularFileBounded(configPath, MAX_METADATA_FILE_BYTES) {
+			case Failure(err):
+				return MetadataLoadFailed('reading config: ${err}');
+			case Success(content) if (content != null):
+				raw = content;
+			case Success(_):
+				switch readRegularFileBounded(legacyPath, MAX_METADATA_FILE_BYTES) {
+					case Failure(legacyErr):
+						return MetadataLoadFailed('reading legacy config: ${legacyErr}');
+					case Success(legacyContent) if (legacyContent != null):
+						raw = legacyContent;
+						fromLegacy = true;
+					case Success(_):
+				}
 		}
 
 		final updated = switch updateMetadataJsonForAck(raw, currentVersion, path -> FilepathPkg.isAbs(path)) {
@@ -250,7 +247,7 @@ final class VersionTracker {
 				value;
 		};
 
-		switch AtomicFileWriter.writeString(configPath, updated.encoded, MODE_0600) {
+		switch AtomicFileWriter.writeStringNoSymlink(configPath, updated.encoded, MODE_0600) {
 			case AtomicWritten:
 			case AtomicCreateFailed(message):
 				return MetadataSaveFailed('writing config: ${message}');
@@ -276,10 +273,10 @@ final class VersionTracker {
 	public static function readMetadataLastBdVersion(beadsDir:String):String {
 		if (beadsDir == "")
 			return "";
-		final read = OsPkg.readFile(FilepathPkg.join(beadsDir, "metadata.json"));
-		if (read.value2 != null)
-			return "";
-		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		final raw = switch readRegularFileBounded(FilepathPkg.join(beadsDir, "metadata.json"), MAX_METADATA_FILE_BYTES) {
+			case Success(content) if (content != null): content;
+			case Success(_) | Failure(_): return "";
+		};
 		return switch updateMetadataJsonForAck(raw, "", path -> FilepathPkg.isAbs(path)) {
 			case Success(value): value.previousVersion;
 			case Failure(_): "";
@@ -344,7 +341,39 @@ final class VersionTracker {
 	/** Upserts one `local_metadata` key inside an active transaction. */
 	static function setLocalMetadataInTx(tx:UnitOfWorkTx, key:String, value:String):Null<String> {
 		final res = tx.execNative("REPLACE INTO local_metadata (`key`, value) VALUES (?, ?)", key, value);
-		return res.error == null ? null : 'set local metadata ${key}: ${res.error.text()}';
+		if (res.error == null)
+			return null;
+		return 'set local metadata ${key}: ${res.error.text()}';
+	}
+
+	/** Reads `path` only when `os.Lstat` confirms a non-symlink regular file within `maxBytes`. */
+	static function readRegularFileBounded(path:String, maxBytes:Int):StoreResult<Null<String>> {
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		if (lstat.value2 != null) {
+			if (OsPkg.isNotExist(lstat.value2))
+				return Success(null);
+			return Failure(lstat.value2.text());
+		}
+		final info = lstat.value1;
+		if (info == null)
+			return Failure('missing file metadata for ${cleaned}');
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return Failure('refusing non-regular or symlinked file: ${cleaned}');
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(maxBytes)) > 0)
+			return Failure('file exceeds ${maxBytes} bytes: ${cleaned}');
+		final read = OsPkg.readFile(cleaned);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return Success(null);
+			return Failure(read.value2.text());
+		}
+		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		if (raw.length > maxBytes)
+			return Failure('file exceeds ${maxBytes} bytes: ${cleaned}');
+		return Success(raw);
 	}
 
 	/** Writes one debug line when a debug sink was supplied by the caller. */

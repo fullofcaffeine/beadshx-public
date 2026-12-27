@@ -556,20 +556,31 @@ final class Main {
 		final renderedMeta = DoltServerLifecycle.renderMetadataJsonFromFields(updated);
 		final metaObj = parseObj(renderedMeta);
 		assertEq(jsonInt(metaObj, "dolt_server_port"), 3308, "metadata port serialized as int");
-		final auditLine = DoltServerLifecycle.formatDoltConfigAuditEntry("2026-04-01T00:00:00Z", "alice", "port", "3308", "/repo/.beads");
+		final auditLine = DoltServerLifecycle.formatDoltConfigAuditEntry("2026-04-01T00:00:00Z", "alice\ninjected", "port", "3308\r\nforged", "/repo/.beads");
 		assertContains(auditLine, "2026-04-01T00:00:00Z", "audit timestamp");
 		assertContains(auditLine, "actor=alice", "audit actor");
 		assertContains(auditLine, "key=port", "audit key");
+		assertTrue(auditLine.indexOf("\n") == auditLine.length - 1 && auditLine.indexOf("\r") < 0, "audit entry strips embedded CR/LF");
+		assertTrue(DoltServerLifecycle.validateStartMode(true) != null, "proxied mode start refused");
+		assertTrue(DoltServerLifecycle.validateStartMode(false) == null, "direct mode start allowed");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("host", "-evil", true, "beads", isAbs).match(DoltSetInvalid(_)), "leading-dash host rejected");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("user", "-u", true, "beads", isAbs).match(DoltSetInvalid(_)), "leading-dash user rejected");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("socket", "--flag", true, "beads", isAbs).match(DoltSetInvalid(_)),
+			"leading-dash socket rejected");
+		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("database", "bad;db", true, "beads", isAbs).match(DoltSetInvalid(_)),
+			"invalid SQL database name rejected");
 
 		// Process table parsing & orphan PID selection
 		final psOut = [
+			"    1 S  dolt sql-server -H 127.0.0.1 -P 3307",
 			"  101 S  dolt sql-server -H 127.0.0.1 -P 3307",
+			"  150 S  grep dolt sql-server -H 127.0.0.1",
 			"  202 Z  dolt sql-server -H 127.0.0.1 -P 3308",
 			"  303 S  dolt status",
 			"  404 S+ /usr/local/bin/dolt sql-server -H 127.0.0.1 -P 3309"
 		].join("\n");
 		final pids = DoltServerLifecycle.parseDoltProcessPids(psOut);
-		assertEq(pids.length, 2, "skips zombie and non-sql-server processes");
+		assertEq(pids.length, 2, "skips pid 1, grep, zombie, and non-sql-server processes");
 		assertEq(pids[0], 101, "first live dolt sql-server pid");
 		assertEq(pids[1], 404, "second live dolt sql-server pid");
 

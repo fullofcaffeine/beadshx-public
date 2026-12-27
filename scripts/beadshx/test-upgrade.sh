@@ -323,7 +323,8 @@ set_local_version_both "1.1.0" "$left_dir" "$right_dir"
 compare_exact "ready-json-no-notice" "$left_dir" "$right_dir" ready --json
 jq -e 'type == "array"' "$fixture_root/ready-json-no-notice.right.out" >/dev/null || fail "ready --json invalid JSON under upgrade"
 
-# 8. Cross-version downgrade guard (`bd_version_max = "2.0.0"` untouched!) and normal upgrade reconciliation.
+# 8. Embedded `local_metadata` downgrade guard (`bd_version_max = "2.0.0"`),
+# read-only non-mutation parity, and explicit `bd migrate` forward version bump.
 guard_left="$fixture_root/guard-left"
 guard_right="$fixture_root/guard-right"
 cp -a "$seed_dir" "$guard_left"
@@ -337,6 +338,8 @@ SQL
 done
 set_local_version_both "1.1.0" "$guard_left" "$guard_right"
 compare_exact "downgrade-guard-list-json" "$guard_left" "$guard_right" list --json
+assert_local_version "$guard_left" "1.2.1" "left downgrade-guard .local_version"
+assert_local_version "$guard_right" "1.2.1" "right downgrade-guard .local_version"
 
 left_ver="$(query_local_metadata "$guard_left" "bd_version")"
 right_ver="$(query_local_metadata "$guard_right" "bd_version")"
@@ -347,7 +350,9 @@ right_max="$(query_local_metadata "$guard_right" "bd_version_max")"
 [[ "$left_max" == "2.0.0" && "$right_max" == "2.0.0" ]] \
 	|| fail "downgrade guard failed: bd_version_max left=$left_max right=$right_max (want 2.0.0)"
 
-# Normal forward upgrade advances both bd_version and bd_version_max to 1.2.1.
+# Embedded read-only `bd list --json` updates `.local_version` without mutating
+# `embeddeddolt` `local_metadata` (upstream `autoMigrateOnVersionBump` skips
+# embedded workspaces because `<beadsDir>/dolt` does not exist).
 for side in "$guard_left" "$guard_right"; do
 	"$fixture_sql" --no-commit "$side" <<'SQL'
 REPLACE INTO local_metadata (`key`, value) VALUES ('bd_version', '1.1.0')
@@ -355,15 +360,53 @@ REPLACE INTO local_metadata (`key`, value) VALUES ('bd_version_max', '1.1.0')
 SQL
 done
 set_local_version_both "1.1.0" "$guard_left" "$guard_right"
-compare_exact "forward-reconcile-list-json" "$guard_left" "$guard_right" list --json
+compare_exact "embedded-list-no-reconcile" "$guard_left" "$guard_right" list --json
+assert_local_version "$guard_left" "1.2.1" "left list-no-reconcile .local_version"
+assert_local_version "$guard_right" "1.2.1" "right list-no-reconcile .local_version"
+
+left_ver="$(query_local_metadata "$guard_left" "bd_version")"
+right_ver="$(query_local_metadata "$guard_right" "bd_version")"
+left_max="$(query_local_metadata "$guard_left" "bd_version_max")"
+right_max="$(query_local_metadata "$guard_right" "bd_version_max")"
+[[ "$left_ver" == "1.1.0" && "$right_ver" == "1.1.0" ]] \
+	|| fail "embedded list unexpectedly mutated bd_version: left=$left_ver right=$right_ver (want 1.1.0)"
+[[ "$left_max" == "1.1.0" && "$right_max" == "1.1.0" ]] \
+	|| fail "embedded list unexpectedly mutated bd_version_max: left=$left_max right=$right_max (want 1.1.0)"
+
+# Preview `bd migrate --dry-run` leaves both `.local_version` and `local_metadata` untouched.
+set_local_version_both "1.1.0" "$guard_left" "$guard_right"
+compare_exact "embedded-migrate-dryrun" "$guard_left" "$guard_right" migrate --dry-run
+assert_local_version "$guard_left" "1.1.0" "left migrate-dryrun .local_version"
+assert_local_version "$guard_right" "1.1.0" "right migrate-dryrun .local_version"
+left_ver="$(query_local_metadata "$guard_left" "bd_version")"
+right_ver="$(query_local_metadata "$guard_right" "bd_version")"
+[[ "$left_ver" == "1.1.0" && "$right_ver" == "1.1.0" ]] \
+	|| fail "migrate --dry-run mutated bd_version: left=$left_ver right=$right_ver (want 1.1.0)"
+
+# Explicit writable `bd migrate` advances `local_metadata.bd_version` to 1.2.1 on both sides.
+run_capture "$guard_left" "$fixture_root/embedded-migrate-forward.left.out" "$fixture_root/embedded-migrate-forward.left.err" "$fixture_root/embedded-migrate-forward.left.rc" "$upstream_bin" migrate
+run_capture "$guard_right" "$fixture_root/embedded-migrate-forward.right.out" "$fixture_root/embedded-migrate-forward.right.err" "$fixture_root/embedded-migrate-forward.right.rc" "$bdhx_bin" migrate
+[[ "$(cat "$fixture_root/embedded-migrate-forward.left.rc")" == "0" && "$(cat "$fixture_root/embedded-migrate-forward.right.rc")" == "0" ]] \
+	|| fail "embedded migrate forward failed: left=$(cat "$fixture_root/embedded-migrate-forward.left.rc") right=$(cat "$fixture_root/embedded-migrate-forward.right.rc")"
+grep -Fq "Updating Dolt schema version: 1.1.0 → 1.2.1" "$fixture_root/embedded-migrate-forward.left.out" \
+	|| fail "upstream migrate missing version update line"
+grep -Fq "Updating Dolt schema version: 1.1.0 → 1.2.1" "$fixture_root/embedded-migrate-forward.right.out" \
+	|| fail "bdhx migrate missing version update line"
+grep -Fq "✓ Version updated" "$fixture_root/embedded-migrate-forward.right.out" \
+	|| fail "bdhx migrate missing Version updated confirmation"
+assert_local_version "$guard_left" "1.2.1" "left migrate-forward .local_version"
+assert_local_version "$guard_right" "1.2.1" "right migrate-forward .local_version"
 
 left_ver="$(query_local_metadata "$guard_left" "bd_version")"
 right_ver="$(query_local_metadata "$guard_right" "bd_version")"
 left_max="$(query_local_metadata "$guard_left" "bd_version_max")"
 right_max="$(query_local_metadata "$guard_right" "bd_version_max")"
 [[ "$left_ver" == "1.2.1" && "$right_ver" == "1.2.1" ]] \
-	|| fail "forward reconcile failed: bd_version left=$left_ver right=$right_ver (want 1.2.1)"
-[[ "$left_max" == "1.2.1" && "$right_max" == "1.2.1" ]] \
-	|| fail "forward reconcile failed: bd_version_max left=$left_max right=$right_max (want 1.2.1)"
+	|| fail "forward migrate failed: bd_version left=$left_ver right=$right_ver (want 1.2.1)"
+[[ "$left_max" == "1.1.0" && "$right_max" == "1.1.0" ]] \
+	|| fail "forward migrate unexpectedly altered bd_version_max: left=$left_max right=$right_max (want 1.1.0)"
+
+# Subsequent `bd migrate` reports current version identically on both sides.
+compare_exact "embedded-migrate-current" "$guard_left" "$guard_right" migrate
 
 printf 'BeadsHX upgrade, version tracking & downgrade guard differential parity: PASS\n'

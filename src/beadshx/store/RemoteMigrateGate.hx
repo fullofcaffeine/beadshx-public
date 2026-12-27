@@ -189,7 +189,9 @@ function evaluateRemoteGateWithEnv(currentVersion:Int, reads:RemoteGateReads, fo
 			decision: decision
 		});
 	}
-	final smartGateValue = smartGateEnv == "" ? null : parseGoBool(smartGateEnv);
+	var smartGateValue:Null<Bool> = null;
+	if (smartGateEnv != "")
+		smartGateValue = parseGoBool(smartGateEnv);
 	if (smartGateEnv != "" && smartGateValue == false)
 		return stop(BluntStop(SmartGateOptedOut));
 	final fallback = switch routeSmartGate(currentVersion, reads) {
@@ -296,9 +298,11 @@ private function contentHashSkew(local:Array<MigrationContentHash>, remote:Array
 	return skewed;
 }
 
-/** Upstream `validMigrationRefPattern` and its length limit. */
-private function isValidRef(ref:String):Bool {
+/** Upstream `validMigrationRefPattern` and its length limit, also rejecting leading `-` and `..`. */
+function isValidRef(ref:String):Bool {
 	if (ref == "" || haxe.io.Bytes.ofString(ref).length > 128)
+		return false;
+	if (StringTools.startsWith(ref, "-") || ref.indexOf("..") >= 0)
 		return false;
 	for (index in 0...ref.length) {
 		final code = ref.charCodeAt(index);

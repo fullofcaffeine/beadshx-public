@@ -161,7 +161,10 @@ final class ProxiedWriteSession {
 			return null;
 		closed = true;
 		final err = database.closeNative();
-		return err != null ? err.text() : null;
+		var errText:Null<String> = null;
+		if (err != null)
+			errText = err.text();
+		return errText;
 	}
 
 	/**
@@ -191,7 +194,7 @@ final class ProxiedWriteSession {
 
 		final outcome = try {
 			session.runTx(body, ctx, config.retryPolicy, config.ephemeral == true, config.captureHeadRevisionOnNoOp == true);
-		} catch (thrown:Dynamic) {
+		} catch (thrown:haxe.Exception) {
 			session.close();
 			throw thrown;
 		};
@@ -216,7 +219,7 @@ final class ProxiedWriteSession {
 		cfg.addr = NetPkg.joinHostPort(resolved.host, Std.string(resolved.port));
 		cfg.dbName = resolved.database;
 		cfg.parseTime = true;
-		cfg.multiStatements = true;
+		cfg.multiStatements = false;
 		cfg.allowNativePasswords = true;
 		cfg.clientFoundRows = true;
 		cfg.timeout = TimePkg.parseDuration(PROXY_DIAL_TIMEOUT).value1;

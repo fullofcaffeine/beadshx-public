@@ -95,6 +95,8 @@ class Main {
 		assertTrue(MigrateRules.isValidDoltStatusTableName("issues"), "simple table valid");
 		assertTrue(MigrateRules.isValidDoltStatusTableName("_tmp_123"), "leading underscore valid");
 		assertFalse(MigrateRules.isValidDoltStatusTableName("1bad"), "leading digit rejected");
+		assertFalse(MigrateRules.isValidDoltStatusTableName("-f"), "short flag table name rejected");
+		assertFalse(MigrateRules.isValidDoltStatusTableName("--all"), "long flag table name rejected");
 		assertFalse(MigrateRules.isValidDoltStatusTableName("a; DROP TABLE b"), "SQL injection rejected");
 		assertFalse(MigrateRules.isValidDoltStatusTableName(""), "empty name rejected");
 

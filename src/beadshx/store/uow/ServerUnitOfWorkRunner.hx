@@ -161,8 +161,8 @@ final class ServerUnitOfWorkRunner {
 		var caughtPanic:Null<String> = null;
 		try {
 			bodyOutcome = body(handle);
-		} catch (thrown:Dynamic) {
-			caughtPanic = describeThrown(thrown);
+		} catch (thrown:haxe.Exception) {
+			caughtPanic = thrown.message;
 		}
 
 		if (caughtPanic != null) {
@@ -313,8 +313,9 @@ final class ServerUnitOfWorkRunner {
 					return UoWFailed(new UnitOfWorkFailure(CommitIndeterminate(SqlCommit),
 						'$ERR_COMMIT_INDETERMINATE: uow: finish sql tx after dolt commit: ${finishErr.text()}', false, cleanup));
 				}
-				final effectiveRevision = (revision == null
-					&& options.captureHeadRevisionOnNoOp == true) ? readHeadRevisionOnConn(context, conn) : revision;
+				var effectiveRevision:Null<NativeRevision> = revision;
+				if (effectiveRevision == null && options.captureHeadRevisionOnNoOp == true)
+					effectiveRevision = readHeadRevisionOnConn(context, conn);
 				final cleanup = releaseCleanConn(conn);
 				appendAll(cleanup, closeDatabaseIfOwned(database, options));
 				if (cleanup.length > 0) {
@@ -345,7 +346,7 @@ final class ServerUnitOfWorkRunner {
 	static function finishPlainSqlCommit<T>(database:WriteDB, conn:WriteConn, tx:WriteTx, context:Context, options:ServerUnitOfWorkOptions,
 			value:T):UnitOfWorkResult<T> {
 		final commitErr = tx.commitNative();
-		if (commitErr != null) {
+		if (commitErr != null && !Errors.matches(commitErr, WriteSqlPkg.errTxDone)) {
 			final text = commitErr.text();
 			if (isSerializationError(commitErr, text)) {
 				final cleanup = releaseAfterSerializationError(tx, conn);
@@ -357,7 +358,9 @@ final class ServerUnitOfWorkRunner {
 			return UoWFailed(new UnitOfWorkFailure(CommitIndeterminate(SqlCommit), '$ERR_COMMIT_INDETERMINATE: uow: commit: $text', false, cleanup));
 		}
 
-		final revision = options.captureHeadRevisionOnNoOp == true ? readHeadRevisionOnConn(context, conn) : null;
+		var revision:Null<NativeRevision> = null;
+		if (options.captureHeadRevisionOnNoOp == true)
+			revision = readHeadRevisionOnConn(context, conn);
 		final cleanup = releaseCleanConn(conn);
 		appendAll(cleanup, closeDatabaseIfOwned(database, options));
 		if (cleanup.length > 0) {
@@ -570,14 +573,6 @@ final class ServerUnitOfWorkRunner {
 	static function appendAll(target:Array<String>, extra:Array<String>):Void {
 		for (item in extra)
 			target.push(item);
-	}
-
-	static function describeThrown(thrown:Dynamic):String {
-		if (Std.isOfType(thrown, haxe.Exception)) {
-			final exception:haxe.Exception = cast thrown;
-			return exception.message;
-		}
-		return Std.string(thrown);
 	}
 }
 

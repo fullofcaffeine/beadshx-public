@@ -65,6 +65,8 @@ typedef InvocationClassification = {
 	final renamePrefixDryRun:Bool;
 	final rulesDryRun:Bool;
 	final doltDryRun:Bool;
+	final ?migrateDryRun:Bool;
+	final ?migrateInspect:Bool;
 }
 
 /**
@@ -177,13 +179,15 @@ final class AutoPushRules {
 			epicDryRun: invocation.epicReq.dryRun,
 			renamePrefixDryRun: invocation.renamePrefix.dryRun,
 			rulesDryRun: invocation.rulesReq.dryRun,
-			doltDryRun: invocation.doltReq.dryRun
+			doltDryRun: invocation.doltReq.dryRun,
+			migrateDryRun: invocation.migrate.dryRun,
+			migrateInspect: invocation.migrate.inspect
 		};
 	}
 
 	/**
 		Reports whether `c` is a non-mutating preview invocation (`--dry-run`,
-		`admin reset` without `--force`, or `admin compact --stats`/`--analyze`
+		`--inspect`, `admin reset` without `--force`, or `admin compact --stats`/`--analyze`
 		without `--dolt`) that must never trigger post-run auto-backup,
 		auto-push, or events-journal pruning.
 
@@ -195,6 +199,8 @@ final class AutoPushRules {
 			case Create: c.createDryRun;
 			case Import: c.importDryRun;
 			case AdminReset: !c.resetForce;
+			case Migrate: c.migrateDryRun == true || c.migrateInspect == true;
+			case MigrateSync: c.migrateDryRun == true;
 			case RulesCompact: c.rulesDryRun;
 			case Delete: c.deleteDryRun;
 			case EpicCloseEligible: c.epicDryRun;
@@ -219,12 +225,13 @@ final class AutoPushRules {
 	**/
 	public static function isReadOnlyCommandInvocation(c:InvocationClassification):Bool {
 		return switch c.command {
-			// Always read-only queries, status views, and help groups:
-			case RootHelp | Admin | Version | Where | Info | Ping | Status | Count | FindDuplicates | Search | Query | Stale | Children | Epic | EpicStatus |
-				DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Comments | History | Hooks | HooksList | Backup | BackupStatus | Dolt |
-				DoltRemote | DoltRemoteList | DoltShow | DoltStatus | Events | EventsTail | EventsExport | Export | Types | Statuses | Config | ConfigGet |
-				ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Conflicts | ConflictsList | ConflictsShow | Context | Label | LabelList |
-				LabelListAll | List | MergeSlot | MergeSlotCheck | Prime | Rules | RulesAudit | Show | Todo | TodoList | Vc | VcStatus | Snapshot: true;
+			// Always read-only queries, status views, server lifecycle/daemon, and help groups:
+			case RootHelp | Admin | Version | Where | Info | Ping | Status | Count | FindDuplicates | Search | Serve | Query | Stale | Children | Epic |
+				EpicStatus | DepList | DepCycles | DepTree | Diff | GraphCheck | Graph | Blocked | Comments | History | Hooks | HooksList | Backup |
+				BackupStatus | Dolt | DoltRemote | DoltRemoteList | DoltShow | DoltStatus | DoltStart | DoltStop | DoltKillall | DoltTest | DoltSet | Events |
+				EventsTail | EventsExport | Export | Types | Statuses | Config | ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift |
+				Conflicts | ConflictsList | ConflictsShow | Context | Label | LabelList | LabelListAll | List | MergeSlot | MergeSlotCheck | Prime | Rules |
+				RulesAudit | Show | Todo | TodoList | Upgrade | UpgradeStatus | UpgradeReview | UpgradeAck | Vc | VcStatus | Snapshot: true;
 			// Flag-dependent read-only / preview commands:
 			case Branch: !c.branchNameSet;
 			case Orphans: !c.orphansFix;
@@ -242,12 +249,14 @@ final class AutoPushRules {
 			case RenamePrefix: c.renamePrefixDryRun;
 			case RulesCompact: c.rulesDryRun;
 			case DoltCleanDatabases: c.doltDryRun;
+			case Migrate: c.migrateDryRun == true || c.migrateInspect == true;
+			case MigrateSync: c.migrateDryRun == true;
 			// Always mutating or remote-effect commands:
 			case Assign | Defer | Priority | Reclaim | Rename | Reopen | Close | Duplicate | Supersede | Link | Promote | DepAdd | DepRemove | DepRelate |
 				DepUnrelate | DepBlocks | CommentsAdd | HooksInstall | HooksUninstall | HooksRun | Init | BackupInit | BackupSync | BackupRemove |
 				BackupRestore | DoltRemoteAdd | DoltRemoteRemove | DoltRemoteResetData | DoltCommit | DoltPush | DoltPull | Sync | ConflictsResolve |
-				LabelAdd | LabelRemove | MergeSlotCreate | MergeSlotAcquire | MergeSlotRelease | Note | Quick | TodoAdd | TodoDone | Unclaim | Undefer |
-				Update | VcCommit | VcMerge: false;
+				LabelAdd | LabelRemove | MergeSlotCreate | MergeSlotAcquire | MergeSlotRelease | MigrateSchema | Note | Quick | TodoAdd | TodoDone | Unclaim |
+				Undefer | Update | VcCommit | VcMerge: false;
 		};
 	}
 

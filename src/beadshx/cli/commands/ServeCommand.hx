@@ -159,7 +159,7 @@ final class ServeCommand #if (go || go_output) implements CommandGroupSpec #end 
 		final initialReadonly = invocation.readonly == true;
 		switch validateServeInvocation(serveReq, initialReadonly, envTokenFile) {
 			case Failure(err):
-				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
+				return failServe(ctx, err);
 			case Success(_):
 		}
 
@@ -172,13 +172,13 @@ final class ServeCommand #if (go || go_output) implements CommandGroupSpec #end 
 		final strictReadonly = ctx.strictReadonly(invocation, config);
 		final plan = switch validateServeInvocation(serveReq, strictReadonly, envTokenFile) {
 			case Failure(err):
-				return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
+				return failServe(ctx, err);
 			case Success(p): p;
 		};
 
 		// Embedded-mode refusal (`cmd/bd/serve.go:619`): bd serve requires a Dolt SQL server.
 		if (!location.proxiedServer && !ctx.opensServerStore(location))
-			return ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(ERR_SERVE_EMBEDDED));
+			return failServe(ctx, ERR_SERVE_EMBEDDED);
 
 		if (plan.postureWarning != null)
 			ctx.output.writeStderr(plan.postureWarning);
@@ -218,8 +218,20 @@ final class ServeCommand #if (go || go_output) implements CommandGroupSpec #end 
 
 		return switch ServeHttpServer.listenAndServe(runtimeCfg, text -> ctx.output.writeStdout(text), text -> ctx.output.writeStderr(text)) {
 			case Success(_): 0;
-			case Failure(err): ctx.runFailure(invocation.output, ctx.untypedErrorRespectJson(err));
+			case Failure(err): failServe(ctx, err);
 		};
+	}
+
+	/**
+		Reports a `bd serve` refusal or startup error matching upstream's
+		unsilenced Cobra `RunE` (`HandleError` + `Error: exit code 1` + `Usage:`).
+	**/
+	static function failServe(ctx:CommandContext, message:String):Int {
+		final help = serveHelp(ctx.upstreamGlobalFlags());
+		final usageIdx = help.indexOf("Usage:\n");
+		final usage = usageIdx >= 0 ? help.substr(usageIdx) : help;
+		ctx.output.writeStderr('Error: $message\nError: exit code 1\n$usage\n');
+		return 1;
 	}
 	#end
 }

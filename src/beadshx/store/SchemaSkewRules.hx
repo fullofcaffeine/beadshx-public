@@ -339,7 +339,11 @@ final class SchemaSkewRules {
 	public static function forcedMigratePreviewConflict(hasForce:Bool, dryRun:Bool, inspect:Bool):Null<String> {
 		if (!hasForce)
 			return null;
-		final flagName = if (dryRun) "dry-run" else if (inspect) "inspect" else null;
+		var flagName:Null<String> = null;
+		if (dryRun)
+			flagName = "dry-run";
+		else if (inspect)
+			flagName = "inspect";
 		if (flagName == null)
 			return null;
 		return '--force cannot be combined with --${flagName}: opening the store with the gate overridden applies pending migrations before the preview runs';
@@ -351,7 +355,9 @@ final class SchemaSkewRules {
 	**/
 	public static function formatForcedMigratePreviewStderr(hasForce:Bool, dryRun:Bool, inspect:Bool):Null<String> {
 		final body = forcedMigratePreviewConflict(hasForce, dryRun, inspect);
-		return body == null ? null : 'Error: ${body}\n';
+		if (body == null)
+			return null;
+		return 'Error: ${body}\n';
 	}
 
 	/**

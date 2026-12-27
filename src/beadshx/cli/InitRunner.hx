@@ -39,6 +39,7 @@ import beadshx.workspace.GitContext;
 import beadshx.workspace.LegacyUpgradeGuard;
 import beadshx.workspace.RedirectSource;
 import beadshx.workspace.WorkspaceGateRules.modeTextIsSymlink;
+import haxe.Int64;
 import haxe.Json;
 import haxe.crypto.Sha256;
 import haxe.io.Bytes;
@@ -109,6 +110,7 @@ final class InitRunner {
 	static inline final MODE_0755 = 0x1ed;
 	static inline final MODE_0600 = 0x180;
 	static inline final MODE_0644 = 0x1a4;
+	static inline final MAX_INIT_TEXT_FILE_BYTES = 1024 * 1024;
 	static inline final RFC3339 = "2006-01-02T15:04:05Z07:00";
 
 	/**
@@ -801,13 +803,9 @@ final class InitRunner {
 		final linkErr = refuseSymlink(path);
 		if (linkErr != null)
 			return linkErr;
-		final read = OsPkg.readFile(path);
-		final existing = if (read.value2 == null) {
-			BytesPkg.newBuffer(read.value1).stringValue();
-		} else if (OsPkg.isNotExist(read.value2)) {
-			null;
-		} else {
-			return 'failed to read $path: ${read.value2.text()}';
+		final existing = switch readRegularFileBounded(path, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err): return 'failed to read $path: $err';
+			case Success(content): content;
 		};
 		final updated = InitRules.mergeBeadsGitignore(existing);
 		if (updated == null)
@@ -827,13 +825,9 @@ final class InitRunner {
 		final linkErr = refuseSymlink(path);
 		if (linkErr != null)
 			return linkErr;
-		final read = OsPkg.readFile(path);
-		final existing = if (read.value2 == null) {
-			BytesPkg.newBuffer(read.value1).stringValue();
-		} else if (OsPkg.isNotExist(read.value2)) {
-			null;
-		} else {
-			return 'failed to read $path: ${read.value2.text()}';
+		final existing = switch readRegularFileBounded(path, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err): return 'failed to read $path: $err';
+			case Success(content): content;
 		};
 		final updated = InitRules.mergeProjectGitignore(existing);
 		if (updated == null)
@@ -854,13 +848,12 @@ final class InitRunner {
 		final linkErr = refuseSymlink(path);
 		if (linkErr != null)
 			return linkErr;
-		final read = OsPkg.readFile(path);
-		if (read.value2 != null) {
-			if (OsPkg.isNotExist(read.value2))
-				return null;
-			return 'failed to read $path: ${read.value2.text()}';
-		}
-		final stripped = InitRules.stripBeadsProjectGitignoreSection(BytesPkg.newBuffer(read.value1).stringValue());
+		final content = switch readRegularFileBounded(path, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err): return 'failed to read $path: $err';
+			case Success(null): return null;
+			case Success(raw): raw;
+		};
+		final stripped = InitRules.stripBeadsProjectGitignoreSection(content);
 		if (!stripped.changed)
 			return null;
 		if (stripped.removeFile) {
@@ -948,13 +941,10 @@ final class InitRunner {
 		final linkErr = refuseSymlink(path);
 		if (linkErr != null)
 			return linkErr;
-		final read = OsPkg.readFile(path);
-		final existing = if (read.value2 == null) {
-			BytesPkg.newBuffer(read.value1).stringValue();
-		} else if (OsPkg.isNotExist(read.value2)) {
-			InitRules.renderInitConfigYaml("", false);
-		} else {
-			return 'failed to read config.yaml: ${read.value2.text()}';
+		final existing = switch readRegularFileBounded(path, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err): return 'failed to read config.yaml: $err';
+			case Success(null): InitRules.renderInitConfigYaml("", false);
+			case Success(content): content;
 		};
 		final updated = InitRules.upsertYamlKey(existing, key, renderedValue);
 		return writeStringAtomic(path, updated, MODE_0600, "config.yaml");
@@ -1019,34 +1009,41 @@ final class InitRunner {
 				error: linkErr
 			};
 		}
-		final read = OsPkg.readFile(targetPath);
-		final existing = if (read.value2 == null) {
-			BytesPkg.newBuffer(read.value1).stringValue();
-		} else if (OsPkg.isNotExist(read.value2)) {
-			null;
-		} else {
-			return {
-				ok: false,
-				created: false,
-				changed: false,
-				preservedFull: false,
-				error: 'failed to read $filename: ${read.value2.text()}'
-			};
-		};
-
-		var customTemplate:Null<String> = null;
-		if (existing == null && templatePath != "") {
-			final tmplRead = OsPkg.readFile(templatePath);
-			if (tmplRead.value2 != null) {
+		final existing:Null<String> = switch readRegularFileBounded(targetPath, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err):
 				return {
 					ok: false,
 					created: false,
 					changed: false,
 					preservedFull: false,
-					error: 'failed to read template $templatePath: ${tmplRead.value2.text()}'
+					error: 'failed to read $filename: $err'
 				};
+			case Success(content):
+				content;
+		};
+
+		var customTemplate:Null<String> = null;
+		if (existing == null && templatePath != "") {
+			switch readRegularFileBounded(templatePath, MAX_INIT_TEXT_FILE_BYTES) {
+				case Failure(err):
+					return {
+						ok: false,
+						created: false,
+						changed: false,
+						preservedFull: false,
+						error: 'failed to read template $templatePath: $err'
+					};
+				case Success(null):
+					return {
+						ok: false,
+						created: false,
+						changed: false,
+						preservedFull: false,
+						error: 'failed to read template $templatePath: no such file or directory'
+					};
+				case Success(content):
+					customTemplate = content;
 			}
-			customTemplate = BytesPkg.newBuffer(tmplRead.value1).stringValue();
 		}
 
 		final plan = InitRules.applyAgentsUpdate(existing, customTemplate, profile, opts);
@@ -1448,18 +1445,45 @@ final class InitRunner {
 		final linkErr = refuseSymlink(excludePath);
 		if (linkErr != null)
 			return linkErr;
-		final read = OsPkg.readFile(excludePath);
-		final existing = if (read.value2 == null) {
-			BytesPkg.newBuffer(read.value1).stringValue();
-		} else if (OsPkg.isNotExist(read.value2)) {
-			"";
-		} else {
-			return 'failed to read git exclude file: ${read.value2.text()}';
+		final existing = switch readRegularFileBounded(excludePath, MAX_INIT_TEXT_FILE_BYTES) {
+			case Failure(err): return 'failed to read git exclude file: $err';
+			case Success(null): "";
+			case Success(content): content;
 		};
 		final merged = InitRules.mergeExcludePatterns(existing, header, patterns);
 		if (merged.added.length == 0)
 			return null;
 		return writeStringAtomic(excludePath, merged.content, MODE_0644, "git exclude file");
+	}
+
+	/** Reads `path` only when `os.Lstat` confirms a non-symlink regular file within `maxBytes`. */
+	static function readRegularFileBounded(path:String, maxBytes:Int):StoreResult<Null<String>> {
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		if (lstat.value2 != null) {
+			if (OsPkg.isNotExist(lstat.value2))
+				return Success(null);
+			return Failure(lstat.value2.text());
+		}
+		final info = lstat.value1;
+		if (info == null)
+			return Failure('missing file metadata for ${cleaned}');
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return Failure('refusing non-regular or symlinked file: ${cleaned}');
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(maxBytes)) > 0)
+			return Failure('file exceeds ${maxBytes} bytes: ${cleaned}');
+		final read = OsPkg.readFile(cleaned);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return Success(null);
+			return Failure(read.value2.text());
+		}
+		final raw = BytesPkg.newBuffer(read.value1).stringValue();
+		if (raw.length > maxBytes)
+			return Failure('file exceeds ${maxBytes} bytes: ${cleaned}');
+		return Success(raw);
 	}
 
 	/** Refuses symlinks at `path` and atomically writes `content` with `modeBits`. */

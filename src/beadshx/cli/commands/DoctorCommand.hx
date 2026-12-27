@@ -712,7 +712,9 @@ final class DoctorCommand implements CommandGroupSpec {
 			syncReq: invocation.syncReq,
 			vcReq: invocation.vcReq,
 			conflictsReq: invocation.conflictsReq,
-			mergeSlot: invocation.mergeSlot
+			mergeSlot: invocation.mergeSlot,
+			migrate: invocation.migrate,
+			serveReq: invocation.serveReq
 		};
 	}
 

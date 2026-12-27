@@ -7,6 +7,7 @@ import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
 import beadshx.store.RemoteMigrateGate.evaluateRemoteGate;
 import beadshx.store.RemoteMigrateGate.evaluateRemoteGateWithEnv;
+import beadshx.store.RemoteMigrateGate.isValidRef;
 import beadshx.store.RemoteMigrateGate.remoteGateError;
 import beadshx.store.RemoteMigrateGate.remoteGateReadOnlyWarning;
 import beadshx.store.RemoteMigrateGate.remoteGateWorkingSetReconcileWarning;
@@ -43,13 +44,17 @@ private final class StubRemoteGateReads implements RemoteGateReads {
 	final remotes:RemoteGateRead<Int>;
 	final localHashes:RemoteGateRead<Array<MigrationContentHash>>;
 	final remoteHashes:RemoteGateRead<Array<MigrationContentHash>>;
+	final branch:String;
 
-	/** Creates a stub reader with configurable remote count and content hashes. */
+	public var refReadsAttempted:Int = 0;
+
+	/** Creates a stub reader with configurable remote count, content hashes, and active branch. */
 	public function new(remotes:RemoteGateRead<Int>, ?localHashes:RemoteGateRead<Array<MigrationContentHash>>,
-			?remoteHashes:RemoteGateRead<Array<MigrationContentHash>>) {
+			?remoteHashes:RemoteGateRead<Array<MigrationContentHash>>, branch:String = "main") {
 		this.remotes = remotes;
 		this.localHashes = localHashes != null ? localHashes : GateValue([]);
 		this.remoteHashes = remoteHashes != null ? remoteHashes : GateValue([]);
+		this.branch = branch;
 	}
 
 	/** Returns the stubbed remote count. */
@@ -62,28 +67,32 @@ private final class StubRemoteGateReads implements RemoteGateReads {
 		return localHashes;
 	}
 
-	/** Returns `"main"` as the active branch. */
+	/** Returns the configured active branch. */
 	public function activeBranch():Null<String> {
-		return "main";
+		return branch;
 	}
 
 	/** Reports whether the remote ref has `schema_migrations`. */
 	public function hasMigrationTableAt(ref:String):RemoteGateRead<Bool> {
+		refReadsAttempted++;
 		return GateValue(true);
 	}
 
 	/** Reports whether the remote ref has the `content_hash` column. */
 	public function hasContentHashColumnAt(ref:String):RemoteGateRead<Bool> {
+		refReadsAttempted++;
 		return GateValue(true);
 	}
 
 	/** Returns the stubbed remote content hashes. */
 	public function contentHashesAt(ref:String):RemoteGateRead<Array<MigrationContentHash>> {
+		refReadsAttempted++;
 		return remoteHashes;
 	}
 
 	/** Returns zero ahead/behind counts. */
 	public function aheadBehind(ref:String):RemoteGateRead<{ahead:Int, behind:Int}> {
+		refReadsAttempted++;
 		return GateValue({ahead: 0, behind: 0});
 	}
 
@@ -111,6 +120,7 @@ final class Main {
 		testWorkingSetReconcileOpenPolicyAndWarnings();
 		testDirtyTablesErrorAndLenientWarnings();
 		testProgrammaticForceRemoteGateOverride();
+		testRemoteGateRefValidation();
 		testForcedMigratePreviewConflict();
 		testDirectServerForwardCheckAndCaching();
 		testProxiedTeamServerExactV65();
@@ -441,6 +451,42 @@ final class Main {
 		assertEqual(SchemaSkewRules.formatEnvAllowRemoteMigrateWarning(5, "1"),
 			"Warning: applying 5 pending schema migration(s) to a remote-backed database (BD_ALLOW_REMOTE_MIGRATE=1); only one clone should migrate, then `bd dolt push`\n",
 			"env migrate warning exact copy");
+	}
+
+	static function testRemoteGateRefValidation():Void {
+		assertTrue(isValidRef("main"), "simple branch ref valid");
+		assertTrue(isValidRef("remotes/origin/main"), "remote tracking ref valid");
+		assertTrue(isValidRef("remotes/origin/release/v1.2.1"), "slash and single dot ref valid");
+		assertTrue(isValidRef("feature_a-b.2"), "underscore, non-leading hyphen, single dot valid");
+		assertTrue(isValidRef(StringTools.lpad("", "a", 128)), "128-byte ref valid");
+
+		assertFalse(isValidRef(""), "empty ref rejected");
+		assertFalse(isValidRef("-"), "single leading hyphen rejected");
+		assertFalse(isValidRef("-f"), "short flag ref rejected");
+		assertFalse(isValidRef("--ff-only"), "long flag ref rejected");
+		assertFalse(isValidRef("-remotes/origin/main"), "leading hyphen before path rejected");
+		assertFalse(isValidRef(".."), "bare double-dot rejected");
+		assertFalse(isValidRef("a..b"), "range double-dot rejected");
+		assertFalse(isValidRef("remotes/origin/main..HEAD"), "remote ref with range double-dot rejected");
+		assertFalse(isValidRef("remotes/origin/../../etc"), "path traversal double-dot rejected");
+		assertFalse(isValidRef("remotes/origin/main'; DROP TABLE issues; --"), "SQL injection ref rejected");
+		assertFalse(isValidRef("remotes/origin/bad branch"), "whitespace in ref rejected");
+		assertFalse(isValidRef(StringTools.lpad("", "a", 129)), "129-byte ref rejected");
+
+		// Gate must stop before issuing any ref-interpolated SQL read when activeBranch yields an invalid ref.
+		final sampleHashes:Array<MigrationContentHash> = [
+			{version: 60, hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+		];
+		for (badBranch in ["main..HEAD", "../../evil", "main'; DROP TABLE issues; --"]) {
+			final stub = new StubRemoteGateReads(GateValue(1), GateValue(sampleHashes), GateValue(sampleHashes), badBranch);
+			switch evaluateRemoteGateWithEnv(60, stub, false, "", "") {
+				case GateStops(stop):
+					assertTrue(stop.decision.match(BluntStop(UnreadableRemoteState)), 'bad branch "$badBranch" falls back to UnreadableRemoteState');
+					assertEqual(stub.refReadsAttempted, 0, 'bad branch "$badBranch" never reaches ref SQL reads');
+				case other:
+					fail('expected GateStops for bad branch "$badBranch", got $other');
+			}
+		}
 	}
 
 	static function testForcedMigratePreviewConflict():Void {

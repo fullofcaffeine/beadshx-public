@@ -28,6 +28,7 @@ import beadshx.store.uow.SchemaMigrationEngine.OpenMigrationEngineOutcome;
 import beadshx.store.uow.SchemaMigrationEngine.SchemaInitOutcome;
 import beadshx.store.uow.SqlWriteBoundary.WriteConn;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
+import go.NativeAny;
 
 /**
 	CGO-backed embedded Dolt bootstrapper implementing `InitStorePort`
@@ -272,13 +273,15 @@ final class EmbeddedInitDriver implements InitStorePort {
 		var remoteAdded = false;
 
 		if (request.configureRemote && request.remoteUrl != "") {
-			final hasRes = SchemaMigrationEngine.querySingleInt(ctx, engine.conn, "SELECT COUNT(*) FROM dolt_remotes WHERE name = ?", "origin");
+			final hasRes = SchemaMigrationEngine.querySingleInt(ctx, engine.conn, "SELECT COUNT(*) FROM dolt_remotes WHERE name = ?",
+				NativeAny.ofString("origin"));
 			final alreadyHas = switch hasRes {
 				case Success(count): count > 0;
 				case Failure(_): false;
 			};
 			if (!alreadyHas) {
-				final addErr = SchemaMigrationEngine.drainCall(ctx, engine.conn, "CALL DOLT_REMOTE('add', ?, ?)", "origin", request.remoteUrl);
+				final addErr = SchemaMigrationEngine.drainCall(ctx, engine.conn, "CALL DOLT_REMOTE('add', ?, ?)", NativeAny.ofString("origin"),
+					NativeAny.ofString(request.remoteUrl));
 				if (addErr != null) {
 					warnings.push('Warning: failed to add remote \'origin\': $addErr');
 				} else {
@@ -337,7 +340,7 @@ final class EmbeddedInitDriver implements InitStorePort {
 				eng;
 		};
 
-		final commitErr = SchemaMigrationEngine.drainCall(ctx, engine.conn, "CALL DOLT_COMMIT('-Am', ?)", message);
+		final commitErr = SchemaMigrationEngine.drainCall(ctx, engine.conn, "CALL DOLT_COMMIT('-Am', ?)", NativeAny.ofString(message));
 		final closeErrors = engine.closeAll();
 		if (commitErr != null) {
 			if (UnitOfWorkRetry.isNothingToCommitError(commitErr))

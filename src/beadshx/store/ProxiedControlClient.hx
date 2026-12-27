@@ -24,12 +24,14 @@ import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.io.IoPkg;
 import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.syscall.SyscallPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.nativeextern.uuid.UuidPkg;
 import beadshx.store.Procid.ProcidAccess;
 import beadshx.workspace.GateLocks.GateLock;
 import beadshx.workspace.GateLocks.GateLockAccess;
+import haxe.Int64;
 #end
 
 /** Per-record force-stop recovery report (`proxy.ForceStopReport` / `doltStopRecordResult`). */
@@ -203,7 +205,49 @@ final class ProxiedControlClient {
 		];
 	}
 
+	/**
+		Reports whether `cmdLine` contains any workspace path in `candidateRoots`
+		at token/path boundaries (so sibling directories like `<root>2` or
+		`/prefix<root>` never match).
+	**/
+	public static function commandLineMatchesWorkspaceRoot(cmdLine:String, candidateRoots:Array<String>):Bool {
+		if (cmdLine == null || cmdLine == "" || candidateRoots == null)
+			return false;
+		for (candidate in candidateRoots) {
+			if (candidate == null)
+				continue;
+			var needle = goTrimSpace(candidate);
+			while (needle.length > 1 && (StringTools.endsWith(needle, "/") || StringTools.endsWith(needle, "\\")))
+				needle = needle.substr(0, needle.length - 1);
+			if (needle == "")
+				continue;
+			var searchFrom = 0;
+			while (searchFrom <= cmdLine.length - needle.length) {
+				final idx = cmdLine.indexOf(needle, searchFrom);
+				if (idx < 0)
+					break;
+				final leftOk = idx == 0 || isCmdLeftBoundary(cmdLine.charAt(idx - 1));
+				final endIdx = idx + needle.length;
+				final rightOk = endIdx == cmdLine.length || isCmdRightBoundary(cmdLine.charAt(endIdx));
+				if (leftOk && rightOk)
+					return true;
+				searchFrom = idx + 1;
+			}
+		}
+		return false;
+	}
+
+	static function isCmdLeftBoundary(ch:String):Bool {
+		return ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "=" || ch == "\"" || ch == "'";
+	}
+
+	static function isCmdRightBoundary(ch:String):Bool {
+		return ch == " " || ch == "\t" || ch == "\r" || ch == "\n" || ch == "/" || ch == "\\" || ch == "\"" || ch == "'";
+	}
+
 	#if (go || go_output)
+	static inline final MAX_CONTROL_FILE_BYTES = 65536;
+
 	/**
 		Resolves the proxied server root directory for `beadsDir`, honoring
 		`BEADS_PROXIED_SERVER_ROOT_PATH`, sidecar `root_path`, and the workspace
@@ -218,13 +262,14 @@ final class ProxiedControlClient {
 			return Success(resolveSidecarPath(beadsDir, envRoot, FilepathPkg.isAbs, (a, b) -> FilepathPkg.join(a, b)));
 
 		final sidecarPath = FilepathPkg.join(beadsDir, PROXIED_SIDECAR_FILE);
-		final read = OsPkg.readFile(sidecarPath);
-		if (read.value2 == null) {
-			switch decodeProxiedClientInfo(BytesPkg.newBuffer(read.value1).stringValue()) {
-				case Success(info) if (info.rootPath != ""):
-					return Success(resolveSidecarPath(beadsDir, info.rootPath, FilepathPkg.isAbs, (a, b) -> FilepathPkg.join(a, b)));
-				case _:
-			}
+		switch readRegularFileBounded(sidecarPath, MAX_CONTROL_FILE_BYTES) {
+			case BoundedFileBytes(data):
+				switch decodeProxiedClientInfo(BytesPkg.newBuffer(data).stringValue()) {
+					case Success(info) if (info.rootPath != ""):
+						return Success(resolveSidecarPath(beadsDir, info.rootPath, FilepathPkg.isAbs, (a, b) -> FilepathPkg.join(a, b)));
+					case _:
+				}
+			case BoundedFileMissing | BoundedFileError(_):
 		}
 
 		final cfg = LayeredConfig.forWorkspace(beadsDir);
@@ -257,7 +302,7 @@ final class ProxiedControlClient {
 		@return `null` when delivered cleanly, or an error string.
 	**/
 	public static function sendControlShutdown(host:String, controlPort:Int, secret:String):Null<String> {
-		if (controlPort <= 0 || secret == "")
+		if (controlPort <= 0 || controlPort > 65535 || secret == "")
 			return "control port or secret unavailable";
 		final timeout = TimePkg.parseDuration("1s").value1;
 		final dialed = NetPkg.dialTimeout("tcp", NetPkg.joinHostPort(host, Std.string(controlPort)), timeout);
@@ -268,7 +313,10 @@ final class ProxiedControlClient {
 		final nonce = sha256HexString('${UuidPkg.newString()}:${UuidPkg.newString()}').substr(0, 32);
 		final wrote = IoPkg.writeString(conn, formatControlShutdownLine(secret, nonce));
 		conn.close();
-		return wrote.value2 != null ? 'write control shutdown: ${wrote.value2.text()}' : null;
+		var writeErr:Null<String> = null;
+		if (wrote.value2 != null)
+			writeErr = 'write control shutdown: ${wrote.value2.text()}';
+		return writeErr;
 	}
 
 	/**
@@ -341,12 +389,17 @@ final class ProxiedControlClient {
 		final proxyRes = forceStopOneRecord(rootDir, LOCK_FILE_NAME, PROXIED_PID_FILE, PROXIED_KIND_PROXY);
 		final backendRes = forceStopOneRecord(rootDir, BACKEND_LOCK_FILE_NAME, BACKEND_PID_FILE_NAME, KIND_BACKEND);
 
-		final backendReport:Null<ProxiedForceStopRecord> = (backendRes.record.recordFound || backendRes.error != null) ? backendRes.record : null;
+		var backendReport:Null<ProxiedForceStopRecord> = null;
+		if (backendRes.record.recordFound || backendRes.error != null)
+			backendReport = backendRes.record;
 		final combinedErrors = new Array<String>();
 		if (proxyRes.error != null)
 			combinedErrors.push(proxyRes.error);
 		if (backendRes.error != null)
 			combinedErrors.push(backendRes.error);
+		var combinedErr:Null<String> = null;
+		if (combinedErrors.length > 0)
+			combinedErr = combinedErrors.join("\n");
 
 		return {
 			report: {
@@ -360,19 +413,21 @@ final class ProxiedControlClient {
 				quarantinedPath: proxyRes.record.quarantinedPath,
 				backend: backendReport
 			},
-			error: combinedErrors.length > 0 ? combinedErrors.join("\n") : null
+			error: combinedErr
 		};
 	}
 
 	static function stopVerifiedRecord(rootDir:String, lockName:String, pidName:String, wantKind:String, tryControlSocket:Bool):ProxiedShutdownOutcome {
 		final recordPath = FilepathPkg.join(rootDir, pidName);
-		final read = OsPkg.readFile(recordPath);
-		if (read.value2 != null) {
-			if (OsPkg.isNotExist(read.value2))
+		final recordData = switch readRegularFileBounded(recordPath, MAX_CONTROL_FILE_BYTES) {
+			case BoundedFileMissing:
 				return ProxiedStopped;
-			return ProxiedFailed('read ${recordPath}: ${read.value2.text()}');
-		}
-		final pf = switch decodeProxyPidFile(BytesPkg.newBuffer(read.value1).stringValue()) {
+			case BoundedFileError(msg):
+				return ProxiedFailed('read ${recordPath}: ${msg}');
+			case BoundedFileBytes(bytes):
+				bytes;
+		};
+		final pf = switch decodeProxyPidFile(BytesPkg.newBuffer(recordData).stringValue()) {
 			case Failure(message):
 				return ProxiedUnverifiable('malformed process record ${recordPath}: $message');
 			case Success(v): v;
@@ -386,9 +441,15 @@ final class ProxiedControlClient {
 		}
 		if (pf.kind != wantKind)
 			return ProxiedUnverifiable('process record ${recordPath} has kind "${pf.kind}", expected "${wantKind}"');
+		if (pf.pid <= 1 || pf.pid == OsPkg.getpid())
+			return ProxiedUnverifiable('process record ${recordPath} has unsafe or self pid ${pf.pid}');
+		if (pf.controlPort < 0 || pf.controlPort > 65535)
+			return ProxiedUnverifiable('process record ${recordPath} has invalid control port ${pf.controlPort}');
 
 		final expectedRootId = resolveRootId(rootDir);
-		if (expectedRootId != null && pf.rootId != expectedRootId)
+		if (expectedRootId == null)
+			return ProxiedUnverifiable('cannot resolve root identity for ${rootDir} while verifying ${recordPath}');
+		if (pf.rootId != expectedRootId)
 			return ProxiedUnverifiable('root identity mismatch in ${recordPath}');
 
 		switch ProcidAccess.verify(pf.pid, pf.birth) {
@@ -400,26 +461,39 @@ final class ProxiedControlClient {
 			case ProcidMatched:
 		}
 
-		if (tryControlSocket && pf.controlPort > 0) {
-			final secretRead = OsPkg.readFile(FilepathPkg.join(rootDir, PROXIED_SECRET_FILE));
-			if (secretRead.value2 == null) {
-				switch validateProxySecret(BytesPkg.newBuffer(secretRead.value1).stringValue()) {
-					case Success(secret):
-						sendControlShutdown("127.0.0.1", pf.controlPort, secret);
-					case Failure(_):
-				}
+		var controlShutdownSent = false;
+		if (tryControlSocket && pf.controlPort > 0 && pf.controlPort <= 65535) {
+			switch readRegularFileBounded(FilepathPkg.join(rootDir, PROXIED_SECRET_FILE), MAX_CONTROL_FILE_BYTES) {
+				case BoundedFileBytes(secretBytes):
+					switch validateProxySecret(BytesPkg.newBuffer(secretBytes).stringValue()) {
+						case Success(secret):
+							if (sendControlShutdown("127.0.0.1", pf.controlPort, secret) == null) controlShutdownSent = true;
+						case Failure(_):
+					}
+				case BoundedFileMissing | BoundedFileError(_):
 			}
 		}
 
 		final found = OsPkg.findProcess(pf.pid);
 		if (found.value2 == null && found.value1 != null) {
-			found.value1.signal(SyscallPkg.signal(15));
 			var exited = false;
-			for (_ in 0...20) {
-				Sys.sleep(0.1);
-				if (found.value1.signal(SyscallPkg.signal(0)) != null) {
-					exited = true;
-					break;
+			if (controlShutdownSent) {
+				for (_ in 0...20) {
+					Sys.sleep(0.05);
+					if (found.value1.signal(SyscallPkg.signal(0)) != null) {
+						exited = true;
+						break;
+					}
+				}
+			}
+			if (!exited) {
+				found.value1.signal(SyscallPkg.signal(15));
+				for (_ in 0...20) {
+					Sys.sleep(0.1);
+					if (found.value1.signal(SyscallPkg.signal(0)) != null) {
+						exited = true;
+						break;
+					}
 				}
 			}
 			if (!exited) {
@@ -465,9 +539,8 @@ final class ProxiedControlClient {
 			return {record: rec, error: err};
 		};
 
-		final read = OsPkg.readFile(recordPath);
-		if (read.value2 != null) {
-			if (OsPkg.isNotExist(read.value2)) {
+		final recordData = switch readRegularFileBounded(recordPath, MAX_CONTROL_FILE_BYTES) {
+			case BoundedFileMissing:
 				return finish({
 					recordFound: false,
 					recordPath: recordPath,
@@ -478,20 +551,22 @@ final class ProxiedControlClient {
 					signalSent: false,
 					quarantinedPath: ""
 				}, null);
-			}
-			return finish({
-				recordFound: false,
-				recordPath: recordPath,
-				lockWasHeld: lockWasHeld,
-				pid: 0,
-				executable: "",
-				processWasGone: false,
-				signalSent: false,
-				quarantinedPath: ""
-			}, 'proxy.ForceStopUnverified: read ${recordPath}: ${read.value2.text()}');
-		}
+			case BoundedFileError(msg):
+				return finish({
+					recordFound: false,
+					recordPath: recordPath,
+					lockWasHeld: lockWasHeld,
+					pid: 0,
+					executable: "",
+					processWasGone: false,
+					signalSent: false,
+					quarantinedPath: ""
+				}, 'proxy.ForceStopUnverified: read ${recordPath}: ${msg}');
+			case BoundedFileBytes(bytes):
+				bytes;
+		};
 
-		final pf:ProxyPidFile = switch decodeProxyPidFile(BytesPkg.newBuffer(read.value1).stringValue()) {
+		final pf:ProxyPidFile = switch decodeProxyPidFile(BytesPkg.newBuffer(recordData).stringValue()) {
 			case Failure(message):
 				return finish({
 					recordFound: true,
@@ -506,7 +581,7 @@ final class ProxiedControlClient {
 			case Success(v): v;
 		};
 
-		if (pf.pid <= 0) {
+		if (pf.pid <= 1 || pf.pid == OsPkg.getpid()) {
 			return finish({
 				recordFound: true,
 				recordPath: recordPath,
@@ -517,6 +592,19 @@ final class ProxiedControlClient {
 				signalSent: false,
 				quarantinedPath: ""
 			}, 'proxy.ForceStopUnverified: record ${recordPath} has invalid pid ${pf.pid}');
+		}
+		if (pf.controlPort < 0 || pf.controlPort > 65535) {
+			return finish({
+				recordFound: true,
+				recordPath: recordPath,
+				lockWasHeld: lockWasHeld,
+				pid: pf.pid,
+				executable: "",
+				processWasGone: false,
+				signalSent: false,
+				quarantinedPath: ""
+			},
+				'proxy.ForceStopUnverified: record ${recordPath} has invalid control port ${pf.controlPort}');
 		}
 
 		final found = OsPkg.findProcess(pf.pid);
@@ -565,8 +653,21 @@ final class ProxiedControlClient {
 		}
 
 		final cmdRes = ExecPkg.command("ps", "-p", Std.string(pf.pid), "-o", "command=").output();
-		final cmdLine = cmdRes.value2 == null ? BytesPkg.newBuffer(cmdRes.value1).stringValue() : "";
-		if (cmdLine.indexOf(rootDir) < 0) {
+		if (cmdRes.value2 != null) {
+			return finish({
+				recordFound: true,
+				recordPath: recordPath,
+				lockWasHeld: lockWasHeld,
+				pid: pf.pid,
+				executable: exe,
+				processWasGone: false,
+				signalSent: false,
+				quarantinedPath: ""
+			},
+				'proxy.ForceStopUnverified: refusing to signal pid ${pf.pid} from ${recordPath}: workspace scope could not be established (${cmdRes.value2.message})');
+		}
+		final cmdLine = BytesPkg.newBuffer(cmdRes.value1).stringValue();
+		if (!commandLineMatchesWorkspaceRoot(cmdLine, workspaceRootCandidates(rootDir))) {
 			return finish({
 				recordFound: true,
 				recordPath: recordPath,
@@ -622,6 +723,49 @@ final class ProxiedControlClient {
 		return sha256HexString(resolved.value1);
 	}
 
+	static function readRegularFileBounded(path:String, maxBytes:Int):BoundedFileRead {
+		final stat = OsPkg.lstat(path);
+		if (stat.value2 != null) {
+			if (OsPkg.isNotExist(stat.value2))
+				return BoundedFileMissing;
+			return BoundedFileError(stat.value2.text());
+		}
+		if (stat.value1 == null)
+			return BoundedFileMissing;
+		final info = stat.value1;
+		final mode = info.mode();
+		if (mode.isSymlink())
+			return BoundedFileError('refusing symlink ${path}');
+		if (!mode.isRegular())
+			return BoundedFileError('not a regular file: ${path}');
+		final sizeText = StrconvPkg.formatInt(info.size(), 10);
+		if (Int64.compare(Int64.parseString(sizeText), Int64.ofInt(maxBytes)) > 0)
+			return BoundedFileError('file exceeds maximum size of ${maxBytes} bytes');
+		final read = OsPkg.readFile(path);
+		if (read.value2 != null) {
+			if (OsPkg.isNotExist(read.value2))
+				return BoundedFileMissing;
+			return BoundedFileError(read.value2.text());
+		}
+		if (read.value1.length > maxBytes)
+			return BoundedFileError('file exceeds maximum size of ${maxBytes} bytes');
+		return BoundedFileBytes(read.value1);
+	}
+
+	static function workspaceRootCandidates(rootDir:String):Array<String> {
+		final candidates = new Array<String>();
+		if (rootDir != "")
+			candidates.push(rootDir);
+		final abs = FilepathPkg.abs(rootDir);
+		if (abs.value2 == null && abs.value1 != "" && candidates.indexOf(abs.value1) < 0)
+			candidates.push(abs.value1);
+		final base = (abs.value2 == null && abs.value1 != "") ? abs.value1 : rootDir;
+		final resolved = FilepathPkg.evalSymlinks(base);
+		if (resolved.value2 == null && resolved.value1 != "" && candidates.indexOf(resolved.value1) < 0)
+			candidates.push(resolved.value1);
+		return candidates;
+	}
+
 	static function outcomeMessage(outcome:ProxiedShutdownOutcome):String {
 		return switch outcome {
 			case ProxiedStopped: "";
@@ -631,3 +775,11 @@ final class ProxiedControlClient {
 	}
 	#end
 }
+
+#if (go || go_output)
+private enum BoundedFileRead {
+	BoundedFileMissing;
+	BoundedFileBytes(bytes:go.NativeSlice<go.NativeByte>);
+	BoundedFileError(message:String);
+}
+#end

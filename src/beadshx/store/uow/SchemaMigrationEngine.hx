@@ -8,7 +8,7 @@ import beadshx.nativeextern.backoff.ExponentialBackOff;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
 import beadshx.nativeextern.database.sql.NullString;
-import beadshx.nativeextern.database.sql.Rows;
+import beadshx.nativeextern.database.sql.Rows.ScanDestination;
 import beadshx.nativeextern.doltdriver.Config;
 import beadshx.nativeextern.doltdriver.DoltDriverPkg;
 import beadshx.nativeextern.errors.Errors;
@@ -45,6 +45,7 @@ import beadshx.store.uow.SqlWriteBoundary.WriteConn;
 import beadshx.store.uow.SqlWriteBoundary.WriteDB;
 import beadshx.store.uow.SqlWriteBoundary.WriteSqlPkg;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkRetry;
+import go.NativeAny;
 import haxe.crypto.Sha256;
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
@@ -86,34 +87,6 @@ enum SchemaInitOutcome {
 	InitAhead(databaseVersion:Int, binaryVersion:Int);
 	InitDirtyTables(tables:Array<String>, message:String);
 	InitFailed(message:String);
-}
-
-/** Typed `([]string, error)` carrier for `(*sql.Rows).Columns()`. */
-@:goBuildConstraint("cgo")
-@:goNative
-private final class RowsColumnsResult {
-	public final value1:go.NativeStringSlice;
-	public final value2:go.NativeError;
-
-	/** Constructs a typed `(columns, error)` return pair. */
-	public function new(value1:go.NativeStringSlice, value2:go.NativeError) {
-		this.value1 = value1;
-		this.value2 = value2;
-	}
-}
-
-/** Local extension of `sql.Rows` exposing `Columns()` for `SHOW COLUMNS` and `dolt_diff`. */
-@:go.import("database/sql")
-@:go.package("sql")
-@:go.name("Rows")
-@:go.struct
-@:goBuildConstraint("cgo")
-@:goNative
-private extern class SchemaRows extends Rows {
-	/** Returns column names from the active SQL result set. */
-	@:go.tupleReturn
-	@:go.name("Columns")
-	public function columnsNative():RowsColumnsResult;
 }
 
 /** Outcome of running one migration lane (`schema_migrations` or `ignored_schema_migrations`). */
@@ -335,9 +308,13 @@ final class SchemaMigrationEngine {
 		`context.Canceled` errors during close.
 	**/
 	public static function openEngine(ctx:Context, dataDir:String, databaseName:String):OpenMigrationEngineOutcome {
+		final trimmedDb = goTrimSpace(databaseName);
+		if (trimmedDb != "" && !isEmbeddedDatabaseIdentifier(trimmedDb))
+			return MigrationEngineFailed(invalidEmbeddedDbNameMessage(trimmedDb));
+
 		final driverConfig = new Config();
 		driverConfig.directory = dataDir;
-		driverConfig.database = databaseName;
+		driverConfig.database = trimmedDb;
 		driverConfig.commitName = COMMIT_NAME;
 		driverConfig.commitEmail = COMMIT_EMAIL;
 		driverConfig.multiStatements = true;
@@ -389,12 +366,7 @@ final class SchemaMigrationEngine {
 			return failures;
 		};
 
-		final trimmedDb = goTrimSpace(databaseName);
 		if (trimmedDb != "") {
-			if (!isEmbeddedDatabaseIdentifier(trimmedDb)) {
-				closeAll();
-				return MigrationEngineFailed(invalidEmbeddedDbNameMessage(trimmedDb));
-			}
 			final useRes = conn.execNativeContext(ctx, 'USE `$trimmedDb`');
 			if (useRes.error != null) {
 				closeAll();
@@ -520,13 +492,6 @@ final class SchemaMigrationEngine {
 		graph on one pinned `WriteConn` (`internal/storage/schema/schema.go:470-650`).
 	**/
 	public static function migrateUp(ctx:Context, conn:WriteConn):MigrateUpOutcome {
-		final seedChanged = switch seedDoltIgnorePatterns(ctx, conn) {
-			case Failure(message):
-				return MigrateUpFailed(message);
-			case Success(changed):
-				changed;
-		};
-
 		final needed = switch migrationWorkNeeded(ctx, conn) {
 			case Failure(message):
 				return MigrateUpFailed('checking schema migration work: $message');
@@ -534,6 +499,12 @@ final class SchemaMigrationEngine {
 				v;
 		};
 		if (!needed) {
+			final seedChanged = switch seedDoltIgnorePatterns(ctx, conn) {
+				case Failure(message):
+					return MigrateUpFailed(message);
+				case Success(changed):
+					changed;
+			};
 			if (seedChanged) {
 				final seedCommitErr = commitSeededDoltIgnore(ctx, conn);
 				if (seedCommitErr != null)
@@ -541,6 +512,51 @@ final class SchemaMigrationEngine {
 			}
 			return MigrateUpOk(0);
 		}
+
+		// Pre-check conflicting dirty tables BEFORE seeding `dolt_ignore`, unstaging
+		// pre-existing tables, or committing `dolt_ignore` so read-only / reconcile
+		// opens that warn and continue leave the working set and staging area untouched.
+		final preDirty = switch committableDirtyTables(ctx, conn) {
+			case Failure(message):
+				return MigrateUpFailed('reading pre-migration status: $message');
+			case Success(map):
+				map;
+		};
+		preDirty.remove("dolt_ignore");
+		final preDirtyKeys = sortedKeys(preDirty);
+		if (preDirtyKeys.length > 0) {
+			final mainVersionForIgnore = switch readCursorVersion(ctx, conn, "schema_migrations", []) {
+				case Success(v): v;
+				case Failure(_): 0;
+			};
+			for (table in preDirtyKeys) {
+				if (matchesSeededDoltIgnorePattern(table, mainVersionForIgnore))
+					preDirty.remove(table);
+			}
+			switch anyAuxRekeyResumePending(ctx, conn) {
+				case Failure(message):
+					return MigrateUpFailed('reading aux rekey sentinel: $message');
+				case Success(true):
+					for (t in AUX_REKEY_TABLES)
+						preDirty.remove(t.name);
+				case Success(false):
+			}
+			final touchedDirty = switch pendingMigrationDirtyTables(ctx, conn, "schema_migrations", [], MAIN_MIGRATIONS, preDirty) {
+				case Failure(message):
+					return MigrateUpFailed('checking dirty tables against pending migrations: $message');
+				case Success(list):
+					list;
+			};
+			if (touchedDirty.length > 0)
+				return MigrateUpDirtyTables(touchedDirty, MigrateRules.formatDirtyTablesError(touchedDirty));
+		}
+
+		final seedChanged = switch seedDoltIgnorePatterns(ctx, conn) {
+			case Failure(message):
+				return MigrateUpFailed(message);
+			case Success(changed):
+				changed;
+		};
 
 		final dirtyBeforeAll = switch dirtyTables(ctx, conn, false) {
 			case Failure(message):
@@ -575,15 +591,6 @@ final class SchemaMigrationEngine {
 					dirtyBefore.remove(t.name);
 			case Success(false):
 		}
-
-		final touchedDirty = switch pendingMigrationDirtyTables(ctx, conn, "schema_migrations", [], MAIN_MIGRATIONS, dirtyBefore) {
-			case Failure(message):
-				return MigrateUpFailed('checking dirty tables against pending migrations: $message');
-			case Success(list):
-				list;
-		};
-		if (touchedDirty.length > 0)
-			return MigrateUpDirtyTables(touchedDirty, MigrateRules.formatDirtyTablesError(touchedDirty));
 
 		final dirtyBeforeSignatures = switch dirtyTableSignatures(ctx, conn, dirtyBefore) {
 			case Failure(message):
@@ -692,8 +699,8 @@ final class SchemaMigrationEngine {
 		Runs a stored-procedure or multi-statement body via `QueryContext` and
 		drains every row and result set before closing (`schema.DrainCall`).
 	**/
-	public static function drainCall(ctx:Context, conn:WriteConn, query:String, arguments:haxe.Rest<Dynamic>):Null<String> {
-		final queried = conn.queryNativeContext(ctx, query, ...arguments);
+	public static function drainCall(ctx:Context, conn:WriteConn, query:String, arguments:haxe.Rest<NativeAny>):Null<String> {
+		final queried = conn.queryAnyContext(ctx, query, ...arguments);
 		if (queried.error != null)
 			return queried.error.text();
 		final rows = queried.rows;
@@ -712,8 +719,8 @@ final class SchemaMigrationEngine {
 	}
 
 	/** Runs a `SELECT COUNT(*)` or integer scalar query on a pinned connection. */
-	public static function querySingleInt(ctx:Context, conn:WriteConn, query:String, arguments:haxe.Rest<Dynamic>):StoreResult<Int> {
-		final queried = conn.queryNativeContext(ctx, query, ...arguments);
+	public static function querySingleInt(ctx:Context, conn:WriteConn, query:String, arguments:haxe.Rest<NativeAny>):StoreResult<Int> {
+		final queried = conn.queryAnyContext(ctx, query, ...arguments);
 		if (queried.error != null)
 			return Failure(queried.error.text());
 		final rows = queried.rows;
@@ -754,7 +761,7 @@ final class SchemaMigrationEngine {
 		final remoteMax = remoteMaxAtRef(ctx, conn, ref);
 		if (remoteMax != latest)
 			return false;
-		return drainCall(ctx, conn, "CALL DOLT_MERGE('--ff-only', ?)", ref) == null;
+		return drainCall(ctx, conn, "CALL DOLT_MERGE('--ff-only', '--', ?)", NativeAny.ofString(ref)) == null;
 	}
 
 	/** Upstream `versioncontrolops.LocalIsStrictAncestorOf` (`fastforward.go:26-50`). */
@@ -1011,11 +1018,13 @@ final class SchemaMigrationEngine {
 		}
 		final tables = sortedKeys(tableSet);
 		for (table in tables) {
-			final addErr = drainCall(ctx, conn, "CALL DOLT_ADD('-f', ?)", table);
+			if (!MigrateRules.isValidDoltStatusTableName(table))
+				return 'dolt add: unsafe dolt status table name "$table"';
+			final addErr = drainCall(ctx, conn, "CALL DOLT_ADD('-f', ?)", NativeAny.ofString(table));
 			if (addErr != null)
 				return 'dolt add $table: $addErr';
 		}
-		final commitErr = drainCall(ctx, conn, "CALL DOLT_COMMIT('-m', ?)", 'schema: apply migration $migrationName');
+		final commitErr = drainCall(ctx, conn, "CALL DOLT_COMMIT('-m', ?)", NativeAny.ofString('schema: apply migration $migrationName'));
 		if (commitErr != null && !UnitOfWorkRetry.isNothingToCommitError(commitErr))
 			return 'committing migration step: $commitErr';
 		return null;
@@ -1039,10 +1048,10 @@ final class SchemaMigrationEngine {
 
 	/** Commits a scoped version-40/41 repair to `dolt_nonlocal_tables` (`migration_repairs.go:80-85`). */
 	static function commitNonlocalRepair(ctx:Context, conn:WriteConn, message:String):Null<String> {
-		final addErr = drainCall(ctx, conn, "CALL DOLT_ADD(?)", NONLOCAL_TABLES_NAME);
+		final addErr = drainCall(ctx, conn, "CALL DOLT_ADD(?)", NativeAny.ofString(NONLOCAL_TABLES_NAME));
 		if (addErr != null)
 			return 'staging $NONLOCAL_TABLES_NAME: $addErr';
-		return drainCall(ctx, conn, "CALL DOLT_COMMIT('-m', ?, '--skip-empty')", message);
+		return drainCall(ctx, conn, "CALL DOLT_COMMIT('-m', ?, '--skip-empty')", NativeAny.ofString(message));
 	}
 
 	/** Reports whether any of 0040's four `dolt_nonlocal_tables` rows exist (`migration_repairs.go:93-100`). */
@@ -1235,11 +1244,20 @@ final class SchemaMigrationEngine {
 				rows.close();
 				return 'scanning dependencies row for migration 0053 id backfill: ${scanErr.text()}';
 			}
+			var dependsOnIssueId:Null<String> = null;
+			if (depIssue.valid)
+				dependsOnIssueId = depIssue.string;
+			var dependsOnWispId:Null<String> = null;
+			if (depWisp.valid)
+				dependsOnWispId = depWisp.string;
+			var dependsOnExternal:Null<String> = null;
+			if (depExt.valid)
+				dependsOnExternal = depExt.string;
 			edges.push({
 				issueId: issueId.valid ? issueId.string : "",
-				dependsOnIssueId: depIssue.valid ? depIssue.string : null,
-				dependsOnWispId: depWisp.valid ? depWisp.string : null,
-				dependsOnExternal: depExt.valid ? depExt.string : null
+				dependsOnIssueId: dependsOnIssueId,
+				dependsOnWispId: dependsOnWispId,
+				dependsOnExternal: dependsOnExternal
 			});
 		}
 		final rowErr = rows.errNative();
@@ -1248,32 +1266,39 @@ final class SchemaMigrationEngine {
 			return 'iterating dependencies rows for migration 0053 id backfill: ${rowErr.text()}';
 
 		for (edge in edges) {
-			final target = edge.dependsOnIssueId != null ? edge.dependsOnIssueId : (edge.dependsOnWispId != null ? edge.dependsOnWispId : edge.dependsOnExternal);
+			var target:Null<String> = edge.dependsOnIssueId;
+			if (target == null)
+				target = edge.dependsOnWispId;
+			if (target == null)
+				target = edge.dependsOnExternal;
 			if (target == null || target == "")
 				continue;
 			final id = DerivedRowId.newDependencyId(edge.issueId, target);
 			final clauses = new Array<String>();
-			final args:Array<Dynamic> = [id, edge.issueId];
-			if (edge.dependsOnIssueId != null) {
+			final args:Array<NativeAny> = [NativeAny.ofString(id), NativeAny.ofString(edge.issueId)];
+			final depIssueId = edge.dependsOnIssueId;
+			if (depIssueId != null) {
 				clauses.push("depends_on_issue_id = ?");
-				args.push(edge.dependsOnIssueId);
+				args.push(NativeAny.ofString(depIssueId));
 			} else {
 				clauses.push("depends_on_issue_id IS NULL");
 			}
-			if (edge.dependsOnWispId != null) {
+			final depWispId = edge.dependsOnWispId;
+			if (depWispId != null) {
 				clauses.push("depends_on_wisp_id = ?");
-				args.push(edge.dependsOnWispId);
+				args.push(NativeAny.ofString(depWispId));
 			} else {
 				clauses.push("depends_on_wisp_id IS NULL");
 			}
-			if (edge.dependsOnExternal != null) {
+			final depExtId = edge.dependsOnExternal;
+			if (depExtId != null) {
 				clauses.push("depends_on_external = ?");
-				args.push(edge.dependsOnExternal);
+				args.push(NativeAny.ofString(depExtId));
 			} else {
 				clauses.push("depends_on_external IS NULL");
 			}
 			final sql = 'UPDATE dependencies SET id = ? WHERE issue_id = ? AND ${clauses.join(" AND ")}';
-			final upd = conn.execNativeContext(ctx, sql, ...args);
+			final upd = conn.execAnyContext(ctx, sql, ...args);
 			if (upd.error != null)
 				return 'backfilling dependencies.id for migration 0053: ${upd.error.text()}';
 		}
@@ -1763,8 +1788,8 @@ final class SchemaMigrationEngine {
 				return Success(false);
 			case Success(true):
 		}
-		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM local_metadata WHERE `key` IN (?, ?)", AUX_REKEY_PASSES[0].sentinelKey,
-			AUX_REKEY_PASSES[1].sentinelKey) {
+		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM local_metadata WHERE `key` IN (?, ?)",
+			NativeAny.ofString(AUX_REKEY_PASSES[0].sentinelKey), NativeAny.ofString(AUX_REKEY_PASSES[1].sentinelKey)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -1779,7 +1804,7 @@ final class SchemaMigrationEngine {
 				return Success(false);
 			case Success(true):
 		}
-		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM local_metadata WHERE `key` = ?", sentinelKey) {
+		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM local_metadata WHERE `key` = ?", NativeAny.ofString(sentinelKey)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -1868,15 +1893,21 @@ final class SchemaMigrationEngine {
 		while (rows.next()) {
 			final idCell = new NullString();
 			final fieldCells = [for (_ in 0...table.fieldCount) new NullString()];
-			final dests:Array<Dynamic> = [idCell];
+			final dests:Array<ScanDestination> = [idCell];
 			for (cell in fieldCells)
 				dests.push(cell);
-			final scanErr = rows.scanNative(...dests);
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.close();
 				return Failure(scanErr.text());
 			}
-			final fields:Array<Null<String>> = [for (cell in fieldCells) cell.valid ? cell.string : null];
+			final fields = new Array<Null<String>>();
+			for (cell in fieldCells) {
+				var value:Null<String> = null;
+				if (cell.valid)
+					value = cell.string;
+				fields.push(value);
+			}
 			final digest = DerivedRowId.digest(fields);
 			var list = groups.get(digest);
 			if (list == null) {
@@ -1987,7 +2018,9 @@ final class SchemaMigrationEngine {
 		if (staged.length > 0)
 			LogPkg.print('schema migration unstaging pre-existing staged tables: ${staged.join(", ")}');
 		for (table in staged) {
-			final resetErr = drainCall(ctx, conn, "CALL DOLT_RESET(?)", table);
+			if (!MigrateRules.isValidDoltStatusTableName(table))
+				return 'dolt reset: unsafe dolt status table name "$table"';
+			final resetErr = drainCall(ctx, conn, "CALL DOLT_RESET(?)", NativeAny.ofString(table));
 			if (resetErr != null)
 				return 'dolt reset $table: $resetErr';
 		}
@@ -2078,18 +2111,17 @@ final class SchemaMigrationEngine {
 		if (queried.error != null)
 			return Failure(queried.error.text());
 		final rows = queried.rows;
-		final schemaRows:SchemaRows = cast rows;
-		final colRes = schemaRows.columnsNative();
-		if (colRes.value2 != null) {
+		final colRes = rows.columnsNative();
+		if (colRes.error != null) {
 			rows.close();
-			return Failure(colRes.value2.text());
+			return Failure(colRes.error.text());
 		}
-		final cols = [for (i in 0...colRes.value1.length) colRes.value1[i]];
+		final cols = [for (i in 0...colRes.columns.length) colRes.columns[i]];
 		final rowSignatures = new Array<String>();
 		while (rows.next()) {
 			final cells = [for (_ in 0...cols.length) new NullString()];
-			final dests:Array<Dynamic> = [for (c in cells) c];
-			final scanErr = rows.scanNative(...dests);
+			final dests:Array<ScanDestination> = [for (c in cells) c];
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.close();
 				return Failure(scanErr.text());
@@ -2158,7 +2190,9 @@ final class SchemaMigrationEngine {
 
 		final tables = sortedKeys(tableSet);
 		for (table in tables) {
-			final addErr = drainCall(ctx, conn, "CALL DOLT_ADD('-f', ?)", table);
+			if (!MigrateRules.isValidDoltStatusTableName(table))
+				return Failure('dolt add: unsafe dolt status table name "$table"');
+			final addErr = drainCall(ctx, conn, "CALL DOLT_ADD('-f', ?)", NativeAny.ofString(table));
 			if (addErr != null)
 				return Failure('dolt add $table: $addErr');
 		}
@@ -2174,17 +2208,16 @@ final class SchemaMigrationEngine {
 			return Failure('checking $cursorTable.content_hash: ${queried.error.text()}');
 		}
 		final rows = queried.rows;
-		final schemaRows:SchemaRows = cast rows;
-		final colRes = schemaRows.columnsNative();
-		if (colRes.value2 != null) {
+		final colRes = rows.columnsNative();
+		if (colRes.error != null) {
 			rows.close();
-			return Failure('checking $cursorTable.content_hash: ${colRes.value2.text()}');
+			return Failure('checking $cursorTable.content_hash: ${colRes.error.text()}');
 		}
-		final colCount = colRes.value1.length;
+		final colCount = colRes.columns.length;
 		while (rows.next()) {
 			final cells = [for (_ in 0...colCount) new NullString()];
-			final dests:Array<Dynamic> = [for (c in cells) c];
-			final scanErr = rows.scanNative(...dests);
+			final dests:Array<ScanDestination> = [for (c in cells) c];
+			final scanErr = rows.scanTyped(...dests);
 			if (scanErr != null) {
 				rows.close();
 				return Failure('checking $cursorTable.content_hash: ${scanErr.text()}');
@@ -2276,7 +2309,8 @@ final class SchemaMigrationEngine {
 
 	/** Reports whether `table` exists in the active SQL database. */
 	static function schemaTableExists(ctx:Context, conn:WriteConn, table:String):StoreResult<Bool> {
-		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", table) {
+		return switch querySingleInt(ctx, conn, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+			NativeAny.ofString(table)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -2285,7 +2319,8 @@ final class SchemaMigrationEngine {
 	/** Reports whether `column` exists on `table` in the active SQL database. */
 	static function schemaColumnExists(ctx:Context, conn:WriteConn, table:String, column:String):StoreResult<Bool> {
 		return switch querySingleInt(ctx, conn,
-			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?", table, column) {
+			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
+			NativeAny.ofString(table), NativeAny.ofString(column)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -2295,7 +2330,7 @@ final class SchemaMigrationEngine {
 	static function schemaHasPrimaryKey(ctx:Context, conn:WriteConn, table:String):StoreResult<Bool> {
 		return switch querySingleInt(ctx, conn,
 			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_TYPE = 'PRIMARY KEY'",
-			table) {
+			NativeAny.ofString(table)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -2304,7 +2339,8 @@ final class SchemaMigrationEngine {
 	/** Reports whether index `index` exists on `table`. */
 	static function schemaIndexExists(ctx:Context, conn:WriteConn, table:String, index:String):StoreResult<Bool> {
 		return switch querySingleInt(ctx, conn,
-			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?", table, index) {
+			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
+			NativeAny.ofString(table), NativeAny.ofString(index)) {
 			case Failure(message): Failure('checking index $index on $table: $message');
 			case Success(count): Success(count > 0);
 		};
@@ -2313,8 +2349,8 @@ final class SchemaMigrationEngine {
 	/** Reports whether table constraint `constraint` exists on `table`. */
 	static function schemaConstraintExists(ctx:Context, conn:WriteConn, table:String, constraint:String):StoreResult<Bool> {
 		return switch querySingleInt(ctx, conn,
-			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ?", table,
-			constraint) {
+			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ?",
+			NativeAny.ofString(table), NativeAny.ofString(constraint)) {
 			case Failure(message): Failure('checking constraint $constraint on $table: $message');
 			case Success(count): Success(count > 0);
 		};
@@ -2324,7 +2360,7 @@ final class SchemaMigrationEngine {
 	static function schemaColumnInPrimaryKey(ctx:Context, conn:WriteConn, table:String, column:String):StoreResult<Bool> {
 		return switch querySingleInt(ctx, conn,
 			"SELECT COUNT(*) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'",
-			table, column) {
+			NativeAny.ofString(table), NativeAny.ofString(column)) {
 			case Failure(message): Failure(message);
 			case Success(count): Success(count > 0);
 		};
@@ -2351,8 +2387,8 @@ final class SchemaMigrationEngine {
 	}
 
 	/** Reads an optional single string cell, returning `Success(null)` when no row matches. */
-	static function queryOptionalString(ctx:Context, conn:WriteConn, query:String, arguments:haxe.Rest<Dynamic>):StoreResult<Null<String>> {
-		final queried = conn.queryNativeContext(ctx, query, ...arguments);
+	static function queryOptionalString(ctx:Context, conn:WriteConn, query:String):StoreResult<Null<String>> {
+		final queried = conn.queryAnyContext(ctx, query);
 		if (queried.error != null)
 			return Failure(queried.error.text());
 		final rows = queried.rows;
@@ -2362,7 +2398,7 @@ final class SchemaMigrationEngine {
 			return rowErr != null ? Failure(rowErr.text()) : Success(null);
 		}
 		final cell = new NullString();
-		final scanErr = rows.scanNative(cell);
+		final scanErr = rows.scanTyped(cell);
 		rows.close();
 		if (scanErr != null)
 			return Failure(scanErr.text());
@@ -2395,9 +2431,31 @@ final class SchemaMigrationEngine {
 		return left < right ? -1 : left > right ? 1 : 0;
 	}
 
-	/** Validates that a Dolt ref contains only safe ASCII ref characters and fits within 128 bytes. */
-	static function isValidRef(ref:String):Bool {
+	/** Reports whether `table` matches a canonical `dolt_ignore` pattern seeded for `mainVersion`. */
+	static function matchesSeededDoltIgnorePattern(table:String, mainVersion:Int):Bool {
+		for (pattern in DOLT_IGNORE_PATTERNS) {
+			if (matchesSqlLikePrefixPattern(table, pattern))
+				return true;
+		}
+		for (gated in VERSION_GATED_DOLT_IGNORE_PATTERNS) {
+			if (mainVersion >= gated.minMainVersion && matchesSqlLikePrefixPattern(table, gated.pattern))
+				return true;
+		}
+		return false;
+	}
+
+	/** Matches an exact table name or trailing-`%` prefix pattern from `DOLT_IGNORE_PATTERNS`. */
+	static function matchesSqlLikePrefixPattern(table:String, pattern:String):Bool {
+		if (StringTools.endsWith(pattern, "%"))
+			return StringTools.startsWith(table, pattern.substr(0, pattern.length - 1));
+		return table == pattern;
+	}
+
+	/** Validates that a Dolt ref contains only safe ASCII ref characters, rejects leading `-` and `..`, and fits within 128 bytes. */
+	public static function isValidRef(ref:String):Bool {
 		if (ref == "" || Bytes.ofString(ref).length > 128)
+			return false;
+		if (StringTools.startsWith(ref, "-") || ref.indexOf("..") >= 0)
 			return false;
 		for (i in 0...ref.length) {
 			final c = ref.charCodeAt(i);
@@ -2496,26 +2554,36 @@ private final class ConnRemoteGateReads implements RemoteGateReads {
 		final branch = new NullString();
 		final found = rows.next() && rows.scanNative(branch) == null;
 		rows.close();
-		return found && branch.valid ? branch.string : null;
+		if (found && branch.valid)
+			return branch.string;
+		return null;
 	}
 
 	/** Reports whether `schema_migrations` exists at Dolt ref `ref`. */
 	public function hasMigrationTableAt(ref:String):RemoteGateRead<Bool> {
+		if (!SchemaMigrationEngine.isValidRef(ref))
+			return GateError('invalid ref: $ref');
 		return hasRows('SHOW TABLES AS OF \'$ref\' LIKE \'schema_migrations\'');
 	}
 
 	/** Reports whether `schema_migrations.content_hash` exists at Dolt ref `ref`. */
 	public function hasContentHashColumnAt(ref:String):RemoteGateRead<Bool> {
+		if (!SchemaMigrationEngine.isValidRef(ref))
+			return GateError('invalid ref: $ref');
 		return hasRows('SHOW COLUMNS FROM schema_migrations AS OF \'$ref\' LIKE \'content_hash\'');
 	}
 
 	/** Reads `(version, content_hash)` rows from `schema_migrations AS OF ref`. */
 	public function contentHashesAt(ref:String):RemoteGateRead<Array<MigrationContentHash>> {
+		if (!SchemaMigrationEngine.isValidRef(ref))
+			return GateError('invalid ref: $ref');
 		return readHashes('SELECT version, content_hash FROM schema_migrations AS OF \'$ref\'');
 	}
 
 	/** Counts commits ahead and behind Dolt ref `ref`. */
 	public function aheadBehind(ref:String):RemoteGateRead<{ahead:Int, behind:Int}> {
+		if (!SchemaMigrationEngine.isValidRef(ref))
+			return GateError('invalid ref: $ref');
 		final queried = conn.queryNativeContext(ctx,
 			'SELECT (SELECT COUNT(*) FROM dolt_log WHERE commit_hash NOT IN (SELECT commit_hash FROM dolt_log AS OF \'$ref\')) AS ahead, ' +
 			'(SELECT COUNT(*) FROM dolt_log AS OF \'$ref\' WHERE commit_hash NOT IN (SELECT commit_hash FROM dolt_log)) AS behind');
