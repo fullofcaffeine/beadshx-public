@@ -189,10 +189,12 @@ final class DoctorCommand implements CommandGroupSpec {
 		Executes `bd doctor --check=artifacts [--clean] [--yes]`
 		(`cmd/bd/doctor_artifacts.go:14-130`, `cmd/bd/doctor/fix/artifacts.go`).
 
-		Enforces `--readonly` before mutating when `clean` is requested without `--dry-run`.
+		Enforces `--readonly` before mutating when `clean` is requested without `--dry-run`,
+		and skips all cleanup mutations when `--dry-run` is active.
 	**/
 	function runArtifactsCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool, readonlyMode:Bool):Int {
-		if (clean && !invocation.doctorReq.dryRun && readonlyMode)
+		final shouldClean = clean && !invocation.doctorReq.dryRun;
+		if (shouldClean && readonlyMode)
 			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 
 		var report = switch DoctorRunner.scanForArtifacts(absPath) {
@@ -211,7 +213,7 @@ final class DoctorCommand implements CommandGroupSpec {
 
 		if (invocation.output == Json) {
 			// GH#2438: --json + --clean skips interactive prompt, cleans safe artifacts, then re-scans.
-			if (clean && report.safeDeleteCount > 0) {
+			if (shouldClean && report.safeDeleteCount > 0) {
 				switch DoctorFixRunner.cleanClassicArtifacts(absPath, ctx.output.writeStdout) {
 					case Failure(message):
 						return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('during cleanup: ${message}')));
@@ -227,8 +229,8 @@ final class DoctorCommand implements CommandGroupSpec {
 			return ctx.writeRenderedJsonStdout(Success(DoctorView.renderArtifactsJson(report, true)));
 		}
 
-		ctx.output.writeStdout(DoctorView.renderArtifactsHuman(report, ctx.terminalStyles(), clean));
-		if (!clean || report.safeDeleteCount == 0)
+		ctx.output.writeStdout(DoctorView.renderArtifactsHuman(report, ctx.terminalStyles(), shouldClean));
+		if (!shouldClean || report.safeDeleteCount == 0)
 			return 0;
 
 		if (!yes) {
@@ -369,7 +371,8 @@ final class DoctorCommand implements CommandGroupSpec {
 		inside `location.path`, and delegates deletion to `SqlDeleteWriter.deleteInTx`.
 	**/
 	function runPollutionCheck(ctx:CommandContext, invocation:Invocation, absPath:String, clean:Bool, yes:Bool, readonlyMode:Bool):Int {
-		if (clean && !invocation.doctorReq.dryRun && readonlyMode)
+		final shouldClean = clean && !invocation.doctorReq.dryRun;
+		if (shouldClean && readonlyMode)
 			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 
 		if (invocation.databasePath == "" && DoctorRunner.findDirectBeadsDir(invocation.directory) == "") {
@@ -418,8 +421,8 @@ final class DoctorCommand implements CommandGroupSpec {
 				return 0;
 			}
 
-			ctx.output.writeStdout(DoctorView.renderPollutionHuman(polluted, !clean));
-			if (!clean)
+			ctx.output.writeStdout(DoctorView.renderPollutionHuman(polluted, !shouldClean));
+			if (!shouldClean)
 				return 0;
 
 			if (!yes) {
@@ -432,7 +435,7 @@ final class DoctorCommand implements CommandGroupSpec {
 			}
 
 			final cfg = LayeredConfig.forWorkspace(location.path);
-			if (!invocation.doctorReq.dryRun && ctx.strictReadonly(invocation, cfg))
+			if (ctx.strictReadonly(invocation, cfg))
 				return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 
 			final backupDisplayPath = ".beads/pollution-backup.jsonl";
@@ -484,10 +487,11 @@ final class DoctorCommand implements CommandGroupSpec {
 	**/
 	function runValidateCheck(ctx:CommandContext, invocation:Invocation, absPath:String, readonlyMode:Bool):Int {
 		final req = invocation.doctorReq;
-		if (req.fix && !req.dryRun && readonlyMode)
+		final shouldFix = req.fix && !req.dryRun;
+		if (shouldFix && readonlyMode)
 			return ctx.runFailure(Human, ctx.readOnlyRefusal("doctor", true));
 		var entries = DoctorServerChecks.collectValidateChecks(absPath, req.orchestrator, req.orchestratorDuplicatesThreshold);
-		if (req.fix) {
+		if (shouldFix) {
 			DoctorFixRunner.applyValidateFixes(absPath, entries, req.yes, req.verbose, ctx.output, ctx.terminalStyles());
 			entries = DoctorServerChecks.collectValidateChecks(absPath, req.orchestrator, req.orchestratorDuplicatesThreshold);
 		}
@@ -498,7 +502,7 @@ final class DoctorCommand implements CommandGroupSpec {
 				return writeRc;
 			return overallOk ? 0 : 1;
 		}
-		ctx.output.writeStdout(DoctorServerView.renderValidateHuman(entries, ctx.terminalStyles(), req.fix));
+		ctx.output.writeStdout(DoctorServerView.renderValidateHuman(entries, ctx.terminalStyles(), shouldFix));
 		return overallOk ? 0 : 1;
 	}
 
@@ -554,7 +558,7 @@ final class DoctorCommand implements CommandGroupSpec {
 			};
 		}
 
-		if (req.outputPath != "") {
+		if (req.outputPath != "" && !req.dryRun) {
 			switch DoctorServerChecks.exportDiagnosticsFile(req.outputPath, DoctorServerView.renderDoctorExportJson(result)) {
 				case Failure(message):
 					return ctx.runFailure(Human, handleError(UnclassifiedUntypedMessage, CauseMessage('failed to export diagnostics: ${message}')));

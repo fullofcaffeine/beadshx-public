@@ -109,7 +109,7 @@
       },
       {
         "path": "src/beadshx/cli/DoctorRules.hx",
-        "sha256": "578d39f946e77d82d822eda51e68677393510541bd911e6c5feca560b231bcab"
+        "sha256": "c9876f9f0fdcc3ede7c7a2bb5c3fb46a6077ee67884109d7f3c7b4575b60f8f8"
       },
       {
         "path": "src/beadshx/cli/DoctorRunner.hx",
@@ -117,7 +117,7 @@
       },
       {
         "path": "src/beadshx/cli/DoctorServerChecks.hx",
-        "sha256": "2116402e7f0c992245006a5cff6f1bac1a62725e54d054f6f08dcf746b255b43"
+        "sha256": "dea616ec05fdf37126aa762014f5fb8a1fe7cde0665e41834c9a42240e842123"
       },
       {
         "path": "src/beadshx/cli/DoctorServerView.hx",
@@ -401,7 +401,7 @@
       },
       {
         "path": "src/beadshx/cli/commands/DoctorCommand.hx",
-        "sha256": "6a79f5a61f78fe84cd8f5041b9b18e7fb3135a20a0bc7cb96a385c5242b87d9a"
+        "sha256": "31dc37ed412fb2e0fe4d80c44f036cd6f722e892584b4ccdd289afbf4aff48ec"
       },
       {
         "path": "src/beadshx/cli/commands/DoltCommand.hx",
@@ -1489,7 +1489,7 @@
       },
       {
         "path": "src/beadshx/remote/DoltRemoteRules.hx",
-        "sha256": "1ed805bf182c09b99bf8e1fa5c6de3a9873596e46765a633039e1697b8bf969e"
+        "sha256": "2e270159317f1a66faae5962ecae2cc77807b8bd508340ea42d0b93d97f53d51"
       },
       {
         "path": "src/beadshx/remote/SyncLoopRules.hx",
@@ -2177,7 +2177,7 @@
       },
       {
         "path": "src/beadshx/store/SqlDeleteWriter.hx",
-        "sha256": "8288dc6b0634a6648b7d22ecddd6593f41c136073ef55eecdfda3768a380c63f"
+        "sha256": "608d93aad193a320fb4911515a16a7378929f74f4ded6f1d13a0fcb3b2a97850"
       },
       {
         "path": "src/beadshx/store/SqlDependencyWriter.hx",
@@ -2349,7 +2349,7 @@
       },
       {
         "path": "src/beadshx/store/uow/EmbeddedDoltRemoteDriver.hx",
-        "sha256": "db30ae26eccec79f492a2946811643ae1aaba478e506e9ba37afc13bc2866c0e"
+        "sha256": "83a4ccf66fb8dd8ffdd92142ab86661a2be592b611c7bd12e18d580c44f17fcb"
       },
       {
         "path": "src/beadshx/store/uow/EmbeddedInitDriver.hx",
@@ -2481,11 +2481,11 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "b6899e1f0a2ef8194eb25557c8ae97b58e782b22ed7c0d3ebcf94ba1fc69e1ac"
+      "sha256": "0c9ee2603acf5708223ec403236f4407cb46332287a6d719a3365b9e20723fbe"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
-      "sha256": "df31c3befc77d4a1ffd58e8574ff90686fde43d5cc79a9a584b452fa94a99d18"
+      "sha256": "423922a94085711909eb492a2ec3277b3cad7443df3d2dbc76d1f39d78e4b19e"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_bootstrap_commandprocess.go",
@@ -2569,7 +2569,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_doctorcommand.go",
-      "sha256": "8337fd93f08d4da4473d6c4f7bbf47647ee03bbaef790254a2470685ac6b85b8"
+      "sha256": "1da6d29ae02afcf9adc3ac2a933a7f73b3a36c7ac9bd6c17a81421afc33d7d62"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_commands_doltcommand.go",
@@ -2709,7 +2709,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_doctorrules.go",
-      "sha256": "eba9d18b07a6aeced4c2fa91e4cd808446fed323770ea3ac31e9b7e6ce47b233"
+      "sha256": "bb1866233a185842bcb34b6289ea76fea0dd74014b1bf9f4971fdb208e87f34d"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_doctorrunner.go",
@@ -2717,7 +2717,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_doctorserverchecks.go",
-      "sha256": "77efae668e205bee7ea87266e9b704105838c2fd0351411e9b3e59a6e1e8c686"
+      "sha256": "4ffef17d90c9640d15d0206f568e5c3e9cc6fc7339d05b17921535512d9aa02d"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_doctorserverview.go",
@@ -3413,7 +3413,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_remote_doltremoterules.go",
-      "sha256": "07ff7fbf64b2468eb8866c330daea2f81bea9ed8c9435d0c4066683968da6b20"
+      "sha256": "54c2d964683ed199ba27bb8f3360aaae27e6834d816dbc6567ac85b7e63004ee"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_remote_synclooprules.go",
@@ -3993,7 +3993,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_sqldeletewriter.go",
-      "sha256": "e9b753ba79e0b29f82ffb12879cee0216dc02763c433e3605a149fd60e285aa3"
+      "sha256": "43d64e1a7bf3b59e27e76203b01225af45a06064249c4bb68d78af257e342e5a"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_sqldependencywriter.go",
@@ -4141,7 +4141,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_uow_embeddeddoltremotedriver.go",
-      "sha256": "7a2e175bc25230e36c603d9d3097bce986043f9f7e432885d0d07434c0acd915"
+      "sha256": "8b4981144e6194c398e44749a50cb6a41fba4b4121bf8d33380baad1df12d8c0"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_store_uow_embeddedinitdriver.go",

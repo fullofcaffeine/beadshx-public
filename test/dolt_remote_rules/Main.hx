@@ -96,7 +96,8 @@ class Main {
 		// Remote URLs.
 		assertEq(DoltRemoteRules.validateRemoteUrl("file:///tmp/dolt-remote"), null, "file url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("git+file:///tmp/bare.git"), null, "git+file url valid");
-		assertEq(DoltRemoteRules.validateRemoteUrl("file://localhost/tmp/dolt-remote"), null, "file localhost url valid");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("file://localhost/tmp/dolt-remote") != null, "file localhost authority url rejected");
+		assertTrue(DoltRemoteRules.validateRemoteUrl("git+file://localhost/tmp/dolt-remote") != null, "git+file localhost authority url rejected");
 		assertEq(DoltRemoteRules.validateRemoteUrl("file://C:/repos/beads"), null, "file windows drive url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("dolthub://myorg/myrepo"), null, "dolthub url valid");
 		assertEq(DoltRemoteRules.validateRemoteUrl("git+https://example.invalid/org/repo.git"), null, "git+https valid");

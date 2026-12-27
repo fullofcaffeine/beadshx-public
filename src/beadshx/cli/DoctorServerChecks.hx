@@ -48,6 +48,12 @@ import beadshx.workspace.RedirectSource;
 import beadshx.workspace.WorkspaceConfigFile.doltBackend;
 import beadshx.workspace.WorkspaceConfigFile.doltServerMode;
 
+private enum JsonlIssueScan {
+	JsonlIssues(count:Int);
+	JsonlOversized;
+	JsonlUnreadable(reason:String);
+}
+
 /**
 	Confined `@:goNative` server-mode diagnostic checks for `bd doctor` Slice 2
 	(`beadshx-m12-07`):
@@ -2363,25 +2369,46 @@ final class DoctorServerChecks {
 			}
 		}
 
-		final issueCount = countJsonlIssueLines(jsonlPath);
-		if (issueCount == 0) {
-			return {
-				name: "Fresh Clone",
-				status: DoctorRules.STATUS_OK,
-				message: 'JSONL exists but is empty (${jsonlName})',
-				detail: "",
-				fix: "",
-				category: DoctorServerView.CATEGORY_CORE
-			};
-		}
-		return {
-			name: "Fresh Clone",
-			status: DoctorRules.STATUS_WARNING,
-			message: 'Fresh clone detected (${issueCount} issues in ${jsonlName}, no database)',
-			detail: "This appears to be a freshly cloned repository.\n" + "  The JSONL file contains issues but no local database exists.\n" +
-			"  Run 'bd bootstrap' as the safe entry point for recovering existing state.",
-			fix: "Run 'bd bootstrap' to recover the existing database and import tracked issues",
-			category: DoctorServerView.CATEGORY_CORE
+		return switch scanJsonlIssueLines(jsonlPath) {
+			case JsonlIssues(0):
+				{
+					name: "Fresh Clone",
+					status: DoctorRules.STATUS_OK,
+					message: 'JSONL exists but is empty (${jsonlName})',
+					detail: "",
+					fix: "",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			case JsonlIssues(issueCount):
+				{
+					name: "Fresh Clone",
+					status: DoctorRules.STATUS_WARNING,
+					message: 'Fresh clone detected (${issueCount} issues in ${jsonlName}, no database)',
+					detail: "This appears to be a freshly cloned repository.\n" + "  The JSONL file contains issues but no local database exists.\n" +
+					"  Run 'bd bootstrap' as the safe entry point for recovering existing state.",
+					fix: "Run 'bd bootstrap' to recover the existing database and import tracked issues",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			case JsonlOversized:
+				{
+					name: "Fresh Clone",
+					status: DoctorRules.STATUS_WARNING,
+					message: 'Fresh clone detected (${jsonlName} exceeds 1 MiB, no database)',
+					detail: "This appears to be a freshly cloned repository.\n" +
+					"  The JSONL file exceeds the 1 MiB bounded scan cap and no local database exists.\n" +
+					"  Run 'bd bootstrap' as the safe entry point for recovering existing state.",
+					fix: "Run 'bd bootstrap' to recover the existing database and import tracked issues",
+					category: DoctorServerView.CATEGORY_CORE
+				};
+			case JsonlUnreadable(reason):
+				{
+					name: "Fresh Clone",
+					status: DoctorRules.STATUS_WARNING,
+					message: 'Could not inspect ${jsonlName} (${reason})',
+					detail: "No local database exists and the JSONL file could not be read safely.",
+					fix: "Run 'bd bootstrap' to recover the existing database and import tracked issues",
+					category: DoctorServerView.CATEGORY_CORE
+				};
 		};
 	}
 
@@ -2428,8 +2455,12 @@ final class DoctorServerChecks {
 		return {exists: found, reachable: true, error: ""};
 	}
 
-	/** Counts non-empty JSON objects with an `"id"` field in a bounded JSONL file. */
-	static function countJsonlIssueLines(jsonlPath:String):Int {
+	/**
+		Counts non-empty JSON objects with an `"id"` field in a bounded JSONL file,
+		distinguishing oversized (`> 1 MiB`) and unreadable/symlink files from an
+		actually empty file.
+	**/
+	static function scanJsonlIssueLines(jsonlPath:String):JsonlIssueScan {
 		return switch DoctorRunner.readBoundedRegularFile(jsonlPath) {
 			case BoundedFileContent(text):
 				var count = 0;
@@ -2438,9 +2469,11 @@ final class DoctorServerChecks {
 					if (trimmed != "" && trimmed.indexOf('"id"') >= 0)
 						count++;
 				}
-				count;
-			case BoundedFileMissing | BoundedFileError(_):
-				0;
+				JsonlIssues(count);
+			case BoundedFileMissing:
+				JsonlIssues(0);
+			case BoundedFileError(err):
+				if (StringTools.startsWith(err, "file exceeds ")) JsonlOversized else JsonlUnreadable(err);
 		};
 	}
 

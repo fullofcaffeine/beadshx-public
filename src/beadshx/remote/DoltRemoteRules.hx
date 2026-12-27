@@ -1437,7 +1437,7 @@ final class DoltRemoteRules {
 				if (host == "")
 					return "oci:// URL must include a namespace or bucket host";
 			case "file" | "git+file":
-				final filePathErr = validateFileRemotePath(scheme, afterScheme, authorityAndTail.authority, authorityAndTail.path);
+				final filePathErr = validateFileRemotePath(scheme, afterScheme);
 				if (filePathErr != null)
 					return filePathErr;
 			case _:
@@ -1447,10 +1447,12 @@ final class DoltRemoteRules {
 
 	/**
 		Validates a `file://` or `git+file://` remote URL path: requires an
-		absolute path (POSIX `/...`, `localhost/...`, or Windows drive path) and
-		rejects any `..` traversal segment.
+		absolute path (POSIX `/...` with empty authority or Windows drive path)
+		and rejects non-empty authority (such as `file://localhost/...`, which
+		embedded Dolt resolves relative to `.beads/embeddeddolt/<db>/localhost/...`)
+		as well as any `..` traversal segment.
 	**/
-	static function validateFileRemotePath(scheme:String, afterScheme:String, authority:String, path:String):Null<String> {
+	static function validateFileRemotePath(scheme:String, afterScheme:String):Null<String> {
 		if (afterScheme == "")
 			return '$scheme:// URL must include an absolute path';
 		var candidatePath = "";
@@ -1458,8 +1460,6 @@ final class DoltRemoteRules {
 			candidatePath = afterScheme;
 		} else if (isWindowsDrivePath(afterScheme)) {
 			candidatePath = afterScheme;
-		} else if (authority.toLowerCase() == "localhost" && StringTools.startsWith(path, "/")) {
-			candidatePath = path;
 		} else {
 			return '$scheme:// URL must use an absolute path';
 		}

@@ -362,4 +362,12 @@ theirs_left_notes="$(cd "$clone_c_left" && "$upstream_bin" show vc-1 --json | jq
 theirs_right_notes="$(cd "$clone_c_right" && "$bdhx_bin" show vc-1 --json | jq -r '.[0].notes')"
 [[ "$theirs_left_notes" == "Remote note A" && "$theirs_right_notes" == "Remote note A" ]] || fail "strategy theirs notes mismatch: left='$theirs_left_notes' right='$theirs_right_notes'"
 
+# 7. Compiled-CLI security regression (`bdhx` candidate): reject leading-dash branch flag injection.
+br_before="$(cd "$br_right" && "$bdhx_bin" branch --json)"
+if (cd "$br_right" && "$bdhx_bin" branch -- -dfeature >/dev/null 2>&1); then
+	fail "bdhx branch -- -dfeature unexpectedly succeeded"
+fi
+br_after="$(cd "$br_right" && "$bdhx_bin" branch --json)"
+[[ "$br_before" == "$br_after" ]] || fail "bdhx branch -- -dfeature mutated branches"
+
 printf 'vc commands parity: PASS\n'

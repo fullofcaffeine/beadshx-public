@@ -946,7 +946,7 @@ final class DoctorRules {
 		@return `true` when store discovery and checks must bind to the resolved `[path]`.
 	**/
 	public static function shouldScopeInvocationToTargetPath(pathArg:String, databasePath:String, databaseFlag:Null<String>):Bool {
-		if (goTrimSpace(pathArg) == "")
+		if (pathArg == "")
 			return false;
 		if (goTrimSpace(databasePath) != "")
 			return false;

@@ -572,7 +572,7 @@ class Main {
 		assertTrue(DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other-repo", "", null), "positional path without --db scopes invocation");
 		assertTrue(DoctorRules.shouldScopeInvocationToTargetPath("./sibling", "", ""), "relative positional path without --db scopes invocation");
 		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("", "", null), "empty pathArg does not rebind");
-		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("   ", "", null), "whitespace pathArg does not rebind");
+		assertTrue(DoctorRules.shouldScopeInvocationToTargetPath("   ", "", null), "non-empty whitespace pathArg scopes consistently with resolveTargetPath");
 		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other", "/explicit/.beads/beads.db", null), "explicit databasePath prevents rebind");
 		assertTrue(!DoctorRules.shouldScopeInvocationToTargetPath("/tmp/other", "", "/explicit/db"), "explicit databaseFlag prevents rebind");
 

@@ -247,4 +247,35 @@ compare_with_stdin "embedded-refuse-validate" "$emb_left" "$emb_right" "" doctor
 compare_with_stdin "embedded-refuse-validate-json" "$emb_left" "$emb_right" "" doctor --check=validate --json
 compare_with_stdin "embedded-refuse-agent" "$emb_left" "$emb_right" "" doctor --agent
 
+# 4. Regression guards (`bdhx` candidate): `--readonly` + `--dry-run` MUST NEVER mutate DB or disk.
+ro_pol="$fixture_root/ro-pol"
+cp -a "$pol_seed" "$ro_pol"
+(cd "$ro_pol" && "$bdhx_bin" --readonly doctor --check=pollution --clean --dry-run --yes >/dev/null) || fail "readonly pollution --clean --dry-run --yes failed unexpectedly"
+[[ ! -e "$ro_pol/.beads/pollution-backup.jsonl" ]] || fail "readonly pollution --clean --dry-run --yes created pollution-backup.jsonl"
+ro_pol_count="$(cd "$ro_pol" && "$bdhx_bin" list --all --json | jq 'length')"
+[[ "$ro_pol_count" == "3" ]] || fail "readonly pollution --clean --dry-run --yes deleted issues (remaining=$ro_pol_count)"
+if (cd "$ro_pol" && "$bdhx_bin" --readonly doctor --check=pollution --clean --yes >/dev/null 2>&1); then
+	fail "readonly pollution --clean --yes without --dry-run unexpectedly succeeded"
+fi
+[[ ! -e "$ro_pol/.beads/pollution-backup.jsonl" ]] || fail "readonly pollution --clean --yes wrote backup despite refusal"
+ro_pol_count2="$(cd "$ro_pol" && "$bdhx_bin" list --all --json | jq 'length')"
+[[ "$ro_pol_count2" == "3" ]] || fail "readonly pollution --clean --yes deleted issues despite refusal (remaining=$ro_pol_count2)"
+
+ro_art_dummy="$fixture_root/ro-art-dummy"
+ro_art="$fixture_root/ro-art"
+setup_artifacts_pair "$ro_art_dummy" "$ro_art"
+(cd "$ro_art" && "$bdhx_bin" --readonly doctor --check=artifacts --clean --dry-run --json >/dev/null) || fail "readonly artifacts --clean --dry-run --json failed unexpectedly"
+[[ -f "$ro_art/.beads/beads.db-wal" ]] || fail "readonly artifacts --clean --dry-run --json deleted beads.db-wal"
+[[ -f "$ro_art/polecats/worker-a/.beads/config.yaml" ]] || fail "readonly artifacts --clean --dry-run --json deleted cruft config.yaml"
+(cd "$ro_art" && "$bdhx_bin" --readonly doctor --check=artifacts --clean --dry-run --yes >/dev/null) || fail "readonly artifacts --clean --dry-run --yes failed unexpectedly"
+[[ -f "$ro_art/.beads/beads.db-wal" ]] || fail "readonly artifacts --clean --dry-run --yes deleted beads.db-wal"
+if (cd "$ro_art" && "$bdhx_bin" --readonly doctor --check=artifacts --clean --json >/dev/null 2>&1); then
+	fail "readonly artifacts --clean --json without --dry-run unexpectedly succeeded"
+fi
+[[ -f "$ro_art/.beads/beads.db-wal" ]] || fail "readonly artifacts --clean --json deleted beads.db-wal despite refusal"
+
+(cd "$ro_pol" && "$bdhx_bin" --readonly doctor --check=validate --fix --dry-run --yes >/dev/null) || fail "readonly validate --fix --dry-run --yes failed unexpectedly"
+ro_pol_count3="$(cd "$ro_pol" && "$bdhx_bin" list --all --json | jq 'length')"
+[[ "$ro_pol_count3" == "3" ]] || fail "readonly validate --fix --dry-run --yes mutated DB (remaining=$ro_pol_count3)"
+
 printf 'BeadsHX doctor Slice 2 differential parity: PASS\n'

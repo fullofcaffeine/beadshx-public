@@ -1154,7 +1154,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 
 		var repairedViol = false;
 		var hadViol = false;
-		switch tryRepairFkCascadeViolationsOnConn(conn, context) {
+		switch tryRepairFkCascadeViolationsOnConn(conn, context, onNotice) {
 			case FkRepairResult(repaired, had):
 				repairedViol = repaired;
 				hadViol = had;
@@ -1420,7 +1420,7 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 		`child_counters`), and re-queries `dolt_constraint_violations` after
 		repair to confirm zero remaining violations.
 	**/
-	static function tryRepairFkCascadeViolationsOnConn(conn:WriteConn, context:Context):FkRepairOutcome {
+	static function tryRepairFkCascadeViolationsOnConn(conn:WriteConn, context:Context, ?onNotice:Null<String->Void>):FkRepairOutcome {
 		final tables = switch queryConstraintViolationTablesOnConn(conn, context) {
 			case Failure(err):
 				return FkRepairError(err);
@@ -1470,6 +1470,14 @@ final class EmbeddedDoltRemoteDriver implements DoltRemoteStorePort {
 			final delRes = conn.execNativeContext(context, delOrphanSql);
 			if (delRes.error != null)
 				return FkRepairError('delete orphaned rows in ${table}: ${delRes.error.text()}');
+			if (onNotice != null && delRes.result != null) {
+				final ra = delRes.result.rowsAffected();
+				if (ra.error == null) {
+					final countText = StrconvPkg.formatInt(ra.value, 10);
+					if (countText != "0")
+						onNotice('Notice: repaired ${countText} orphaned ${table} row(s) after remote issue deletion\n');
+				}
+			}
 
 			final clearRes = conn.execNativeContext(context, 'DELETE FROM `dolt_constraint_violations_${table}`');
 			if (clearRes.error != null)

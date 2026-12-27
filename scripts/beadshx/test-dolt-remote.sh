@@ -250,4 +250,9 @@ compare_exact "adoption_no_adopt_guidance" "$origin_left" "$origin_right" dolt p
 compare_exact "remote_remove_origin" "$left_ws" "$right_ws" dolt remote remove origin
 compare_exact "remote_remove_missing_json" "$left_ws" "$right_ws" dolt remote remove missing --json
 
+# 7. Compiled-CLI security regression (`bdhx` candidate): reject leading-dash remote flag injection.
+if (cd "$right_ws" && "$bdhx_bin" dolt push --remote=-forigin >/dev/null 2>&1); then
+	fail "bdhx dolt push --remote=-forigin unexpectedly succeeded"
+fi
+
 printf 'dolt remote parity: PASS\n'
