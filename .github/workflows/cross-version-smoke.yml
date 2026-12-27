@@ -27,17 +27,35 @@ env:
   BD_DISABLE_EVENT_FLUSH: "1"
 
 jobs:
+  detect-ci-tier:
+    name: Detect CI tier
+    runs-on: ubuntu-latest
+    outputs:
+      full_embedded: ${{ steps.tier.outputs.full_embedded }}
+      reason: ${{ steps.tier.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Decide CI tier
+        id: tier
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/ci-embedded-tier.sh
+
   smoke:
     name: Upgrade smoke (${{ matrix.prev_version }} → candidate)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: [detect-ci-tier, versions]
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true' && needs.versions.result == 'success'
 
     strategy:
       fail-fast: false
       matrix:
         prev_version: ${{ fromJson(needs.versions.outputs.matrix) }}
-
-    needs: versions
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -68,6 +86,8 @@ jobs:
 
   versions:
     name: Resolve versions to test
+    needs: detect-ci-tier
+    if: needs.detect-ci-tier.outputs.full_embedded == 'true'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
