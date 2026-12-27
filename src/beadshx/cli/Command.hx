@@ -5,6 +5,7 @@ enum Command {
 	RootHelp;
 	Admin;
 	AdminReset;
+	Assign;
 	Version;
 	Where;
 	Info;
@@ -12,7 +13,14 @@ enum Command {
 	Status;
 	Count;
 	Create;
+	Defer;
+	Duplicates;
+	FindDuplicates;
 	Ready;
+	Priority;
+	Reclaim;
+	Rename;
+	RenamePrefix;
 	Reopen;
 	Search;
 	Query;
@@ -20,6 +28,14 @@ enum Command {
 	Orphans;
 	Children;
 	Close;
+	Delete;
+	Duplicate;
+	Supersede;
+	Link;
+	Promote;
+	Epic;
+	EpicStatus;
+	EpicCloseEligible;
 	DepAdd;
 	DepRemove;
 	DepRelate;
@@ -60,6 +76,7 @@ enum Command {
 	ConfigShow;
 	ConfigValidate;
 	ConfigDrift;
+	Context;
 	Label;
 	LabelAdd;
 	LabelRemove;
@@ -67,13 +84,18 @@ enum Command {
 	LabelListAll;
 	List;
 	Note;
+	Prime;
 	Quick;
+	Rules;
+	RulesAudit;
+	RulesCompact;
 	Show;
 	Todo;
 	TodoAdd;
 	TodoList;
 	TodoDone;
 	Unclaim;
+	Undefer;
 	Update;
 
 	/** The hidden BeadsHX snapshot extension (BHX-M08-09); upstream has no such command. */

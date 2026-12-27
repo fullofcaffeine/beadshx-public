@@ -140,6 +140,12 @@ final class SqlIssueListReader {
 			case IntPresent(value): value;
 			case IntAbsent: 50;
 		};
+		switch request.maxRows {
+			case IntPresent(value):
+				filter.maxRows = value;
+				filter.maxRowsSource = request.maxRowsSource;
+			case IntAbsent:
+		}
 		if (request.status != "" && request.status != "all") {
 			final refused = SqlIssueFilter.applyStatusSelector(filter, request.status, customStatusNames);
 			if (refused != null)

@@ -189,6 +189,21 @@ typedef Invocation = {
 	/** The `bd unclaim` arguments and flags as typed. */
 	final unclaim:UnclaimInvocation;
 
+	/** The `bd assign <id> <name>` arguments and flags as typed (beadshx-m10-01). */
+	final assign:AssignInvocation;
+
+	/** The `bd priority <id> <n>` arguments as typed (beadshx-m10-01). */
+	final priority:PriorityInvocation;
+
+	/** The `bd defer [id...]` arguments and flags as typed (beadshx-m10-01). */
+	final deferReq:DeferInvocation;
+
+	/** The `bd undefer [id...]` arguments as typed (beadshx-m10-01). */
+	final undefer:UndeferInvocation;
+
+	/** The `bd reclaim` flags as typed (beadshx-m10-01). */
+	final reclaim:ReclaimInvocation;
+
 	/** The `bd update` arguments and flags as typed. */
 	final update:UpdateInvocation;
 
@@ -224,6 +239,98 @@ typedef Invocation = {
 
 	/** The `bd admin reset --force` flag as typed. */
 	final resetForce:Bool;
+
+	/** The `bd prime` flags as typed (`cmd/bd/prime.go`). */
+	final primeReq:PrimeInvocation;
+
+	/** The `bd rules audit` and `bd rules compact` flags as typed (`cmd/bd/rules.go`). */
+	final rulesReq:RulesInvocation;
+
+	/** The `bd delete` arguments and flags as typed. */
+	final deleteReq:DeleteInvocation;
+
+	/** The `bd duplicate`, `bd supersede`, and `bd link` arguments and flags as typed. */
+	final relationReq:RelationOpsInvocation;
+
+	/** The `bd promote` arguments and flags as typed. */
+	final promoteReq:PromoteInvocation;
+
+	/** The `bd epic status` and `bd epic close-eligible` flags as typed. */
+	final epicReq:EpicInvocation;
+
+	/** The `bd rename <old-id> <new-id>` arguments as typed. */
+	final rename:RenameInvocation;
+
+	/** The `bd rename-prefix <new-prefix>` arguments and flags as typed. */
+	final renamePrefix:RenamePrefixInvocation;
+
+	/** The `bd duplicates` flags as typed. */
+	final duplicates:DuplicatesInvocation;
+
+	/** The `bd find-duplicates` (alias `find-dups`) flags as typed. */
+	final findDuplicates:FindDuplicatesInvocation;
+}
+
+/** The `bd delete` arguments and flags as typed (`cmd/bd/delete.go`). */
+typedef DeleteInvocation = {
+	final issueIds:Array<String>;
+	final fromFile:String;
+	final force:Bool;
+	final dryRun:Bool;
+	final cascade:Bool;
+}
+
+/** The `bd duplicate`, `bd supersede`, and `bd link` arguments and flags as typed (`cmd/bd/duplicate.go`, `cmd/bd/link.go`). */
+typedef RelationOpsInvocation = {
+	final sourceId:String;
+	final targetId:String;
+	final targetSet:Bool;
+	final depType:String;
+	final depTypeSet:Bool;
+}
+
+/** The `bd promote` arguments and flags as typed (`cmd/bd/promote.go`). */
+typedef PromoteInvocation = {
+	final wispId:String;
+	final reason:String;
+}
+
+/** The `bd epic status` and `bd epic close-eligible` flags as typed (`cmd/bd/epic.go`). */
+typedef EpicInvocation = {
+	final eligibleOnly:Bool;
+	final dryRun:Bool;
+	final reason:String;
+}
+
+/** The `bd rename <old-id> <new-id>` arguments as typed (`cmd/bd/rename.go`). */
+typedef RenameInvocation = {
+	final oldId:String;
+	final newId:String;
+}
+
+/** The `bd rename-prefix <new-prefix>` arguments and flags as typed (`cmd/bd/rename_prefix.go`). */
+typedef RenamePrefixInvocation = {
+	final newPrefix:String;
+	final dryRun:Bool;
+	final repair:Bool;
+}
+
+/** The `bd duplicates` flags as typed (`cmd/bd/duplicates.go`). */
+typedef DuplicatesInvocation = {
+	final autoMerge:Bool;
+	final dryRun:Bool;
+}
+
+/** The `bd find-duplicates` flags as typed (`cmd/bd/find_duplicates.go`). */
+typedef FindDuplicatesInvocation = {
+	final method:String;
+	final threshold:Float;
+	final status:String;
+	final limit:Int;
+	final model:String;
+	final maxRows:OptionalInt;
+	final maxRowsSource:String;
+	final maxRowsWarning:String;
 }
 
 /** The `bd init` flags as typed (`cmd/bd/init.go`). */
@@ -272,6 +379,30 @@ typedef BootstrapInvocation = {
 	final dryRun:Bool;
 	final yes:Bool;
 	final nonInteractive:Bool;
+}
+
+/** The `bd prime` flags as typed (`cmd/bd/prime.go:218-228`). */
+typedef PrimeInvocation = {
+	final full:Bool;
+	final mcp:Bool;
+	final stealth:Bool;
+	final exportMode:Bool;
+	final memoriesOnly:Bool;
+	final noMemories:Bool;
+	final hookJson:Bool;
+	final maxMemories:Int;
+	final maxMemoriesSet:Bool;
+	final maxMemoryChars:Int;
+	final maxMemoryCharsSet:Bool;
+}
+
+/** The `bd rules audit` and `bd rules compact` flags as typed (`cmd/bd/rules.go:654-663`). */
+typedef RulesInvocation = {
+	final path:String;
+	final threshold:Float;
+	final group:Array<String>;
+	final auto:Bool;
+	final dryRun:Bool;
 }
 
 /** The `bd import` arguments and flags as typed (`cmd/bd/import.go`). */
@@ -343,6 +474,49 @@ typedef UnclaimInvocation = {
 	final ifAssignee:String;
 	final ifAssigneeSet:Bool;
 	final reason:String;
+}
+
+/** The `bd assign <id> <name>` arguments and flags as typed (`cmd/bd/assign.go`). */
+typedef AssignInvocation = {
+	final issueId:String;
+	final assignee:String;
+	final force:Bool;
+}
+
+/** The `bd priority <id> <n>` arguments as typed (`cmd/bd/priority.go`). */
+typedef PriorityInvocation = {
+	final issueId:String;
+	final priorityRaw:String;
+}
+
+/** The `bd defer [id...]` arguments and flags as typed (`cmd/bd/defer.go`). */
+typedef DeferInvocation = {
+	final issueIds:Array<String>;
+	final until:String;
+	final reason:String;
+	final reasonSet:Bool;
+}
+
+/** The `bd undefer [id...]` arguments as typed (`cmd/bd/undefer.go`). */
+typedef UndeferInvocation = {
+	final issueIds:Array<String>;
+}
+
+/** The `bd reclaim` flags as typed (`cmd/bd/reclaim.go`). */
+typedef ReclaimInvocation = {
+	final olderThanCanonical:String;
+	final olderThanNegative:Bool;
+	final ids:Array<String>;
+	final idsSet:Bool;
+	final assignees:Array<String>;
+	final assigneesSet:Bool;
+	final labels:Array<String>;
+	final labelsSet:Bool;
+	final labelsAny:Array<String>;
+	final labelsAnySet:Bool;
+	final excludeLabels:Array<String>;
+	final excludeLabelsSet:Bool;
+	final anyReplica:Bool;
 }
 
 /** The `bd update` arguments and flags as typed (BHX-M09-05). */

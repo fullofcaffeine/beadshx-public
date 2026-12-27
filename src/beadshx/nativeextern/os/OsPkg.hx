@@ -69,6 +69,9 @@ extern class OsPkg {
 	@:go.tupleReturn
 	@:go.name("Lstat") public static function lstat(path:String):StatResult;
 
+	/** `os.SameFile`: reports whether `fi1` and `fi2` describe the same underlying file (same device/inode on Unix). */
+	@:go.name("SameFile") public static function sameFile(fi1:FileInfo, fi2:FileInfo):Bool;
+
 	/** `os.ReadFile`: the whole file, or the open or read error. */
 	@:go.tupleReturn
 	@:go.name("ReadFile") public static function readFile(path:String):ReadFileResult;

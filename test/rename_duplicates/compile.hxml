@@ -1,0 +1,4 @@
+-cp src
+-cp test/rename_duplicates
+-main Main
+--interp

@@ -93,6 +93,11 @@ import beadshx.cli.ConfigView.renderConfigListText;
 import beadshx.cli.ConfigView.configShowHelp;
 import beadshx.cli.ConfigView.configDriftHelp;
 import beadshx.cli.ConfigView.configValidateHelp;
+import beadshx.cli.ContextView.contextHelp;
+import beadshx.cli.PrimeRenderer.primeHelp;
+import beadshx.cli.RulesView.rulesAuditHelp;
+import beadshx.cli.RulesView.rulesCompactHelp;
+import beadshx.cli.RulesView.rulesGroupHelp;
 import beadshx.config.ConfigDrift.DriftItem;
 import beadshx.config.ConfigDrift.DriftStatus;
 import beadshx.config.ConfigDrift.HookStatus;
@@ -285,8 +290,18 @@ import beadshx.cli.BackupView.backupRestoreHelp;
 import beadshx.cli.BackupView.backupStatusHelp;
 import beadshx.cli.BackupView.backupSyncHelp;
 import beadshx.cli.BackupView.extractUsageSection;
+import beadshx.cli.DeleteView.deleteHelp;
+import beadshx.cli.HierarchyOpsView.epicCloseEligibleHelp;
+import beadshx.cli.HierarchyOpsView.epicGroupHelp;
+import beadshx.cli.HierarchyOpsView.epicStatusHelp;
+import beadshx.cli.HierarchyOpsView.promoteHelp;
+import beadshx.cli.RelationOpsView.duplicateHelp;
+import beadshx.cli.RelationOpsView.linkHelp;
+import beadshx.cli.RelationOpsView.supersedeHelp;
 import beadshx.cli.ResetView.adminGroupHelp;
 import beadshx.cli.ResetView.adminResetHelp;
+import beadshx.cli.DuplicatesView.duplicatesHelp;
+import beadshx.cli.DuplicatesView.findDuplicatesHelp;
 import beadshx.cli.ExportView.exportHelp;
 import beadshx.cli.HooksView.hooksGroupHelp;
 import beadshx.cli.HooksView.hooksInstallHelp;
@@ -294,7 +309,14 @@ import beadshx.cli.HooksView.hooksListHelp;
 import beadshx.cli.HooksView.hooksRunHelp;
 import beadshx.cli.HooksView.hooksUninstallHelp;
 import beadshx.cli.ImportView.importHelp;
+import beadshx.cli.LifecycleOpsView.assignHelp;
+import beadshx.cli.LifecycleOpsView.deferHelp;
+import beadshx.cli.LifecycleOpsView.priorityHelp;
+import beadshx.cli.LifecycleOpsView.reclaimHelp;
+import beadshx.cli.LifecycleOpsView.undeferHelp;
 import beadshx.cli.NoteView.noteHelp;
+import beadshx.cli.RenameView.renameHelp;
+import beadshx.cli.RenameView.renamePrefixHelp;
 import beadshx.cli.TodoView.quickHelp;
 import beadshx.cli.TodoView.todoAddHelp;
 import beadshx.cli.TodoView.todoDoneHelp;
@@ -868,7 +890,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Admin | Label | Events | Config | Hooks | Backup: false;
+			case Admin | Label | Events | Config | Hooks | Backup | Epic | Rules: false;
 			case _: true;
 		};
 	}
@@ -974,6 +996,11 @@ final class Application {
 			case Create: invocation.create.dryRun;
 			case Import: invocation.importReq.dryRun;
 			case AdminReset: !invocation.resetForce;
+			case RulesCompact: invocation.rulesReq.dryRun;
+			case Delete: invocation.deleteReq.dryRun;
+			case EpicCloseEligible: invocation.epicReq.dryRun;
+			case RenamePrefix: invocation.renamePrefix.dryRun;
+			case Duplicates: invocation.duplicates.dryRun;
 			case _: false;
 		};
 	}
@@ -994,13 +1021,14 @@ final class Application {
 	/** Upstream isReadOnlyCommand (cmd/bd/main.go:155-179): the command is in readOnlyCommands by cobra's leaf name. */
 	static function isReadOnlyCommand(command:Command):Bool {
 		return switch command {
-			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | LabelList |
-				HooksList | EventsTail | EventsExport | Export | TodoList | Backup: true;
-			case RootHelp | Admin | AdminReset | Version | Where | Info | Status | Stale | Orphans | Children | Create | Close | Reopen | DepAdd | DepRemove |
-				DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree | GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import |
-				Init | Bootstrap | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet |
-				ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove | LabelListAll | CommentsAdd | Note | Quick | Todo | TodoAdd | TodoDone |
-				Unclaim | Update | Snapshot | Events: false;
+			case List | Ready | Show | Count | Search | Query | Graph | Blocked | Comments | Ping | DepList | ConfigList | ConfigShow | Context | LabelList |
+				HooksList | EventsTail | EventsExport | Export | TodoList | Backup | Duplicates: true;
+			case RootHelp | Admin | AdminReset | Assign | Version | Where | Info | Status | Stale | Orphans | Children | Create | Defer | FindDuplicates |
+				Close | Priority | Reclaim | Rename | RenamePrefix | Reopen | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks | DepCycles | DepTree |
+				GraphCheck | History | Hooks | HooksInstall | HooksUninstall | HooksRun | Import | Init | Bootstrap | BackupInit | BackupSync | BackupRemove |
+				BackupRestore | BackupStatus | Types | Statuses | Config | ConfigGet | ConfigValidate | ConfigDrift | Label | LabelAdd | LabelRemove |
+				LabelListAll | CommentsAdd | Note | Prime | Quick | Rules | RulesAudit | RulesCompact | Todo | TodoAdd | TodoDone | Unclaim | Undefer |
+				Update | Snapshot | Events | Delete | Duplicate | Supersede | Link | Promote | Epic | EpicStatus | EpicCloseEligible: false;
 		};
 	}
 
@@ -1018,18 +1046,24 @@ final class Application {
 			return StrictReadOnlyOpen;
 		return (isReadOnlyCommand(invocation.command)
 			|| (invocation.command == Import && invocation.importReq.dryRun)
-			|| (invocation.command == Create && invocation.create.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
+			|| (invocation.command == Create && invocation.create.dryRun)
+			|| (invocation.command == RulesCompact && invocation.rulesReq.dryRun)
+			|| (invocation.command == Delete && invocation.deleteReq.dryRun)
+			|| (invocation.command == EpicCloseEligible && invocation.epicReq.dryRun)
+			|| (invocation.command == RenamePrefix && invocation.renamePrefix.dryRun)) ? ReadOnlyCommandOpen : PlainOpen;
 	}
 
 	static function usesStore(command:Command):Bool {
 		return switch command {
-			case AdminReset | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd |
-				DepRemove | DepRelate | DepUnrelate | DepBlocks | DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd |
-				History | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove |
-				LabelList | LabelListAll | List | Note | Quick | Show | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Update | Types | Statuses |
-				ConfigGet | ConfigList | ConfigShow | ConfigValidate | ConfigDrift | Export | Import | Snapshot: true;
-			case RootHelp | Admin | Version | Where | Label | Events | Config | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun | Init |
-				Bootstrap | Backup: false;
+			case AdminReset | Assign | Info | Ping | Status | Count | Create | Defer | Duplicates | FindDuplicates | Ready | Priority | Reclaim | Rename |
+				RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | DepAdd | DepRemove | DepRelate | DepUnrelate | DepBlocks |
+				DepList | DepCycles | DepTree | GraphCheck | Graph | Blocked | Comments | CommentsAdd | History | BackupInit | BackupSync | BackupRemove |
+				BackupRestore | BackupStatus | EventsTail | EventsExport | LabelAdd | LabelRemove | LabelList | LabelListAll | List | Note | Quick | Show |
+				Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer | Update | Types | Statuses | ConfigGet | ConfigList | ConfigShow | ConfigValidate |
+				ConfigDrift | Export | Import | RulesAudit | RulesCompact | Snapshot | Delete | Duplicate | Supersede | Link | Promote | EpicStatus |
+				EpicCloseEligible: true;
+			case RootHelp | Admin | Version | Where | Label | Events | Config | Context | Hooks | HooksInstall | HooksUninstall | HooksList | HooksRun |
+				Init | Bootstrap | Backup | Prime | Rules | Epic: false;
 		};
 	}
 
@@ -1042,12 +1076,20 @@ final class Application {
 		return switch command {
 			case Admin: "admin";
 			case AdminReset: "reset";
+			case Assign: "assign";
 			case Info: "info";
 			case Ping: "ping";
 			case Status: "status";
 			case Count: "count";
 			case Create: "create";
+			case Defer: "defer";
+			case Duplicates: "duplicates";
+			case FindDuplicates: "find-duplicates";
 			case Ready: "ready";
+			case Priority: "priority";
+			case Reclaim: "reclaim";
+			case Rename: "rename";
+			case RenamePrefix: "rename-prefix";
 			case Reopen: "reopen";
 			case Search: "search";
 			case Query: "query";
@@ -1055,6 +1097,14 @@ final class Application {
 			case Orphans: "orphans";
 			case Children: "children";
 			case Close: "close";
+			case Delete: "delete";
+			case Duplicate: "duplicate";
+			case Supersede: "supersede";
+			case Link: "link";
+			case Promote: "promote";
+			case Epic: "epic";
+			case EpicStatus: "status";
+			case EpicCloseEligible: "close-eligible";
 			case DepAdd: "add";
 			case DepRemove: "remove";
 			case DepRelate: "relate";
@@ -1095,6 +1145,7 @@ final class Application {
 			case ConfigShow: "show";
 			case ConfigValidate: "validate";
 			case ConfigDrift: "drift";
+			case Context: "context";
 			case Label: "label";
 			case LabelAdd: "add";
 			case LabelRemove: "remove";
@@ -1102,13 +1153,18 @@ final class Application {
 			case LabelListAll: "list-all";
 			case List: "list";
 			case Note: "note";
+			case Prime: "prime";
 			case Quick: "q";
+			case Rules: "rules";
+			case RulesAudit: "audit";
+			case RulesCompact: "compact";
 			case Show: "show";
 			case Todo: "todo";
 			case TodoAdd: "add";
 			case TodoList: "list";
 			case TodoDone: "done";
 			case Unclaim: "unclaim";
+			case Undefer: "undefer";
 			case Update: "update";
 			case Snapshot: "snapshot";
 			case RootHelp: "bd";
@@ -1154,9 +1210,14 @@ final class Application {
 			case TodoAdd: "todo add";
 			case TodoList: "todo list";
 			case TodoDone: "todo done";
-			case Admin | Info | Ping | Status | Count | Create | Ready | Reopen | Search | Query | Stale | Orphans | Children | Close | Graph | Blocked |
-				Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Label | List | Note | Quick |
-				Show | Todo | Unclaim | Update | Snapshot | RootHelp | Version | Where:
+			case RulesAudit: "rules audit";
+			case RulesCompact: "rules compact";
+			case EpicStatus: "epic status";
+			case EpicCloseEligible: "epic close-eligible";
+			case Admin | Assign | Info | Ping | Status | Count | Create | Defer | Duplicates | FindDuplicates | Ready | Priority | Reclaim | Rename |
+				RenamePrefix | Reopen | Search | Query | Stale | Orphans | Children | Close | Delete | Duplicate | Supersede | Link | Promote | Epic | Graph |
+				Blocked | Bootstrap | Comments | History | Hooks | Backup | Import | Init | Events | Export | Types | Statuses | Config | Context | Label |
+				List | Note | Prime | Quick | Rules | Show | Todo | Unclaim | Undefer | Update | Snapshot | RootHelp | Version | Where:
 				commandName(command);
 		};
 	}
@@ -1313,8 +1374,10 @@ final class Application {
 				runList(invocation);
 			case Show:
 				runShow(invocation);
-			case Admin | AdminReset | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Export | Hooks |
-				HooksInstall | HooksUninstall | HooksList | HooksRun | Import | Init | Note | Quick | Todo | TodoAdd | TodoList | TodoDone | Unclaim:
+			case Admin | AdminReset | Assign | Backup | BackupInit | BackupSync | BackupRemove | BackupRestore | BackupStatus | Bootstrap | Context | Defer |
+				Delete | Duplicate | Duplicates | Epic | EpicCloseEligible | EpicStatus | Export | FindDuplicates | Hooks | HooksInstall | HooksUninstall |
+				HooksList | HooksRun | Import | Init | Link | Note | Prime | Priority | Promote | Quick | Reclaim | Rename | RenamePrefix | Rules |
+				RulesAudit | RulesCompact | Supersede | Todo | TodoAdd | TodoList | TodoDone | Unclaim | Undefer:
 				dispatchDomainCommand(invocation);
 			case Snapshot:
 				runSnapshot(invocation);
@@ -1871,7 +1934,9 @@ final class Application {
 		--dolt-auto-commit value stops `where` before its body.
 	**/
 	function noStoreInitializations(invocation:Invocation):Int {
-		return invocation.command == Where && !invocation.helpCommand && noStoreAutoCommit.match(ChecksPassed) ? 2 : 1;
+		return (invocation.command == Where || invocation.command == Context)
+			&& !invocation.helpCommand
+			&& noStoreAutoCommit.match(ChecksPassed) ? 2 : 1;
 	}
 
 	/**
@@ -2046,7 +2111,7 @@ final class Application {
 			return MetadataUnread;
 		return switch invocation.command {
 			case RootHelp | Version: MetadataWarnsOnly;
-			case Where | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
+			case Where | Context | Prime | HooksInstall | HooksUninstall | HooksList | HooksRun: MetadataStopsCommand(false);
 			// The label, events, config and hooks groups print their help, which cobra shows without the pre-run.
 			case command: usesStore(command) ? MetadataStopsCommand(true) : MetadataUnread;
 		};
@@ -6022,7 +6087,7 @@ final class Application {
 		final file = invocation.depWrite.file;
 		final content = try {
 			file == "-" ? Sys.stdin().readAll().toString() : sys.io.File.getContent(file);
-		} catch (e:Dynamic) {
+		} catch (e:haxe.Exception) {
 			return runFailure(invocation.output, untypedErrorRespectJson('open dependency file: $e'));
 		};
 
@@ -11425,7 +11490,11 @@ final class Application {
 				+ supportedGlobalFlags();
 			case Count: countHelp();
 			case Create: createHelp(upstreamGlobalFlags());
+			case Duplicates: duplicatesHelp(upstreamGlobalFlags());
+			case FindDuplicates: findDuplicatesHelp(upstreamGlobalFlags());
 			case Ready: readyHelp();
+			case Rename: renameHelp(upstreamGlobalFlags());
+			case RenamePrefix: renamePrefixHelp(upstreamGlobalFlags());
 			case Search: searchHelp();
 			case Query: queryHelp();
 			case Stale: staleHelp();
@@ -11453,6 +11522,14 @@ final class Application {
 			case Comments: commentsHelp();
 			case CommentsAdd: commentsAddHelp();
 			case Close: closeHelp();
+			case Delete: deleteHelp(upstreamGlobalFlags());
+			case Duplicate: duplicateHelp(upstreamGlobalFlags());
+			case Supersede: supersedeHelp(upstreamGlobalFlags());
+			case Link: linkHelp(upstreamGlobalFlags());
+			case Promote: promoteHelp(upstreamGlobalFlags());
+			case Epic: epicGroupHelp(upstreamGlobalFlags());
+			case EpicStatus: epicStatusHelp(upstreamGlobalFlags());
+			case EpicCloseEligible: epicCloseEligibleHelp(upstreamGlobalFlags());
 			case Reopen: reopenHelp();
 			case History: historyHelp();
 			case Hooks: hooksGroupHelp(upstreamGlobalFlags());
@@ -11462,6 +11539,10 @@ final class Application {
 			case HooksRun: hooksRunHelp(upstreamGlobalFlags());
 			case Admin: adminGroupHelp(upstreamGlobalFlags());
 			case AdminReset: adminResetHelp(upstreamGlobalFlags());
+			case Assign: assignHelp(upstreamGlobalFlags());
+			case Defer: deferHelp(upstreamGlobalFlags());
+			case Priority: priorityHelp(upstreamGlobalFlags());
+			case Reclaim: reclaimHelp(upstreamGlobalFlags());
 			case Import: importHelp(upstreamGlobalFlags());
 			case Init: InitView.initHelp(upstreamGlobalFlags());
 			case Backup: backupGroupHelp(upstreamGlobalFlags());
@@ -11483,6 +11564,11 @@ final class Application {
 			case ConfigShow: configShowHelp(upstreamGlobalFlags());
 			case ConfigValidate: configValidateHelp(upstreamGlobalFlags());
 			case ConfigDrift: configDriftHelp(upstreamGlobalFlags());
+			case Context: contextHelp(upstreamGlobalFlags());
+			case Prime: primeHelp(upstreamGlobalFlags());
+			case Rules: rulesGroupHelp(upstreamGlobalFlags());
+			case RulesAudit: rulesAuditHelp(upstreamGlobalFlags());
+			case RulesCompact: rulesCompactHelp(upstreamGlobalFlags());
 			case LabelAdd: labelSubcommandHelp("Add labels to issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label add bd-123 label1,label2",
 					"add [issue-id...] [label[,label...]]", "add");
 			case LabelRemove: labelSubcommandHelp("Remove labels from issues. Issue IDs come first; the final argument is the label. Pass multiple labels comma-separated: bd label remove bd-123 label1,label2",
@@ -11498,6 +11584,7 @@ final class Application {
 			case TodoList: todoListHelp(upstreamGlobalFlags());
 			case TodoDone: todoDoneHelp(upstreamGlobalFlags());
 			case Unclaim: unclaimHelp(upstreamGlobalFlags());
+			case Undefer: undeferHelp(upstreamGlobalFlags());
 			case Update: updateHelp(upstreamGlobalFlags());
 			case Snapshot: snapshotHelp();
 		};

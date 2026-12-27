@@ -6,10 +6,12 @@ import beadshx.cli.ClaimView.UPDATE_NON_CLAIM_UNAVAILABLE;
 import beadshx.cli.CommandRegistry.acceptsCommandName;
 import beadshx.cli.DepListSelection.selectDepList;
 import beadshx.cli.CreateView.resolveCreateTitle;
+import beadshx.cli.Invocation.AssignInvocation;
 import beadshx.cli.Invocation.BootstrapInvocation;
 import beadshx.cli.Invocation.CloseWriteInvocation;
 import beadshx.cli.Invocation.CommentsInvocation;
 import beadshx.cli.Invocation.CreateInvocation;
+import beadshx.cli.Invocation.DeferInvocation;
 import beadshx.cli.Invocation.DepTreeInvocation;
 import beadshx.cli.Invocation.DepWriteInvocation;
 import beadshx.cli.Invocation.EventsInvocation;
@@ -20,13 +22,21 @@ import beadshx.cli.Invocation.HelpTopic;
 import beadshx.cli.Invocation.HistoryInvocation;
 import beadshx.cli.Invocation.InitInvocation;
 import beadshx.cli.Invocation.NoteInvocation;
+import beadshx.cli.Invocation.PrimeInvocation;
+import beadshx.cli.Invocation.PriorityInvocation;
 import beadshx.cli.Invocation.QuickInvocation;
+import beadshx.cli.Invocation.ReclaimInvocation;
+import beadshx.cli.Invocation.RulesInvocation;
 import beadshx.cli.Invocation.TodoInvocation;
 import beadshx.cli.Invocation.UnclaimInvocation;
+import beadshx.cli.Invocation.UndeferInvocation;
 import beadshx.cli.Invocation.UpdateInvocation;
 import beadshx.cli.NoteView.validateNoteTargetId;
+import beadshx.cli.PflagValue.DurationFlagValue;
+import beadshx.cli.PflagValue.Float64FlagValue;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
+import beadshx.store.ReclaimRules;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.LayeredConfig.goQuote;
 import beadshx.domain.IssueType.normalizeIssueTypeAlias;
@@ -74,6 +84,8 @@ private enum IntegerFlag {
 	MaxDepthFlag;
 	EstimateFlag;
 	ServerPortFlag;
+	PrimeMaxMemoriesFlag;
+	PrimeMaxMemoryCharsFlag;
 }
 
 private enum ExpectedValue {
@@ -206,6 +218,24 @@ private enum ExpectedValue {
 	InitServerUser;
 	InitRemovedBackendFlag(flagName:String);
 	InitProxiedServerFlag(flagName:String);
+	DeferUntil;
+	DeferReason;
+	ReclaimOlderThan;
+	ReclaimId;
+	ReclaimAssignee(typed:String);
+	ReclaimLabel(typed:String);
+	ReclaimLabelAny;
+	ReclaimExcludeLabel;
+	RulesPath;
+	RulesThreshold;
+	RulesGroup;
+	DeleteFromFile;
+	DuplicateOf;
+	SupersedeWith;
+	PromoteReason;
+	EpicReason;
+	FindDuplicatesMethod;
+	FindDuplicatesModel;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -221,6 +251,9 @@ private enum FlagCheck {
 
 	/** An int flag's value, which pflag parses with the flag of the command found. */
 	IntegerArgument(flag:IntegerFlag, raw:String);
+
+	/** A float64 flag's value (`--threshold` on `bd rules audit`). */
+	Float64Argument(raw:String);
 
 	/** An error on every command: a flag that no command has, or a flag with no value after it. */
 	FlagFailure(message:String);
@@ -317,6 +350,23 @@ final class Parser {
 					case "status": UsageFailure(diagnostic);
 					case _: GroupUsageFailure(diagnostic, Command.Backup);
 				};
+			// `bd rules` has no SilenceUsage, unlike `rules audit` and `rules compact`.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "rules"
+					&& !(positional.length > 1 && (positional[1] == "audit" || positional[1] == "compact"))):
+				GroupUsageFailure(diagnostic, Command.Rules);
+			// `bd duplicate` and `bd supersede` have no SilenceUsage; every flag/arg error prints usage.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "duplicate"):
+				GroupUsageFailure(diagnostic, Command.Duplicate);
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "supersede"):
+				GroupUsageFailure(diagnostic, Command.Supersede);
+			// `bd epic` (group) has no SilenceUsage, unlike its `status` and `close-eligible` subcommands.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "epic"
+					&& !(positional.length > 1 && (positional[1] == "status" || positional[1] == "close-eligible"))):
+				GroupUsageFailure(diagnostic, Command.Epic);
 			case result: result;
 		};
 	}
@@ -606,6 +656,17 @@ final class Parser {
 		var updateSession = "";
 		var updateSessionSet = false;
 		var historyEvents = false;
+		var deleteFromFile = "";
+		var deleteForce = false;
+		var deleteDryRun = false;
+		var deleteCascade = false;
+		var relationTarget = "";
+		var relationTargetSet = false;
+		var linkTypeSet = false;
+		var promoteReason = "";
+		var epicEligibleOnly = false;
+		var epicDryRun = false;
+		var epicReason = "All children completed";
 		var eventsSince = Int64.ofInt(0);
 		var eventsLimit = Int64.ofInt(0);
 		var eventsFollow = false;
@@ -652,6 +713,41 @@ final class Parser {
 		var claimIfStatus = "";
 		var claimIfStatusSet = false;
 		var unclaimReason = "";
+		var assignForce = false;
+		var deferUntil = "";
+		var deferReason = "";
+		var deferReasonSet = false;
+		var reclaimOlderThanCanonical = ReclaimRules.DEFAULT_OLDER_THAN;
+		var reclaimOlderThanNegative = false;
+		final reclaimIds = new Array<String>();
+		var reclaimIdsSet = false;
+		final reclaimAssignees = new Array<String>();
+		var reclaimAssigneesSet = false;
+		final reclaimLabels = new Array<String>();
+		var reclaimLabelsSet = false;
+		final reclaimLabelsAny = new Array<String>();
+		var reclaimLabelsAnySet = false;
+		final reclaimExcludeLabels = new Array<String>();
+		var reclaimExcludeLabelsSet = false;
+		var reclaimAnyReplica = false;
+		function appendReclaimSlice(typed:String, pflagDisplay:String, target:Array<String>, raw:String):Void {
+			switch ReclaimRules.parseStringSliceCsv(raw) {
+				case Success(values):
+					for (v in values)
+						target.push(v);
+				case Failure(cause):
+					rejectValue(typed, PflagValue.invalidArgument(pflagDisplay, raw, cause));
+			}
+		}
+		function applyReclaimOlderThan(raw:String):Void {
+			switch PflagValue.parseDuration("--older-than", raw) {
+				case DurationAccepted(canonical, negative):
+					reclaimOlderThanCanonical = canonical;
+					reclaimOlderThanNegative = negative;
+				case DurationRejected(message):
+					rejectValue("--older-than", message);
+			}
+		}
 		var noteStdin = false;
 		var noteStdinSet = false;
 		var noteFile = "";
@@ -713,6 +809,29 @@ final class Parser {
 		var bootstrapDryRun = false;
 		var bootstrapYes = false;
 		var bootstrapNonInteractive = false;
+		var primeFull = false;
+		var primeMcp = false;
+		var primeStealth = false;
+		var primeExport = false;
+		var primeMemoriesOnly = false;
+		var primeNoMemories = false;
+		var primeHookJson = false;
+		var primeMaxMemories = 0;
+		var primeMaxMemoriesSet = false;
+		var primeMaxMemoryChars = 0;
+		var primeMaxMemoryCharsSet = false;
+		var rulesPath = ".claude/rules/";
+		var rulesThreshold:Float = 0.6;
+		final rulesGroup = new Array<String>();
+		var rulesAuto = false;
+		var rulesDryRun = false;
+		var renamePrefixDryRun = false;
+		var renamePrefixRepair = false;
+		var duplicatesAutoMerge = false;
+		var duplicatesDryRun = false;
+		var findDuplicatesMethod = "mechanical";
+		var findDuplicatesThreshold = 0.5;
+		var findDuplicatesModel = "";
 		final issueFlagIds = new Array<String>();
 		var flagsEnded = false;
 		// Takes a value for the command found, which has the flag: pflag parses an int flag's value.
@@ -767,6 +886,12 @@ final class Parser {
 						case ServerPortFlag:
 							initServerPort = value;
 							initServerPortSet = true;
+						case PrimeMaxMemoriesFlag:
+							primeMaxMemories = value;
+							primeMaxMemoriesSet = true;
+						case PrimeMaxMemoryCharsFlag:
+							primeMaxMemoryChars = value;
+							primeMaxMemoryCharsSet = true;
 					}
 			}
 			return null;
@@ -787,6 +912,7 @@ final class Parser {
 				case "f":
 					orphansFix = enabled;
 					closeForce = enabled;
+					deleteForce = enabled;
 				case "V":
 					versionFlag = enabled;
 				case "q":
@@ -826,6 +952,12 @@ final class Parser {
 		final todoDoneCommand = todoCommand && todoSubcommand == "done";
 		final importCommand = commandIndex >= 0 && args[commandIndex] == "import";
 		final bootstrapCommand = commandIndex >= 0 && args[commandIndex] == "bootstrap";
+		final deferCommand = commandIndex >= 0 && args[commandIndex] == "defer";
+		final reclaimCommand = commandIndex >= 0 && args[commandIndex] == "reclaim";
+		final promoteCommand = commandIndex >= 0 && args[commandIndex] == "promote";
+		final epicCommand = commandIndex >= 0 && args[commandIndex] == "epic";
+		final epicSubcommand = epicCommand ? searchTodoSubcommand(args, commandIndex) : "";
+		final epicCloseEligibleCommand = epicCommand && epicSubcommand == "close-eligible";
 		// The flags and values of the shorthand group that the loop reads now.
 		final groupTokens = new Array<ArgumentToken>();
 		var nextArgument = 0;
@@ -876,6 +1008,7 @@ final class Parser {
 						typeFlag = argument;
 						markCreateSingleIssueFlag("type");
 						updateTypeSet = true;
+						linkTypeSet = true;
 					case IntegerValue(flag, typed):
 						readIntegerValue(flag, typed, argument);
 						if (flag == PriorityFlag)
@@ -1182,6 +1315,47 @@ final class Parser {
 					case InitProxiedServerFlag(flagName):
 						if (initProxiedServerFlagUsed == "")
 							initProxiedServerFlagUsed = flagName;
+					case DeferUntil:
+						deferUntil = argument;
+					case DeferReason:
+						deferReason = argument;
+						deferReasonSet = true;
+					case ReclaimOlderThan:
+						applyReclaimOlderThan(argument);
+					case ReclaimId:
+						reclaimIdsSet = true;
+						appendReclaimSlice("--id", "--id", reclaimIds, argument);
+					case ReclaimAssignee(typed):
+						reclaimAssigneesSet = true;
+						appendReclaimSlice(typed, "-a, --assignee", reclaimAssignees, argument);
+					case ReclaimLabel(typed):
+						reclaimLabelsSet = true;
+						appendReclaimSlice(typed, "-l, --label", reclaimLabels, argument);
+					case ReclaimLabelAny:
+						reclaimLabelsAnySet = true;
+						appendReclaimSlice("--label-any", "--label-any", reclaimLabelsAny, argument);
+					case ReclaimExcludeLabel:
+						reclaimExcludeLabelsSet = true;
+						appendReclaimSlice("--exclude-label", "--exclude-label", reclaimExcludeLabels, argument);
+					case RulesPath:
+						rulesPath = argument;
+					case RulesThreshold:
+						flagUses.push({typed: "--threshold", argument: flagArgument, check: Float64Argument(argument)});
+					case RulesGroup:
+						addCommaSeparated(rulesGroup, argument);
+					case DeleteFromFile:
+						deleteFromFile = argument;
+					case DuplicateOf | SupersedeWith:
+						relationTarget = argument;
+						relationTargetSet = true;
+					case PromoteReason:
+						promoteReason = argument;
+					case EpicReason:
+						epicReason = argument;
+					case FindDuplicatesMethod:
+						findDuplicatesMethod = argument;
+					case FindDuplicatesModel:
+						findDuplicatesModel = argument;
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -1193,7 +1367,7 @@ final class Parser {
 			if (token.grouped) {
 				final letter = argument.charAt(1);
 				switch shorthandKind(letter, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-					updateCommand, exportCommand, importCommand, bootstrapCommand) {
+					updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand) {
 					case UnknownShorthand:
 						// pflag stops at a letter that the command does not have.
 						flagUses.push({typed: "-" + letter, argument: flagArgument, check: FlagFailure(unknownFlag("-" + letter, flagArgument))});
@@ -1221,7 +1395,7 @@ final class Parser {
 			}
 			if (!token.grouped && isShorthandGroup(argument)) {
 				for (grouped in expandShorthands(argument, queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand,
-					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand))
+					unclaimCommand, updateCommand, exportCommand, importCommand, bootstrapCommand, promoteCommand || epicCloseEligibleCommand))
 					groupTokens.push(grouped);
 				continue;
 			}
@@ -1304,8 +1478,13 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--id=")) {
 				useCommandFlag("--id");
-				issueFlagIds.push(argument.substr(5));
-				markCreateSingleIssueFlag("id");
+				if (reclaimCommand) {
+					reclaimIdsSet = true;
+					appendReclaimSlice("--id", "--id", reclaimIds, argument.substr(5));
+				} else {
+					issueFlagIds.push(argument.substr(5));
+					markCreateSingleIssueFlag("id");
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--status=")) {
@@ -1317,9 +1496,14 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--assignee=")) {
 				useCommandFlag("--assignee");
-				listAssignee = argument.substr(11);
-				markCreateSingleIssueFlag("assignee");
-				updateAssigneeSet = true;
+				if (reclaimCommand) {
+					reclaimAssigneesSet = true;
+					appendReclaimSlice("--assignee", "-a, --assignee", reclaimAssignees, argument.substr(11));
+				} else {
+					listAssignee = argument.substr(11);
+					markCreateSingleIssueFlag("assignee");
+					updateAssigneeSet = true;
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--type=")) {
@@ -1327,6 +1511,24 @@ final class Parser {
 				typeFlag = argument.substr(7);
 				markCreateSingleIssueFlag("type");
 				updateTypeSet = true;
+				linkTypeSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--from-file=")) {
+				useCommandFlag("--from-file");
+				deleteFromFile = argument.substr(12);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--of=")) {
+				useCommandFlag("--of");
+				relationTarget = argument.substr(5);
+				relationTargetSet = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--with=")) {
+				useCommandFlag("--with");
+				relationTarget = argument.substr(7);
+				relationTargetSet = true;
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--blocked-by=")) {
@@ -1667,8 +1869,20 @@ final class Parser {
 					initProxiedServerFlagUsed = flag;
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--method=")) {
+				useCommandFlag("--method");
+				findDuplicatesMethod = argument.substr(9);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--model=")) {
+				useCommandFlag("--model");
+				findDuplicatesModel = argument.substr(8);
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--silent=")
 				|| StringTools.startsWith(argument, "--dry-run=")
+				|| StringTools.startsWith(argument, "--repair=")
+				|| StringTools.startsWith(argument, "--auto-merge=")
 				|| StringTools.startsWith(argument, "--force=")
 				|| StringTools.startsWith(argument, "--validate=")
 				|| StringTools.startsWith(argument, "--no-inherit-labels=")
@@ -1701,7 +1915,16 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--team-server=")
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls=")
 				|| StringTools.startsWith(argument, "--proxied-server-external-tls-skip-verify=")
-				|| StringTools.startsWith(argument, "--yes=")) {
+				|| StringTools.startsWith(argument, "--yes=")
+				|| StringTools.startsWith(argument, "--any-replica=")
+				|| StringTools.startsWith(argument, "--full=")
+				|| StringTools.startsWith(argument, "--mcp=")
+				|| StringTools.startsWith(argument, "--export=")
+				|| StringTools.startsWith(argument, "--memories-only=")
+				|| StringTools.startsWith(argument, "--hook-json=")
+				|| StringTools.startsWith(argument, "--auto=")
+				|| StringTools.startsWith(argument, "--cascade=")
+				|| StringTools.startsWith(argument, "--eligible-only=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -1724,19 +1947,47 @@ final class Parser {
 						createDryRun = enabled;
 						importDryRun = enabled;
 						bootstrapDryRun = enabled;
+						rulesDryRun = enabled;
+						deleteDryRun = enabled;
+						epicDryRun = enabled;
+						renamePrefixDryRun = enabled;
+						duplicatesDryRun = enabled;
+					case "--repair":
+						renamePrefixRepair = enabled;
+					case "--auto-merge":
+						duplicatesAutoMerge = enabled;
 					case "--force":
 						createForce = enabled;
 						createForceSet = true;
 						closeForce = enabled;
 						claimForce = enabled;
+						assignForce = enabled;
 						updateForce = enabled;
 						updateForceSet = true;
 						hooksInstallForce = enabled;
 						initForce = enabled;
 						backupRestoreForce = enabled;
 						resetForce = enabled;
+						deleteForce = enabled;
+					case "--cascade":
+						deleteCascade = enabled;
+					case "--eligible-only":
+						epicEligibleOnly = enabled;
 					case "--stealth":
 						initStealth = enabled;
+						primeStealth = enabled;
+					case "--full":
+						primeFull = enabled;
+					case "--mcp":
+						primeMcp = enabled;
+					case "--export":
+						primeExport = enabled;
+					case "--memories-only":
+						primeMemoriesOnly = enabled;
+					case "--hook-json":
+						primeHookJson = enabled;
+					case "--auto":
+						rulesAuto = enabled;
 					case "--setup-exclude":
 						initSetupExclude = enabled;
 					case "--skip-hooks":
@@ -1777,6 +2028,8 @@ final class Parser {
 							initProxiedServerFlagUsed = flag;
 					case "--yes":
 						bootstrapYes = enabled;
+					case "--any-replica":
+						reclaimAnyReplica = enabled;
 					case "--shared":
 						hooksInstallShared = enabled;
 					case "--chain":
@@ -1823,14 +2076,31 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--reason=")) {
 				useCommandFlag("--reason");
 				final val = argument.substr(9);
-				if (unclaimCommand)
+				if (deferCommand) {
+					deferReason = val;
+					deferReasonSet = true;
+				} else if (unclaimCommand)
 					unclaimReason = val;
 				else if (todoDoneCommand)
 					todoReason = val;
+				else if (promoteCommand)
+					promoteReason = val;
+				else if (epicCloseEligibleCommand)
+					epicReason = val;
 				else if (closeCommand)
 					closeReasons.push(val);
 				else
 					reopenReason = val;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--until=")) {
+				useCommandFlag("--until");
+				deferUntil = argument.substr(8);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--older-than=")) {
+				useCommandFlag("--older-than");
+				applyReclaimOlderThan(argument.substr(13));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--resolution=")) {
@@ -1915,18 +2185,33 @@ final class Parser {
 			}
 			if (StringTools.startsWith(argument, "--label=")) {
 				useCommandFlag("--label");
-				addCommaSeparated(listLabels, argument.substr(8));
-				markCreateSingleIssueFlag("label");
+				if (reclaimCommand) {
+					reclaimLabelsSet = true;
+					appendReclaimSlice("--label", "-l, --label", reclaimLabels, argument.substr(8));
+				} else {
+					addCommaSeparated(listLabels, argument.substr(8));
+					markCreateSingleIssueFlag("label");
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--label-any=")) {
 				useCommandFlag("--label-any");
-				addCommaSeparated(listLabelsAny, argument.substr(12));
+				if (reclaimCommand) {
+					reclaimLabelsAnySet = true;
+					appendReclaimSlice("--label-any", "--label-any", reclaimLabelsAny, argument.substr(12));
+				} else {
+					addCommaSeparated(listLabelsAny, argument.substr(12));
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--exclude-label=")) {
 				useCommandFlag("--exclude-label");
-				addCommaSeparated(listExcludeLabels, argument.substr(16));
+				if (reclaimCommand) {
+					reclaimExcludeLabelsSet = true;
+					appendReclaimSlice("--exclude-label", "--exclude-label", reclaimExcludeLabels, argument.substr(16));
+				} else {
+					addCommaSeparated(listExcludeLabels, argument.substr(16));
+				}
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--label-pattern=")) {
@@ -2346,8 +2631,35 @@ final class Parser {
 			if (StringTools.startsWith(argument, "--no-memories=")) {
 				useCommandFlag("--no-memories");
 				final value = booleanValue("--no-memories", argument.substr(14));
-				if (value != null)
+				if (value != null) {
 					exportNoMemories = value;
+					primeNoMemories = value;
+				}
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--max-memories=")) {
+				useCommandFlag("--max-memories");
+				readIntegerValue(PrimeMaxMemoriesFlag, "--max-memories", argument.substr(15));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--max-memory-chars=")) {
+				useCommandFlag("--max-memory-chars");
+				readIntegerValue(PrimeMaxMemoryCharsFlag, "--max-memory-chars", argument.substr(19));
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--path=")) {
+				useCommandFlag("--path");
+				rulesPath = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--threshold=")) {
+				useCommandFlag("--threshold");
+				flagUses.push({typed: "--threshold", argument: flagArgument, check: Float64Argument(argument.substr(12))});
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--group=")) {
+				useCommandFlag("--group");
+				addCommaSeparated(rulesGroup, argument.substr(8));
 				continue;
 			}
 			if (StringTools.startsWith(argument, "--input=")) {
@@ -2429,7 +2741,7 @@ final class Parser {
 					expectedValue = MemProfile;
 				case "--id":
 					useCommandFlag(argument);
-					expectedValue = IssueID;
+					expectedValue = reclaimCommand ? ReclaimId : IssueID;
 				case "--by-status" | "--by-priority" | "--by-type" | "--by-assignee" | "--by-label":
 					useCommandFlag(argument);
 					setCountGroupFlag(argument, true);
@@ -2445,6 +2757,8 @@ final class Parser {
 						listAll = true;
 					else if (argument == "-a" && commentsAddCommand)
 						expectedValue = CommentAuthor;
+					else if (reclaimCommand)
+						expectedValue = ReclaimAssignee(argument);
 					else
 						expectedValue = ListAssignee;
 				case "--type" | "-t":
@@ -2552,6 +2866,23 @@ final class Parser {
 					createDryRun = true;
 					importDryRun = true;
 					bootstrapDryRun = true;
+					rulesDryRun = true;
+					deleteDryRun = true;
+					epicDryRun = true;
+					renamePrefixDryRun = true;
+					duplicatesDryRun = true;
+				case "--repair":
+					useCommandFlag(argument);
+					renamePrefixRepair = true;
+				case "--auto-merge":
+					useCommandFlag(argument);
+					duplicatesAutoMerge = true;
+				case "--method":
+					useCommandFlag(argument);
+					expectedValue = FindDuplicatesMethod;
+				case "--model":
+					useCommandFlag(argument);
+					expectedValue = FindDuplicatesModel;
 				case "--force":
 					useCommandFlag(argument);
 					createForce = true;
@@ -2559,12 +2890,38 @@ final class Parser {
 					closeForce = true;
 					claimForce = true;
 					claimForceSet = true;
+					assignForce = true;
 					updateForce = true;
 					updateForceSet = true;
 					hooksInstallForce = true;
 					initForce = true;
 					backupRestoreForce = true;
 					resetForce = true;
+					deleteForce = true;
+				case "--any-replica":
+					useCommandFlag(argument);
+					reclaimAnyReplica = true;
+				case "--until":
+					useCommandFlag(argument);
+					expectedValue = DeferUntil;
+				case "--older-than":
+					useCommandFlag(argument);
+					expectedValue = ReclaimOlderThan;
+				case "--cascade":
+					useCommandFlag(argument);
+					deleteCascade = true;
+				case "--from-file":
+					useCommandFlag(argument);
+					expectedValue = DeleteFromFile;
+				case "--of":
+					useCommandFlag(argument);
+					expectedValue = DuplicateOf;
+				case "--with":
+					useCommandFlag(argument);
+					expectedValue = SupersedeWith;
+				case "--eligible-only":
+					useCommandFlag(argument);
+					epicEligibleOnly = true;
 				case "--shared":
 					useCommandFlag(argument);
 					hooksInstallShared = true;
@@ -2628,16 +2985,16 @@ final class Parser {
 					expectedValue = ListSpec;
 				case "--label":
 					useCommandFlag(argument);
-					expectedValue = ListLabelAlias;
+					expectedValue = reclaimCommand ? ReclaimLabel("--label") : ListLabelAlias;
 				case "-l":
 					useCommandFlag(argument);
-					expectedValue = ListLabel;
+					expectedValue = reclaimCommand ? ReclaimLabel("-l") : ListLabel;
 				case "--label-any":
 					useCommandFlag(argument);
-					expectedValue = ListLabelAny;
+					expectedValue = reclaimCommand ? ReclaimLabelAny : ListLabelAny;
 				case "--exclude-label":
 					useCommandFlag(argument);
-					expectedValue = ListExcludeLabel;
+					expectedValue = reclaimCommand ? ReclaimExcludeLabel : ListExcludeLabel;
 				case "--label-pattern":
 					useCommandFlag(argument);
 					expectedValue = ListLabelPattern;
@@ -2779,13 +3136,17 @@ final class Parser {
 					useCommandFlag(argument);
 					if (argument == "-r" && unclaimCommand)
 						expectedValue = UnclaimReason;
+					else if (argument == "-r" && promoteCommand)
+						expectedValue = PromoteReason;
+					else if (argument == "-r" && epicCloseEligibleCommand)
+						expectedValue = EpicReason;
 					else if (argument == "-r" && closeOrReopenCommand)
 						expectedValue = CloseReason;
 					else
 						listReverse = true;
 				case "--reason":
 					useCommandFlag(argument);
-					expectedValue = unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : CloseReason);
+					expectedValue = deferCommand ? DeferReason : (unclaimCommand ? UnclaimReason : (todoDoneCommand ? TodoReason : (promoteCommand ? PromoteReason : (epicCloseEligibleCommand ? EpicReason : CloseReason))));
 				case "--resolution":
 					useCommandFlag(argument);
 					expectedValue = CloseResolution;
@@ -2903,6 +3264,7 @@ final class Parser {
 					else {
 						orphansFix = true;
 						closeForce = true;
+						deleteForce = true;
 					}
 				case "--author":
 					useCommandFlag(argument);
@@ -3000,6 +3362,7 @@ final class Parser {
 				case "--no-memories":
 					useCommandFlag(argument);
 					exportNoMemories = true;
+					primeNoMemories = true;
 				case "--exclude-owner":
 					useCommandFlag(argument);
 					expectedValue = ExportExcludeOwner;
@@ -3018,6 +3381,40 @@ final class Parser {
 				case "--stealth":
 					useCommandFlag(argument);
 					initStealth = true;
+					primeStealth = true;
+				case "--full":
+					useCommandFlag(argument);
+					primeFull = true;
+				case "--mcp":
+					useCommandFlag(argument);
+					primeMcp = true;
+				case "--export":
+					useCommandFlag(argument);
+					primeExport = true;
+				case "--memories-only":
+					useCommandFlag(argument);
+					primeMemoriesOnly = true;
+				case "--hook-json":
+					useCommandFlag(argument);
+					primeHookJson = true;
+				case "--max-memories":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(PrimeMaxMemoriesFlag, argument);
+				case "--max-memory-chars":
+					useCommandFlag(argument);
+					expectedValue = IntegerValue(PrimeMaxMemoryCharsFlag, argument);
+				case "--path":
+					useCommandFlag(argument);
+					expectedValue = RulesPath;
+				case "--threshold":
+					useCommandFlag(argument);
+					expectedValue = RulesThreshold;
+				case "--group":
+					useCommandFlag(argument);
+					expectedValue = RulesGroup;
+				case "--auto":
+					useCommandFlag(argument);
+					rulesAuto = true;
 				case "--setup-exclude":
 					useCommandFlag(argument);
 					initSetupExclude = true;
@@ -3157,7 +3554,13 @@ final class Parser {
 		// pflag then parses the flags with those of the command found, and stops at the first problem.
 		function firstFlagFailure():Null<String> {
 			final command = positional.length > 0 ? positional[0] : "";
-			final flagPath = (command == "todo" && todoCommand) ? (todoSubcommand == "" ? ["todo"] : ["todo", todoSubcommand]) : positional;
+			final flagPath = if (command == "todo" && todoCommand) {
+				todoSubcommand == "" ? ["todo"] : ["todo", todoSubcommand];
+			} else if (command == "epic" && epicCommand) {
+				epicSubcommand == "" ? ["epic"] : ["epic", epicSubcommand];
+			} else {
+				positional;
+			};
 			final depTree = command == "dep" && positional.length > 1 && positional[1] == "tree";
 			for (use in flagUses)
 				switch use.check {
@@ -3179,6 +3582,14 @@ final class Parser {
 						final failure = applyIntegerValue(use.typed == "-d" && depTree ? MaxDepthFlag : flag, use.typed, raw, flagPath);
 						if (failure != null)
 							return failure;
+					case Float64Argument(raw):
+						switch PflagValue.parseFloat64(use.typed, raw) {
+							case Float64Rejected(message):
+								return message;
+							case Float64Accepted(value):
+								rulesThreshold = value;
+								findDuplicatesThreshold = value;
+						}
 				}
 			return null;
 		}
@@ -3199,7 +3610,7 @@ final class Parser {
 		// workspace's .beads/.env, which comes before any setting or variable is read below.
 		// `where`, `version`, `help`, `hooks` and the root skip upstream's store setup.
 		final skipsStore = positional.length == 0 || positional[0] == "where" || positional[0] == "version" || positional[0] == "help"
-			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap";
+			|| positional[0] == "hooks" || positional[0] == "init" || positional[0] == "bootstrap" || positional[0] == "prime" || positional[0] == "context";
 		final variableUse = skipsStore ? BeforeWorkspace : WithoutWorkspace;
 		final databaseVariable = environment.selectWorkspace({directory: directory, databasePath: databasePath}, variableUse);
 		// A path from BEADS_DB or BD_DB selects the workspace from here on, as if --db had named it.
@@ -3733,6 +4144,39 @@ final class Parser {
 					ifAssigneeSet: false,
 					reason: ""
 				},
+				assign: {
+					issueId: "",
+					assignee: "",
+					force: false
+				},
+				priority: {
+					issueId: "",
+					priorityRaw: ""
+				},
+				deferReq: {
+					issueIds: [],
+					until: "",
+					reason: "",
+					reasonSet: false
+				},
+				undefer: {
+					issueIds: []
+				},
+				reclaim: {
+					olderThanCanonical: ReclaimRules.DEFAULT_OLDER_THAN,
+					olderThanNegative: false,
+					ids: [],
+					idsSet: false,
+					assignees: [],
+					assigneesSet: false,
+					labels: [],
+					labelsSet: false,
+					labelsAny: [],
+					labelsAnySet: false,
+					excludeLabels: [],
+					excludeLabelsSet: false,
+					anyReplica: false
+				},
 				update: makeUpdateInvocation(),
 				exportReq: {
 					outputPath: "",
@@ -3819,7 +4263,63 @@ final class Parser {
 				},
 				backupPath: "",
 				backupRestoreForce: false,
-				resetForce: false
+				resetForce: false,
+				primeReq: {
+					full: false,
+					mcp: false,
+					stealth: false,
+					exportMode: false,
+					memoriesOnly: false,
+					noMemories: false,
+					hookJson: false,
+					maxMemories: 0,
+					maxMemoriesSet: false,
+					maxMemoryChars: 0,
+					maxMemoryCharsSet: false
+				},
+				rulesReq: {
+					path: ".claude/rules/",
+					threshold: 0.6,
+					group: [],
+					auto: false,
+					dryRun: false
+				},
+				deleteReq: {
+					issueIds: [],
+					fromFile: "",
+					force: false,
+					dryRun: false,
+					cascade: false
+				},
+				relationReq: {
+					sourceId: "",
+					targetId: "",
+					targetSet: false,
+					depType: "blocks",
+					depTypeSet: false
+				},
+				promoteReq: {
+					wispId: "",
+					reason: ""
+				},
+				epicReq: {
+					eligibleOnly: false,
+					dryRun: false,
+					reason: "All children completed"
+				},
+				rename: {oldId: "", newId: ""},
+				renamePrefix: {newPrefix: "", dryRun: false, repair: false},
+				duplicates: {autoMerge: false, dryRun: false},
+				findDuplicates: {
+					method: "mechanical",
+					threshold: 0.5,
+					status: "",
+					limit: 50,
+					model: "",
+					maxRows: IntAbsent,
+					maxRowsSource: "",
+					maxRowsWarning: ""
+				}
 			});
 		}
 		var helpCommand = false;
@@ -3994,7 +4494,7 @@ final class Parser {
 			return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
 		if (graphView && !showHelp && positional.length > 2)
 			return usageFailure('accepts between 0 and 1 arg(s), received ${positional.length - 1}');
-		if ((depTree || graphView) && !showHelp) {
+		if ((depTree || graphView || name == "find-duplicates" || name == "find-dups") && !showHelp) {
 			switch listMaxRows {
 				case IntPresent(_):
 				case IntAbsent:
@@ -4316,6 +4816,38 @@ final class Parser {
 					ifAssigneeSet: claimIfAssigneeSet,
 					reason: unclaimReason
 				},
+				assign: {
+					issueId: name == "assign" && positional.length > 1 ? positional[1] : "",
+					assignee: name == "assign" && positional.length > 2 ? positional[2] : "",
+					force: assignForce
+				},
+				priority: {
+					issueId: name == "priority" && positional.length > 1 ? positional[1] : "",
+					priorityRaw: name == "priority" && positional.length > 2 ? positional[2] : ""},
+				deferReq: {
+					issueIds: name == "defer" ? positional.slice(1) : [],
+					until: deferUntil,
+					reason: deferReason,
+					reasonSet: deferReasonSet
+				},
+				undefer: {
+					issueIds: name == "undefer" ? positional.slice(1) : []
+				},
+				reclaim: {
+					olderThanCanonical: reclaimOlderThanCanonical,
+					olderThanNegative: reclaimOlderThanNegative,
+					ids: reclaimIds,
+					idsSet: reclaimIdsSet,
+					assignees: reclaimAssignees,
+					assigneesSet: reclaimAssigneesSet,
+					labels: reclaimLabels,
+					labelsSet: reclaimLabelsSet,
+					labelsAny: reclaimLabelsAny,
+					labelsAnySet: reclaimLabelsAnySet,
+					excludeLabels: reclaimExcludeLabels,
+					excludeLabelsSet: reclaimExcludeLabelsSet,
+					anyReplica: reclaimAnyReplica
+				},
 				update: makeUpdateInvocation(),
 				exportReq: {
 					outputPath: exportOutput,
@@ -4409,7 +4941,76 @@ final class Parser {
 				&& positional.length > 2
 				&& (positional[1] == "init" || positional[1] == "add" || positional[1] == "restore") ? positional[2] : "",
 				backupRestoreForce: name == "backup" && positional.length > 1 && positional[1] == "restore" ? backupRestoreForce : false,
-				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false});
+				resetForce: name == "admin" && positional.length > 1 && positional[1] == "reset" ? resetForce : false,
+				primeReq: {
+					full: primeFull,
+					mcp: primeMcp,
+					stealth: primeStealth,
+					exportMode: primeExport,
+					memoriesOnly: primeMemoriesOnly,
+					noMemories: primeNoMemories,
+					hookJson: primeHookJson,
+					maxMemories: primeMaxMemories,
+					maxMemoriesSet: primeMaxMemoriesSet,
+					maxMemoryChars: primeMaxMemoryChars,
+					maxMemoryCharsSet: primeMaxMemoryCharsSet
+				},
+				rulesReq: {
+					path: rulesPath,
+					threshold: rulesThreshold,
+					group: rulesGroup,
+					auto: rulesAuto,
+					dryRun: rulesDryRun
+				},
+				deleteReq: {
+					issueIds: name == "delete" && positional.length > 1 ? positional.slice(1) : [],
+					fromFile: deleteFromFile,
+					force: deleteForce,
+					dryRun: deleteDryRun,
+					cascade: deleteCascade
+				},
+				relationReq: {
+					sourceId: (name == "duplicate" || name == "supersede" || name == "link") && positional.length > 1 ? positional[1] : "",
+					targetId: name == "link" ? (positional.length > 2 ? positional[2] : "") : relationTarget,
+					targetSet: name == "link" ? true : relationTargetSet,
+					depType: linkTypeSet ? typeFlag : "blocks",
+					depTypeSet: linkTypeSet
+				},
+				promoteReq: {
+					wispId: name == "promote" && positional.length > 1 ? positional[1] : "",
+					reason: promoteReason
+				},
+				epicReq: {
+					eligibleOnly: epicEligibleOnly,
+					dryRun: epicDryRun,
+					reason: epicReason
+				},
+				rename: {
+					oldId: name == "rename" && positional.length > 1 ? positional[1] : "",
+					newId: name == "rename" && positional.length > 2 ? positional[2] : ""},
+				renamePrefix: {
+					newPrefix: name == "rename-prefix" && positional.length > 1 ? positional[1] : "",
+					dryRun: renamePrefixDryRun,
+					repair: renamePrefixRepair
+				},
+				duplicates: {
+					autoMerge: duplicatesAutoMerge,
+					dryRun: duplicatesDryRun
+				},
+				findDuplicates: {
+					method: findDuplicatesMethod,
+					threshold: findDuplicatesThreshold,
+					status: listStatus,
+					limit: switch listLimit {
+						case IntAbsent: 50;
+						case IntPresent(value): value;
+					},
+					model: findDuplicatesModel,
+					maxRows: listMaxRows,
+					maxRowsSource: listMaxRowsSource,
+					maxRowsWarning: deferredMaxRowsWarning
+				}
+			});
 		}
 		if (name == "version")
 			return parsedCommand(Command.Version);
@@ -4712,6 +5313,67 @@ final class Parser {
 			return parsedCommand(Command.Init);
 		if (name == "bootstrap")
 			return parsedCommand(Command.Bootstrap);
+		if (name == "prime")
+			return parsedCommand(Command.Prime);
+		if (name == "context")
+			return parsedCommand(Command.Context);
+		if (name == "rules") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "audit":
+					return parsedCommand(Command.RulesAudit);
+				case "compact":
+					return parsedCommand(Command.RulesCompact);
+				case _:
+					return parsedCommand(Command.Rules);
+			}
+		}
+		if (name == "delete")
+			return parsedCommand(Command.Delete);
+		if (name == "duplicate") {
+			if (!showHelp && positional.length != 2)
+				return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 1}')),
+					Command.Duplicate);
+			return parsedCommand(Command.Duplicate);
+		}
+		if (name == "supersede") {
+			if (!showHelp && positional.length != 2)
+				return GroupUsageFailure(handleError(UsageInvalidArguments, CauseMessage('accepts 1 arg(s), received ${positional.length - 1}')),
+					Command.Supersede);
+			return parsedCommand(Command.Supersede);
+		}
+		if (name == "link") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Link);
+		}
+		if (name == "promote") {
+			if (!showHelp && positional.length != 2)
+				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Promote);
+		}
+		if (name == "epic") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			return switch subcommand {
+				case "status": parsedCommand(Command.EpicStatus);
+				case "close-eligible": parsedCommand(Command.EpicCloseEligible);
+				case _: parsedCommand(Command.Epic);
+			};
+		}
+		if (name == "rename") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Rename);
+		}
+		if (name == "rename-prefix") {
+			if (!showHelp && positional.length != 2)
+				return usageFailure('accepts 1 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.RenamePrefix);
+		}
+		if (name == "duplicates")
+			return parsedCommand(Command.Duplicates);
+		if (name == "find-duplicates" || name == "find-dups")
+			return parsedCommand(Command.FindDuplicates);
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -4720,6 +5382,31 @@ final class Parser {
 			if (!showHelp && claimIfAssigneeSet && claimIfAssignee == "")
 				return OutputFailure(argumentCheckOutput, handleErrorRespectJson(UsageInvalidFlagValue, CauseMessage(UNCLAIM_EMPTY_IF_ASSIGNEE)));
 			return parsedCommand(Command.Unclaim);
+		}
+		if (name == "assign") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Assign);
+		}
+		if (name == "priority") {
+			if (!showHelp && positional.length != 3)
+				return usageFailure('accepts 2 arg(s), received ${positional.length - 1}');
+			return parsedCommand(Command.Priority);
+		}
+		if (name == "defer") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Defer);
+		}
+		if (name == "undefer") {
+			if (!showHelp && positional.length < 2)
+				return usageFailure("requires at least 1 arg(s), only received 0");
+			return parsedCommand(Command.Undefer);
+		}
+		if (name == "reclaim") {
+			if (!showHelp && positional.length > 1)
+				return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command ${goQuote(positional[1])} for "bd reclaim"')));
+			return parsedCommand(Command.Reclaim);
 		}
 		// The hidden BeadsHX snapshot extension takes no argument (cobra.NoArgs).
 		if (name == "snapshot") {
@@ -4854,11 +5541,14 @@ final class Parser {
 		final command = path.length > 0 ? path[0] : "";
 		final subcommand = path.length > 1 ? path[1] : "";
 		final name:Null<String> = switch [flag, command] {
-			case [LimitFlag, "list" | "ready" | "search" | "query" | "stale"]: "-n, --limit";
+			case [
+				LimitFlag,
+				"list" | "ready" | "search" | "query" | "stale" | "find-duplicates" | "find-dups"
+			]: "-n, --limit";
 			// `bd history` declares --limit without the -n shorthand.
 			case [LimitFlag, "history"]: "--limit";
 			case [OffsetFlag, "list" | "ready" | "query"]: "--offset";
-			case [MaxRowsFlag, "list" | "ready"]: "--max-rows";
+			case [MaxRowsFlag, "list" | "ready" | "find-duplicates" | "find-dups"]: "--max-rows";
 			case [MaxRowsFlag, "graph"] if (subcommand != "check"): "--max-rows";
 			case [MaxRowsFlag, "dep"] if (subcommand == "tree"): "--max-rows";
 			case [PriorityFlag, "ready" | "count"]: "-p, --priority";
@@ -4869,6 +5559,8 @@ final class Parser {
 			case [MaxDepthFlag, "dep"] if (subcommand == "tree"): "-d, --max-depth";
 			case [EstimateFlag, "create" | "new" | "update"]: "-e, --estimate";
 			case [ServerPortFlag, "init"]: "--server-port";
+			case [PrimeMaxMemoriesFlag, "prime"]: "--max-memories";
+			case [PrimeMaxMemoryCharsFlag, "prime"]: "--max-memory-chars";
 			case _: null;
 		};
 		if (name == null || (!StringTools.startsWith(typed, "--") && !StringTools.startsWith(name, typed + ",")))
@@ -4895,7 +5587,7 @@ final class Parser {
 			case "--reverse" | "-r": "-r, --reverse";
 			case "--watch" | "-w": "-w, --watch";
 			case "--unassigned" | "-u": "-u, --unassigned";
-			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done")): "-f, --force";
+			case "--force" | "-f" if (path.length > 0 && (path[0] == "close" || path[0] == "done" || path[0] == "delete")): "-f, --force";
 			case "--fix" | "-f": "-f, --fix";
 			case "--verbose" if (path.length > 0 && path[0] == "export"): "--verbose";
 			case "--verbose" | "-v": "-v, --verbose";
@@ -5037,12 +5729,12 @@ final class Parser {
 
 	/** What a shorthand letter is on the ported commands; -a is query's bool --all and value elsewhere, -f is comments add/create --file and orphans/close bool, -r is close/reopen/unclaim --reason and bool elsewhere, -m is create/close/update --message, -e is create/update --estimate, -o is export --output, -i is import --input, -v is unknown on export (shadowed by local --verbose). */
 	static function shorthandKind(letter:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool, closeCommand:Bool,
-			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):ShorthandKind {
+			unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool, reasonShorthandValue:Bool):ShorthandKind {
 		return switch letter {
 			case "a": queryCommand ? BooleanShorthand : ValueShorthand;
 			case "f": (commentsAddCommand || createCommand) ? ValueShorthand : BooleanShorthand;
 			case "e": (createCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
-			case "r": (closeOrReopenCommand || unclaimCommand) ? ValueShorthand : BooleanShorthand;
+			case "r": (closeOrReopenCommand || unclaimCommand || reasonShorthandValue) ? ValueShorthand : BooleanShorthand;
 			case "m": (createCommand || closeCommand || updateCommand) ? ValueShorthand : UnknownShorthand;
 			case "o": exportCommand ? ValueShorthand : UnknownShorthand;
 			case "i": importCommand ? ValueShorthand : UnknownShorthand;
@@ -5066,7 +5758,8 @@ final class Parser {
 		ported command has, where pflag stops with an error.
 	**/
 	static function expandShorthands(argument:String, queryCommand:Bool, commentsAddCommand:Bool, createCommand:Bool, closeOrReopenCommand:Bool,
-			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool):Array<ArgumentToken> {
+			closeCommand:Bool, unclaimCommand:Bool, updateCommand:Bool, exportCommand:Bool, importCommand:Bool, bootstrapCommand:Bool,
+			reasonShorthandValue:Bool):Array<ArgumentToken> {
 		final tokens = new Array<ArgumentToken>();
 		var rest = argument.substr(1);
 		while (rest.length > 0) {
@@ -5075,7 +5768,7 @@ final class Parser {
 			// pflag's '-f=value' form needs a value after the "=".
 			final valueAfterEquals = rest.length > 2 && rest.charAt(1) == "=";
 			switch shorthandKind(rest.charAt(0), queryCommand, commentsAddCommand, createCommand, closeOrReopenCommand, closeCommand, unclaimCommand,
-				updateCommand, exportCommand, importCommand, bootstrapCommand) {
+				updateCommand, exportCommand, importCommand, bootstrapCommand, reasonShorthandValue) {
 				case UnknownShorthand:
 					tokens.push({text: flag, flagArgument: flagArgument, grouped: true});
 					return tokens;
@@ -5144,22 +5837,44 @@ final class Parser {
 			// -d is --description in `create`/`update`/`todo add`, --days in `stale`, and --max-depth in `dep tree`.
 			case "-d": name != "stale" && !depTree && !isCreate && name != "update" && !(name == "todo" && subcommand == "add");
 			case "--details" | "--fix": name != "orphans";
-			case "-f": name != "orphans" && !(name == "comments" && subcommand == "add") && !isCreate && name != "close" && name != "done";
-			case "--force":
-				!isCreate
+			case "-f":
+				name != "orphans"
+				&& !(name == "comments" && subcommand == "add")
+				&& !isCreate
 				&& name != "close"
 				&& name != "done"
+				&& name != "delete";
+			case "--force":
+				!isCreate
+				&& name != "assign"
+				&& name != "close"
+				&& name != "done"
+				&& name != "delete"
 				&& name != "unclaim"
 				&& name != "update"
 				&& !hooksInstall
 				&& name != "init"
 				&& !(name == "backup" && subcommand == "restore")
 				&& !(name == "admin" && subcommand == "reset");
+			case "--cascade" | "--from-file": name != "delete";
+			case "--of": name != "duplicate";
+			case "--with": name != "supersede";
+			case "--eligible-only": !(name == "epic" && subcommand == "status");
 			case "--shared" | "--chain" | "--beads": !hooksInstall;
 			case "--message" | "-m": !isCreate && name != "close" && name != "done" && name != "update";
 			case "--resolution" | "--comment" | "--reason-file" | "--continue" | "--no-auto" | "--suggest-next" | "--claim-next": name != "close" && name != "done";
 			case "--session": name != "close" && name != "done" && name != "update";
-			case "--reason": name != "close" && name != "done" && name != "reopen" && name != "unclaim" && !(name == "todo" && subcommand == "done");
+			case "--reason":
+				name != "close"
+				&& name != "done"
+				&& name != "reopen"
+				&& name != "unclaim"
+				&& name != "defer"
+				&& name != "promote"
+				&& !(name == "todo" && subcommand == "done")
+				&& !(name == "epic" && subcommand == "close-eligible");
+			case "--until": name != "defer";
+			case "--older-than" | "--any-replica": name != "reclaim";
 			case "--file": !depAdd && !(name == "comments" && subcommand == "add") && !isCreate && name != "note";
 			case "--author": !(name == "comments" && subcommand == "add");
 			case "--stdin": !isCreate && name != "update" && name != "note";
@@ -5169,7 +5884,18 @@ final class Parser {
 			case "--acceptance-criteria" | "--add-label" | "--remove-label" | "--set-labels" | "--await-id" | "--persistent" | "--history" |
 				"--set-metadata" | "--unset-metadata": name != "update";
 			case "--labels": !isCreate && name != "q";
-			case "--dry-run": !isCreate && name != "import" && name != "bootstrap";
+			case "--dry-run":
+				!isCreate
+				&& name != "import"
+				&& name != "bootstrap"
+				&& name != "delete"
+				&& name != "rename-prefix"
+				&& name != "duplicates"
+				&& !(name == "rules" && subcommand == "compact")
+				&& !(name == "epic" && subcommand == "close-eligible");
+			case "--repair": name != "rename-prefix";
+			case "--auto-merge": name != "duplicates";
+			case "--method" | "--model": name != "find-duplicates" && name != "find-dups";
 			case "--graph" | "--skills" | "--context" | "--waits-for" | "--waits-for-gate" | "--repo" | "--storage-class" | "--event-category" |
 				"--event-actor" | "--event-target" | "--event-payload" | "--silent" | "--validate" | "--no-inherit-labels": !isCreate;
 			case "--sections": name != "types";
@@ -5185,7 +5911,7 @@ final class Parser {
 			case "--open" | "--dot" | "--html" | "--compact" | "--box": !graphView;
 			// --local-time belongs to the listing alone, not to its `list` or `add` subcommands.
 			case "--local-time": name != "comments" || subcommand == "list" || subcommand == "add";
-			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && !isCreate;
+			case "--id": name != "show" && name != "view" && name != "list" && name != "count" && name != "reclaim" && !isCreate;
 			case "--no-blocked" | "--assigned" | "--no-activity": name != "status" && name != "stats";
 			// The root's own --version, which its commands do not inherit.
 			case "--version" | "-V": name != "";
@@ -5197,20 +5923,25 @@ final class Parser {
 			case "--if-status": name != "update";
 			case "-r" if (name == "unclaim"): false;
 			case "--claim": name != "ready" && name != "update";
-			case "--output" | "-o" | "--scrub" | "--include-memories" | "--no-memories" | "--exclude-owner": name != "export";
+			case "--output" | "-o" | "--scrub" | "--include-memories" | "--exclude-owner": name != "export";
+			case "--no-memories": name != "export" && name != "prime";
 			case "--input" | "-i" | "--dedup" | "--allow-stale": name != "import";
 			case "--non-interactive": name != "init" && name != "bootstrap";
 			case "--yes" | "-y": name != "bootstrap";
-			case "--prefix" | "--stealth" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" |
-				"--agents-file" | "--role" | "--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" |
-				"--contributor" | "--team" | "--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" |
-				"--server-tls" | "--shared-server" | "--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" |
-				"--mysql-url" | "--mysql-database" | "--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" |
-				"--proxied-server-root-path" | "--proxied-server-port" | "--proxied-server-idle-timeout" | "--proxied-server-external-host" |
-				"--proxied-server-external-port" | "--proxied-server-external-socket-path" | "--proxied-server-external-user" |
-				"--proxied-server-external-tls" | "--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" |
-				"--proxied-server-external-tls-key-path" | "--proxied-server-external-tls-server-name" | "--proxied-server-external-tls-skip-verify" |
-				"--proxied-server-external-keep-alive":
+			case "--stealth": name != "init" && name != "prime";
+			case "--full" | "--mcp" | "--export" | "--memories-only" | "--hook-json" | "--max-memories" | "--max-memory-chars": name != "prime";
+			case "--path": !(name == "rules" && (subcommand == "audit" || subcommand == "compact"));
+			case "--threshold": !(name == "rules" && subcommand == "audit") && name != "find-duplicates" && name != "find-dups";
+			case "--group" | "--auto": !(name == "rules" && subcommand == "compact");
+			case "--prefix" | "--setup-exclude" | "--skip-hooks" | "--skip-agents" | "--agents-template" | "--agents-profile" | "--agents-file" | "--role" |
+				"--from-jsonl" | "--backend" | "--init-if-missing" | "--reinit-local" | "--discard-remote" | "--destroy-token" | "--contributor" | "--team" |
+				"--remote" | "--server" | "--server-host" | "--server-port" | "--server-socket" | "--server-user" | "--server-tls" | "--shared-server" |
+				"--external" | "--debug" | "--proxied-server" | "--team-server" | "--pg-url" | "--pg-schema" | "--mysql-url" | "--mysql-database" |
+				"--sqlite-path" | "--proxied-server-config-path" | "--proxied-server-log-path" | "--proxied-server-root-path" | "--proxied-server-port" |
+				"--proxied-server-idle-timeout" | "--proxied-server-external-host" | "--proxied-server-external-port" |
+				"--proxied-server-external-socket-path" | "--proxied-server-external-user" | "--proxied-server-external-tls" |
+				"--proxied-server-external-tls-ca-cert-path" | "--proxied-server-external-tls-cert-path" | "--proxied-server-external-tls-key-path" |
+				"--proxied-server-external-tls-server-name" | "--proxied-server-external-tls-skip-verify" | "--proxied-server-external-keep-alive":
 				name != "init";
 			// The other flags are list's, which some commands share, and ready's own flags.
 			case _ if (name == "list"): isReadyOnlyFlag(typed);
@@ -5224,20 +5955,36 @@ final class Parser {
 				&& !(name == "stale" && isStaleFilterFlag(typed))
 				&& !(name == "orphans" && isOrphansFilterFlag(typed))
 				&& !(isCreate && isCreateSharedFlag(typed))
-				&& !((depList || depAdd) && (typed == "--type" || typed == "-t"))
+				&& !((depList || depAdd || name == "link") && (typed == "--type" || typed == "-t"))
 				&& !(depTree && isDepTreeFilterFlag(typed))
 				&& !(graphView && (typed == "--all" || typed == "--max-rows"))
 				&& !(name == "blocked" && typed == "--parent")
 				&& !(name == "history" && typed == "--limit")
 				&& !(name == "comments" && subcommand == "add" && typed == "-a")
-				&& !((name == "close" || name == "done" || name == "reopen") && typed == "-r")
+				&& !((name == "close"
+					|| name == "done"
+					|| name == "reopen"
+					|| name == "promote"
+					|| (name == "epic" && subcommand == "close-eligible"))
+					&& typed == "-r")
 				&& !(name == "update" && isUpdateFlag(typed))
 				&& !(name == "events" && typed == "--limit" && (subcommand == "tail" || subcommand == "export"))
 				&& !(name == "export" && (typed == "--all" || typed == "--include-infra"))
 				&& !(name == "q" && isQuickFlag(typed))
 				&& !(name == "todo" && subcommand == "add" && (typed == "--priority" || typed == "-p"))
 				&& !(name == "todo" && subcommand == "list" && typed == "--all")
-				&& !(name == "init" && typed == "-p");
+				&& !(name == "init" && typed == "-p")
+				&& !(name == "reclaim" && isReclaimScopeFlag(typed))
+				&& !((name == "find-duplicates" || name == "find-dups")
+					&& (typed == "--status" || typed == "-s" || typed == "--limit" || typed == "-n" || typed == "--max-rows"));
+		};
+	}
+
+	/** Reports whether `flag` is one of `bd reclaim`'s shared list scope flags. */
+	static function isReclaimScopeFlag(flag:String):Bool {
+		return switch flag {
+			case "--assignee" | "-a" | "--label" | "-l" | "--label-any" | "--exclude-label": true;
+			case _: false;
 		};
 	}
 
