@@ -85,6 +85,7 @@ typedef ProxiedForceStopResult = {
 	must verify both executable identity (`bd` or `dolt`) and workspace scope
 	before signaling an unverifiable/legacy PID record.
 **/
+@:goNative
 final class ProxiedControlClient {
 	/** Lock file held by the `db-proxy` process (`proxy.LockFileName`). */
 	public static inline final LOCK_FILE_NAME = "proxy.lock";

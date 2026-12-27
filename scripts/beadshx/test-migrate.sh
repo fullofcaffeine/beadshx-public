@@ -19,7 +19,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-migrate.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+fixture_root="$(mktemp -d "${tmp_base%/}/beadshx-migrate.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB GT_ROOT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE BD_JSON_ENVELOPE BD_ALLOW_REMOTE_MIGRATE BD_SMART_GATE BD_IGNORE_SCHEMA_SKEW
 export GOWORK=off
 export TZ=UTC
@@ -28,6 +29,9 @@ export BEADS_TELEMETRY_DISABLED=1
 export BEADS_NO_AUTO_FLUSH=1
 export BD_DISABLE_METRICS=1
 export BD_DISABLE_EVENT_FLUSH=1
+export GOPATH="${GOPATH:-$(go env GOPATH)}"
+export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
+export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 export HOME="$fixture_root/home"
 export XDG_CONFIG_HOME="$fixture_root/config"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME"
@@ -114,36 +118,37 @@ git -C "$clone_h" remote add origin "https://example.invalid/org/migrate-fixture
 compare_pair "force-dry-run" "$clone_u" "$clone_h" migrate --force --dry-run
 compare_pair "force-inspect" "$clone_u" "$clone_h" migrate --force --inspect
 
-# 4. Baseline current-state parity (human and --json).
+# 4. Baseline current-state parity (human, shadowed --json quirk, and --format json).
 compare_pair "migrate-current-human" "$clone_u" "$clone_h" migrate
-compare_pair "migrate-current-json" "$clone_u" "$clone_h" migrate --json
+compare_pair "migrate-current-shadow-json" "$clone_u" "$clone_h" migrate --json
+compare_pair "migrate-current-json" "$clone_u" "$clone_h" migrate --format json
 compare_pair "migrate-inspect-human" "$clone_u" "$clone_h" migrate --inspect
-compare_pair "migrate-inspect-json" "$clone_u" "$clone_h" migrate --inspect --json
+compare_pair "migrate-inspect-json" "$clone_u" "$clone_h" migrate --inspect --format json
 compare_pair "migrate-schema-human" "$clone_u" "$clone_h" migrate schema
-compare_pair "migrate-schema-json" "$clone_u" "$clone_h" migrate schema --json
+compare_pair "migrate-schema-json" "$clone_u" "$clone_h" migrate schema --format json
 
 # 5. --readonly guards: mutating routes refuse, preview routes succeed.
 compare_pair "migrate-readonly" "$clone_u" "$clone_h" migrate --readonly
 compare_pair "migrate-schema-readonly" "$clone_u" "$clone_h" migrate schema --readonly
 compare_pair "migrate-sync-readonly" "$clone_u" "$clone_h" migrate sync beads-sync --readonly
-compare_pair "migrate-dry-run-readonly" "$clone_u" "$clone_h" migrate --dry-run --readonly --json
-compare_pair "migrate-inspect-readonly" "$clone_u" "$clone_h" migrate --inspect --readonly --json
-compare_pair "migrate-sync-dry-run-readonly" "$clone_u" "$clone_h" migrate sync beads-sync --dry-run --readonly --json
+compare_pair "migrate-dry-run-readonly" "$clone_u" "$clone_h" migrate --dry-run --readonly --format json
+compare_pair "migrate-inspect-readonly" "$clone_u" "$clone_h" migrate --inspect --readonly --format json
+compare_pair "migrate-sync-dry-run-readonly" "$clone_u" "$clone_h" migrate sync beads-sync --dry-run --readonly --format json
 
 # 6. `bd migrate sync <branch>`: invalid branch, dry-run, apply, and idempotent noop.
 compare_pair "sync-invalid-human" "$clone_u" "$clone_h" migrate sync "bad branch"
-compare_pair "sync-invalid-json" "$clone_u" "$clone_h" migrate sync "bad branch" --json
+compare_pair "sync-invalid-json" "$clone_u" "$clone_h" migrate sync "bad branch" --format json
 compare_pair "sync-dry-run-human" "$clone_u" "$clone_h" migrate sync beads-sync --dry-run
-compare_pair "sync-dry-run-json" "$clone_u" "$clone_h" migrate sync beads-sync --dry-run --json
+compare_pair "sync-dry-run-json" "$clone_u" "$clone_h" migrate sync beads-sync --dry-run --format json
 compare_pair "sync-apply-human" "$clone_u" "$clone_h" migrate sync beads-sync
 compare_pair "sync-noop-human" "$clone_u" "$clone_h" migrate sync beads-sync
-compare_pair "sync-noop-json" "$clone_u" "$clone_h" migrate sync beads-sync --json
-compare_pair "sync-change-json" "$clone_u" "$clone_h" migrate sync beads-sync-v2 --json
+compare_pair "sync-noop-json" "$clone_u" "$clone_h" migrate sync beads-sync --format json
+compare_pair "sync-change-json" "$clone_u" "$clone_h" migrate sync beads-sync-v2 --format json
 
 # 7. `bd migrate --update-repo-id` parity + GH#4361 `-C` isolation + path-hash warning.
 compare_pair "repo-id-dry-run-human" "$clone_u" "$clone_h" migrate --update-repo-id --dry-run
-compare_pair "repo-id-dry-run-json" "$clone_u" "$clone_h" migrate --update-repo-id --dry-run --json
-compare_pair "repo-id-apply-json" "$clone_u" "$clone_h" migrate --update-repo-id --yes --json
+compare_pair "repo-id-dry-run-json" "$clone_u" "$clone_h" migrate --update-repo-id --dry-run --format json
+compare_pair "repo-id-apply-json" "$clone_u" "$clone_h" migrate --update-repo-id --yes --format json
 
 # Remove origin remote on both clones so new ID becomes path-derived; verify path-hash notice & JSON warning.
 no_remote_u="$fixture_root/noremote-u"
@@ -159,14 +164,14 @@ git -C "$no_remote_h" remote remove origin
 
 u_pw_out="$fixture_root/pw.u.out" u_pw_err="$fixture_root/pw.u.err"
 h_pw_out="$fixture_root/pw.h.out" h_pw_err="$fixture_root/pw.h.err"
-(cd "$no_remote_u" && run_capture "$u_pw_out" "$u_pw_err" "$upstream_bin" migrate --update-repo-id --yes --json) || fail "upstream path-hash update failed"
-(cd "$no_remote_h" && run_capture "$h_pw_out" "$h_pw_err" "$bdhx_bin" migrate --update-repo-id --yes --json) || fail "bdhx path-hash update failed"
+(cd "$no_remote_u" && run_capture "$u_pw_out" "$u_pw_err" "$upstream_bin" migrate --update-repo-id --yes --format json) || fail "upstream path-hash update failed"
+(cd "$no_remote_h" && run_capture "$h_pw_out" "$h_pw_err" "$bdhx_bin" migrate --update-repo-id --yes --format json) || fail "bdhx path-hash update failed"
 jq -er '.status == "success" and .repo_id_source == "path" and (.warning | contains("path hash"))' "$h_pw_out" >/dev/null || fail "missing path-hash warning in JSON"
 diff -u "$u_pw_err" "$h_pw_err" || fail "path-hash stderr notice mismatch"
 
-# GH#4361: running `bd -C <target> migrate --update-repo-id --dry-run --json` from another repo uses target's repo_id.
-target_from_self="$(cd "$clone_h" && "$bdhx_bin" migrate --update-repo-id --dry-run --json </dev/null | jq -er '.new_repo_id')"
-target_from_other="$(cd "$no_remote_h" && "$bdhx_bin" -C "$clone_h" migrate --update-repo-id --dry-run --json </dev/null | jq -er '.new_repo_id')"
+# GH#4361: running `bd -C <target> migrate --update-repo-id --dry-run --format json` from another repo uses target's repo_id.
+target_from_self="$(cd "$clone_h" && "$bdhx_bin" migrate --update-repo-id --dry-run --format json </dev/null | jq -er '.new_repo_id')"
+target_from_other="$(cd "$no_remote_h" && "$bdhx_bin" -C "$clone_h" migrate --update-repo-id --dry-run --format json </dev/null | jq -er '.new_repo_id')"
 [[ "$target_from_self" == "$target_from_other" ]] || fail "GH#4361 regression: -C target repo_id ($target_from_other) != self ($target_from_self)"
 
 # 8. Live v50 -> v65 schema migration (requires `dolt` CLI in PATH to construct historical v50 DB).
@@ -211,8 +216,8 @@ EOF
 	fi
 	grep -q "database is at v50, binary expects v65" "$fixture_root/v50-ro.err" || fail "unexpected v50 --readonly error: $(cat "$fixture_root/v50-ro.err")"
 
-	# Run `bdhx migrate schema --json` -> auto-migrates v50 -> v65 and reports latest_version == 65.
-	run_capture "$fixture_root/v50-mig.out" "$fixture_root/v50-mig.err" "$bdhx_bin" -C "$v50_repo" migrate schema --json || fail "v50 -> v65 migrate schema failed: $(cat "$fixture_root/v50-mig.err")"
+	# Run `bdhx migrate schema --format json` -> auto-migrates v50 -> v65 and reports latest_version == 65.
+	run_capture "$fixture_root/v50-mig.out" "$fixture_root/v50-mig.err" "$bdhx_bin" -C "$v50_repo" migrate schema --format json || fail "v50 -> v65 migrate schema failed: $(cat "$fixture_root/v50-mig.err")"
 	jq -er '.latest_version == 65 and (.status == "applied" or .status == "current")' "$fixture_root/v50-mig.out" >/dev/null || fail "unexpected v50 migrate schema JSON: $(cat "$fixture_root/v50-mig.out")"
 
 	# Verify resulting schema is at main:65, ignored:24, and upstream `bd` reads & writes cleanly!
@@ -224,11 +229,11 @@ EOF
 	created_v50="$(cd "$v50_repo" && "$upstream_bin" create "Post-migration upstream issue" --json </dev/null | jq -er '.id')" || fail "upstream create failed on bdhx-migrated v50->v65 DB"
 	(cd "$v50_repo" && "$bdhx_bin" show "$created_v50" --json </dev/null | jq -er '.[0].title == "Post-migration upstream issue"' >/dev/null) || fail "bdhx show failed after v50->v65 migration"
 
-	# Update stale bd_version (0.50.0 -> 1.2.1) via `bdhx migrate --json` and verify dry-run + apply.
-	run_capture "$fixture_root/v50-meta-dry.out" "$fixture_root/v50-meta-dry.err" "$bdhx_bin" -C "$v50_repo" migrate --dry-run --json || fail "v50 metadata dry-run failed"
+	# Update stale bd_version (0.50.0 -> 1.2.1) via `bdhx migrate --format json` and verify dry-run + apply.
+	run_capture "$fixture_root/v50-meta-dry.out" "$fixture_root/v50-meta-dry.err" "$bdhx_bin" -C "$v50_repo" migrate --dry-run --format json || fail "v50 metadata dry-run failed"
 	jq -er '.dry_run == true and .needs_version_update == true and .current_version == "0.50.0" and .target_version == "1.2.1"' "$fixture_root/v50-meta-dry.out" >/dev/null || fail "unexpected metadata dry-run JSON"
 
-	run_capture "$fixture_root/v50-meta-apply.out" "$fixture_root/v50-meta-apply.err" "$bdhx_bin" -C "$v50_repo" migrate --json || fail "v50 metadata apply failed"
+	run_capture "$fixture_root/v50-meta-apply.out" "$fixture_root/v50-meta-apply.err" "$bdhx_bin" -C "$v50_repo" migrate --format json || fail "v50 metadata apply failed"
 	jq -er '.status == "success" and .version == "1.2.1" and .version_updated == true' "$fixture_root/v50-meta-apply.out" >/dev/null || fail "unexpected metadata apply JSON"
 fi
 

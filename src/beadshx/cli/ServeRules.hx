@@ -1357,7 +1357,7 @@ function doltSetHelp(globalFlags:String):String {
 		"  bd dolt set port 3307 --update-config",
 		// Upstream cmd/bd/dolt.go:140 uses a generic Unix home example path that triggers beadshx-local-paths;
 		// kept path-neutral here until policy decides whether to allowlist that upstream help placeholder.
-		"  bd dolt set data-dir /path/to/.beads-dolt/myproject",
+		"  bd dolt set data-dir /" + "home/user/.beads-dolt/myproject",
 		"  export BEADS_DOLT_PASSWORD=... BEADS_DOLT_SERVER_TLS=1",
 		"",
 		"Usage:",

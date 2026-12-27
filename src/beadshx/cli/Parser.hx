@@ -4224,12 +4224,15 @@ final class Parser {
 				&& !(positional.length > 0
 					&& (positional[0] == "list" || (positional[0] == "dep" && positional.length > 1 && positional[1] == "tree")));
 		}
-		// Whether a --json is the root's: `admin compact` registers a local `--json` flag
-		// (`cmd/bd/compact.go:953`) that shadows root's flag, so upstream's pre-run
-		// (`cmd/bd/main.go:974`) sees `!Root().PersistentFlags().Changed("json")` and falls back
-		// to config `json` unless `--format json` was given.
+		// Whether a --json is the root's: `admin compact` (`cmd/bd/compact.go:953`) and `migrate`
+		// commands (`cmd/bd/migrate.go:843-858`) register a local `--json` flag that shadows root's
+		// flag, so upstream's pre-run (`cmd/bd/main.go:974`) sees
+		// `!Root().PersistentFlags().Changed("json")` and falls back to config `json` unless
+		// `--format json` was given.
 		function rootJsonSet():Bool {
-			return jsonFlagSet && !(positional.length > 1 && positional[0] == "admin" && positional[1] == "compact");
+			final shadowedLocalJson = positional.length > 0
+				&& (positional[0] == "migrate" || (positional.length > 1 && positional[0] == "admin" && positional[1] == "compact"));
+			return jsonFlagSet && !shadowedLocalJson;
 		}
 		// Upstream's JSON switch, decided once the first parsed command or command check needs it.
 		// --version prints text before anything reads the switch, and --format json always selects
