@@ -8,6 +8,7 @@ import beadshx.nativeextern.exec.ExecPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.net.NetPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.remote.DoltRemoteRules;
 import beadshx.remote.DoltRemoteRules.RemoteEntry;
@@ -19,6 +20,7 @@ import beadshx.remote.SyncLoopRules.SyncState;
 import beadshx.store.AtomicFileWriter.AtomicWriteOutcome;
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.workspace.BeadsDirSearch;
+import haxe.Int64;
 
 /**
 	Metadata values resolved for `bd dolt show` and `bd dolt status` without
@@ -330,15 +332,34 @@ final class DoltRemoteRuntime {
 		return FilepathPkg.join(base, child);
 	}
 
+	static inline final MAX_SYNC_STATE_BYTES = 1024 * 1024;
+
+	static function isSymlinkPath(path:String):Bool {
+		final st = OsPkg.lstat(FilepathPkg.clean(path));
+		if (st.value2 != null)
+			return !OsPkg.isNotExist(st.value2);
+		return st.value1 != null && st.value1.mode().isSymlink();
+	}
+
 	/**
-		Reads `<beadsDir>/sync-state.json`, degrading missing or corrupt files to
-		an empty `SyncState` so the cross-tick detector never fails a sync
-		(`loadSyncState`, `cmd/bd/sync.go:1170-1180`).
+		Reads `<beadsDir>/sync-state.json`, degrading missing, symlinked,
+		non-regular, oversized, or corrupt files to an empty `SyncState` so the
+		cross-tick detector never fails a sync (`loadSyncState`,
+		`cmd/bd/sync.go:1170-1180`).
 	**/
 	public static function loadSyncState(beadsDir:String):SyncState {
-		if (beadsDir == "")
+		if (beadsDir == "" || isSymlinkPath(beadsDir))
 			return SyncLoopRules.emptySyncState();
 		final statePath = FilepathPkg.join(beadsDir, SyncLoopRules.SYNC_STATE_FILE);
+		final lstat = OsPkg.lstat(statePath);
+		if (lstat.value2 != null || lstat.value1 == null)
+			return SyncLoopRules.emptySyncState();
+		final mode = lstat.value1.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return SyncLoopRules.emptySyncState();
+		final size = Int64.parseString(StrconvPkg.formatInt(lstat.value1.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(MAX_SYNC_STATE_BYTES)) > 0)
+			return SyncLoopRules.emptySyncState();
 		final read = OsPkg.readFile(statePath);
 		if (read.value2 != null)
 			return SyncLoopRules.emptySyncState();
@@ -350,11 +371,14 @@ final class DoltRemoteRuntime {
 		Atomically persists `<beadsDir>/sync-state.json` (mode `0600`) when armed,
 		or removes the scratch file when cleared (`saveSyncState`,
 		`cmd/bd/sync.go:1182-1200`). Best-effort: I/O failures never fail a sync.
+		Refuses symbolic links.
 	**/
 	public static function saveSyncState(beadsDir:String, state:Null<SyncState>):Void {
-		if (beadsDir == "")
+		if (beadsDir == "" || isSymlinkPath(beadsDir))
 			return;
 		final statePath = FilepathPkg.join(beadsDir, SyncLoopRules.SYNC_STATE_FILE);
+		if (isSymlinkPath(statePath))
+			return;
 		if (state == null || state.dirtyGraphFingerprint == "") {
 			OsPkg.remove(statePath);
 			return;
@@ -417,13 +441,26 @@ final class DoltRemoteRuntime {
 		(`clearDoltFileStore`, `cmd/bd/dolt_remote_reset_data.go:175-186`).
 	**/
 	public static function clearDoltFileStore(dir:String):StoreResult<Bool> {
+		final dirLstat = OsPkg.lstat(FilepathPkg.clean(dir));
+		if (dirLstat.value2 != null)
+			return Failure('reading remote store ${dir}: ${dirLstat.value2.text()}');
+		if (dirLstat.value1 == null || dirLstat.value1.mode().isSymlink() || !dirLstat.value1.isDir())
+			return Failure('refusing to clear non-directory or symlinked remote store ${dir}');
 		final read = OsPkg.readDir(dir);
 		if (read.value2 != null)
 			return Failure('reading remote store ${dir}: ${read.value2.text()}');
 		final entries = read.value1;
 		for (i in 0...entries.length) {
 			final entryPath = FilepathPkg.join(dir, entries[i].name());
-			final remErr = OsPkg.removeAll(entryPath);
+			final entryLstat = OsPkg.lstat(entryPath);
+			final remErr = if (entryLstat.value2 == null
+				&& entryLstat.value1 != null
+				&& !entryLstat.value1.mode().isSymlink()
+				&& entryLstat.value1.isDir()) {
+				OsPkg.removeAll(entryPath);
+			} else {
+				OsPkg.remove(entryPath);
+			};
 			if (remErr != null)
 				return Failure('clearing remote store ${dir}: ${remErr.text()}');
 		}

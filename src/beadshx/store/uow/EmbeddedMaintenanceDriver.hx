@@ -264,7 +264,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 					hash: SqlIssueRow.value(hash),
 					author: SqlIssueRow.value(author),
 					email: SqlIssueRow.value(email),
-					dateMs: date.valid ? MaintenanceRuntime.timeToUnixMs(date.time) : Int64.ofInt(0),
+					dateMs: date.valid ? MaintenanceRuntime.timeToUnixMs(date.time.utc()) : Int64.ofInt(0),
 					message: SqlIssueRow.value(message)
 				});
 			}
@@ -698,7 +698,7 @@ final class EmbeddedMaintenanceDriver implements MaintenanceStorePort {
 				status: SqlIssueRow.value(status),
 				pinned: SqlIssueRow.nativeFlag(pinned),
 				hasClosedAt: hasClosed,
-				closedAtMs: hasClosed ? MaintenanceRuntime.timeToUnixMs(closedAt.time) : Int64.ofInt(0),
+				closedAtMs: hasClosed ? MaintenanceRuntime.timeToUnixMs(closedAt.time.utc()) : Int64.ofInt(0),
 				priority: priority.valid ? Int64.toInt(nativeInt64ToHaxe(priority.value)) : 0,
 				createdAtMs: parseCreatedAtMs(createdAt)
 			});

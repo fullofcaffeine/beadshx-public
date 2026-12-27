@@ -5,12 +5,14 @@ import beadshx.config.LayeredConfig;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.filepath.FilepathPkg;
 import beadshx.nativeextern.os.OsPkg;
+import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.time.ParseTimeResult;
 import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.AtomicFileWriter;
 import beadshx.store.BackupFiles;
 import beadshx.store.DoltRemoteStoreAccess;
 import beadshx.store.StoreResult;
+import haxe.Int64;
 
 /**
 	Post-run automatic Dolt remote push pipeline (`maybeAutoPush`,
@@ -159,8 +161,29 @@ final class AutoPushRunner {
 		@param beadsDir Active `.beads` directory path.
 		@return Parsed state, `null` when absent, or an I/O / JSON error.
 	**/
+	/** Upper bound for `.beads/push-state.json` reads (1 MiB). */
+	static inline final MAX_PUSH_STATE_BYTES = 1024 * 1024;
+
 	public static function loadPushState(beadsDir:String):StoreResult<Null<PushStateRecord>> {
+		final dirRefusal = InitRunner.refuseSymlink(beadsDir);
+		if (dirRefusal != null)
+			return Failure(dirRefusal);
 		final path = FilepathPkg.join(beadsDir, AutoPushRules.PUSH_STATE_FILENAME);
+		final lstat = OsPkg.lstat(path);
+		if (lstat.value2 != null) {
+			if (OsPkg.isNotExist(lstat.value2))
+				return Success(null);
+			return Failure(lstat.value2.text());
+		}
+		final info = lstat.value1;
+		if (info == null)
+			return Failure('missing file metadata for ${path}');
+		final mode = info.mode();
+		if (mode.isSymlink() || !mode.isRegular())
+			return Failure('refusing non-regular or symlinked push state file: ${path}');
+		final size = Int64.parseString(StrconvPkg.formatInt(info.size(), 10));
+		if (Int64.compare(size, Int64.ofInt(0)) < 0 || Int64.compare(size, Int64.ofInt(MAX_PUSH_STATE_BYTES)) > 0)
+			return Failure('push state file exceeds ${MAX_PUSH_STATE_BYTES} bytes: ${path}');
 		final read = OsPkg.readFile(path);
 		final readErr = read.value2;
 		if (readErr != null) {
@@ -184,7 +207,13 @@ final class AutoPushRunner {
 		@return `Success(true)` on commit, or an atomic-write error.
 	**/
 	public static function savePushState(beadsDir:String, state:PushStateRecord):StoreResult<Bool> {
+		final dirRefusal = InitRunner.refuseSymlink(beadsDir);
+		if (dirRefusal != null)
+			return Failure(dirRefusal);
 		final path = FilepathPkg.join(beadsDir, AutoPushRules.PUSH_STATE_FILENAME);
+		final targetRefusal = InitRunner.refuseSymlink(path);
+		if (targetRefusal != null)
+			return Failure(targetRefusal);
 		final content = AutoPushRules.encodePushStateJson(state);
 		return switch AtomicFileWriter.writeString(path, content, STATE_FILE_MODE) {
 			case AtomicWritten: Success(true);

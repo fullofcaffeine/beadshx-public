@@ -333,12 +333,10 @@ final class ConflictResolutionRules {
 		var ourExists = false;
 		var theirExists = false;
 
-		final fields = new Array<{
-			name:String,
-			base:Null<String>,
-			ours:Null<String>,
-			theirs:Null<String>
-		}>();
+		final fieldNames = new Array<String>();
+		final baseVals = new Array<Null<String>>();
+		final ourVals = new Array<Null<String>>();
+		final theirVals = new Array<Null<String>>();
 		final index = new Map<String, Int>();
 
 		for (i in 0...cols.length) {
@@ -359,26 +357,24 @@ final class ConflictResolutionRules {
 			if (index.exists(split.field)) {
 				pos = index.get(split.field);
 			} else {
-				pos = fields.length;
+				pos = fieldNames.length;
 				index.set(split.field, pos);
-				fields.push({
-					name: split.field,
-					base: null,
-					ours: null,
-					theirs: null
-				});
+				fieldNames.push(split.field);
+				baseVals.push(null);
+				ourVals.push(null);
+				theirVals.push(null);
 			}
 			switch split.side {
 				case "base":
-					fields[pos].base = v;
+					baseVals[pos] = v;
 					if (v != null)
 						baseExists = true;
 				case "our":
-					fields[pos].ours = v;
+					ourVals[pos] = v;
 					if (v != null)
 						ourExists = true;
 				case "their":
-					fields[pos].theirs = v;
+					theirVals[pos] = v;
 					if (v != null)
 						theirExists = true;
 				case _:
@@ -386,12 +382,12 @@ final class ConflictResolutionRules {
 		}
 
 		final frozenFields:Array<ConflictFieldValue> = [
-			for (f in fields)
+			for (i in 0...fieldNames.length)
 				{
-					name: f.name,
-					base: f.base,
-					ours: f.ours,
-					theirs: f.theirs
+					name: fieldNames[i],
+					base: baseVals[i],
+					ours: ourVals[i],
+					theirs: theirVals[i]
 				}
 		];
 		final key = conflictRowKey(table, frozenFields);

@@ -470,12 +470,14 @@ final class DoctorFixRunner {
 	}
 
 	static function cleanJsonlArtifacts(beadsDir:String, counts:{removed:Int, skipped:Int, errors:Int}, writeStdout:String->Void):Void {
+		if (InitRunner.refuseSymlink(beadsDir) != null)
+			return;
 		final candidates = ["issues.jsonl.new", "interactions.jsonl", "issues.jsonl"];
 		for (name in candidates) {
 			final path = FilepathPkg.join(beadsDir, name);
-			final stat = OsPkg.stat(path);
+			final stat = OsPkg.lstat(path);
 			final info = stat.value1;
-			if (stat.value2 != null || info == null)
+			if (stat.value2 != null || info == null || info.mode().isSymlink())
 				continue;
 			final sizeInt = StrconvPkg.formatInt(info.size(), 10) == "0" ? 0 : 1;
 			switch DoctorFixRules.classifyJsonlArtifactAction(name, sizeInt) {
@@ -527,6 +529,10 @@ final class DoctorFixRunner {
 	}
 
 	static function cleanCruftBeadsDirFiles(beadsDir:String, counts:{removed:Int, skipped:Int, errors:Int}, writeStdout:String->Void):Void {
+		if (InitRunner.refuseSymlink(beadsDir) != null) {
+			counts.errors++;
+			return;
+		}
 		final readRes = OsPkg.readDir(beadsDir);
 		if (readRes.value2 != null) {
 			counts.errors++;
@@ -551,7 +557,15 @@ final class DoctorFixRunner {
 			final relRes = FilepathPkg.rel(beadsDir, entryPath);
 			if (relRes.value2 != null || DoctorFixRules.isRelativePathEscape(relRes.value1))
 				continue;
-			final rmErr = entry.isDir() ? OsPkg.removeAll(entryPath) : OsPkg.remove(entryPath);
+			final entryLstat = OsPkg.lstat(entryPath);
+			final rmErr = if (entryLstat.value2 == null
+				&& entryLstat.value1 != null
+				&& !entryLstat.value1.mode().isSymlink()
+				&& entryLstat.value1.isDir()) {
+				OsPkg.removeAll(entryPath);
+			} else {
+				OsPkg.remove(entryPath);
+			};
 			if (rmErr != null) {
 				writeStdout('  Error removing ${entryPath}: ${rmErr.text()}\n');
 				counts.errors++;
@@ -704,6 +718,11 @@ final class DoctorFixRunner {
 				if (!DoctorFixRules.isStaleLockAgeSeconds(name, ageSec))
 					continue;
 				final lockPath = FilepathPkg.join(beadsDir, name);
+				final symErr = InitRunner.refuseSymlink(lockPath);
+				if (symErr != null) {
+					errors.push('${name}: ${symErr}');
+					continue;
+				}
 				final rmErr = OsPkg.remove(lockPath);
 				if (rmErr != null)
 					errors.push('${name}: ${rmErr.text()}');

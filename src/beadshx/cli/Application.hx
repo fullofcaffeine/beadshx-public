@@ -896,7 +896,7 @@ final class Application {
 		if (invocation.helpCommand)
 			return true;
 		return !invocation.showHelp && switch invocation.command {
-			case Admin | Label | Events | Config | Hooks | Backup | Dolt | DoltRemote | Epic | MergeSlot | Rules: false;
+			case Admin | Label | Events | Config | Hooks | Backup | Conflicts | Dolt | DoltRemote | Epic | MergeSlot | Rules | Vc: false;
 			case _: true;
 		};
 	}
