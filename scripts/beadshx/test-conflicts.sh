@@ -24,7 +24,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-conflicts.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+fixture_root="$(mktemp -d "${tmp_base%/}/beadshx-conflicts.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT
 unset BD_NO_REMOTE_ADOPT BD_JSON_ENVELOPE DOLT_REMOTE_USER DOLT_REMOTE_PASSWORD
 unset BEADS_DOLT_SERVER_HOST BEADS_DOLT_SERVER_MODE BEADS_DOLT_SHARED_SERVER BEADS_DOLT_SERVER_PORT
@@ -38,6 +39,9 @@ export BEADS_TELEMETRY_DISABLED=1
 export BEADS_NO_AUTO_FLUSH=1
 export BD_DISABLE_METRICS=1
 export BD_DISABLE_EVENT_FLUSH=1
+export GOPATH="${GOPATH:-$(go env GOPATH)}"
+export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
+export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 export HOME="$fixture_root/home"
 export XDG_CONFIG_HOME="$fixture_root/config"
 export GIT_CONFIG_NOSYSTEM=1
@@ -109,11 +113,13 @@ normalize_tokens() {
 	local sed_args=(
 		-e "s|$left_token|<WS>|g"
 		-e "s|$right_token|<WS>|g"
+		-e 's|/private<WS>|<WS>|g'
 	)
 	while [[ $# -ge 2 ]]; do
 		sed_args+=(-e "s|$1|$2|g")
 		shift 2
 	done
+	sed_args+=(-e 's|/private<REMOTE>|<REMOTE>|g')
 	sed -E "${sed_args[@]}" "$file"
 }
 
@@ -279,8 +285,8 @@ rd_lo_left="$fixture_root/rd-lo-left"
 rd_lo_right="$fixture_root/rd-lo-right"
 cp -R "$rd_left" "$rd_lo_left"
 cp -R "$rd_right" "$rd_lo_right"
-printf 'dolt.local-only: true\n' >>"$rd_lo_left/.beads/config.yaml"
-printf 'dolt.local-only: true\n' >>"$rd_lo_right/.beads/config.yaml"
+printf '\ndolt.local-only: true\n' >>"$rd_lo_left/.beads/config.yaml"
+printf '\ndolt.local-only: true\n' >>"$rd_lo_right/.beads/config.yaml"
 compare_exact "rd_local_only_human" "$rd_lo_left" "$rd_lo_right" dolt remote reset-data origin --yes
 compare_exact "rd_local_only_json" "$rd_lo_left" "$rd_lo_right" dolt remote reset-data origin --yes --json
 

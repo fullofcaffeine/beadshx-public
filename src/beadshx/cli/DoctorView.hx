@@ -545,9 +545,10 @@ final class DoctorView {
 		`writeRenderedJsonStdout`.
 
 		@param results Flagged pollution findings.
+		@param formatFloat Optional float-to-JSON formatter (defaults to `Json.stringify`; Go callers pass `EventsView.goJsonFloat64`).
 		@return Pretty-printed JSON object in Go alphabetical map key order with `"schema_version": 1`.
 	**/
-	public static function renderPollutionJson(results:Array<PollutionResult>):String {
+	public static function renderPollutionJson(results:Array<PollutionResult>, ?formatFloat:Float->String):String {
 		if (results.length == 0) {
 			return renderCatalogJson(JsonObject([
 				field("issues", JsonList([])),
@@ -555,6 +556,7 @@ final class DoctorView {
 				field("schema_version", JsonNumber("1"))
 			]));
 		}
+		final fmtFloat = formatFloat != null ? formatFloat : (v->Json.stringify(v));
 		final split = DoctorRules.splitPollutionByConfidence(results);
 		final encodedIssues = [
 			for (entry in results)
@@ -562,7 +564,7 @@ final class DoctorView {
 					field("created_at", JsonText(entry.createdAt)),
 					field("id", JsonText(entry.id)),
 					field("reasons", JsonList([for (reason in entry.reasons) JsonText(reason)])),
-					field("score", JsonNumber(Json.stringify(entry.score))),
+					field("score", JsonNumber(fmtFloat(entry.score))),
 					field("title", JsonText(entry.title))
 				])
 		];

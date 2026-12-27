@@ -784,8 +784,15 @@ final class DoltRemoteRules {
 	public static function conflictRowValue(row:ConflictRow, side:String, field:String):{has:Bool, value:Null<String>} {
 		final target = side + "_" + field;
 		for (i in 0...row.cols.length) {
-			if (row.cols[i] == target)
-				return {has: true, value: i < row.vals.length ? row.vals[i] : null};
+			if (row.cols[i] == target) {
+				var cellValue:Null<String> = null;
+				if (i < row.vals.length) {
+					final cell = row.vals[i];
+					if (cell != null)
+						cellValue = cell;
+				}
+				return {has: true, value: cellValue};
+			}
 		}
 		return {has: false, value: null};
 	}

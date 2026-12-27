@@ -541,7 +541,12 @@ final class SyncLoopRules {
 					continue;
 				buf.addString(col);
 				buf.addByte("=".code);
-				final val = i < row.length ? row[i] : null;
+				var val:Null<String> = null;
+				if (i < row.length) {
+					final cell = row[i];
+					if (cell != null)
+						val = cell;
+				}
 				buf.addString(val == null ? "<nil>" : val);
 				buf.addByte(0);
 			}

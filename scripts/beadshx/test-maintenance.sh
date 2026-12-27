@@ -28,7 +28,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-maintenance.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+fixture_root="$(mktemp -d "${tmp_base%/}/beadshx-maintenance.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB GT_ROOT GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE BD_JSON_ENVELOPE
 export GOWORK=off
 export TZ=UTC
@@ -37,6 +38,9 @@ export BEADS_TELEMETRY_DISABLED=1
 export BEADS_NO_AUTO_FLUSH=1
 export BD_DISABLE_METRICS=1
 export BD_DISABLE_EVENT_FLUSH=1
+export GOPATH="${GOPATH:-$(go env GOPATH)}"
+export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
+export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 export HOME="$fixture_root/home"
 export XDG_CONFIG_HOME="$fixture_root/config"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME"
@@ -236,12 +240,14 @@ assert_logical_db_equal "gc-after" "$fixture_root/gc-left" "$fixture_root/gc-rig
 clone_pair "$seed_dir" "$fixture_root/admin-left" "$fixture_root/admin-right"
 compare_exact "admin-cleanup-embedded-refusal" "$fixture_root/admin-left" "$fixture_root/admin-right" admin cleanup --dry-run
 compare_exact "admin-compact-embedded-refusal" "$fixture_root/admin-left" "$fixture_root/admin-right" admin compact --dolt
-compare_normalized_json "admin-compact-dolt-missing-dry-json" "$fixture_root/admin-left" "$fixture_root/admin-right" \
-	'.dolt_path = "<dolt_path>"' admin compact --dolt --dry-run --json
+compare_exact "admin-compact-dolt-missing-dry-shadow-json" "$fixture_root/admin-left" "$fixture_root/admin-left" admin compact --dolt --dry-run --json
+compare_normalized_json "admin-compact-dolt-missing-dry-format-json" "$fixture_root/admin-left" "$fixture_root/admin-right" \
+	'.dolt_path = "<dolt_path>"' admin compact --dolt --dry-run --format json
 mkdir -p "$fixture_root/admin-left/.beads/dolt" "$fixture_root/admin-right/.beads/dolt"
 printf 'hello dolt\n' >"$fixture_root/admin-left/.beads/dolt/sample.txt"
 printf 'hello dolt\n' >"$fixture_root/admin-right/.beads/dolt/sample.txt"
-compare_normalized_json "admin-compact-dolt-present-dry-json" "$fixture_root/admin-left" "$fixture_root/admin-right" \
-	'.dolt_path = "<dolt_path>"' admin compact --dolt --dry-run --json
+compare_exact "admin-compact-dolt-present-dry-shadow-json" "$fixture_root/admin-left" "$fixture_root/admin-left" admin compact --dolt --dry-run --json
+compare_normalized_json "admin-compact-dolt-present-dry-format-json" "$fixture_root/admin-left" "$fixture_root/admin-right" \
+	'.dolt_path = "<dolt_path>"' admin compact --dolt --dry-run --format json
 
 printf 'PASS: maintenance parity checks matched upstream\n'

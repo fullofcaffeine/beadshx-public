@@ -23,7 +23,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-vc-commands.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+fixture_root="$(mktemp -d "${tmp_base%/}/beadshx-vc-commands.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT
 unset BD_NO_REMOTE_ADOPT BD_JSON_ENVELOPE DOLT_REMOTE_USER DOLT_REMOTE_PASSWORD
 unset BEADS_DOLT_SERVER_HOST BEADS_DOLT_SERVER_MODE BEADS_DOLT_SHARED_SERVER BEADS_DOLT_SERVER_PORT
@@ -37,6 +38,9 @@ export BEADS_TELEMETRY_DISABLED=1
 export BEADS_NO_AUTO_FLUSH=1
 export BD_DISABLE_METRICS=1
 export BD_DISABLE_EVENT_FLUSH=1
+export GOPATH="${GOPATH:-$(go env GOPATH)}"
+export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
+export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 export HOME="$fixture_root/home"
 export XDG_CONFIG_HOME="$fixture_root/config"
 export GIT_CONFIG_NOSYSTEM=1

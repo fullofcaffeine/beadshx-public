@@ -990,6 +990,7 @@ final class MaintenanceView {
 			"  # Statistics",
 			"  bd compact --stats                       # Show statistics",
 			"",
+			"",
 			"Usage:",
 			"  bd admin compact [flags]",
 			"",

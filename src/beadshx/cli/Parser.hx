@@ -4130,6 +4130,13 @@ final class Parser {
 				&& !(positional.length > 0
 					&& (positional[0] == "list" || (positional[0] == "dep" && positional.length > 1 && positional[1] == "tree")));
 		}
+		// Whether a --json is the root's: `admin compact` registers a local `--json` flag
+		// (`cmd/bd/compact.go:953`) that shadows root's flag, so upstream's pre-run
+		// (`cmd/bd/main.go:974`) sees `!Root().PersistentFlags().Changed("json")` and falls back
+		// to config `json` unless `--format json` was given.
+		function rootJsonSet():Bool {
+			return jsonFlagSet && !(positional.length > 1 && positional[0] == "admin" && positional[1] == "compact");
+		}
 		// Upstream's JSON switch, decided once the first parsed command or command check needs it.
 		// --version prints text before anything reads the switch, and --format json always selects
 		// JSON. Otherwise the last --json value or a root --format decides. Help prints text. Only
@@ -4141,9 +4148,9 @@ final class Parser {
 			final helpPage = showHelp || positional.length == 0 || positional[0] == "help";
 			selectedOutput = if (versionFlag) {
 				OutputMode.Human;
-			} else if (formatJson || (jsonFlagSet && jsonFlagValue)) {
+			} else if (formatJson || (rootJsonSet() && jsonFlagValue)) {
 				OutputMode.Json;
-			} else if (jsonFlagSet || rootFormatSet() || helpPage) {
+			} else if (rootJsonSet() || rootFormatSet() || helpPage) {
 				OutputMode.Human;
 			} else if (jsonSetting.enabled({directory: directory, databasePath: databasePath}, variableUse)) {
 				OutputMode.Json;
@@ -4156,9 +4163,9 @@ final class Parser {
 		// Upstream's pre-run records the --json value, true after a root --format json, when either
 		// flag was given (cmd/bd/main.go:966-980); null otherwise.
 		function jsonFlag():Null<Bool> {
-			if (!jsonFlagSet && !rootFormatSet())
+			if (!rootJsonSet() && !rootFormatSet())
 				return null;
-			return (jsonFlagSet && jsonFlagValue) || (rootFormatSet() && formatJson);
+			return (rootJsonSet() && jsonFlagValue) || (rootFormatSet() && formatJson);
 		}
 
 		// Cobra checks a command's arguments before the pre-run reads the switch or --format, so an

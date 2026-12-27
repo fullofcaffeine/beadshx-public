@@ -343,7 +343,12 @@ final class ConflictResolutionRules {
 			final split = DoltRemoteRules.splitConflictColumn(cols[i]);
 			if (split == null)
 				continue;
-			final v:Null<String> = i < vals.length ? vals[i] : null;
+			var v:Null<String> = null;
+			if (i < vals.length) {
+				final cell = vals[i];
+				if (cell != null)
+					v = cell;
+			}
 			if (DoltRemoteRules.isConflictMetaSuffix(split.field)) {
 				if (split.field == "diff_type" && v != null) {
 					if (split.side == "our")
@@ -489,7 +494,13 @@ final class ConflictResolutionRules {
 				if (colErr != null)
 					return RowResolveRefused('refusing to write unexpected column "${split.field}" of ${table}: ${colErr}');
 				theirCols.push(split.field);
-				theirVals.push(i < raw.vals.length ? raw.vals[i] : null);
+				var theirVal:Null<String> = null;
+				if (i < raw.vals.length) {
+					final cell = raw.vals[i];
+					if (cell != null)
+						theirVal = cell;
+				}
+				theirVals.push(theirVal);
 			}
 			if (theirCols.length == 0)
 				return RowResolveRefused('conflict for ${table} ${key} carries no their_* data columns');

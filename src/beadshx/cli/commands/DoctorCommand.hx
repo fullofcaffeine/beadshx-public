@@ -13,6 +13,7 @@ import beadshx.cli.DoctorServerChecks;
 import beadshx.cli.DoctorServerView;
 import beadshx.cli.DoctorServerView.DoctorDiagnosticResult;
 import beadshx.cli.DoctorView;
+import beadshx.cli.EventsView.goJsonFloat64;
 import beadshx.cli.InfoChanges;
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
@@ -396,7 +397,7 @@ final class DoctorCommand implements CommandGroupSpec {
 
 			// Upstream quirk (`cmd/bd/doctor_pollution.go:62-81`): --json returns without cleaning.
 			if (invocation.output == Json)
-				return ctx.writeRenderedJsonStdout(Success(DoctorView.renderPollutionJson(polluted)));
+				return ctx.writeRenderedJsonStdout(Success(DoctorView.renderPollutionJson(polluted, goJsonFloat64)));
 
 			if (polluted.length == 0) {
 				ctx.output.writeStdout(DoctorView.renderPollutionHuman(polluted));

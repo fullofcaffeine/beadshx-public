@@ -21,7 +21,8 @@ upstream_bin="$(cd "$(dirname "$upstream_bin")" && pwd -P)/$(basename "$upstream
 bdhx_bin="$(cd "$(dirname "$bdhx_bin")" && pwd -P)/$(basename "$bdhx_bin")"
 
 guard="$repository_root/scripts/beadshx/assert-disposable-workspace.sh"
-fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/beadshx-mergeslot-autopush.XXXXXX")"
+tmp_base="${TMPDIR:-/tmp}"
+fixture_root="$(mktemp -d "${tmp_base%/}/beadshx-mergeslot-autopush.XXXXXX")"
 unset BEADS_DB BEADS_DIR BD_DB BD_ACTOR BEADS_ACTOR BD_GIT_HOOK GT_ROOT
 unset BD_DOLT_AUTO_PUSH BD_DOLT_AUTO_PUSH_INTERVAL BD_DOLT_AUTO_PUSH_TIMEOUT BD_DOLT_LOCAL_ONLY
 unset BD_NO_REMOTE_ADOPT BD_JSON_ENVELOPE DOLT_REMOTE_USER DOLT_REMOTE_PASSWORD
@@ -36,6 +37,9 @@ export BEADS_TELEMETRY_DISABLED=1
 export BEADS_NO_AUTO_FLUSH=1
 export BD_DISABLE_METRICS=1
 export BD_DISABLE_EVENT_FLUSH=1
+export GOPATH="${GOPATH:-$(go env GOPATH)}"
+export GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE)}"
+export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
 export HOME="$fixture_root/home"
 export XDG_CONFIG_HOME="$fixture_root/config"
 export GIT_CONFIG_NOSYSTEM=1
@@ -104,6 +108,7 @@ normalize_tokens() {
 	local sed_args=(
 		-e "s|$left_token|<WS>|g"
 		-e "s|$right_token|<WS>|g"
+		-e 's|/private<WS>|<WS>|g'
 	)
 	while [[ $# -ge 2 ]]; do
 		sed_args+=(-e "s|$1|$2|g")
@@ -328,11 +333,8 @@ run_autopush_suite() {
 	# 6. Failure throttle: break origin remote -> command still exits 0, warns on stderr,
 	#    updates last_push while preserving prior last_commit!
 	printf '{"last_push":"2020-01-01T00:00:00Z","last_commit":"%s"}' "$first_commit" >"$clone_a/.beads/push-state.json"
-	(
-		cd "$clone_a"
-		"$bin" dolt remote remove origin >/dev/null
-		"$bin" dolt remote add origin "file://$base/nonexistent-remote-dir" >/dev/null
-	)
+	rm -rf "$remote_bare"
+	printf 'not-a-dir\n' >"$remote_bare"
 	run_capture "$clone_a" "$base/fail.out" "$base/fail.err" "$base/fail.rc" \
 		env BD_DOLT_AUTO_PUSH=true BD_DOLT_AUTO_PUSH_INTERVAL=10m "$bin" --actor alice create "Fail-throttle issue" --id ap-6 -t task -p 2
 	if [[ "$(cat "$base/fail.rc")" != "0" ]]; then
