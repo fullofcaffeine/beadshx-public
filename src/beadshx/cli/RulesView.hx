@@ -86,14 +86,15 @@ function renderRulesAuditHuman(rulesPath:String, threshold:Float, result:AuditRe
 	@param structOrder `true` when `BD_JSON_ENVELOPE=1`, `false` otherwise.
 	@return Pretty-printed JSON ending with `\n`.
 **/
-function renderRulesAuditJson(result:AuditResult, structOrder:Bool):String {
+function renderRulesAuditJson(result:AuditResult, structOrder:Bool, ?formatFloat:Float->String):String {
+	final fmtFloat = formatFloat != null ? formatFloat : formatJsonFloat;
 	final contradictionsJson:CatalogJson = result.contradictions == null ? JsonNumber("null") : JsonList([
 		for (c in result.contradictions)
-			encodeContradictionJson(c, structOrder)
+			encodeContradictionJson(c, structOrder, fmtFloat)
 	]);
 	final mergeJson:CatalogJson = result.mergeCandidates == null ? JsonNumber("null") : JsonList([
 		for (mc in result.mergeCandidates)
-			encodeMergeCandidateJson(mc, structOrder)
+			encodeMergeCandidateJson(mc, structOrder, fmtFloat)
 	]);
 
 	final fields = new Array<CatalogField>();
@@ -122,22 +123,22 @@ private function encodeRuleFileJson(r:RuleFile, structOrder:Bool):CatalogJson {
 	return JsonObject(orderFields(fields, structOrder));
 }
 
-private function encodeContradictionJson(c:ContradictionReport, structOrder:Bool):CatalogJson {
+private function encodeContradictionJson(c:ContradictionReport, structOrder:Bool, fmtFloat:Float->String):CatalogJson {
 	return JsonObject(orderFields([
 		field("rule_a", JsonText(c.ruleA)),
 		field("rule_b", JsonText(c.ruleB)),
 		field("tension", JsonText(c.tension)),
 		field("do_line_a", JsonText(c.doLineA)),
 		field("dont_line_b", JsonText(c.dontLineB)),
-		field("scope_score", JsonNumber(formatJsonFloat(c.scopeScore)))
+		field("scope_score", JsonNumber(fmtFloat(c.scopeScore)))
 	], structOrder));
 }
 
-private function encodeMergeCandidateJson(mc:MergeCandidate, structOrder:Bool):CatalogJson {
+private function encodeMergeCandidateJson(mc:MergeCandidate, structOrder:Bool, fmtFloat:Float->String):CatalogJson {
 	return JsonObject(orderFields([
 		field("group_label", JsonText(mc.groupLabel)),
 		field("rules", JsonList([for (r in mc.rules) JsonText(r)])),
-		field("score", JsonNumber(formatJsonFloat(mc.score)))
+		field("score", JsonNumber(fmtFloat(mc.score)))
 	], structOrder));
 }
 

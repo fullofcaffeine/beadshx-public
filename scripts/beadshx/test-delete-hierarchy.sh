@@ -139,14 +139,14 @@ init_repo "$work_root/seed" dh
 
 # Epics & children (one eligible, one partial, one empty).
 run_isolated "$work_root/seed" "$oracle" create "Eligible epic" --id dh-ep1 --type epic --priority 1 -l release --json >/dev/null
-run_isolated "$work_root/seed" "$oracle" create "Eligible child A" --id dh-ep1.1 --type task --parent dh-ep1 --json >/dev/null
-run_isolated "$work_root/seed" "$oracle" create "Eligible child B" --id dh-ep1.2 --type task --parent dh-ep1 --json >/dev/null
+run_isolated "$work_root/seed" "$oracle" create "Eligible child A" --type task --parent dh-ep1 --json >/dev/null
+run_isolated "$work_root/seed" "$oracle" create "Eligible child B" --type task --parent dh-ep1 --json >/dev/null
 run_isolated "$work_root/seed" "$oracle" close dh-ep1.1 --reason "Done A" >/dev/null
 run_isolated "$work_root/seed" "$oracle" close dh-ep1.2 --reason "Done B" >/dev/null
 
 run_isolated "$work_root/seed" "$oracle" create "Partial epic" --id dh-ep2 --type epic --priority 2 --json >/dev/null
-run_isolated "$work_root/seed" "$oracle" create "Partial child closed" --id dh-ep2.1 --type task --parent dh-ep2 --json >/dev/null
-run_isolated "$work_root/seed" "$oracle" create "Partial child open" --id dh-ep2.2 --type task --parent dh-ep2 --json >/dev/null
+run_isolated "$work_root/seed" "$oracle" create "Partial child closed" --type task --parent dh-ep2 --json >/dev/null
+run_isolated "$work_root/seed" "$oracle" create "Partial child open" --type task --parent dh-ep2 --json >/dev/null
 run_isolated "$work_root/seed" "$oracle" close dh-ep2.1 --reason "Done 1" >/dev/null
 
 run_isolated "$work_root/seed" "$oracle" create "Childless epic" --id dh-ep3 --type epic --priority 2 --json >/dev/null
@@ -161,7 +161,7 @@ run_isolated "$work_root/seed" "$oracle" create "New spec" --id dh-new --type ta
 run_isolated "$work_root/seed" "$oracle" create "Link source" --id dh-lnk1 --type task --priority 2 --json >/dev/null
 run_isolated "$work_root/seed" "$oracle" create "Link target" --id dh-lnk2 --type task --priority 2 --json >/dev/null
 run_isolated "$work_root/seed" "$oracle" create "Link parent" --id dh-hier --type task --priority 2 --json >/dev/null
-run_isolated "$work_root/seed" "$oracle" create "Link child" --id dh-hier.1 --type task --parent dh-hier --json >/dev/null
+run_isolated "$work_root/seed" "$oracle" create "Link child" --type task --parent dh-hier --json >/dev/null
 
 # Wisp fixtures for `bd promote` (with labels, outbound dep, inbound dep from durable issue, comment).
 run_isolated "$work_root/seed" "$oracle" create "Ephemeral wisp one" --id dh-wisp-1 --type task --ephemeral -l temp,ops --json >/dev/null

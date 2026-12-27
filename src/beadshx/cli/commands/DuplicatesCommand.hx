@@ -155,7 +155,7 @@ final class DuplicatesCommand implements CommandGroupSpec {
 							continue;
 						final childId = dep.id;
 						switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-							tx -> SqlDependencyWriter.removeDependencyInTx(tx, childId, sourceId, currentActor, false), "") {
+							tx -> SqlDependencyWriter.removeDependencyInTx(tx, childId, sourceId, currentActor, false, null, false), "") {
 							case Failure(message):
 								errors.push('failed to remove parent link $childId→$sourceId: $message');
 								continue;
@@ -167,7 +167,7 @@ final class DuplicatesCommand implements CommandGroupSpec {
 								dependsOnId: targetId,
 								depType: "parent-child"
 							}
-						], currentActor, false, false), "") {
+						], currentActor, false, false, null, false), "") {
 							case Failure(message):
 								errors.push('failed to reparent $childId to $targetId: $message');
 								continue;
@@ -198,7 +198,7 @@ final class DuplicatesCommand implements CommandGroupSpec {
 					dependsOnId: targetId,
 					depType: "related"
 				}
-			], currentActor, false, false), "") {
+			], currentActor, false, false, null, false), "") {
 				case Failure(message):
 					errors.push('failed to link $sourceId to $targetId: $message');
 					continue;
@@ -324,7 +324,7 @@ final class DuplicatesCommand implements CommandGroupSpec {
 
 		final pairs = DuplicatesRules.findMechanicalDuplicates(candidates, req.threshold, req.limit);
 		if (invocation.output == Json) {
-			final rendered = renderFindDuplicatesJson(pairs, req.method, req.threshold, goJsonFloat64);
+			final rendered = renderFindDuplicatesJson(pairs, req.method, req.threshold, goJsonFloat64, ctx.output.usesJsonEnvelope());
 			return ctx.writeRenderedJsonStdout(Success(rendered));
 		}
 

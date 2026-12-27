@@ -643,6 +643,9 @@ class Main {
 		assertTrue(fdJson.indexOf('"issue_a_title": "A \\u0026 B"') >= 0, "find-duplicates JSON HTML-escaped title");
 		assertTrue(fdJson.indexOf('"threshold": 0.5') >= 0, "find-duplicates JSON threshold");
 		assertTrue(fdJson.indexOf('"schema_version": 1') >= 0, "find-duplicates JSON schema_version");
+		assertTrue(fdJson.indexOf('"issue_a_title"') < fdJson.indexOf('"issue_b_id"'), "default find-duplicates JSON sorts inner keys");
+		final fdEnvJson = renderFindDuplicatesJson(simPairs, "mechanical", 0.5, null, true);
+		assertTrue(fdEnvJson.indexOf('"issue_b_id"') < fdEnvJson.indexOf('"issue_a_title"'), "envelope find-duplicates JSON keeps struct field order");
 	}
 
 	static function assertTrue(cond:Bool, label:String):Void {

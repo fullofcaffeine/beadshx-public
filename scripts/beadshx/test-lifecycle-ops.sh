@@ -277,8 +277,8 @@ compare_env_cmd reclaim-by-assignee exact "BEADS_NODE_ID=node-local" reclaim --a
 compare_env_cmd reclaim-foreign-skip exact "BEADS_NODE_ID=node-local" reclaim --id lc-rc3 --older-than 0s
 compare_env_cmd reclaim-foreign-skip-quiet exact "BEADS_NODE_ID=node-local" reclaim --id lc-rc3 --older-than 0s --quiet
 o_rc=0 c_rc=0
-run_isolated "$work_root/oracle-clone" env BEADS_NODE_ID=node-local BD_EVENTS_JOURNAL=1 "$oracle" reclaim --id lc-rc3 --older-than 0s --any-replica --json >"$work_root/reclaim-foreign-any.oracle.out" 2>"$work_root/reclaim-foreign-any.oracle.err" </dev/null || o_rc=$?
-run_isolated "$work_root/candidate-clone" env BEADS_NODE_ID=node-local BD_EVENTS_JOURNAL=1 "$candidate" reclaim --id lc-rc3 --older-than 0s --any-replica --json >"$work_root/reclaim-foreign-any.candidate.out" 2>"$work_root/reclaim-foreign-any.candidate.err" </dev/null || c_rc=$?
+run_isolated "$work_root/oracle-clone" env BEADS_NODE_ID=node-local BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$oracle" reclaim --id lc-rc3 --older-than 0s --any-replica --json >"$work_root/reclaim-foreign-any.oracle.out" 2>"$work_root/reclaim-foreign-any.oracle.err" </dev/null || o_rc=$?
+run_isolated "$work_root/candidate-clone" env BEADS_NODE_ID=node-local BD_EVENTS_JOURNAL=1 BD_EVENTS_JOURNAL_AUTO_PRUNE=0 "$candidate" reclaim --id lc-rc3 --older-than 0s --any-replica --json >"$work_root/reclaim-foreign-any.candidate.out" 2>"$work_root/reclaim-foreign-any.candidate.err" </dev/null || c_rc=$?
 test "$o_rc" -eq "$c_rc"
 diff -u "$work_root/reclaim-foreign-any.oracle.out" "$work_root/reclaim-foreign-any.candidate.out" >&2
 diff -u "$work_root/reclaim-foreign-any.oracle.err" "$work_root/reclaim-foreign-any.candidate.err" >&2

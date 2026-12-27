@@ -101,7 +101,7 @@ final class DeleteCommand implements CommandGroupSpec {
 		final currentActor = ctx.actor.resolve(invocation.actor);
 
 		final txOutcome = EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlDeleteWriter.deleteInTx(tx, location.path, [resolved.id], currentActor, false, req.force, isDryRun, commitNow), "");
+			tx -> SqlDeleteWriter.deleteInTx(tx, location.path, [resolved.id], currentActor, false, req.force, isDryRun, commitNow));
 
 		if (isDryRun) {
 			switch txOutcome {
@@ -175,7 +175,7 @@ final class DeleteCommand implements CommandGroupSpec {
 		final currentActor = ctx.actor.resolve(invocation.actor);
 
 		final txOutcome = EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlDeleteWriter.deleteInTx(tx, location.path, resolvedIds, currentActor, req.cascade, req.force, isDryRun, commitNow), "");
+			tx -> SqlDeleteWriter.deleteInTx(tx, location.path, resolvedIds, currentActor, req.cascade, req.force, isDryRun, commitNow));
 
 		if (isDryRun) {
 			switch txOutcome {

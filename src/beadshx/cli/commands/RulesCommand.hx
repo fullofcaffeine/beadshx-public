@@ -1,6 +1,7 @@
 package beadshx.cli.commands;
 
 import beadshx.cli.Command;
+import beadshx.cli.EventsView.goJsonFloat64;
 import beadshx.cli.Invocation;
 import beadshx.cli.OutputMode;
 import beadshx.cli.RulesAnalyzer.RuleFile;
@@ -77,7 +78,7 @@ final class RulesCommand implements CommandGroupSpec {
 				value;
 		};
 		if (invocation.output == Json)
-			return ctx.writeRenderedJsonStdout(Success(renderRulesAuditJson(result, ctx.output.usesJsonEnvelope())));
+			return ctx.writeRenderedJsonStdout(Success(renderRulesAuditJson(result, ctx.output.usesJsonEnvelope(), goJsonFloat64)));
 		ctx.output.writeStdout(renderRulesAuditHuman(req.path, req.threshold, result));
 		return 0;
 	}

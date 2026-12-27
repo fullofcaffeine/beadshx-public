@@ -268,24 +268,39 @@ function renderFindDuplicatesHuman(pairs:Array<SimilarPair>, threshold:Float, st
 
 /**
 	Renders `bd find-duplicates --json` payload (`cmd/bd/find_duplicates.go:192-220`),
-	preserving Go map alphabetical order at top level and Go `pairJSON` struct
-	field order inside each pair entry, with `schema_version: 1` ready for
-	`writeRenderedJsonStdout`.
+	matching Go `outputJSON` alphabetical key order across every nested object in
+	default mode (`envelope = false`) and Go `pairJSON` struct field order when
+	`BD_JSON_ENVELOPE=1` (`envelope = true`).
 **/
-function renderFindDuplicatesJson(pairs:Array<SimilarPair>, method:String, threshold:Float, ?formatFloat:Float->String):String {
+function renderFindDuplicatesJson(pairs:Array<SimilarPair>, method:String, threshold:Float, ?formatFloat:Float->String, envelope:Bool = false):String {
 	final fmtFloat = formatFloat != null ? formatFloat : defaultJsonFloat;
 	final pairItems = new Array<String>();
 	for (p in pairs) {
-		final fields = [
-			'      "issue_a_id": ${jsonQuote(p.issueA.id)}',
-			'      "issue_b_id": ${jsonQuote(p.issueB.id)}',
-			'      "issue_a_title": ${jsonQuote(p.issueA.title)}',
-			'      "issue_b_title": ${jsonQuote(p.issueB.title)}',
-			'      "similarity": ${fmtFloat(p.similarity)}',
-			'      "method": ${jsonQuote(p.method)}'
-		];
-		if (p.reason != "")
-			fields.push('      "reason": ${jsonQuote(p.reason)}');
+		final fields = if (envelope) {
+			final ordered = [
+				'      "issue_a_id": ${jsonQuote(p.issueA.id)}',
+				'      "issue_b_id": ${jsonQuote(p.issueB.id)}',
+				'      "issue_a_title": ${jsonQuote(p.issueA.title)}',
+				'      "issue_b_title": ${jsonQuote(p.issueB.title)}',
+				'      "similarity": ${fmtFloat(p.similarity)}',
+				'      "method": ${jsonQuote(p.method)}'
+			];
+			if (p.reason != "")
+				ordered.push('      "reason": ${jsonQuote(p.reason)}');
+			ordered;
+		} else {
+			final sorted = [
+				'      "issue_a_id": ${jsonQuote(p.issueA.id)}',
+				'      "issue_a_title": ${jsonQuote(p.issueA.title)}',
+				'      "issue_b_id": ${jsonQuote(p.issueB.id)}',
+				'      "issue_b_title": ${jsonQuote(p.issueB.title)}',
+				'      "method": ${jsonQuote(p.method)}'
+			];
+			if (p.reason != "")
+				sorted.push('      "reason": ${jsonQuote(p.reason)}');
+			sorted.push('      "similarity": ${fmtFloat(p.similarity)}');
+			sorted;
+		};
 		pairItems.push('    {\n${fields.join(",\n")}\n    }');
 	}
 	final pairsBlock = pairItems.length == 0 ? "[]" : '[\n${pairItems.join(",\n")}\n  ]';

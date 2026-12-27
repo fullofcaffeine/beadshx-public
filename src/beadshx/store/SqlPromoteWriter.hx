@@ -1,10 +1,12 @@
 package beadshx.store;
 
 import beadshx.nativeextern.database.sql.NullString;
+import beadshx.nativeextern.time.TimePkg;
 import beadshx.store.DatabaseErrors.isTableNotExist;
 import beadshx.store.SqlIssueRow.SQL_READ_ISSUE;
 import beadshx.store.SqlIssueRow.SqlIssueFields;
 import beadshx.store.SqlIssueRow.scanSqlIssueFieldsNative;
+import beadshx.store.uow.DerivedRowId;
 import beadshx.store.uow.SqlWriteBoundary.SqlResult;
 import beadshx.store.uow.UnitOfWorkTx;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
@@ -29,6 +31,10 @@ final class SqlPromoteWriter {
 	static inline final INSERT_ISSUE_COLUMNS = "id, content_hash, title, description, design, acceptance_criteria, notes, status, priority, issue_type, assignee, estimated_minutes, created_at, created_by, owner, updated_at, started_at, closed_at, external_ref, spec_id, compaction_level, compacted_at, compacted_at_commit, original_size, source_repo, close_reason, closed_by_session, sender, ephemeral, no_history, wisp_type, pinned, is_template, await_type, await_id, timeout_ns, waiters, mol_type, event_kind, actor, target, payload, due_at, defer_until, work_type, source_system, metadata, row_lock, storage_class, is_blocked";
 
 	static inline final SELECT_PROMOTED_WISP_COLUMNS = "id, content_hash, title, description, design, acceptance_criteria, notes, status, priority, issue_type, assignee, estimated_minutes, created_at, created_by, owner, updated_at, started_at, closed_at, external_ref, spec_id, compaction_level, compacted_at, compacted_at_commit, original_size, source_repo, close_reason, closed_by_session, sender, 0, 0, wisp_type, pinned, is_template, await_type, await_id, timeout_ns, waiters, mol_type, event_kind, actor, target, payload, due_at, defer_until, work_type, source_system, metadata, row_lock, CASE WHEN storage_class = 'ephemeral' OR storage_class = '' THEN NULL ELSE storage_class END, is_blocked";
+
+	static inline final AUX_TIME_LAYOUT = "2006-01-02 15:04:05";
+	static inline final SELECT_COMMENT_EVENT_SQL = "SELECT id FROM events WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value IS NULL AND new_value IS NULL AND comment = ? AND created_at = ?";
+	static inline final INSERT_COMMENT_EVENT_SQL = "INSERT INTO events (id, issue_id, event_type, actor, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)";
 
 	/**
 		Promotes active wisp `id` to the durable `issues` plane inside `tx`,
@@ -142,6 +148,43 @@ final class SqlPromoteWriter {
 		};
 
 		return TxCommit(promoted, "");
+	}
+
+	/**
+		Appends an audit-trail `commented` event row to `events` inside `tx`,
+		matching upstream `issueops.AddCommentEventInTx` (`internal/storage/issueops/comments.go:297-322`)
+		called by `store.AddComment` in `cmd/bd/promote.go:106`.
+	**/
+	public static function addCommentEventInTx(tx:UnitOfWorkTx, issueId:String, actor:String, comment:String):UnitOfWorkBodyOutcome<Bool> {
+		final createdAt = TimePkg.now().utc().format(AUX_TIME_LAYOUT);
+		final digest = DerivedRowId.digest([issueId, "commented", actor, null, null, comment, createdAt]);
+		final queried = tx.queryNative(SELECT_COMMENT_EVENT_SQL, issueId, "commented", actor, comment, createdAt);
+		if (queried.error != null)
+			return TxAbort(StorageError, 'add comment event to events: ${queried.error.text()}');
+		final rows = queried.rows;
+		final taken = new Map<String, Bool>();
+		while (rows.next()) {
+			final scanned = new NullString();
+			final scanErr = rows.scanNative(scanned);
+			if (scanErr != null) {
+				rows.closeNative();
+				return TxAbort(StorageError, 'add comment event to events: ${scanErr.text()}');
+			}
+			if (scanned.valid)
+				taken.set(scanned.string, true);
+		}
+		final rowErr = rows.errNative();
+		final closeErr = rows.closeNative();
+		if (rowErr != null)
+			return TxAbort(StorageError, 'add comment event to events: ${rowErr.text()}');
+		if (closeErr != null)
+			return TxAbort(StorageError, 'add comment event to events: ${closeErr.text()}');
+
+		final id = DerivedRowId.firstFree("events", digest, taken);
+		final inserted = tx.execNative(INSERT_COMMENT_EVENT_SQL, id, issueId, "commented", actor, comment, createdAt);
+		if (inserted.error != null)
+			return TxAbort(StorageError, 'add comment event to events: ${inserted.error.text()}');
+		return TxCommit(true, "");
 	}
 
 	static function loadPromotedIssueListItemInTx(tx:UnitOfWorkTx, id:String):StoreResult<IssueListItem> {

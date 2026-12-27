@@ -126,7 +126,7 @@ final class SqlDependencyWriter {
 		   matching upstream `dependency_editor.go:198-203`.
 	**/
 	public static function addDependenciesInTx(tx:UnitOfWorkTx, edges:Array<DependencyEdgeInput>, actor:String, skipPerEdgeCycleCheck:Bool, commitNow:Bool,
-			?createdAtOverride:String):UnitOfWorkBodyOutcome<DepAddTxResult> {
+			?createdAtOverride:String, emitAuditEvent:Bool = true):UnitOfWorkBodyOutcome<DepAddTxResult> {
 		if (actor == "")
 			return TxAbort(ValidationFailed, "validation failed: add dependencies requires an actor");
 		if (edges.length == 0)
@@ -151,7 +151,7 @@ final class SqlDependencyWriter {
 			for (edge in edges) {
 				if ((edge.depType == "parent-child") != parentPhase)
 					continue;
-				final outcome = addSingleEdgeInTx(tx, edge, actor, skipPerEdgeCycleCheck, createdAt);
+				final outcome = addSingleEdgeInTx(tx, edge, actor, skipPerEdgeCycleCheck, createdAt, emitAuditEvent);
 				switch outcome {
 					case EdgeAdded(depTable, eventTable, eventWritten, isWisp, _):
 						if (!isWisp) {
@@ -187,9 +187,9 @@ final class SqlDependencyWriter {
 		+ `RemoveDependencyInTx`). A missing edge succeeds as a no-op with zero
 		dirty tables and no Dolt commit.
 	**/
-	public static function removeDependencyInTx(tx:UnitOfWorkTx, issueId:String, dependsOnId:String, actor:String, commitNow:Bool,
-			?createdAtOverride:String):UnitOfWorkBodyOutcome<DepRemoveTxResult> {
-		return removeDependenciesInTx(tx, [{issueId: issueId, dependsOnId: dependsOnId}], actor, commitNow, createdAtOverride);
+	public static function removeDependencyInTx(tx:UnitOfWorkTx, issueId:String, dependsOnId:String, actor:String, commitNow:Bool, ?createdAtOverride:String,
+			emitAuditEvent:Bool = true):UnitOfWorkBodyOutcome<DepRemoveTxResult> {
+		return removeDependenciesInTx(tx, [{issueId: issueId, dependsOnId: dependsOnId}], actor, commitNow, createdAtOverride, emitAuditEvent);
 	}
 
 	/**
@@ -341,7 +341,7 @@ final class SqlDependencyWriter {
 		when no durable table changes, skips Dolt commit.
 	**/
 	public static function removeDependenciesInTx(tx:UnitOfWorkTx, edges:Array<DependencyRemoveInput>, actor:String, commitNow:Bool,
-			?createdAtOverride:String):UnitOfWorkBodyOutcome<DepRemoveTxResult> {
+			?createdAtOverride:String, emitAuditEvent:Bool = true):UnitOfWorkBodyOutcome<DepRemoveTxResult> {
 		if (actor == "")
 			return TxAbort(ValidationFailed, "validation failed: remove dependency requires an actor");
 		if (edges.length == 0)
@@ -380,9 +380,12 @@ final class SqlDependencyWriter {
 			if (deleted.error != null)
 				return TxAbort(StorageError, 'remove dependency: ${deleted.error.text()}');
 
-			final eventErr = insertDependencyEvent(tx, eventTable, isWisp, issueId, EVENT_DEP_REMOVED, actor, 'Removed dependency on $dependsOnId', createdAt);
-			if (eventErr != null)
-				return TxAbort(StorageError, 'record dependency_removed event: $eventErr');
+			if (emitAuditEvent) {
+				final eventErr = insertDependencyEvent(tx, eventTable, isWisp, issueId, EVENT_DEP_REMOVED, actor, 'Removed dependency on $dependsOnId',
+					createdAt);
+				if (eventErr != null)
+					return TxAbort(StorageError, 'record dependency_removed event: $eventErr');
+			}
 
 			switch SqlBlockedState.affectedByDepChangeInTx(tx, issueId, isWisp, dependsOnId, existingType) {
 				case AffectedFound(affected):
@@ -398,7 +401,8 @@ final class SqlDependencyWriter {
 			anyRemoved = true;
 			if (!isWisp) {
 				tx.markDirty(depTable);
-				tx.markDirty(eventTable);
+				if (emitAuditEvent)
+					tx.markDirty(eventTable);
 				anyDurableDirty = true;
 			}
 		}

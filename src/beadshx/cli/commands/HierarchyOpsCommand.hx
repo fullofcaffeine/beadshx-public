@@ -23,7 +23,6 @@ import beadshx.config.LayeredConfig.goQuote;
 import beadshx.store.ClaimRules.formatAutoCommitMessage;
 import beadshx.store.EmbeddedWriteAccess;
 import beadshx.store.IssueQueryPort;
-import beadshx.store.SqlCommentWriter;
 import beadshx.store.SqlEpicReader;
 import beadshx.store.SqlPromoteWriter;
 import beadshx.workspace.WorkspaceLocation;
@@ -114,7 +113,7 @@ final class HierarchyOpsCommand implements CommandGroupSpec {
 		final currentActor = ctx.actor.resolve(invocation.actor);
 		final commentText = promotionComment(req.reason);
 		switch EmbeddedWriteAccess.runTx(location.path, location.databaseName,
-			tx -> SqlCommentWriter.addCommentInTx(tx, fullId, currentActor, commentText, false), "") {
+			tx -> SqlPromoteWriter.addCommentEventInTx(tx, fullId, currentActor, commentText), "") {
 			case Success(_):
 			case Failure(message):
 				ctx.output.writeStderr('Warning: failed to add promotion comment to $fullId: $message\n');

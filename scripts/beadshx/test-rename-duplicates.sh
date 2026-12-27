@@ -96,6 +96,59 @@ compare_pair() {
 	fi
 }
 
+# Upstream `cmd/bd/rename_prefix.go` prints detected multiple-prefix bullets by
+# iterating an unsorted Go `map[string]int`. Sort only those bullet lines so
+# differential comparison checks exact set equality without Go map-order flakes.
+normalize_prefix_bullets() {
+	python3 - "$1" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+out = []
+i = 0
+while i < len(lines):
+    line = lines[i]
+    out.append(line)
+    i += 1
+    if "Multiple prefixes detected in database:" in line:
+        bullets = []
+        while i < len(lines) and lines[i].startswith("  - "):
+            bullets.append(lines[i])
+            i += 1
+        bullets.sort()
+        out.extend(bullets)
+p.write_text("".join(out), encoding="utf-8")
+PY
+}
+
+compare_pair_repair() {
+	local pair="$1"
+	local name="$2"
+	shift 2
+	local o_dir="$work_root/$pair-oracle"
+	local c_dir="$work_root/$pair-candidate"
+	local o_rc=0 c_rc=0
+	run_isolated "$o_dir" "$oracle" "$@" >"$work_root/$pair-$name.oracle.out" 2>"$work_root/$pair-$name.oracle.err" </dev/null || o_rc=$?
+	run_isolated "$c_dir" "$candidate" "$@" >"$work_root/$pair-$name.candidate.out" 2>"$work_root/$pair-$name.candidate.err" </dev/null || c_rc=$?
+	if [[ "$o_rc" -ne "$c_rc" ]]; then
+		printf 'FAIL %s/%s: exit code oracle=%d candidate=%d\n' "$pair" "$name" "$o_rc" "$c_rc" >&2
+		printf 'oracle stdout:\n%s\noracle stderr:\n%s\ncandidate stdout:\n%s\ncandidate stderr:\n%s\n' \
+			"$(<"$work_root/$pair-$name.oracle.out")" "$(<"$work_root/$pair-$name.oracle.err")" \
+			"$(<"$work_root/$pair-$name.candidate.out")" "$(<"$work_root/$pair-$name.candidate.err")" >&2
+		exit 1
+	fi
+	if ! diff -u "$work_root/$pair-$name.oracle.out" "$work_root/$pair-$name.candidate.out" >&2; then
+		printf 'FAIL %s/%s: stdout differs\n' "$pair" "$name" >&2
+		exit 1
+	fi
+	normalize_prefix_bullets "$work_root/$pair-$name.oracle.err"
+	normalize_prefix_bullets "$work_root/$pair-$name.candidate.err"
+	if ! diff -u "$work_root/$pair-$name.oracle.err" "$work_root/$pair-$name.candidate.err" >&2; then
+		printf 'FAIL %s/%s: stderr differs\n' "$pair" "$name" >&2
+		exit 1
+	fi
+}
+
 compare_pair_env() {
 	local pair="$1"
 	local name="$2"
@@ -197,10 +250,10 @@ cp -a "$work_root/repair-seed" "$work_root/repair-oracle"
 cp -a "$work_root/repair-seed" "$work_root/repair-candidate"
 
 since_repair="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-compare_pair repair refuse-without-flag rename-prefix mtg-
-compare_pair repair refuse-without-flag-json rename-prefix mtg- --json
-compare_pair repair dry-run rename-prefix mtg- --repair --dry-run
-compare_pair repair live-json rename-prefix mtg- --repair --json
+compare_pair_repair repair refuse-without-flag rename-prefix mtg-
+compare_pair_repair repair refuse-without-flag-json rename-prefix mtg- --json
+compare_pair_repair repair dry-run rename-prefix mtg- --repair --dry-run
+compare_pair_repair repair live-json rename-prefix mtg- --repair --json
 compare_logical_state repair "$since_repair"
 
 # ---------------------------------------------------------------------------
@@ -209,7 +262,8 @@ compare_logical_state repair "$since_repair"
 init_fixture "$work_root/dups-seed" "dp"
 run_isolated "$work_root/dups-seed" "$oracle" create "Auth & Login Bug" --id dp-1 --type bug --priority 1 -d "OAuth token refresh crashes on retry" >/dev/null
 run_isolated "$work_root/dups-seed" "$oracle" create "Auth & Login Bug" --id dp-2 --type bug --priority 2 -d "OAuth token refresh crashes on retry" >/dev/null
-run_isolated "$work_root/dups-seed" "$oracle" create "Child of dup source" --id dp-child --type task --priority 2 --parent dp-2 >/dev/null
+run_isolated "$work_root/dups-seed" "$oracle" create "Child of dup source" --id dp-child --type task --priority 2 >/dev/null
+run_isolated "$work_root/dups-seed" "$oracle" dep add dp-child dp-2 --type parent-child >/dev/null
 run_isolated "$work_root/dups-seed" "$oracle" create "Blocker dependent on winner" --id dp-dep --type task --priority 2 -d "Tracks dp-1" >/dev/null
 run_isolated "$work_root/dups-seed" "$oracle" dep add dp-dep dp-1 >/dev/null
 run_isolated "$work_root/dups-seed" "$oracle" create "Auth & Login Crash" --id dp-3 --type bug --priority 2 -d "OAuth token refresh fails on retry" >/dev/null
