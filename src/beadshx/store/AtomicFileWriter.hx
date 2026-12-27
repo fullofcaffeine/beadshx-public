@@ -134,11 +134,41 @@ final class AtomicFileWriter {
 		OsPkg.remove(tempPath);
 	}
 
+	/**
+		Refuses a live or dangling symbolic link at `path` via `os.Lstat`, and
+		fails closed on any non-`ENOENT` stat error.
+
+		@param path Target file or directory path to inspect without following a final symlink.
+		@return `null` when `path` is absent or not a symbolic link, or an error string.
+	**/
+	public static function refuseSymlink(path:String):Null<String> {
+		final cleaned = FilepathPkg.clean(path);
+		final lstat = OsPkg.lstat(cleaned);
+		final lstatErr = lstat.value2;
+		if (lstatErr != null) {
+			if (OsPkg.isNotExist(lstatErr))
+				return null;
+			return 'failed to stat $cleaned: ${lstatErr.text()}';
+		}
+		final info = lstat.value1;
+		if (info != null && info.mode().isSymlink())
+			return '$cleaned is a symlink; refusing to follow symbolic link';
+		return null;
+	}
+
 	/** Convenience one-shot atomic write of `content` to `targetPath`. */
 	public static function writeString(targetPath:String, content:String, modeBits:Int = DEFAULT_FILE_MODE):AtomicWriteOutcome {
 		return switch open(targetPath, modeBits) {
 			case AtomicOpenFailed(message): AtomicCreateFailed(message);
 			case AtomicOpened(writer): writer.writeAndCommit(content);
 		};
+	}
+
+	/** Atomically writes `content` to `targetPath` after refusing any symbolic link at `targetPath`. */
+	public static function writeStringNoSymlink(targetPath:String, content:String, modeBits:Int = DEFAULT_FILE_MODE):AtomicWriteOutcome {
+		final symErr = refuseSymlink(targetPath);
+		if (symErr != null)
+			return AtomicCreateFailed(symErr);
+		return writeString(targetPath, content, modeBits);
 	}
 }

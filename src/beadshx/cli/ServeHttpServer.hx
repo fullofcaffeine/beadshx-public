@@ -28,6 +28,8 @@ import beadshx.cli.ServeRules.problemInternal;
 import beadshx.cli.ServeRules.problemInvalidArgument;
 import beadshx.cli.ServeRules.problemInvalidCursor;
 import beadshx.cli.ServeRules.problemNotClaimable;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.cli.ServeRules.problemNotFound;
 import beadshx.cli.ServeRules.problemUnauthenticated;
 import beadshx.cli.ServeRules.problemUnrouted;
@@ -932,34 +934,31 @@ final class ServeHttpServer {
 			writeProblem(w, problemInvalidArgument(null, "invalid_value", 'request body is larger than $SERVE_MAX_JSON_BODY_BYTES bytes', reqId));
 			return;
 		}
-		final parsed:Dynamic = try {
-			Json.parse(goTrimSpace(rawBody));
-		} catch (_:Dynamic) {
-			writeProblem(w, problemInvalidArgument(null, "invalid_value", "request body must be a JSON object", reqId));
-			return;
+		final fields = switch JsonValue.parseTyped(goTrimSpace(rawBody)) {
+			case ObjectValue(members): members;
+			case _:
+				writeProblem(w, problemInvalidArgument(null, "invalid_value", "request body must be a JSON object", reqId));
+				return;
 		};
-		if (parsed == null || !Reflect.isObject(parsed) || Std.isOfType(parsed, Array)) {
-			writeProblem(w, problemInvalidArgument(null, "invalid_value", "request body must be a JSON object", reqId));
-			return;
-		}
-		final fields = Reflect.fields(parsed);
-		final unknownFields = [for (f in fields) if (f != "actor") f];
+		final unknownFields = [for (f in fields) if (f.key != "actor") f.key];
 		if (unknownFields.length > 0) {
 			unknownFields.sort((a, b) -> a < b ? -1 : (a > b ? 1 : 0));
 			writeProblem(w,
 				problemInvalidArgument(unknownFields[0], "unknown_parameter", "this operation's request body carries `actor` and nothing else", reqId));
 			return;
 		}
-		if (!Reflect.hasField(parsed, "actor")) {
+		final actorNode = JsonValue.objectField(fields, "actor");
+		if (actorNode == null) {
 			writeProblem(w, problemInvalidArgument("actor", "invalid_value", "`actor` is required", reqId));
 			return;
 		}
-		final rawActor:Dynamic = Reflect.field(parsed, "actor");
-		if (rawActor == null || !Std.isOfType(rawActor, String)) {
-			writeProblem(w, problemInvalidArgument("actor", "invalid_value", "`actor` must be a string", reqId));
-			return;
-		}
-		final validated = validateClaimActorProblem((rawActor : String), reqId);
+		final rawActor = switch actorNode {
+			case StringValue(v): v;
+			case _:
+				writeProblem(w, problemInvalidArgument("actor", "invalid_value", "`actor` must be a string", reqId));
+				return;
+		};
+		final validated = validateClaimActorProblem(rawActor, reqId);
 		if (validated.problem != null || validated.trimmed == null) {
 			writeProblem(w, validated.problem != null ? validated.problem : problemInternal(reqId));
 			return;

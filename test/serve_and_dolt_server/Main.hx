@@ -47,9 +47,11 @@ import beadshx.cli.TerminalStyles;
 import beadshx.cli.commands.DoltServerCommand;
 import beadshx.cli.commands.ServeCommand;
 import beadshx.store.DoltServerLifecycle;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.JsonField;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.ProxiedControlClient;
 import beadshx.store.WriteTransportAccess;
-import haxe.Json;
 
 private final class PlainTextStyle implements TextStyle {
 	public function new() {}
@@ -421,18 +423,18 @@ final class Main {
 			schemaVersion: 1,
 			capabilities: slice1Capabilities()
 		});
-		final ctxObj:Dynamic = Json.parse(ctxJson);
-		assertEq(Reflect.field(ctxObj, "api_version"), "v0", "context api_version");
-		assertEq(Reflect.field(ctxObj, "schema_version"), 1, "context schema_version");
-		assertEq(Reflect.field(ctxObj, "project_id"), "p-1", "context project_id");
-		assertEq((Reflect.field(ctxObj, "capabilities") : Array<Dynamic>).length, 5, "context capabilities count");
+		final ctxObj = parseObj(ctxJson);
+		assertEq(jsonStr(ctxObj, "api_version"), "v0", "context api_version");
+		assertEq(jsonInt(ctxObj, "schema_version"), 1, "context schema_version");
+		assertEq(jsonStr(ctxObj, "project_id"), "p-1", "context project_id");
+		assertEq(jsonArr(ctxObj, "capabilities").length, 5, "context capabilities count");
 
 		final unauth = problemUnauthenticated("req-u");
 		assertEq(unauth.wwwAuthenticate, "Bearer", "401 WWW-Authenticate");
-		final unauthObj:Dynamic = Json.parse(renderServeProblemJson(unauth));
-		assertEq(Reflect.field(unauthObj, "status"), 401, "401 status");
-		assertEq(Reflect.field(unauthObj, "code"), "unauthenticated", "401 code");
-		assertEq(Reflect.field(unauthObj, "detail"), "missing or invalid bearer token", "401 detail");
+		final unauthObj = parseObj(renderServeProblemJson(unauth));
+		assertEq(jsonInt(unauthObj, "status"), 401, "401 status");
+		assertEq(jsonStr(unauthObj, "code"), "unauthenticated", "401 code");
+		assertEq(jsonStr(unauthObj, "detail"), "missing or invalid bearer token", "401 detail");
 
 		final busy = problemBusy("req-b");
 		assertEq(busy.retryAfterSeconds, 1, "503 busy Retry-After");
@@ -440,10 +442,10 @@ final class Main {
 		assertEq(dbDown.retryAfterSeconds, 5, "503 db_unavailable Retry-After");
 
 		final claimed = problemAlreadyClaimed("already claimed by alice", "alice", "req-c");
-		final claimedObj:Dynamic = Json.parse(renderServeProblemJson(claimed));
-		assertEq(Reflect.field(claimedObj, "status"), 409, "409 status");
-		assertEq(Reflect.field(claimedObj, "code"), "already_claimed", "409 code");
-		assertEq(Reflect.field(claimedObj, "assignee"), "alice", "409 assignee");
+		final claimedObj = parseObj(renderServeProblemJson(claimed));
+		assertEq(jsonInt(claimedObj, "status"), 409, "409 status");
+		assertEq(jsonStr(claimedObj, "code"), "already_claimed", "409 code");
+		assertEq(jsonStr(claimedObj, "assignee"), "alice", "409 assignee");
 
 		assertTrue(renderPostureWarning("127.0.0.1:8080", false, false, false) == null, "loopback has no warning");
 		assertContains(renderPostureWarning("0.0.0.0:8080", true, true, false), "NO TLS", "non-loopback bearer warning");
@@ -552,8 +554,8 @@ final class Main {
 		final updated = DoltServerLifecycle.applyDoltSetToMetadata(meta, "port", "3308");
 		assertEq(updated.get("dolt_server_port"), "3308", "metadata port updated");
 		final renderedMeta = DoltServerLifecycle.renderMetadataJsonFromFields(updated);
-		final metaObj:Dynamic = Json.parse(renderedMeta);
-		assertEq(Reflect.field(metaObj, "dolt_server_port"), 3308, "metadata port serialized as int");
+		final metaObj = parseObj(renderedMeta);
+		assertEq(jsonInt(metaObj, "dolt_server_port"), 3308, "metadata port serialized as int");
 		final auditLine = DoltServerLifecycle.formatDoltConfigAuditEntry("2026-04-01T00:00:00Z", "alice", "port", "3308", "/repo/.beads");
 		assertContains(auditLine, "2026-04-01T00:00:00Z", "audit timestamp");
 		assertContains(auditLine, "actor=alice", "audit actor");
@@ -674,9 +676,9 @@ final class Main {
 
 		final normalStop = DoltServerCommand.buildNormalStopResult(false, true);
 		assertEq(DoltServerCommand.renderDoltStopHuman(normalStop), "Dolt server stopped.\n", "normal stop human");
-		final normalStopObj:Dynamic = Json.parse(DoltServerCommand.renderDoltStopJson(normalStop));
-		assertEq(Reflect.field(normalStopObj, "stopped"), true, "normal stop json stopped");
-		assertEq(Reflect.field(normalStopObj, "verified"), true, "normal stop json verified");
+		final normalStopObj = parseObj(DoltServerCommand.renderDoltStopJson(normalStop));
+		assertEq(jsonBool(normalStopObj, "stopped"), true, "normal stop json stopped");
+		assertEq(jsonBool(normalStopObj, "verified"), true, "normal stop json verified");
 
 		final forcedStop = DoltServerCommand.buildForcedStopResult("legacy pidfile", {
 			recordFound: true,
@@ -704,19 +706,19 @@ final class Main {
 		assertContains(forcedHuman, "Executable: python3 (not bd/dolt)", "forced human exe mismatch");
 		assertContains(forcedHuman, "Backend record quarantined: /root/dolt.pid.stale-100", "forced human backend quarantine");
 
-		final forcedJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltStopJson(forcedStop, true));
-		assertEq(Reflect.field(forcedJsonObj, "schema_version"), 1, "stop json envelope schema_version");
-		final forcedData:Dynamic = Reflect.field(forcedJsonObj, "data");
-		assertEq(Reflect.field(forcedData, "stopped"), false, "forced refused stopped=false");
-		assertEq(Reflect.field(forcedData, "executable_verified"), false, "forced refused executable_verified=false");
-		assertEq(Reflect.field(forcedData, "process_left_alone"), true, "forced refused process_left_alone=true");
+		final forcedJsonObj = parseObj(DoltServerCommand.renderDoltStopJson(forcedStop, true));
+		assertEq(jsonInt(forcedJsonObj, "schema_version"), 1, "stop json envelope schema_version");
+		final forcedData = jsonObj(forcedJsonObj, "data");
+		assertEq(jsonBool(forcedData, "stopped"), false, "forced refused stopped=false");
+		assertEq(jsonBool(forcedData, "executable_verified"), false, "forced refused executable_verified=false");
+		assertEq(jsonBool(forcedData, "process_left_alone"), true, "forced refused process_left_alone=true");
 
 		final styles = TerminalStyles.plain(_ -> new PlainTextStyle());
 		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, true, styles), "✓ Connection successful", "test human pass");
 		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, false, styles), "Start the server with: bd dolt start", "test human fail");
-		final testJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltTestJson("127.0.0.1", 3307, true));
-		assertEq(Reflect.field(testJsonObj, "connection_ok"), true, "test json ok");
-		assertEq(Reflect.field(testJsonObj, "port"), 3307, "test json port");
+		final testJsonObj = parseObj(DoltServerCommand.renderDoltTestJson("127.0.0.1", 3307, true));
+		assertEq(jsonBool(testJsonObj, "connection_ok"), true, "test json ok");
+		assertEq(jsonInt(testJsonObj, "port"), 3307, "test json port");
 
 		final setApplied:DoltSetApplyResult = {
 			key: "port",
@@ -730,9 +732,9 @@ final class Main {
 		final setHuman = DoltServerCommand.renderDoltSetHuman(setApplied, styles);
 		assertContains(setHuman, "Set port = 3308 (in metadata.json)", "set human metadata");
 		assertContains(setHuman, "Set dolt.port = 3308 (in config.yaml)", "set human config.yaml");
-		final setJsonObj:Dynamic = Json.parse(DoltServerCommand.renderDoltSetJson(setApplied));
-		assertEq(Reflect.field(setJsonObj, "config_yaml_updated"), true, "set json config_yaml_updated");
-		assertEq(Reflect.field(setJsonObj, "location"), "metadata.json", "set json location");
+		final setJsonObj = parseObj(DoltServerCommand.renderDoltSetJson(setApplied));
+		assertEq(jsonBool(setJsonObj, "config_yaml_updated"), true, "set json config_yaml_updated");
+		assertEq(jsonStr(setJsonObj, "location"), "metadata.json", "set json location");
 
 		final sharedOnHuman = DoltServerCommand.renderDoltSetHuman({
 			key: "shared-server",
@@ -747,5 +749,51 @@ final class Main {
 
 		assertEq(DoltServerCommand.renderDoltKillallHuman([]), "No orphan dolt servers found.\n", "killall empty");
 		assertEq(DoltServerCommand.renderDoltKillallHuman([111, 222]), "Killed 2 orphan dolt server(s): [111 222]\n", "killall multiple");
+	}
+
+	static function parseObj(raw:String):Array<JsonField> {
+		return switch JsonValue.parseTyped(raw) {
+			case ObjectValue(fields): fields;
+			case _: throw 'expected JSON object: $raw';
+		};
+	}
+
+	static function jsonStr(fields:Array<JsonField>, key:String):String {
+		return switch JsonValue.objectField(fields, key) {
+			case StringValue(v): v;
+			case _: throw 'expected JSON string for $key';
+		};
+	}
+
+	static function jsonInt(fields:Array<JsonField>, key:String):Int {
+		return switch JsonValue.objectField(fields, key) {
+			case NumberValue(tok):
+				final parsed = Std.parseInt(tok);
+				if (parsed == null)
+					throw 'expected JSON int: $tok';
+				parsed;
+			case _: throw 'expected JSON int for $key';
+		};
+	}
+
+	static function jsonBool(fields:Array<JsonField>, key:String):Bool {
+		return switch JsonValue.objectField(fields, key) {
+			case BooleanValue(v): v;
+			case _: throw 'expected JSON bool for $key';
+		};
+	}
+
+	static function jsonArr(fields:Array<JsonField>, key:String):Array<ParsedJsonValue> {
+		return switch JsonValue.objectField(fields, key) {
+			case ArrayValue(items): items;
+			case _: throw 'expected JSON array for $key';
+		};
+	}
+
+	static function jsonObj(fields:Array<JsonField>, key:String):Array<JsonField> {
+		return switch JsonValue.objectField(fields, key) {
+			case ObjectValue(nested): nested;
+			case _: throw 'expected JSON object for $key';
+		};
 	}
 }

@@ -597,8 +597,10 @@ final class ProxiedControlClient {
 	static function advanceStopEpoch(rootDir:String):Null<String> {
 		final path = FilepathPkg.join(rootDir, STOP_EPOCH_FILE_NAME);
 		final ts = TimePkg.now().utc().format("2006-01-02T15:04:05.999999999Z");
-		final err = OsPkg.writeFile(path, BytesPkg.newBufferString('${ts}\n').bytes(), FsPkg.fileMode(0x180));
-		return err != null ? err.text() : null;
+		return switch AtomicFileWriter.writeStringNoSymlink(path, '${ts}\n', 0x180) {
+			case AtomicWritten: null;
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): msg;
+		};
 	}
 
 	static function quarantineFile(rootDir:String, pidName:String):String {

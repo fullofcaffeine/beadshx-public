@@ -80,8 +80,10 @@ final class VersionTracker {
 		if (beadsDir == "")
 			return Failure("empty beads directory");
 		final path = FilepathPkg.join(beadsDir, LOCAL_VERSION_FILE);
-		final writeErr = OsPkg.writeFile(path, BytesPkg.newBufferString('${version}\n').bytes(), FsPkg.fileMode(MODE_0600));
-		return writeErr == null ? Success(true) : Failure(writeErr.text());
+		return switch AtomicFileWriter.writeStringNoSymlink(path, '${version}\n', MODE_0600) {
+			case AtomicWritten: Success(true);
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg): Failure(msg);
+		};
 	}
 
 	/**

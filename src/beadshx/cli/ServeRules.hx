@@ -1,6 +1,8 @@
 package beadshx.cli;
 
 import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.store.JsonValue;
+import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.StoreResult;
 import haxe.Json;
 import haxe.crypto.Base64;
@@ -810,22 +812,22 @@ function decodeCursorToken(token:String):Null<ServeCursorPosition> {
 	final padded = rem == 0 ? std : (rem == 2 ? std + "==" : std + "=");
 	final decoded = try {
 		Base64.decode(padded).toString();
-	} catch (_:Dynamic) {
+	} catch (_:haxe.Exception) {
 		return null;
 	};
-	final parsed:Dynamic = try {
-		Json.parse(decoded);
-	} catch (_:Dynamic) {
-		return null;
+	final fields = switch JsonValue.parseTyped(decoded) {
+		case ObjectValue(members): members;
+		case _: return null;
 	};
-	if (parsed == null || !Reflect.isObject(parsed))
-		return null;
-	final t:Dynamic = Reflect.field(parsed, "t");
-	final id:Dynamic = Reflect.field(parsed, "i");
-	if (!Std.isOfType(t, String) || (t : String) == "")
-		return null;
-	final idStr = Std.isOfType(id, String) ? (id : String) : "";
-	return {createdAt: (t : String), id: idStr};
+	final t = switch JsonValue.objectField(fields, "t") {
+		case StringValue(v) if (v != ""): v;
+		case _: return null;
+	};
+	final idStr = switch JsonValue.objectField(fields, "i") {
+		case StringValue(v): v;
+		case _: "";
+	};
+	return {createdAt: t, id: idStr};
 }
 
 /**
@@ -861,7 +863,7 @@ function decodeQueryComponent(raw:String):String {
 	final plusFixed = StringTools.replace(raw, "+", " ");
 	return try {
 		StringTools.urlDecode(plusFixed);
-	} catch (_:Dynamic) {
+	} catch (_:haxe.Exception) {
 		plusFixed;
 	};
 }

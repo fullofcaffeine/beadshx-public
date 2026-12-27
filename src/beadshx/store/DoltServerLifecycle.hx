@@ -905,17 +905,20 @@ final class DoltServerLifecycle {
 		if (lastErr != null || pid <= 0)
 			return Failure('failed to start dolt server after ${attempts} attempts: ${lastErr}\nCheck logs: ${logFilePath}');
 
-		final pidErr = OsPkg.writeFile(FilepathPkg.join(serverDir, PID_FILE_NAME), BytesPkg.newBufferString(Std.string(pid)).bytes(), FsPkg.fileMode(0x180));
-		if (pidErr != null) {
-			killProcessHard(pid);
-			return Failure('writing PID file: ${pidErr.text()}');
+		final pidPath = FilepathPkg.join(serverDir, PID_FILE_NAME);
+		switch AtomicFileWriter.writeStringNoSymlink(pidPath, Std.string(pid), 0x180) {
+			case AtomicWritten:
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg):
+				killProcessHard(pid);
+				return Failure('writing PID file: ${msg}');
 		}
-		final portErr = OsPkg.writeFile(FilepathPkg.join(serverDir, PORT_FILE_NAME), BytesPkg.newBufferString(Std.string(actualPort)).bytes(),
-			FsPkg.fileMode(0x180));
-		if (portErr != null) {
-			killProcessHard(pid);
-			OsPkg.remove(FilepathPkg.join(serverDir, PID_FILE_NAME));
-			return Failure('writing port file: ${portErr.text()}');
+		final portPath = FilepathPkg.join(serverDir, PORT_FILE_NAME);
+		switch AtomicFileWriter.writeStringNoSymlink(portPath, Std.string(actualPort), 0x180) {
+			case AtomicWritten:
+			case AtomicCreateFailed(msg) | AtomicWriteFailed(msg) | AtomicFinalizeFailed(msg):
+				killProcessHard(pid);
+				OsPkg.remove(pidPath);
+				return Failure('writing port file: ${msg}');
 		}
 
 		final readyErr = waitForServerReady(host, actualPort, DEFAULT_READY_TIMEOUT_SECONDS);
