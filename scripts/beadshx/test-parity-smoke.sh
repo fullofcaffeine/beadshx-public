@@ -1435,6 +1435,41 @@ fingerprint_tree() {
 	) | shasum -a 256 | awk '{print $1}'
 }
 
+# Same full-tree byte digest as fingerprint_tree, except ignoring <dir>/.beads/.local_version
+# written by upstream-compatible pre-run trackBdVersion() on non-readonly commands.
+fingerprint_candidate_non_readonly_tree() {
+	local root="$1"
+	(
+		cd "$root"
+		find . -mindepth 1 ! -path '*/.beads/.local_version' -print | LC_ALL=C sort
+		find . -type f ! -path '*/.beads/.local_version' -exec shasum -a 256 {} + | LC_ALL=C sort
+	) | shasum -a 256 | awk '{print $1}'
+}
+
+has_readonly_flag() {
+	local arg
+	for arg in "$@"; do
+		case "$arg" in
+		--readonly | --readonly=true | --readonly=1)
+			return 0
+			;;
+		esac
+	done
+	return 1
+}
+
+has_readonly_env() {
+	local entry
+	for entry in "$@"; do
+		case "$entry" in
+		BD_READONLY=1 | BD_READONLY=true | BD_READONLY=TRUE | BD_READONLY=yes)
+			return 0
+			;;
+		esac
+	done
+	return 1
+}
+
 fingerprint_task_state_tree() {
 	local root="$1"
 	(
@@ -2233,7 +2268,11 @@ compare_real_database() {
 		copy_fixture_tree "$oracle_root/work" "$case_root/before-work"
 		"$logical_state" export "$case_root/before-work" >"$case_root/before.state.json"
 	fi
-	candidate_before="$(fingerprint_tree "$candidate_root")"
+	local candidate_fp_fn=fingerprint_candidate_non_readonly_tree
+	if has_readonly_flag "$@" || has_readonly_env ${real_database_extra_env[@]+"${real_database_extra_env[@]}"} || [[ -n "$real_database_read_only" || "$real_database_extra_config" == *"readonly: true"* ]]; then
+		candidate_fp_fn=fingerprint_tree
+	fi
+	candidate_before="$("$candidate_fp_fn" "$candidate_root")"
 	local oracle_before=""
 	local oracle_profile=(BEADSHX_PARITY_PROFILE=off) candidate_profile=(BEADSHX_PARITY_PROFILE=off)
 	if [[ -n "$real_database_profile" ]]; then
@@ -2307,7 +2346,7 @@ compare_real_database() {
 		collect_profile_artifacts "$candidate_root/work${real_database_directory:+/$real_database_directory}" \
 			"$case_root/candidate-profile"
 	fi
-	candidate_after="$(fingerprint_tree "$candidate_root")"
+	candidate_after="$("$candidate_fp_fn" "$candidate_root")"
 	set -e
 	if [[ -n "$real_database_read_only" ]]; then
 		if [[ "$oracle_before" != "$(fingerprint_task_state_tree "$oracle_root")" ]]; then
@@ -2578,7 +2617,11 @@ expect_candidate_failure() {
 	if [[ -n "$candidate_only_setup" ]]; then
 		"$candidate_only_setup" "$state_root"
 	fi
-	candidate_before="$(fingerprint_tree "$state_root")"
+	local candidate_fp_fn=fingerprint_candidate_non_readonly_tree
+	if has_readonly_flag "$@" || has_readonly_env ${real_database_extra_env[@]+"${real_database_extra_env[@]}"} || [[ -n "$real_database_read_only" || "$real_database_extra_config" == *"readonly: true"* ]]; then
+		candidate_fp_fn=fingerprint_tree
+	fi
+	candidate_before="$("$candidate_fp_fn" "$state_root")"
 	local candidate_work candidate_work_logical actual_stderr
 	candidate_work="$(cd "$state_root/work" && pwd -P)"
 	candidate_work_logical="$(cd "$state_root/work" && pwd -L)"
@@ -2594,7 +2637,7 @@ expect_candidate_failure() {
 	) >"$case_root/candidate.stdout" 2>"$case_root/candidate.stderr"
 	candidate_exit=$?
 	set -e
-	candidate_after="$(fingerprint_tree "$state_root")"
+	candidate_after="$("$candidate_fp_fn" "$state_root")"
 	if [[ "$candidate_before" != "$candidate_after" ]]; then
 		printf '%s candidate command changed the read-only fixture\n' "$name" >&2
 		return 1
