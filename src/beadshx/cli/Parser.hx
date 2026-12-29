@@ -37,6 +37,8 @@ import beadshx.cli.PflagValue.DurationFlagValue;
 import beadshx.cli.PflagValue.Float64FlagValue;
 import beadshx.cli.PflagValue.Int64FlagValue;
 import beadshx.cli.PflagValue.IntFlagValue;
+import beadshx.cli.ServeRules.SERVE_DEFAULT_ADDR;
+import beadshx.cli.commands.ServeCommand;
 import beadshx.store.ReclaimRules;
 import beadshx.config.DatabaseVariableSelection.DatabaseVariableUse;
 import beadshx.config.LayeredConfig.goQuote;
@@ -252,6 +254,9 @@ private enum ExpectedValue {
 	DoltStrategy;
 	ConflictsTable;
 	MergeSlotHolder;
+	ServeAddr;
+	ServeAuthTokenFile;
+	ServeAllowedHost;
 
 	/** The argument after a flag that no command has, which cobra skips when it looks for the command. */
 	UnknownFlagValue;
@@ -421,6 +426,15 @@ final class Parser {
 					case "create" | "check" | "acquire" | "release": UsageFailure(diagnostic);
 					case _: GroupUsageFailure(diagnostic, Command.MergeSlot);
 				};
+			// `bd upgrade` has no SilenceUsage, unlike its subcommands; every usage failure on `upgrade` is a flag error.
+			case UsageFailure(diagnostic)
+				if (positional.length > 0
+					&& positional[0] == "upgrade"
+					&& !(positional.length > 1 && (positional[1] == "status" || positional[1] == "review" || positional[1] == "ack"))):
+				GroupUsageFailure(diagnostic, Command.Upgrade);
+			// `bd serve` has no SilenceUsage; every flag/arg error prints usage.
+			case UsageFailure(diagnostic) if (positional.length > 0 && positional[0] == "serve"):
+				GroupUsageFailure(diagnostic, Command.Serve);
 			case result: result;
 		};
 	}
@@ -611,6 +625,11 @@ final class Parser {
 		var createForceSet = false;
 		var backupRestoreForce = false;
 		var resetForce = false;
+		var migrateYes = false;
+		var migrateDryRun = false;
+		var migrateUpdateRepoId = false;
+		var migrateInspect = false;
+		var migrateForce = false;
 		var createValidate = false;
 		var createNoInheritLabels = false;
 		var createEphemeral = false;
@@ -933,6 +952,13 @@ final class Parser {
 		var doltAllowGitOrigin = false;
 		var doltCleanDryRun = false;
 		var doltCleanPurgeDropped = false;
+		var doltUpdateConfig = false;
+		var serveAddr = SERVE_DEFAULT_ADDR;
+		var serveAllowNonLoopback = false;
+		var serveAuthTokenFile = "";
+		var serveAuthTokenFileExplicit = false;
+		var serveInsecureNoAuth = false;
+		final serveAllowedHosts = new Array<String>();
 		var syncRemote = "";
 		var syncAttempts = 3;
 		var syncYes = false;
@@ -1535,6 +1561,13 @@ final class Parser {
 						conflictsTable = argument;
 					case MergeSlotHolder:
 						mergeSlotHolder = argument;
+					case ServeAddr:
+						serveAddr = argument;
+					case ServeAuthTokenFile:
+						serveAuthTokenFile = argument;
+						serveAuthTokenFileExplicit = true;
+					case ServeAllowedHost:
+						serveAllowedHosts.push(argument);
 					case UnknownFlagValue:
 				}
 				expectedValue = null;
@@ -2208,7 +2241,12 @@ final class Parser {
 				|| StringTools.startsWith(argument, "--theirs=")
 				|| StringTools.startsWith(argument, "--no-commit=")
 				|| StringTools.startsWith(argument, "--conclude=")
-				|| StringTools.startsWith(argument, "--wait=")) {
+				|| StringTools.startsWith(argument, "--wait=")
+				|| StringTools.startsWith(argument, "--update-repo-id=")
+				|| StringTools.startsWith(argument, "--inspect=")
+				|| StringTools.startsWith(argument, "--update-config=")
+				|| StringTools.startsWith(argument, "--allow-non-loopback=")
+				|| StringTools.startsWith(argument, "--insecure-no-auth=")) {
 				final sep = argument.indexOf("=");
 				final flag = argument.substr(0, sep);
 				useCommandFlag(flag);
@@ -2239,6 +2277,7 @@ final class Parser {
 						maintenanceDryRun = enabled;
 						doctorDryRun = enabled;
 						doltCleanDryRun = enabled;
+						migrateDryRun = enabled;
 					case "--repair":
 						renamePrefixRepair = enabled;
 					case "--auto-merge":
@@ -2258,6 +2297,7 @@ final class Parser {
 						deleteForce = enabled;
 						maintenanceForce = enabled;
 						doltForce = enabled;
+						migrateForce = enabled;
 					case "--cascade":
 						deleteCascade = enabled;
 						maintenanceCascade = enabled;
@@ -2323,6 +2363,17 @@ final class Parser {
 						doctorYes = enabled;
 						doltYes = enabled;
 						syncYes = enabled;
+						migrateYes = enabled;
+					case "--update-repo-id":
+						migrateUpdateRepoId = enabled;
+					case "--inspect":
+						migrateInspect = enabled;
+					case "--update-config":
+						doltUpdateConfig = enabled;
+					case "--allow-non-loopback":
+						serveAllowNonLoopback = enabled;
+					case "--insecure-no-auth":
+						serveInsecureNoAuth = enabled;
 					case "--any-replica":
 						reclaimAnyReplica = enabled;
 					case "--interactive":
@@ -3007,6 +3058,22 @@ final class Parser {
 				addCommaSeparated(rulesGroup, argument.substr(8));
 				continue;
 			}
+			if (StringTools.startsWith(argument, "--addr=")) {
+				useCommandFlag("--addr");
+				serveAddr = argument.substr(7);
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--auth-token-file=")) {
+				useCommandFlag("--auth-token-file");
+				serveAuthTokenFile = argument.substr(18);
+				serveAuthTokenFileExplicit = true;
+				continue;
+			}
+			if (StringTools.startsWith(argument, "--allowed-host=")) {
+				useCommandFlag("--allowed-host");
+				serveAllowedHosts.push(argument.substr(15));
+				continue;
+			}
 			if (StringTools.startsWith(argument, "--input=")) {
 				useCommandFlag("--input");
 				importInput = argument.substr(8);
@@ -3221,6 +3288,7 @@ final class Parser {
 					maintenanceDryRun = true;
 					doctorDryRun = true;
 					doltCleanDryRun = true;
+					migrateDryRun = true;
 				case "--repair":
 					useCommandFlag(argument);
 					renamePrefixRepair = true;
@@ -3250,6 +3318,31 @@ final class Parser {
 					deleteForce = true;
 					maintenanceForce = true;
 					doltForce = true;
+					migrateForce = true;
+				case "--update-repo-id":
+					useCommandFlag(argument);
+					migrateUpdateRepoId = true;
+				case "--inspect":
+					useCommandFlag(argument);
+					migrateInspect = true;
+				case "--update-config":
+					useCommandFlag(argument);
+					doltUpdateConfig = true;
+				case "--addr":
+					useCommandFlag(argument);
+					expectedValue = ServeAddr;
+				case "--allow-non-loopback":
+					useCommandFlag(argument);
+					serveAllowNonLoopback = true;
+				case "--auth-token-file":
+					useCommandFlag(argument);
+					expectedValue = ServeAuthTokenFile;
+				case "--insecure-no-auth":
+					useCommandFlag(argument);
+					serveInsecureNoAuth = true;
+				case "--allowed-host":
+					useCommandFlag(argument);
+					expectedValue = ServeAllowedHost;
 				case "--any-replica":
 					useCommandFlag(argument);
 					reclaimAnyReplica = true;
@@ -3996,6 +4089,7 @@ final class Parser {
 					doctorYes = true;
 					doltYes = true;
 					syncYes = true;
+					migrateYes = true;
 				case "--verbose":
 					if (exportCommand)
 						exportVerbose = true;
@@ -4130,12 +4224,15 @@ final class Parser {
 				&& !(positional.length > 0
 					&& (positional[0] == "list" || (positional[0] == "dep" && positional.length > 1 && positional[1] == "tree")));
 		}
-		// Whether a --json is the root's: `admin compact` registers a local `--json` flag
-		// (`cmd/bd/compact.go:953`) that shadows root's flag, so upstream's pre-run
-		// (`cmd/bd/main.go:974`) sees `!Root().PersistentFlags().Changed("json")` and falls back
-		// to config `json` unless `--format json` was given.
+		// Whether a --json is the root's: `admin compact` (`cmd/bd/compact.go:953`) and `migrate`
+		// commands (`cmd/bd/migrate.go:843-858`) register a local `--json` flag that shadows root's
+		// flag, so upstream's pre-run (`cmd/bd/main.go:974`) sees
+		// `!Root().PersistentFlags().Changed("json")` and falls back to config `json` unless
+		// `--format json` was given.
 		function rootJsonSet():Bool {
-			return jsonFlagSet && !(positional.length > 1 && positional[0] == "admin" && positional[1] == "compact");
+			final shadowedLocalJson = positional.length > 0
+				&& (positional[0] == "migrate" || (positional.length > 1 && positional[0] == "admin" && positional[1] == "compact"));
+			return jsonFlagSet && !shadowedLocalJson;
 		}
 		// Upstream's JSON switch, decided once the first parsed command or command check needs it.
 		// --version prints text before anything reads the switch, and --format json always selects
@@ -4867,7 +4964,10 @@ final class Parser {
 					dryRun: false,
 					purgeDropped: false,
 					remoteName: "",
-					remoteUrl: ""
+					remoteUrl: "",
+					setKey: "",
+					setValue: "",
+					updateConfig: false
 				},
 				syncReq: {
 					remote: "",
@@ -4899,7 +4999,9 @@ final class Parser {
 				mergeSlot: {
 					holder: "",
 					wait: false
-				}
+				},
+				migrate: MigrateRules.defaultRequest(),
+				serveReq: ServeCommand.defaultInvocation()
 			});
 		}
 		var helpCommand = false;
@@ -5658,7 +5760,10 @@ final class Parser {
 					remoteUrl: name == "dolt"
 					&& positional.length > 4
 					&& positional[1] == "remote"
-					&& positional[2] == "add" ? positional[4] : ""},
+					&& positional[2] == "add" ? positional[4] : "",
+					setKey: name == "dolt" && positional.length > 2 && positional[1] == "set" ? positional[2] : "",
+					setValue: name == "dolt" && positional.length > 3 && positional[1] == "set" ? positional[3] : "",
+					updateConfig: name == "dolt" && positional.length > 1 && positional[1] == "set" ? doltUpdateConfig : false},
 				syncReq: {
 					remote: syncRemote,
 					attempts: syncAttempts,
@@ -5691,6 +5796,24 @@ final class Parser {
 				mergeSlot: {
 					holder: mergeSlotHolder,
 					wait: mergeSlotWait
+				},
+				migrate: {
+					yes: name == "migrate"
+					&& (positional.length <= 1 || (positional[1] != "schema" && positional[1] != "sync")) ? migrateYes : false,
+					dryRun: name == "migrate" && (positional.length <= 1 || positional[1] != "schema") ? migrateDryRun : false,
+					updateRepoId: name == "migrate"
+					&& (positional.length <= 1 || (positional[1] != "schema" && positional[1] != "sync")) ? migrateUpdateRepoId : false,
+					inspect: name == "migrate"
+					&& (positional.length <= 1 || (positional[1] != "schema" && positional[1] != "sync")) ? migrateInspect : false,
+					force: name == "migrate" && (positional.length <= 1 || positional[1] != "sync") ? migrateForce : false,
+					syncBranch: name == "migrate" && positional.length > 2 && positional[1] == "sync" ? positional[2] : ""},
+				serveReq: {
+					addr: serveAddr,
+					allowNonLoopback: serveAllowNonLoopback,
+					authTokenFile: serveAuthTokenFile,
+					authTokenFileExplicit: serveAuthTokenFileExplicit,
+					insecureNoAuth: serveInsecureNoAuth,
+					allowedHosts: serveAllowedHosts
 				}
 			});
 		}
@@ -5954,12 +6077,27 @@ final class Parser {
 					}
 				case "clean-databases":
 					return parsedCommand(Command.DoltCleanDatabases);
-				case "killall" | "set" | "start" | "stop" | "test":
-					return unavailableUsage('dolt ${subcommand} is not available yet in this build');
+				case "start":
+					return parsedCommand(Command.DoltStart);
+				case "stop":
+					return parsedCommand(Command.DoltStop);
+				case "test":
+					return parsedCommand(Command.DoltTest);
+				case "set":
+					if (!showHelp && positional.length != 4)
+						return usageFailure('accepts 2 arg(s), received ${positional.length - 2}');
+					return parsedCommand(Command.DoltSet);
+				case "killall":
+					return parsedCommand(Command.DoltKillall);
 				// With no subcommand or an unknown one, upstream prints the group help.
 				case _:
 					return parsedCommand(Command.Dolt);
 			}
+		}
+		if (name == "serve") {
+			if (!showHelp && positional.length > 1)
+				return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command ${goQuote(positional[1])} for "bd serve"')));
+			return parsedCommand(Command.Serve);
 		}
 		if (name == "conflicts") {
 			final subcommand = positional.length > 1 ? positional[1] : "";
@@ -6180,6 +6318,38 @@ final class Parser {
 			return parsedCommand(Command.Gc);
 		if (name == "doctor")
 			return parsedCommand(Command.Doctor);
+		if (name == "migrate") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "schema":
+					if (!showHelp && positional.length > 2)
+						return UsageFailure(handleError(UsageUnknownCommand, CauseMessage('unknown command "${positional[2]}" for "bd migrate schema"')));
+					return parsedCommand(Command.MigrateSchema);
+				case "sync":
+					if (!showHelp && positional.length != 3)
+						return usageFailure('accepts 1 arg(s), received ${positional.length - 2}');
+					return parsedCommand(Command.MigrateSync);
+				case "hooks" | "issues" | "legacy-sqlite" | "from-server-to-proxied-server" | "from-proxied-server-to-server" |
+					"from-shared-server-to-proxied-server" | "from-proxied-server-to-shared-server":
+					return unavailableUsage('migrate ${subcommand} is not available yet in this build');
+				case _:
+					return parsedCommand(Command.Migrate);
+			}
+		}
+		if (name == "upgrade") {
+			final subcommand = positional.length > 1 ? positional[1] : "";
+			switch subcommand {
+				case "status":
+					return parsedCommand(Command.UpgradeStatus);
+				case "review":
+					return parsedCommand(Command.UpgradeReview);
+				case "ack":
+					return parsedCommand(Command.UpgradeAck);
+				// With no subcommand or an unknown one, upstream prints the group help.
+				case _:
+					return parsedCommand(Command.Upgrade);
+			}
+		}
 		if (name == "unclaim") {
 			if (!showHelp && claimForceSet && claimIfAssigneeSet)
 				return usageFailure("if any flags in the group [force if-assignee] are set none of the others can be; [force if-assignee] were all set");
@@ -6421,6 +6591,7 @@ final class Parser {
 			case "--quiet" | "-q": "-q, --quiet";
 			case "--version" | "-V": "-V, --version";
 			case "--help" | "-h": "-h, --help";
+			case "--yes" if (path.length > 0 && path[0] == "migrate"): "--yes";
 			case "--yes" | "-y": "-y, --yes";
 			// Only query's --all has a shorthand.
 			case "--all" | "-a" if (path.length > 0 && path[0] == "query"): "-a, --all";
@@ -6697,6 +6868,8 @@ final class Parser {
 		final doltPush = name == "dolt" && subcommand == "push";
 		final doltPull = name == "dolt" && subcommand == "pull";
 		final doltCleanDatabases = name == "dolt" && subcommand == "clean-databases";
+		final doltStop = name == "dolt" && subcommand == "stop";
+		final doltSet = name == "dolt" && subcommand == "set";
 		final doltRemoteAdd = name == "dolt" && subcommand == "remote" && path.length > 2 && path[2] == "add";
 		final doltRemoteResetData = name == "dolt" && subcommand == "remote" && path.length > 2 && path[2] == "reset-data";
 		final conflictsShow = name == "conflicts" && subcommand == "show";
@@ -6705,6 +6878,18 @@ final class Parser {
 		final mergeSlotRelease = name == "merge-slot" && subcommand == "release";
 		final vcCommit = name == "vc" && subcommand == "commit";
 		final vcMerge = name == "vc" && subcommand == "merge";
+		final migrateSchema = name == "migrate" && subcommand == "schema";
+		final migrateSync = name == "migrate" && subcommand == "sync";
+		final migrateRoot = name == "migrate"
+			&& subcommand != "schema"
+			&& subcommand != "sync"
+			&& subcommand != "hooks"
+			&& subcommand != "issues"
+			&& subcommand != "legacy-sqlite"
+			&& subcommand != "from-server-to-proxied-server"
+			&& subcommand != "from-proxied-server-to-server"
+			&& subcommand != "from-shared-server-to-proxied-server"
+			&& subcommand != "from-proxied-server-to-shared-server";
 		final isCreate = name == "create" || name == "new";
 		if (countGroupFlag(typed) != null)
 			return name != "count";
@@ -6746,7 +6931,12 @@ final class Parser {
 				&& name != "gc"
 				&& !adminCleanup
 				&& !adminCompact
-				&& !doltPush;
+				&& !doltPush
+				&& !doltStop
+				&& !migrateRoot
+				&& !migrateSchema;
+			case "--update-config": !doltSet;
+			case "--addr" | "--allow-non-loopback" | "--allowed-host" | "--auth-token-file" | "--insecure-no-auth": name != "serve";
 			case "--cascade": name != "delete" && !adminCleanup;
 			case "--from-file": name != "delete";
 			case "--of": name != "duplicate";
@@ -6799,7 +6989,10 @@ final class Parser {
 				&& name != "gc"
 				&& !adminCleanup
 				&& !adminCompact
-				&& !doltCleanDatabases;
+				&& !doltCleanDatabases
+				&& !migrateRoot
+				&& !migrateSync;
+			case "--update-repo-id" | "--inspect": !migrateRoot;
 			case "--repair": name != "rename-prefix";
 			case "--auto-merge": name != "duplicates";
 			case "--method" | "--model": name != "find-duplicates" && name != "find-dups";
@@ -6843,7 +7036,8 @@ final class Parser {
 			case "-i": name != "import" && name != "doctor";
 			case "--input" | "--dedup" | "--allow-stale": name != "import";
 			case "--non-interactive": name != "init" && name != "bootstrap";
-			case "--yes" | "-y": name != "bootstrap" && name != "doctor" && !doltPush && !doltRemoteResetData && name != "sync";
+			case "--yes": name != "bootstrap" && name != "doctor" && !doltPush && !doltRemoteResetData && name != "sync" && !migrateRoot;
+			case "-y": name != "bootstrap" && name != "doctor" && !doltPush && !doltRemoteResetData && name != "sync";
 			case "--no-adopt": !doltPush && name != "sync";
 			case "--attempts": name != "sync";
 			case "--strategy": !doltPull && !vcMerge && !conflictsResolve;

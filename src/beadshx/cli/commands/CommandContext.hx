@@ -11,6 +11,7 @@ import beadshx.store.IssueListItem;
 import beadshx.store.IssueLookup;
 import beadshx.store.IssueQueryPort;
 import beadshx.store.StoreResult;
+import beadshx.workspace.VersionTrackingRules.UpgradeSessionState;
 import beadshx.workspace.WorkspaceLocation;
 
 /**
@@ -57,4 +58,5 @@ typedef CommandContext = {
 	final checkStoreSchema:() -> Void;
 	final lookupIssueWithRouting:(WorkspaceLocation, String, Bool, IssueQueryPort) -> RoutedIssueLookup;
 	final runRoutedLookupRefusal:Invocation->Int;
+	final upgradeState:UpgradeSessionState;
 }

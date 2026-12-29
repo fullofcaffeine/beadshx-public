@@ -39,6 +39,14 @@ typedef ClaimTxResult = {
 	final isWisp:Bool;
 }
 
+/** Structured conflict state observed inside the failed claim CAS transaction (`issueops.ClaimConflictError`). */
+typedef ClaimConflictInfo = {
+	final alreadyClaimed:Bool;
+	final message:String;
+	final assignee:String;
+	final status:String;
+}
+
 /** Result of an atomic `ready --claim` inside one unit-of-work transaction. */
 typedef ClaimReadyTxResult = {
 	final claimed:Null<IssueListItem>;
@@ -100,14 +108,18 @@ final class SqlClaimWriter {
 		- Records a derived-ID `claimed` event in `events` / `wisp_events`.
 	**/
 	public static function claimIssueInTx(tx:UnitOfWorkTx, issueId:String, actor:String, nodeId:String, commitNow:Bool, ?commitMessageOverride:String,
-			?nowOverride:Time, ?rowLockOverride:String):UnitOfWorkBodyOutcome<ClaimTxResult> {
+			?nowOverride:Time, ?rowLockOverride:String, ?beadsDir:String, ?onConflict:ClaimConflictInfo->Void):UnitOfWorkBodyOutcome<ClaimTxResult> {
 		if (actor == "" || issueId == "")
 			return TxAbort(ValidationFailed, "claim requires actor and issue ID");
 		final actorLenErr = checkActorLength(actor);
 		if (actorLenErr != null)
 			return TxAbort(ValidationFailed, actorLenErr);
 
-		return switch claimOneInTx(tx, issueId, actor, nodeId, nowOverride, rowLockOverride, false) {
+		return switch claimOneInTx(tx, issueId, actor, nodeId, nowOverride, rowLockOverride, false, beadsDir) {
+			case ClaimAttemptConflict(info):
+				if (onConflict != null)
+					onConflict(info);
+				TxAbort(CallbackFailed, info.message);
 			case ClaimAttemptFailed(kind, message):
 				TxAbort(kind, message);
 			case ClaimAttemptWon(item, changed, isWisp):
@@ -150,8 +162,8 @@ final class SqlClaimWriter {
 		};
 
 		for (candidate in readyIssues) {
-			switch claimOneInTx(tx, candidate.id, actor, nodeId, nowOverride, rowLockOverride, true) {
-				case ClaimAttemptFailed(CallbackFailed, _):
+			switch claimOneInTx(tx, candidate.id, actor, nodeId, nowOverride, rowLockOverride, true, null) {
+				case ClaimAttemptConflict(_) | ClaimAttemptFailed(CallbackFailed, _):
 					// AlreadyClaimed / NotClaimable — skip transiently unclaimable candidate.
 					continue;
 				case ClaimAttemptFailed(kind, message):
@@ -282,7 +294,7 @@ final class SqlClaimWriter {
 
 	/** Core atomic claim body shared by `claimIssueInTx` and `claimReadyIssueInTx`. */
 	static function claimOneInTx(tx:UnitOfWorkTx, issueId:String, actor:String, nodeId:String, nowOverride:Null<Time>, rowLockOverride:Null<String>,
-			hydrateReadyCounts:Bool):ClaimAttempt {
+			hydrateReadyCounts:Bool, beadsDir:Null<String>):ClaimAttempt {
 		final loaded = switch loadIssueAndLabels(tx, issueId) {
 			case LoadedIssue(wisp, fields, labels):
 				{isWisp: wisp, oldIssue: fields, oldLabels: labels};
@@ -314,20 +326,20 @@ final class SqlClaimWriter {
 		var rowsAffected = parseNativeInt64("0");
 		if (assigneeOk) {
 			final placeholders = [for (_ in 0...claimableStatuses.length) "?"].join(", ");
-			final args = new Array<Dynamic>();
-			args.push(actor);
-			args.push(nowAux);
+			final args = new Array<go.NativeAny>();
+			args.push(go.NativeAny.ofString(actor));
+			args.push(go.NativeAny.ofString(nowAux));
 			if (oldIssue.startedAt == "")
-				args.push(nowAux);
-			args.push(newRowLock);
-			args.push(issueId);
-			args.push(oldRowLock);
+				args.push(go.NativeAny.ofString(nowAux));
+			args.push(ofNativeInt64(newRowLock));
+			args.push(go.NativeAny.ofString(issueId));
+			args.push(ofNativeInt64(oldRowLock));
 			for (status in claimableStatuses)
-				args.push(status);
+				args.push(go.NativeAny.ofString(status));
 
 			final sql = oldIssue.startedAt == "" ? 'UPDATE $issueTable SET assignee = ?, status = \'in_progress\', updated_at = ?, started_at = ?, row_lock = ? WHERE id = ? AND row_lock = ? AND status IN ($placeholders)' : 'UPDATE $issueTable SET assignee = ?, status = \'in_progress\', updated_at = ?, row_lock = ? WHERE id = ? AND row_lock = ? AND status IN ($placeholders)';
 
-			final execResult = tx.execNative(sql, ...args);
+			final execResult = tx.execAny(sql, args);
 			if (execResult.error != null)
 				return ClaimAttemptFailed(StorageError, 'failed to claim issue: ${execResult.error.text()}');
 			final affected = execResult.result.rowsAffected();
@@ -349,17 +361,26 @@ final class SqlClaimWriter {
 							case Success(value): ClaimAttemptWon(value, false, isWisp);
 						}
 					} else {
+						var isAlreadyClaimed = false;
 						final refusal = if (currentAssignee != "" && !actorMatches(currentAssignee, actor)) {
-							if (isPoolAssignee(currentAssignee, pools))
+							if (isPoolAssignee(currentAssignee, pools)) {
 								'issue is not claimable: status is $currentStatus';
-							else if (currentStatus == "open")
+							} else if (currentStatus == "open") {
+								isAlreadyClaimed = true;
 								'issue already claimed: already assigned to ${goQuote(currentAssignee)} — coordinate with the holder; if their claim is abandoned (crashed agent), lease expiry will surface it for bd reclaim';
-							else
+							} else {
+								isAlreadyClaimed = true;
 								'issue already claimed by $currentAssignee';
+							}
 						} else {
 							'issue is not claimable: status is $currentStatus';
 						};
-						ClaimAttemptFailed(CallbackFailed, refusal);
+						ClaimAttemptConflict({
+							alreadyClaimed: isAlreadyClaimed,
+							message: refusal,
+							assignee: currentAssignee,
+							status: currentStatus
+						});
 					}
 			};
 		}
@@ -383,6 +404,12 @@ final class SqlClaimWriter {
 		final eventErr = insertFullDerivedEvent(tx, eventTable, isWisp, issueId, EVENT_CLAIMED, actor, oldJson, newJson, nowAux);
 		if (eventErr != null)
 			return ClaimAttemptFailed(StorageError, 'failed to record claim event: $eventErr');
+
+		if (beadsDir != null && beadsDir != "" && SqlDeleteWriter.isEventsJournalEnabled(beadsDir)) {
+			final journalErr = SqlDeleteWriter.recordIssueEventJournalInTx(tx, "update", issueId);
+			if (journalErr != null)
+				return ClaimAttemptFailed(StorageError, journalErr);
+		}
 
 		// Re-read post-claim row inside the same transaction so returned timestamps, lease, and row_lock are exact.
 		final afterLoaded = loadIssueAndLabels(tx, issueId);
@@ -691,7 +718,9 @@ final class SqlClaimWriter {
 	**/
 	static function insertFullDerivedEvent(tx:UnitOfWorkTx, eventTable:String, isWisp:Bool, issueId:String, eventType:String, actor:String, oldValue:String,
 			newValue:String, createdAt:String):Null<String> {
-		final commentVal:Null<String> = isWisp ? "" : null;
+		var commentVal:Null<String> = null;
+		if (isWisp)
+			commentVal = "";
 		final digest = DerivedRowId.digest([issueId, eventType, actor, oldValue, newValue, commentVal, createdAt]);
 
 		final scanSql = isWisp ? 'SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = ? AND new_value = ? AND comment = \'\' AND created_at = ?' : 'SELECT id FROM $eventTable WHERE issue_id = ? AND event_type = ? AND actor = ? AND old_value = ? AND new_value = ? AND comment IS NULL AND created_at = ?';
@@ -783,6 +812,10 @@ final class SqlClaimWriter {
 		return null;
 	}
 
+	static inline function ofNativeInt64(value:go.NativeInt64):go.NativeAny {
+		return cast value;
+	}
+
 	static function parseNativeInt64(raw:String):go.NativeInt64 {
 		final parsed = StrconvPkg.parseInt(raw, 10, 64);
 		if (parsed.value2 == null)
@@ -793,6 +826,7 @@ final class SqlClaimWriter {
 
 private enum ClaimAttempt {
 	ClaimAttemptWon(item:IssueListItem, changed:Bool, isWisp:Bool);
+	ClaimAttemptConflict(info:ClaimConflictInfo);
 	ClaimAttemptFailed(kind:UnitOfWorkFailureKind, message:String);
 }
 

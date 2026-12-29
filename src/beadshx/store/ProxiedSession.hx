@@ -537,7 +537,7 @@ final class ProxiedSession {
 			autoStart: false,
 			disableAutoStart: true
 		};
-		return ServerSessionOpened(ServerSession.fromDatabase(targetDb, resolved), resolved);
+		return ServerSession.openProxiedResolved(targetDb, resolved, topology.teamServer);
 	}
 
 	static function openProxiedDb(ctx:Context, endpoint:ProxyEndpoint, database:String, user:String, password:String, tlsConfigName:String):StoreResult<DB> {
@@ -564,7 +564,7 @@ final class ProxiedSession {
 		cfg.addr = NetPkg.joinHostPort(endpoint.host, Std.string(endpoint.port));
 		cfg.dbName = database;
 		cfg.parseTime = true;
-		cfg.multiStatements = true;
+		cfg.multiStatements = false;
 		cfg.allowNativePasswords = true;
 		cfg.clientFoundRows = true;
 		cfg.timeout = TimePkg.parseDuration(PROXY_DIAL_TIMEOUT).value1;

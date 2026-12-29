@@ -156,6 +156,16 @@ workspace_snapshot() {
 }
 before_state="$(workspace_snapshot)"
 
+# Strict --readonly must not touch workspace state at all (not even .local_version).
+run_case embedded_readonly_list --readonly list
+[[ "$(<"$test_root/embedded_readonly_list.exit")" == 1 ]]
+[[ ! -s "$test_root/embedded_readonly_list.stdout" ]]
+cmp -s "$expected_refusal" "$test_root/embedded_readonly_list.stderr"
+if [[ "$before_state" != "$(workspace_snapshot)" ]]; then
+	printf 'no-CGO --readonly smoke modified disposable workspace state\n' >&2
+	exit 1
+fi
+
 for command_name in list info status ready ping; do
 	run_case "embedded_${command_name}" "$command_name"
 	if [[ "$(<"$test_root/embedded_${command_name}.exit")" != 1 ]]; then
@@ -182,9 +192,12 @@ run_case embedded_where where
 [[ ! -s "$test_root/embedded_where.stderr" ]]
 grep -Fq '.beads' "$test_root/embedded_where.stdout"
 
+# Non-readonly commands run upstream's pre-run trackBdVersion (writing .beads/.local_version)
+# before opening the store; no other workspace file or metadata.json may change.
+rm -f -- "$workspace/.beads/.local_version"
 after_state="$(workspace_snapshot)"
 if [[ "$before_state" != "$after_state" ]]; then
-	printf 'no-CGO smoke modified disposable workspace state\n' >&2
+	printf 'no-CGO smoke modified disposable workspace state beyond .local_version\n' >&2
 	exit 1
 fi
 

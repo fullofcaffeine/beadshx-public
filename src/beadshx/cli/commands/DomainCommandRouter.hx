@@ -32,6 +32,7 @@ final class DomainCommandRouter {
 		new LifecycleOpsCommand(),
 		new MaintenanceCommand(),
 		new MergeSlotCommand(),
+		new MigrateCommand(),
 		new NoteCommand(),
 		new PrimeCommand(),
 		new QuickCommand(),
@@ -39,9 +40,11 @@ final class DomainCommandRouter {
 		new RenameCommand(),
 		new ResetCommand(),
 		new RulesCommand(),
+		new ServeCommand(),
 		new SyncCommand(),
 		new TodoCommand(),
 		new UnclaimCommand(),
+		new UpgradeCommand(),
 		new VcCommand()
 	];
 

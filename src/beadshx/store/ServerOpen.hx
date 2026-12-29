@@ -7,6 +7,7 @@ import beadshx.config.ConfigShow.METADATA_CONFIG;
 import beadshx.config.ConfigShow.readLegacyConfigFields;
 import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.config.DeprecatedServerPort;
+import beadshx.config.DotEnv;
 import beadshx.config.LayeredConfig;
 import beadshx.config.LayeredConfig.environmentValue;
 import beadshx.nativeextern.bytes.Buffer;
@@ -48,6 +49,15 @@ typedef ServerOpenOptions = {
 	final readOnly:Bool;
 	final disableAutoStart:Bool;
 	final emitWarningsOnReachable:Bool;
+}
+
+/** Resolved Dolt SQL server connection credentials for maintenance operations such as stop-flush. */
+typedef ResolvedServerCredentials = {
+	final host:String;
+	final port:Int;
+	final user:String;
+	final password:String;
+	final tls:Bool;
 }
 
 /** Resolved Dolt SQL server connection settings after open checks pass. */
@@ -408,6 +418,83 @@ final class ServerOpen {
 	}
 
 	/**
+		Resolves layered Dolt SQL server connection credentials (`host`, `port`,
+		`user`, `password`, `tls`) for maintenance operations such as stop-flush,
+		covering process env, `.beads/.env`, central config, `metadata.json`,
+		`config.yaml` (`dolt.host`, `dolt.user`, `dolt.tls`), and the credentials
+		file (`$BEADS_CREDENTIALS_FILE` or `~/.config/beads/credentials`).
+
+		@param beadsDir Resolved `.beads` workspace directory.
+		@param portOverride Explicit runtime port (e.g. from running server state), or `0` to resolve from config.
+		@param warnings Optional sink array receiving non-fatal config/credential warnings.
+		@return Resolved connection credentials.
+	**/
+	public static function resolveConnectionCredentials(beadsDir:String, portOverride:Int = 0, ?warnings:Array<String>):ResolvedServerCredentials {
+		var warnList = new Array<String>();
+		if (warnings != null)
+			warnList = warnings;
+		final dotEnv = readDotEnvQuiet(beadsDir);
+		final config = LayeredConfig.forWorkspace(beadsDir);
+		final diskMetadata = loadWorkspaceMetadataQuiet(beadsDir);
+		final mergedMetadata = copyMap(diskMetadata);
+		applyCentralConfigWithPath(mergedMetadata, envOrDotEnv("BEADS_CENTRAL_CONFIG", dotEnv), warnList);
+
+		final host = resolveServerHost(envOrDotEnv("BEADS_DOLT_SERVER_HOST", dotEnv), field(mergedMetadata, "dolt_server_host"), config.getString("dolt.host"));
+
+		var port = portOverride;
+		if (port <= 0) {
+			final resolvedPort = resolveDefaultPort(beadsDir, diskMetadata, config, warnList);
+			port = resolvedPort.port;
+		}
+		if (port <= 0) {
+			var envPort = envOrDotEnv("BEADS_DOLT_SERVER_PORT", dotEnv);
+			if (envPort == "")
+				envPort = envOrDotEnv("BEADS_DOLT_PORT", dotEnv);
+			if (envPort != "") {
+				final parsed = StrconvPkg.atoi(envPort);
+				if (parsed.value2 == null && parsed.value1 > 0)
+					port = parsed.value1;
+			}
+		}
+		if (port <= 0)
+			port = DEFAULT_SERVER_PORT;
+
+		var user = envOrDotEnv("BEADS_DOLT_SERVER_USER", dotEnv);
+		if (user == "")
+			user = field(mergedMetadata, "dolt_server_user");
+		if (user == "")
+			user = config.getString("dolt.user");
+		if (user == "")
+			user = DEFAULT_SERVER_USER;
+
+		var password = envOrDotEnv("BEADS_DOLT_PASSWORD", dotEnv);
+		if (password == "")
+			password = lookupCredentialsPasswordWithPath(envOrDotEnv("BEADS_CREDENTIALS_FILE", dotEnv), host, port, warnList);
+
+		final tlsEnv = envOrDotEnv("BEADS_DOLT_SERVER_TLS", dotEnv);
+		var tls = false;
+		if (tlsEnv != "") {
+			tls = tlsEnv == "1" || tlsEnv.toLowerCase() == "true";
+		} else {
+			final metaTls = field(mergedMetadata, "dolt_server_tls");
+			if (metaTls != "") {
+				tls = metaTls == "true";
+			} else {
+				final yamlTls = goTrimSpace(config.getString("dolt.tls")).toLowerCase();
+				tls = yamlTls == "1" || yamlTls == "true";
+			}
+		}
+
+		return {
+			host: host,
+			port: port,
+			user: user,
+			password: password,
+			tls: tls
+		};
+	}
+
+	/**
 		Derives an isolated test database name from `path` in `BEADS_TEST_MODE=1`
 		(`internal/storage/dolt/store.go:1381-1388`), exposed for callers and tests.
 	**/
@@ -496,8 +583,50 @@ final class ServerOpen {
 		};
 	}
 
+	static function loadWorkspaceMetadataQuiet(beadsDir:String):Map<String, String> {
+		return switch readMetadataFields(beadsDir) {
+			case MetadataFields(fields): fields;
+			case MetadataFieldsLegacyOnly:
+				final legacy = readLegacyConfigFields(beadsDir);
+				if (legacy != null)
+					return legacy;
+				new Map<String, String>();
+			case MetadataAbsent | MetadataFieldsUndecodable(_) | MetadataFieldsUnsupported:
+				new Map<String, String>();
+		};
+	}
+
+	static function readDotEnvQuiet(beadsDir:String):Null<Map<String, String>> {
+		if (beadsDir == "")
+			return null;
+		final path = FilepathPkg.join(beadsDir, ".env");
+		if (OsPkg.stat(path).value2 != null)
+			return null;
+		return DotEnv.read(path, name -> {
+			if (name == "BEADS_DIR")
+				return beadsDir;
+			return Sys.getEnv(name);
+		});
+	}
+
+	static function envOrDotEnv(key:String, dotEnv:Null<Map<String, String>>):String {
+		final fromEnv = environmentValue(key);
+		if (fromEnv != "")
+			return fromEnv;
+		if (dotEnv != null) {
+			final fromFile = dotEnv.get(key);
+			if (fromFile != null)
+				return fromFile;
+		}
+		return "";
+	}
+
 	static function applyCentralConfig(project:Map<String, String>, warnings:Array<String>):Void {
-		var centralPath = environmentValue("BEADS_CENTRAL_CONFIG");
+		applyCentralConfigWithPath(project, environmentValue("BEADS_CENTRAL_CONFIG"), warnings);
+	}
+
+	static function applyCentralConfigWithPath(project:Map<String, String>, overridePath:String, warnings:Array<String>):Void {
+		var centralPath = overridePath;
 		if (centralPath == "")
 			centralPath = defaultCentralConfigPath();
 		if (centralPath == "")
@@ -530,7 +659,11 @@ final class ServerOpen {
 	}
 
 	static function lookupCredentialsPassword(host:String, port:Int, warnings:Array<String>):String {
-		var credPath = environmentValue("BEADS_CREDENTIALS_FILE");
+		return lookupCredentialsPasswordWithPath(environmentValue("BEADS_CREDENTIALS_FILE"), host, port, warnings);
+	}
+
+	static function lookupCredentialsPasswordWithPath(overridePath:String, host:String, port:Int, warnings:Array<String>):String {
+		var credPath = overridePath;
 		if (credPath == "")
 			credPath = defaultCredentialsPath();
 		if (credPath == "")

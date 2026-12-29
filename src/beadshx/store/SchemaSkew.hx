@@ -4,6 +4,9 @@ import beadshx.store.RemoteMigrateGate.RemoteGateOutcome;
 import beadshx.store.RemoteMigrateGate.RemoteGateStop;
 import beadshx.store.RemoteMigrateGate.RemoteGateWrite;
 import beadshx.store.RemoteMigrateGate.remoteGateError;
+import beadshx.store.SchemaSkewRules;
+import beadshx.store.SchemaSkewRules.OpenIntentMode;
+import beadshx.store.SchemaSkewRules.OpenIntentPolicy;
 import beadshx.store.ToolchainSchemaPin;
 import sys.FileSystem;
 import sys.io.File;
@@ -14,7 +17,7 @@ import sys.io.File;
 	`compatibility/schema-migrations/plan.json` records the same number, and its
 	check proves that number against the pinned upstream tree.
 **/
-final BINARY_SCHEMA_VERSION = 65;
+final BINARY_SCHEMA_VERSION = SchemaSkewRules.LATEST_SCHEMA_VERSION;
 
 /** Upstream `SchemaSkewError.EscapeHint`. */
 final SCHEMA_SKEW_ESCAPE_HINT = "BD_IGNORE_SCHEMA_SKEW=1 bd <command>  or  bd --ignore-schema-skew <command>";
@@ -42,6 +45,15 @@ enum SchemaSkewRefusal {
 	/** A read of upstream's remote-migrate gate failed: `remote-migrate gate: ...`. */
 	RemoteGateFailed(error:String);
 
+	/** Upstream `*schema.DirtyTablesError`: pending migrations would alter pre-existing dirty tables (gastownhall/beads#4566). */
+	DirtyTablesRefusal(tables:Array<String>);
+
+	/** Upstream `uow.checkTeamServerSchema` when `current == 0`: bts-managed database has no beads schema yet. */
+	TeamServerNoSchema(database:String);
+
+	/** Upstream `uow.checkTeamServerSchema` when `0 < current < required`: bts-managed database is behind binary (no escape hatch). */
+	TeamServerBehind(database:String, current:Int, required:Int);
+
 	/** Workspace `.beads-toolchain` pins a different `schema=<N>` than this binary (BHX-M12-11). */
 	ToolchainPinMismatch(pinnedVersion:Int, binaryVersion:Int, pinPath:String);
 
@@ -57,10 +69,16 @@ enum EmbeddedOpenIntent {
 	/** Strict read-only mode: upstream `OpenReadOnly`, which refuses a database behind the binary. */
 	StrictReadOnlyOpen;
 
-	/** A command in upstream's `readOnlyCommands`: `OpenForReadOnlyCommand`, which warns at a gate stop and reads on. */
+	/** Preview flag (`--dry-run` or `--inspect`): upstream `OpenForPreviewCommand`, forward-drift only, refuses writes, permits behind cursor. */
+	PreviewOpen;
+
+	/** A command in upstream's `readOnlyCommands`: `OpenForReadOnlyCommand`, which warns at gate/dirty-table stops and reads on. */
 	ReadOnlyCommandOpen;
 
-	/** Every other command: upstream `Open`, which stops at the gate. */
+	/** Working-set reconcile command (`bd dolt commit` / `bd vc commit`): upstream `OpenForWorkingSetReconcile`, lenient on gate and dirty tables (#4566). */
+	WorkingSetReconcileOpen;
+
+	/** Every other command: upstream `Open`, which stops at the gate and on dirty tables. */
 	PlainOpen;
 }
 
@@ -117,6 +135,13 @@ final class SchemaSkewBoundary {
 	static var pinSearchDirs:() -> Array<String> = () -> [];
 
 	/**
+		Programmatic in-process twin of `BD_ALLOW_REMOTE_MIGRATE` (upstream
+		`schema.forceAllowRemoteMigrate`). Never written to process env so it
+		cannot leak into child processes (git hooks, dolt subprocesses).
+	**/
+	static var forceAllowRemoteMigrate = false;
+
+	/**
 		Sets how the command's store opens. Upstream decides it in the pre-run,
 		from strict read-only mode and the command name; the workspace that
 		decides strict mode is known only once the command has found it, so the
@@ -126,8 +151,24 @@ final class SchemaSkewBoundary {
 		intent = decide;
 	}
 
+	/** Returns the active embedded store open intent for this command. */
 	public static function openIntent():EmbeddedOpenIntent {
 		return intent();
+	}
+
+	/**
+		Sets or clears the programmatic in-process override that allows pending
+		schema migrations on a remote-backed database (`bd migrate --force` /
+		`bd migrate schema --force`), mirroring upstream `schema.SetForceAllowRemoteMigrate`.
+		Never calls `Sys.putEnv`.
+	**/
+	public static function setForceAllowRemoteMigrate(v:Bool):Void {
+		forceAllowRemoteMigrate = v;
+	}
+
+	/** Reports whether the in-process programmatic `--force` remote-migrate override is active. */
+	public static function isForceAllowRemoteMigrate():Bool {
+		return forceAllowRemoteMigrate;
 	}
 
 	/**
@@ -139,6 +180,7 @@ final class SchemaSkewBoundary {
 		pinSearchDirs = resolve;
 	}
 
+	/** Returns any additional `.beads` directories whose parent `.beads-toolchain` must be checked. */
 	public static function extraPinSearchDirs():Array<String> {
 		return pinSearchDirs();
 	}
@@ -209,10 +251,57 @@ function schemaSkewRefusalError(refusal:SchemaSkewRefusal):String {
 			"the remote-migrate gate would let upstream write";
 		case RemoteGateFailed(error):
 			error;
+		case DirtyTablesRefusal(tables):
+			SchemaSkewRules.formatDirtyTablesError(tables);
+		case TeamServerNoSchema(database):
+			SchemaSkewRules.formatTeamServerNoSchemaError(database);
+		case TeamServerBehind(database, current, required):
+			SchemaSkewRules.formatTeamServerBehindError(database, current, required);
 		case ToolchainPinMismatch(pinned, binary, _):
 			ToolchainSchemaPin.formatPinMismatchMessage(pinned, binary);
 		case ToolchainPinInvalid(error, _):
 			ToolchainSchemaPin.formatPinInvalidMessage(error);
+	};
+}
+
+/**
+	Returns the exact `cmd/bd/main.go:1400-1404` refusal message when `--force`
+	is combined with `--dry-run` or `--inspect`, or `null` when allowed.
+**/
+function forcedMigratePreviewConflict(hasForce:Bool, dryRun:Bool, inspect:Bool):Null<String> {
+	return SchemaSkewRules.forcedMigratePreviewConflict(hasForce, dryRun, inspect);
+}
+
+/** Maps an `EmbeddedOpenIntent` to its target-neutral `OpenIntentMode`. */
+function openIntentMode(intent:EmbeddedOpenIntent):OpenIntentMode {
+	return switch intent {
+		case NoEmbeddedOpen: IntentNoEmbedded;
+		case StrictReadOnlyOpen: IntentStrictReadOnly;
+		case PreviewOpen: IntentPreview;
+		case ReadOnlyCommandOpen: IntentReadOnlyCommand;
+		case WorkingSetReconcileOpen: IntentWorkingSetReconcile;
+		case PlainOpen: IntentPlain;
+	};
+}
+
+/** Returns the open-time schema, gate, and write-refusal policy for `intent`. */
+function openIntentPolicy(intent:EmbeddedOpenIntent):OpenIntentPolicy {
+	return SchemaSkewRules.openIntentPolicy(openIntentMode(intent));
+}
+
+/**
+	Resolves the `EmbeddedOpenIntent` for an invocation using upstream
+	`cmd/bd/store_factory.go:72-111` precedence.
+**/
+function resolveEmbeddedOpenIntent(isServerOrGlobal:Bool, strictReadonly:Bool, isPreview:Bool, isReadOnlyCommand:Bool,
+		isWorkingSetReconcile:Bool):EmbeddedOpenIntent {
+	return switch SchemaSkewRules.classifyOpenIntent(isServerOrGlobal, strictReadonly, isPreview, isReadOnlyCommand, isWorkingSetReconcile) {
+		case IntentNoEmbedded: NoEmbeddedOpen;
+		case IntentStrictReadOnly: StrictReadOnlyOpen;
+		case IntentPreview: PreviewOpen;
+		case IntentReadOnlyCommand: ReadOnlyCommandOpen;
+		case IntentWorkingSetReconcile: WorkingSetReconcileOpen;
+		case IntentPlain: PlainOpen;
 	};
 }
 
@@ -237,8 +326,11 @@ function schemaSkewOpenError(refusal:SchemaSkewRefusal, strictOpen:Bool):String 
 		// Only the plain open runs the gate.
 		case RemoteGateFailed(_):
 			'embeddeddolt: init schema: ${schemaSkewRefusalError(refusal)}';
+		// Plain open wraps MigrateUp's DirtyTablesError through initSchema + migrate.
+		case DirtyTablesRefusal(_) if (!strictOpen):
+			'embeddeddolt: init schema: embeddeddolt: migrate: ${schemaSkewRefusalError(refusal)}';
 		case DatabaseAhead(_, _) | DatabaseBehind(_, _) | ForwardCheckFailed(_) | BehindCheckFailed(_) | RemoteGateStopped(_) | RemoteGateWouldWrite(_) |
-			ToolchainPinMismatch(_, _, _) | ToolchainPinInvalid(_, _):
+			DirtyTablesRefusal(_) | TeamServerNoSchema(_) | TeamServerBehind(_, _, _) | ToolchainPinMismatch(_, _, _) | ToolchainPinInvalid(_, _):
 			schemaSkewRefusalError(refusal);
 	};
 }
@@ -271,6 +363,27 @@ function ignoresSchemaSkew():Bool {
 }
 
 /**
+	Upstream `schema.CheckForwardDrift` over one read of `schema_migrations`:
+	a missing table, missing row, missing database, or version `<= BINARY_SCHEMA_VERSION`
+	passes; version `> BINARY_SCHEMA_VERSION` refuses with `DatabaseAhead` unless
+	`BD_IGNORE_SCHEMA_SKEW=1` (in which case it holds the warning and passes).
+**/
+function checkForwardDriftCursor(cursor:SchemaCursorRead):Null<SchemaSkewRefusal> {
+	final forwardVersion = switch cursor {
+		case CursorVersion(version): version;
+		case CursorTableMissing(_) | CursorNoRow: 0;
+		case CursorReadFailed(error): return ForwardCheckFailed('reading schema_migrations version: ${error}');
+		case CursorDatabaseMissing: return null;
+	};
+	if (forwardVersion != 0 && forwardVersion > BINARY_SCHEMA_VERSION) {
+		if (!ignoresSchemaSkew())
+			return DatabaseAhead(forwardVersion, BINARY_SCHEMA_VERSION);
+		SchemaSkewWarning.hold(SchemaSkewRules.formatForwardDriftEscapeWarning(forwardVersion, BINARY_SCHEMA_VERSION));
+	}
+	return null;
+}
+
+/**
 	Upstream `checkSchemaSkew` and `CheckBehindDrift` over one read of the
 	schema_migrations cursor, as upstream's `openReadOnly` runs them, one after
 	the other.
@@ -283,17 +396,9 @@ function ignoresSchemaSkew():Bool {
 	only gives upstream's warning (`SchemaSkewWarning`). Otherwise the refusal.
 **/
 function checkSchemaCursor(cursor:SchemaCursorRead):Null<SchemaSkewRefusal> {
-	final forwardVersion = switch cursor {
-		case CursorVersion(version): version;
-		case CursorTableMissing(_) | CursorNoRow: 0;
-		case CursorReadFailed(error): return ForwardCheckFailed('reading schema_migrations version: ${error}');
-		case CursorDatabaseMissing: return null;
-	};
-	if (forwardVersion != 0 && forwardVersion > BINARY_SCHEMA_VERSION) {
-		if (!ignoresSchemaSkew())
-			return DatabaseAhead(forwardVersion, BINARY_SCHEMA_VERSION);
-		SchemaSkewWarning.hold('Warning: schema skew ignored — database (v${forwardVersion}) is ahead of binary (v${BINARY_SCHEMA_VERSION}); some queries may fail\n');
-	}
+	final forwardRefusal = checkForwardDriftCursor(cursor);
+	if (forwardRefusal != null)
+		return forwardRefusal;
 	final behindVersion = switch cursor {
 		case CursorVersion(version): version;
 		case CursorNoRow: return BehindCheckFailed("sql: no rows in result set");
@@ -304,7 +409,47 @@ function checkSchemaCursor(cursor:SchemaCursorRead):Null<SchemaSkewRefusal> {
 		return null;
 	if (!ignoresSchemaSkew())
 		return DatabaseBehind(behindVersion, BINARY_SCHEMA_VERSION);
-	SchemaSkewWarning.hold('Warning: schema skew ignored — database (v${behindVersion}) is behind binary (v${BINARY_SCHEMA_VERSION}) and was opened read-only; some queries may fail\n');
+	SchemaSkewWarning.hold(SchemaSkewRules.formatBehindDriftEscapeWarning(behindVersion, BINARY_SCHEMA_VERSION));
+	return null;
+}
+
+/**
+	Evaluates `cursor` under `intent`: `StrictReadOnlyOpen` checks both forward
+	and behind drift, `PreviewOpen` and writable intents check forward drift
+	only (so `--dry-run`/`--inspect` permit behind cursors without mutating),
+	and `NoEmbeddedOpen` performs no embedded check.
+**/
+function checkSchemaCursorForIntent(cursor:SchemaCursorRead, intent:EmbeddedOpenIntent):Null<SchemaSkewRefusal> {
+	final policy = openIntentPolicy(intent);
+	if (!policy.checksForwardDrift && !policy.checksBehindDrift)
+		return null;
+	if (policy.checksBehindDrift)
+		return checkSchemaCursor(cursor);
+	return checkForwardDriftCursor(cursor);
+}
+
+/**
+	Evaluates `cursor` under upstream `uow.checkTeamServerSchema`
+	(`internal/storage/uow/team_server_schema.go:13-35`):
+	- `current == 0` (including missing table or no row) -> `TeamServerNoSchema(database)`;
+	- `current < BINARY_SCHEMA_VERSION` -> `TeamServerBehind(database, current, BINARY_SCHEMA_VERSION)`
+	  with NO `BD_IGNORE_SCHEMA_SKEW=1` escape hatch;
+	- `current > BINARY_SCHEMA_VERSION` -> `DatabaseAhead` (honors `BD_IGNORE_SCHEMA_SKEW=1`);
+	- `current == BINARY_SCHEMA_VERSION` -> `null`.
+**/
+function checkTeamServerCursor(cursor:SchemaCursorRead, database:String):Null<SchemaSkewRefusal> {
+	final current = switch cursor {
+		case CursorVersion(version): version;
+		case CursorTableMissing(_) | CursorNoRow: 0;
+		case CursorReadFailed(error): return ForwardCheckFailed('reading schema_migrations version: ${error}');
+		case CursorDatabaseMissing: return null;
+	};
+	if (current == 0)
+		return TeamServerNoSchema(database);
+	if (current > BINARY_SCHEMA_VERSION)
+		return checkForwardDriftCursor(CursorVersion(current));
+	if (current < BINARY_SCHEMA_VERSION)
+		return TeamServerBehind(database, current, BINARY_SCHEMA_VERSION);
 	return null;
 }
 
@@ -392,6 +537,7 @@ final class SchemaSkewChecks {
 	static final checked = new Map<String, Bool>();
 	static final gates = new Map<String, RemoteGateOutcome>();
 
+	/** Whether `beadsDir` has already passed its schema check in this process. */
 	public static function isChecked(beadsDir:String):Bool {
 		return checked.exists(beadsDir);
 	}
@@ -399,6 +545,18 @@ final class SchemaSkewChecks {
 	/** Records a check of `beadsDir` that let the command go on. */
 	public static function markChecked(beadsDir:String):Void {
 		checked.set(beadsDir, true);
+	}
+
+	/** Clears cached check and gate records for `beadsDir` (e.g. after in-process schema migration). */
+	public static function clear(beadsDir:String):Void {
+		checked.remove(beadsDir);
+		gates.remove(beadsDir);
+	}
+
+	/** Clears all cached check and gate records for this process (for isolated tests). */
+	public static function reset():Void {
+		checked.clear();
+		gates.clear();
 	}
 
 	/** Records the remote-migrate gate outcome of the check of `beadsDir`. */

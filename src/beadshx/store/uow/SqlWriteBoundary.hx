@@ -5,6 +5,7 @@ import beadshx.nativeextern.database.sql.NativeTxQueryResult;
 import beadshx.nativeextern.database.sql.Row;
 import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.database.sql.TxOptions;
+import beadshx.nativeextern.database.sql.driver.Connector as DriverConnector;
 import beadshx.nativeextern.doltdriver.Connector;
 import beadshx.nativeextern.time.Duration;
 
@@ -150,8 +151,22 @@ extern class WriteConn {
 	@:go.name("QueryContext")
 	private function queryAnyContext(context:Context, query:String, arguments:haxe.Rest<go.NativeAny>):NativeTxQueryResult;
 
+	@:go.name("Raw")
+	private function rawNative(callback:go.NativeAny->go.NativeError):go.NativeError;
+
 	@:go.name("Close")
 	private function closeNative():go.NativeError;
+
+	/**
+		Poisons this pinned `*sql.Conn` with `driver.ErrBadConn` via `Conn.Raw`
+		and closes it so `database/sql` discards the session from the pool
+		instead of reusing a connection whose transaction state is unknown
+		(`bd-6dnrw.44`, `internal/storage/uow/doltserver_tx.go:180-188`).
+	**/
+	private inline function poisonBadConn():go.NativeError {
+		this.rawNative(_ -> WriteDriverPkg.errBadConn);
+		return this.closeNative();
+	}
 }
 
 /**
@@ -213,12 +228,30 @@ extern class WriteDB {
 	private function closeNative():go.NativeError;
 }
 
-/** Opens a write-capable `*sql.DB` over the embedded Dolt connector inside `beadshx.store.uow`. */
+/** Confined `database/sql/driver` sentinel for poisoning pinned write sessions (`doltserver_tx.go:185`). */
+@:go.import("database/sql/driver")
+@:go.package("driver")
+@:goNative
+@:allow(beadshx.store.uow)
+extern class WriteDriverPkg {
+	@:go.name("ErrBadConn")
+	private static var errBadConn(default, never):go.NativeError;
+}
+
+/** Opens write-capable `*sql.DB` handles over Dolt or MySQL connectors inside `beadshx.store.uow`. */
 @:go.import("database/sql")
 @:go.package("sql")
 @:goNative
 @:allow(beadshx.store.uow)
 extern class WriteSqlPkg {
+	/** `sql.ErrTxDone`: returned when a transaction has already been committed or rolled back. */
+	@:go.name("ErrTxDone")
+	private static var errTxDone(default, never):go.NativeError;
+
 	@:go.name("OpenDB")
 	private static function openWriteDoltDB(connector:Connector):WriteDB;
+
+	/** Opens a CGO-free write-capable `*sql.DB` pool over a `go-sql-driver/mysql` `driver.Connector`. */
+	@:go.name("OpenDB")
+	private static function openWriteMysqlDB(connector:DriverConnector):WriteDB;
 }

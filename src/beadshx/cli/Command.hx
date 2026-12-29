@@ -23,6 +23,7 @@ enum Command {
 	RenamePrefix;
 	Reopen;
 	Search;
+	Serve;
 	Query;
 	Stale;
 	Orphans;
@@ -75,10 +76,15 @@ enum Command {
 	DoltRemoteRemove;
 	DoltRemoteResetData;
 	DoltCommit;
+	DoltKillall;
 	DoltPush;
 	DoltPull;
+	DoltSet;
 	DoltShow;
+	DoltStart;
 	DoltStatus;
+	DoltStop;
+	DoltTest;
 	Events;
 	EventsTail;
 	EventsExport;
@@ -108,6 +114,9 @@ enum Command {
 	MergeSlotCheck;
 	MergeSlotAcquire;
 	MergeSlotRelease;
+	Migrate;
+	MigrateSchema;
+	MigrateSync;
 	Note;
 	Prime;
 	Quick;
@@ -128,6 +137,10 @@ enum Command {
 	Gc;
 	AdminCleanup;
 	AdminCompact;
+	Upgrade;
+	UpgradeStatus;
+	UpgradeReview;
+	UpgradeAck;
 	Vc;
 	VcCommit;
 	VcMerge;

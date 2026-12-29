@@ -26,14 +26,18 @@ import beadshx.store.RemoteMigrateGate.RemoteGateRead;
 import beadshx.store.RemoteMigrateGate.RemoteGateReads;
 import beadshx.store.RemoteMigrateGate.evaluateRemoteGate;
 import beadshx.store.RemoteMigrateGate.remoteGateReadOnlyWarning;
+import beadshx.store.RemoteMigrateGate.remoteGateWorkingSetReconcileWarning;
+import beadshx.store.SchemaMigrateAccess;
+import beadshx.store.SchemaMigratePort.SchemaEnsureOutcome;
 import beadshx.store.SchemaSkew.BINARY_SCHEMA_VERSION;
 import beadshx.store.SchemaSkew.SchemaCursorRead;
 import beadshx.store.SchemaSkew.SchemaSkewAbort;
 import beadshx.store.SchemaSkew.SchemaSkewBoundary;
 import beadshx.store.SchemaSkew.SchemaSkewChecks;
 import beadshx.store.SchemaSkew.SchemaSkewWarning;
-import beadshx.store.SchemaSkew.checkSchemaCursor;
+import beadshx.store.SchemaSkew.checkSchemaCursorForIntent;
 import beadshx.store.SchemaSkew.checkToolchainPinBeforeOpen;
+import beadshx.store.SchemaSkew.openIntentPolicy;
 import haxe.io.Path;
 
 /** The step that failed before a read could run its body. */
@@ -267,9 +271,43 @@ final class EmbeddedSession {
 			return EmbeddedSessionUnavailable(SessionDatabaseName, new go.Error(InvalidDatabaseName.error(config.database, OpenSqlName)), session.close());
 		if (checks && !SchemaSkewChecks.isChecked(beadsDir)) {
 			final cursor = session.readSchemaCursor();
+			final intent = SchemaSkewBoundary.openIntent();
+			final shouldAutoMigrate = switch intent {
+				case PlainOpen | ReadOnlyCommandOpen | WorkingSetReconcileOpen: SchemaMigrateAccess.isAvailable() && (switch cursor {
+						case CursorVersion(v) if (v < BINARY_SCHEMA_VERSION): true;
+						case CursorVersion(v) if (v == BINARY_SCHEMA_VERSION): session.needsIgnoredLaneHeal();
+						case CursorTableMissing(_) | CursorNoRow: true;
+						case _: false;
+					});
+				case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen:
+					false;
+			};
+			if (shouldAutoMigrate) {
+				session.close();
+				switch SchemaMigrateAccess.ensureUpToDate(beadsDir, config.database, intent) {
+					case Success(SchemaEnsuredCurrent(_, _)):
+						SchemaSkewChecks.markChecked(beadsDir);
+						return openSession(beadsDir, selectedDatabase, false, context);
+					case Success(SchemaEnsuredWarnAndContinue(warning)):
+						SchemaSkewWarning.holdGateWarning(warning);
+						SchemaSkewChecks.markChecked(beadsDir);
+						return openSession(beadsDir, selectedDatabase, false, context);
+					case Success(SchemaEnsuredRemoteGateStop(stop)):
+						SchemaSkewChecks.recordGate(beadsDir, GateStops(stop));
+						throw new SchemaSkewAbort(RemoteGateStopped(stop));
+					case Success(SchemaEnsuredRemoteGateFailed(error)):
+						throw new SchemaSkewAbort(RemoteGateFailed(error));
+					case Success(SchemaEnsuredAhead(dbVer, binVer)):
+						throw new SchemaSkewAbort(DatabaseAhead(dbVer, binVer));
+					case Success(SchemaEnsuredDirtyTables(tables, _)):
+						throw new SchemaSkewAbort(DirtyTablesRefusal(tables));
+					case Failure(message):
+						throw new SchemaSkewAbort(RemoteGateFailed(message));
+				}
+			}
 			if (session.openWithGate(beadsDir, cursor))
 				return EmbeddedSessionOpened(session);
-			final refusal = checkSchemaCursor(cursor);
+			final refusal = checkSchemaCursorForIntent(cursor, intent);
 			if (refusal != null) {
 				// Upstream openReadOnly ignores the errors of its cleanup here.
 				session.close();
@@ -303,8 +341,8 @@ final class EmbeddedSession {
 		// The command decides its intent from its workspace's configuration, so only a database behind the binary asks.
 		final intent = SchemaSkewBoundary.openIntent();
 		switch intent {
-			case ReadOnlyCommandOpen | PlainOpen:
-			case NoEmbeddedOpen | StrictReadOnlyOpen:
+			case ReadOnlyCommandOpen | WorkingSetReconcileOpen | PlainOpen:
+			case NoEmbeddedOpen | StrictReadOnlyOpen | PreviewOpen:
 				return false;
 		}
 		final gate = remoteGate(version);
@@ -314,6 +352,10 @@ final class EmbeddedSession {
 				return false;
 			case GateStops(stop) if (intent == ReadOnlyCommandOpen):
 				SchemaSkewWarning.holdGateWarning(remoteGateReadOnlyWarning(stop));
+				SchemaSkewChecks.markChecked(beadsDir);
+				return true;
+			case GateStops(stop) if (intent == WorkingSetReconcileOpen):
+				SchemaSkewWarning.holdGateWarning(remoteGateWorkingSetReconcileWarning(stop));
 				SchemaSkewChecks.markChecked(beadsDir);
 				return true;
 			case GateStops(stop):
@@ -326,6 +368,54 @@ final class EmbeddedSession {
 				close();
 				throw new SchemaSkewAbort(RemoteGateFailed(error));
 		}
+	}
+
+	/**
+		Lightweight read-only probe run on a `main == BINARY_SCHEMA_VERSION`
+		database to detect whether the ignored lane (`ignored_schema_migrations < 24`
+		or missing `wisps`/`wisp_dependencies` sentinel tables) still needs
+		healing via `SchemaMigrateAccess.ensureUpToDate`.
+	**/
+	function needsIgnoredLaneHeal():Bool {
+		return switch read((context, transaction) -> {
+			final queried = transaction.queryNativeContext(context, "SELECT COALESCE(MAX(version), 0) FROM ignored_schema_migrations");
+			if (queried.error != null)
+				return true;
+			final rows = queried.rows;
+			var ignoredVer = 0;
+			if (rows.next()) {
+				final v = go.NativePointer.of(0);
+				if (rows.scanNative(v) == null)
+					ignoredVer = v.get();
+			}
+			rows.close();
+			if (ignoredVer < 24)
+				return true;
+			final sentQuery = transaction.queryNativeContext(context,
+				"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('wisps', 'wisp_dependencies')");
+			if (sentQuery.error != null)
+				return false;
+			final sentRows = sentQuery.rows;
+			var sentCount = 0;
+			if (sentRows.next()) {
+				final c = go.NativePointer.of(0);
+				if (sentRows.scanNative(c) == null)
+					sentCount = c.get();
+			}
+			sentRows.close();
+			if (sentCount < 2)
+				return true;
+			final hashQuery = transaction.queryNativeContext(context, "SHOW COLUMNS FROM schema_migrations LIKE 'content_hash'");
+			if (hashQuery.error != null)
+				return false;
+			final hashRows = hashQuery.rows;
+			final hasHash = hashRows.next();
+			hashRows.close();
+			return !hasHash;
+		}) {
+			case EmbeddedReadFinished(needsHeal, _): needsHeal;
+			case EmbeddedReadNotStarted(_, _, _): false;
+		};
 	}
 
 	/**
@@ -462,7 +552,7 @@ final class EmbeddedSession {
 				case EmbeddedSessionOpened(_):
 					Success(true);
 				case EmbeddedSessionUnavailable(_, error, cleanup):
-					final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+					final schemaStep = openIntentPolicy(SchemaSkewBoundary.openIntent()).wrapsInitSchemaPrefix ? "embeddeddolt: init schema: " : "";
 					Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
 			};
 		}
@@ -471,7 +561,7 @@ final class EmbeddedSession {
 				session.close();
 				Success(true);
 			case EmbeddedSessionUnavailable(_, error, cleanup):
-				final schemaStep = SchemaSkewBoundary.openIntent().match(StrictReadOnlyOpen) ? "" : "embeddeddolt: init schema: ";
+				final schemaStep = openIntentPolicy(SchemaSkewBoundary.openIntent()).wrapsInitSchemaPrefix ? "embeddeddolt: init schema: " : "";
 				Failure('failed to open database: ${schemaStep}embeddeddolt: open db: ${EmbeddedReadWording.joinReadErrors(error.toString(), cleanup)}');
 		};
 	}
@@ -511,8 +601,8 @@ final class EmbeddedSession {
 	**/
 	public static function openForDeferWake(beadsDir:String, selectedDatabase:String):Void {
 		switch SchemaSkewBoundary.openIntent() {
-			case StrictReadOnlyOpen | NoEmbeddedOpen:
-			case ReadOnlyCommandOpen | PlainOpen:
+			case StrictReadOnlyOpen | PreviewOpen | NoEmbeddedOpen:
+			case ReadOnlyCommandOpen | WorkingSetReconcileOpen | PlainOpen:
 				if (canReuseCached(beadsDir, null)) {
 					if (!SchemaSkewChecks.isChecked(beadsDir))
 						acquireCached(beadsDir, selectedDatabase);

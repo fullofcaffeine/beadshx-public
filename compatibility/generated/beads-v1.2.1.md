@@ -46,8 +46,8 @@ it for a command that is not started.
 
 | Implementation state | Commands |
 | --- | ---: |
-| not_started | 172 |
-| partial | 130 |
+| not_started | 159 |
+| partial | 143 |
 | implemented | 3 |
 
 ### Requirement state
@@ -219,6 +219,7 @@ verification is unknown or blocked:
 - `cmd:bd/dolt`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/clean-databases`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/commit`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/killall`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/pull`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/push`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/remote`: `portable-nocgo`, `release-cgo`
@@ -226,8 +227,12 @@ verification is unknown or blocked:
 - `cmd:bd/dolt/remote/list`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/remote/remove`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/remote/reset-data`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/set`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/show`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/start`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/dolt/status`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/stop`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/dolt/test`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicate`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/duplicates`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/epic`: `portable-nocgo`, `release-cgo`
@@ -264,6 +269,9 @@ verification is unknown or blocked:
 - `cmd:bd/merge-slot/check`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/merge-slot/create`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/merge-slot/release`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/migrate`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/migrate/schema`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/migrate/sync`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/note`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/orphans`: `portable-nocgo`
 - `cmd:bd/ping`: `portable-nocgo`
@@ -283,6 +291,7 @@ verification is unknown or blocked:
 - `cmd:bd/rules/audit`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/rules/compact`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/search`: `portable-nocgo`
+- `cmd:bd/serve`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/show`: `portable-nocgo`
 - `cmd:bd/stale`: `portable-nocgo`
 - `cmd:bd/status`: `portable-nocgo`
@@ -297,6 +306,10 @@ verification is unknown or blocked:
 - `cmd:bd/unclaim`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/undefer`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/update`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/upgrade`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/upgrade/ack`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/upgrade/review`: `portable-nocgo`, `release-cgo`
+- `cmd:bd/upgrade/status`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/vc`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/vc/commit`: `portable-nocgo`, `release-cgo`
 - `cmd:bd/vc/merge`: `portable-nocgo`, `release-cgo`
@@ -497,7 +510,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dolt` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/clean-databases` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/commit` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/killall` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/killall` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/pull` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/push` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote` | no | haxe | partial | D2 | unknown | unknown | 0 |
@@ -505,12 +518,12 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/dolt/remote/list` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote/remove` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/remote/reset-data` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/set` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/set` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/show` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/start` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/start` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/dolt/status` | no | haxe | partial | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/stop` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/dolt/test` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/stop` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/dolt/test` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/duplicate` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/duplicates` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/edit` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -612,7 +625,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/metrics/example` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/metrics/off` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/metrics/on` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/migrate` | no | haxe | not_started | D1 | unknown | unknown | 0 |
+| `cmd:bd/migrate` | no | haxe | partial | D1 | unknown | unknown | 0 |
 | `cmd:bd/migrate-issues` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/migrate-personal` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/migrate/from-proxied-server-to-server` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -622,8 +635,8 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/migrate/hooks` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/migrate/issues` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/migrate/legacy-sqlite` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/migrate/schema` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/migrate/sync` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/migrate/schema` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/migrate/sync` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/mol` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/mol/bond` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/mol/burn` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -685,7 +698,7 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/schema` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/search` | no | haxe | partial | D0 | unknown | pass, sampled (83 scenarios) | 19 |
 | `cmd:bd/send-metrics` | yes | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/serve` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/serve` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/set-state` | no | haxe | not_started | D2 | unknown | unknown | 0 |
 | `cmd:bd/setup` | no | haxe | not_started | D1 | unknown | unknown | 0 |
 | `cmd:bd/ship` | no | haxe | not_started | D2 | unknown | unknown | 0 |
@@ -712,10 +725,10 @@ No command uses the `development_fallback` lane.
 | `cmd:bd/unclaim` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/undefer` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/update` | no | haxe | partial | D0 | unknown | unknown | 0 |
-| `cmd:bd/upgrade` | no | haxe | not_started | D1 | unknown | unknown | 0 |
-| `cmd:bd/upgrade/ack` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/upgrade/review` | no | haxe | not_started | D2 | unknown | unknown | 0 |
-| `cmd:bd/upgrade/status` | no | haxe | not_started | D2 | unknown | unknown | 0 |
+| `cmd:bd/upgrade` | no | haxe | partial | D1 | unknown | unknown | 0 |
+| `cmd:bd/upgrade/ack` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/upgrade/review` | no | haxe | partial | D2 | unknown | unknown | 0 |
+| `cmd:bd/upgrade/status` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/vc` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/vc/commit` | no | haxe | partial | D2 | unknown | unknown | 0 |
 | `cmd:bd/vc/merge` | no | haxe | partial | D2 | unknown | unknown | 0 |
