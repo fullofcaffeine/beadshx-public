@@ -17,7 +17,7 @@
       },
       {
         "path": "src/beadshx/cli/Application.hx",
-        "sha256": "bd95f1ed62ffdbeb13e52515883ea5d99ddfa25e44783995cc7b75b76185754f"
+        "sha256": "7a2a9f7fb8c4075c2987e9b5a11ad026dcc08781d2bab47b4b83fb97c3597527"
       },
       {
         "path": "src/beadshx/cli/AutoBackupRunner.hx",
@@ -2641,7 +2641,7 @@
   "files": [
     {
       "path": "bdhx/.reflaxe-go-owned.json",
-      "sha256": "796322032079439ecc42b652fe3b19d48cc4e055954fd6fc52fc7a2b0fc2d2e6"
+      "sha256": "22d4e5e7e51870ddba9db2bd33758447bf82e1cc365e7d38862248eccdbfba86"
     },
     {
       "path": "bdhx/haxego_generated_main.go",
@@ -2657,7 +2657,7 @@
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_application.go",
-      "sha256": "728bca7ea60a6aafbfee78b90e86b6a430d0b32db112d85330759446404f01f2"
+      "sha256": "7a3bfbe24b5c251d61a469522b9c6d95ef4f877a28c09353d18071a93bb3dc60"
     },
     {
       "path": "bdhx/haxego_generated_module_beadshx_cli_autobackuprunner.go",

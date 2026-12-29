@@ -10976,8 +10976,8 @@ final class Application {
 	function trackVersionLookup(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Void {
 		final isStrict = strictReadonly(invocation, config);
 		if (findsDatabase(invocation, location) && !isStrict) {
-			lookups.findBeadsDir();
-			VersionTracker.trackLocalVersion(location.path, InfoChanges.currentVersion, isPreviewInvocation(invocation), false, upgradeState);
+			final beadsDir = lookups.findBeadsDir();
+			VersionTracker.trackLocalVersion(beadsDir, InfoChanges.currentVersion, isPreviewInvocation(invocation), false, upgradeState);
 		}
 	}
 

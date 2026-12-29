@@ -74,6 +74,9 @@ build)
 	cat >"$out" <<'BIN'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-}" == "--readonly" ]]; then
+	shift
+fi
 case "${1:-}" in
 version|--version)
 	if [[ "${2:-}" == "--json" ]]; then
