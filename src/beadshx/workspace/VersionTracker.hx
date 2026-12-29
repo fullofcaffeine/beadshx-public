@@ -1,18 +1,33 @@
 package beadshx.workspace;
 
+import beadshx.config.ConfigProbes;
+import beadshx.config.ConfigShow.readLegacyConfigFields;
+import beadshx.config.ConfigShow.readMetadataFields;
 import beadshx.nativeextern.bytes.BytesPkg;
+import beadshx.nativeextern.context.Context;
+import beadshx.nativeextern.context.ContextPkg;
+import beadshx.nativeextern.database.sql.Tx;
 import beadshx.nativeextern.filepath.FilepathPkg;
-import beadshx.nativeextern.fs.FsPkg;
 import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.store.AtomicFileWriter;
-import haxe.Int64;
 import beadshx.store.CustomConfig.goTrimSpace;
-import beadshx.store.EmbeddedWriteAccess;
+import beadshx.store.ProxiedSession;
+import beadshx.store.SchemaSkew.SchemaSkewAbort;
+import beadshx.store.ServerSession;
+import beadshx.store.ServerSession.ServerRead;
+import beadshx.store.ServerSession.ServerSessionOpen;
+import beadshx.store.SqlCustomConfigReader;
 import beadshx.store.StoreResult;
+import beadshx.store.WriteTransportAccess;
+import beadshx.store.WriteTransportAccess.WriteTransportMode;
+import beadshx.store.uow.ProxiedWriteSession;
+import beadshx.store.uow.ServerUnitOfWorkRunner;
+import beadshx.store.uow.ServerWriteSession;
 import beadshx.store.uow.UnitOfWorkTx;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkBodyOutcome;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkFailureKind;
+import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import beadshx.workspace.VersionTrackingRules.LOCAL_VERSION_FILE;
 import beadshx.workspace.VersionTrackingRules.METADATA_KEY_VERSION;
 import beadshx.workspace.VersionTrackingRules.METADATA_KEY_VERSION_MAX;
@@ -23,6 +38,13 @@ import beadshx.workspace.VersionTrackingRules.detectLocalVersionUpgrade;
 import beadshx.workspace.VersionTrackingRules.planVersionReconcile;
 import beadshx.workspace.VersionTrackingRules.updateMetadataJsonForAck;
 import beadshx.workspace.VersionTrackingRules.validateReconcileVersion;
+import haxe.Int64;
+
+/** Current `local_metadata` CLI version markers read from a server or proxied database. */
+private typedef VersionMarkers = {
+	final recorded:String;
+	final highWaterMark:String;
+}
 
 /** Outcome of reading and updating `.beads/metadata.json` for `bd upgrade ack`. */
 enum MetadataAckOutcome {
@@ -39,13 +61,16 @@ enum MetadataAckOutcome {
 /**
 	Native filesystem and Dolt `local_metadata` adapter for CLI version tracking,
 	cross-version downgrade guards, and `bd upgrade ack`
-	(`cmd/bd/version_tracking.go`, `internal/workapi/storeversionreconciler`,
-	`cmd/bd/upgrade.go:187-200`, `beadshx-m12-03`).
+	(`cmd/bd/version_tracking.go`, `cmd/bd/version_proxied_server.go`,
+	`internal/workapi/storeversionreconciler`, `cmd/bd/upgrade.go:187-200`,
+	`beadshx-m12-03`).
 
 	Why: isolates all OS file I/O (`.local_version` mode `0600`, atomic
-	`metadata.json` updates) and transactional `local_metadata` SQL reconciliation
-	(`EmbeddedWriteAccess.runTx`) behind one `@:goNative` boundary while keeping
-	every decision rule pure and target-neutral in `VersionTrackingRules.hx`.
+	`metadata.json` updates) and CGO-free server/proxied `local_metadata` SQL
+	reconciliation (`ServerSession`/`ServerWriteSession` and
+	`ProxiedSession`/`ProxiedWriteSession`) behind one `@:goNative` boundary
+	while keeping every decision rule pure and target-neutral in
+	`VersionTrackingRules.hx`.
 **/
 @:goNative
 final class VersionTracker {
@@ -136,50 +161,31 @@ final class VersionTracker {
 	}
 
 	/**
-		Reconciles `local_metadata.bd_version` and `local_metadata.bd_version_max`
-		inside one `EmbeddedWriteAccess.runTx` transaction without adding any
-		method to `EmbeddedWritePort` (`storeversionreconciler.ReconcileVersion`,
-		`internal/workapi/storeversionreconciler/versionreconciler.go:50-76`).
-
-		Because `local_metadata` is Dolt-ignored, commits with an empty Dolt
-		commit message (`TxCommit(plan, "")`) so zero Dolt version commits are
-		created. Refuses to overwrite either marker when `cliVersion` is below
-		`bd_version` or `bd_version_max`.
-
-		@param beadsDir Active `.beads` directory path.
-		@param databaseName Selected embedded Dolt database name.
-		@param cliVersion Running CLI version (e.g. `"1.2.1"`).
-		@return Executed `VersionReconcilePlan`, or a storage/validation error.
-	**/
-	public static function reconcileEmbeddedVersion(beadsDir:String, databaseName:String, cliVersion:String):StoreResult<VersionReconcilePlan> {
-		final validationErr = validateReconcileVersion(cliVersion);
-		if (validationErr != null)
-			return Failure(validationErr);
-
-		return EmbeddedWriteAccess.runTx(beadsDir, databaseName, tx -> reconcileVersionInTx(tx, cliVersion), "");
-	}
-
-	/**
 		Best-effort pre-run version-bump database reconciliation matching
 		`autoMigrateOnVersionBump` (`cmd/bd/version_tracking.go:169-283`,
-		`cmd/bd/main.go:1420-1422`).
+		`cmd/bd/main.go:1420-1422`) and `reconcileVersionProxiedServer`
+		(`cmd/bd/version_proxied_server.go:34-56`, `cmd/bd/main.go:1572-1574`).
 
-		Mirrors upstream `autoMigrateOnVersionBump` exactly:
-		- Skips when no upgrade was detected, under `strictReadonly`, or under
-		  `previewMode`.
-		- Skips in proxied-server mode (handled after UOW provider init).
-		- Checks `cfg.DatabasePath(beadsDir)` (`<beadsDir>/dolt`) rather than
-		  `<beadsDir>/embeddeddolt`, so embedded workspaces are never mutated
-		  during pre-run (matching `bd-upstream` where `dolt.NewFromConfig`
-		  opens only Dolt SQL server stores).
+		Mirrors upstream across all three storage transports:
+		- Skips when no upgrade was detected, under `strictReadonly` (`--readonly`),
+		  or under `previewMode` (`--dry-run` / `--inspect`).
+		- Proxied-server mode (`TransportProxiedServer`): reconciles
+		  `local_metadata.bd_version` / `bd_version_max` through `ProxiedSession`
+		  and `ProxiedWriteSession`, swallowing failures to `debugLog`.
+		- Direct server mode (`TransportDirectServer`): checks the configured
+		  Dolt data directory (`cfg.DatabasePath(beadsDir)`), probes read-only via
+		  `ServerSession`, and updates `local_metadata` via `ServerWriteSession`
+		  (respecting downgrade guards and swallowing failures to `debugLog`).
+		- Embedded mode (`TransportEmbedded`): skips pre-run database mutation so
+		  `embeddeddolt` is never touched outside explicit `bd migrate`.
 
 		@param beadsDir Active `.beads` directory path.
-		@param databaseName Selected database name.
+		@param databaseName Selected database override (empty uses configured database).
 		@param cliVersion Running CLI version (e.g. `"1.2.1"`).
 		@param state Per-invocation upgrade state from `trackLocalVersion`.
 		@param strictReadonly `true` when strict read-only mode forbids mutations.
 		@param previewMode `true` when `--dry-run` or `--inspect` is active.
-		@param serverMode `true` when the workspace opens a Dolt SQL server.
+		@param serverMode `true` when the workspace opens a direct Dolt SQL server.
 		@param proxiedServer `true` when the workspace runs in proxied-server mode.
 		@param debugLog Optional debug sink (receives upstream `debug.Logf` strings).
 	**/
@@ -191,20 +197,195 @@ final class VersionTracker {
 			logDebug(debugLog, "auto-migrate: skipping migration, no beads directory");
 			return;
 		}
-		if (proxiedServer) {
-			logDebug(debugLog, "auto-migrate: skipping embedded migration, proxied-server handled after UOW provider init");
+
+		final metadata = switch loadWorkspaceMetadataForAutoMigrate(beadsDir) {
+			case Failure(message):
+				logDebug(debugLog, 'auto-migrate: failed to load config: ${message}');
+				return;
+			case Success(fields):
+				fields;
+		};
+		final backendRaw = metadata.get("backend");
+		var backend = "";
+		if (backendRaw != null)
+			backend = backendRaw;
+		if (backend != "" && backend != "dolt") {
+			logDebug(debugLog, 'auto-migrate: skipping Dolt migration for backend "${backend}"');
 			return;
 		}
 
-		final doltDir = FilepathPkg.join(beadsDir, "dolt");
-		final stat = OsPkg.stat(doltDir);
-		if (stat.value2 != null || stat.value1 == null || !stat.value1.isDir()) {
-			logDebug(debugLog, 'auto-migrate: skipping migration, database does not exist: ${doltDir}');
-			return;
+		switch WriteTransportAccess.classifyMode(serverMode, proxiedServer) {
+			case TransportProxiedServer:
+				logDebug(debugLog, "auto-migrate: skipping embedded migration, proxied-server handled after UOW provider init");
+				reconcileVersionProxiedServer(beadsDir, databaseName, cliVersion, false, debugLog);
+
+			case TransportDirectServer:
+				final doltDir = ConfigProbes.doltDirectory(beadsDir, metadata);
+				final stat = OsPkg.stat(doltDir);
+				if (stat.value2 != null || stat.value1 == null || !stat.value1.isDir()) {
+					logDebug(debugLog, 'auto-migrate: skipping migration, database does not exist: ${doltDir}');
+					return;
+				}
+				reconcileServerVersion(beadsDir, databaseName, cliVersion, false, debugLog);
+
+			case TransportEmbedded:
+				final doltDir = ConfigProbes.doltDirectory(beadsDir, metadata);
+				final stat = OsPkg.stat(doltDir);
+				if (stat.value2 != null || stat.value1 == null || !stat.value1.isDir()) {
+					logDebug(debugLog, 'auto-migrate: skipping migration, database does not exist: ${doltDir}');
+					return;
+				}
+				// Upstream `dolt.NewFromConfig` never opens `<beadsDir>/embeddeddolt`.
 		}
-		// Upstream `dolt.NewFromConfig` never opens `<beadsDir>/embeddeddolt`.
-		if (!serverMode)
-			return;
+	}
+
+	/**
+		Reconciles `local_metadata.bd_version` and `local_metadata.bd_version_max`
+		against a direct Dolt SQL server (`cmd/bd/version_tracking.go:228-283`).
+
+		Probes markers read-only through `ServerSession.open` first so an
+		up-to-date workspace or downgrade refusal never opens a writable pool.
+		When a forward update is planned (and `strictReadonly` is `false`), runs
+		an atomic read-plan-write transaction through `ServerWriteSession.run`
+		with `ephemeral: true` (plain SQL `COMMIT`, zero Dolt version commits).
+
+		@param beadsDir Active `.beads` directory path.
+		@param databaseName Optional database override (empty uses configured database).
+		@param cliVersion Running CLI version (e.g. `"1.2.1"`).
+		@param strictReadonly When `true`, refuses writes without opening a write session.
+		@param debugLog Optional debug sink (receives upstream `debug.Logf` strings).
+		@return Executed `VersionReconcilePlan`, or a storage/validation error.
+	**/
+	public static function reconcileServerVersion(beadsDir:String, databaseName:String, cliVersion:String, strictReadonly:Bool = false,
+			?debugLog:String->Void):StoreResult<VersionReconcilePlan> {
+		final validationErr = validateReconcileVersion(cliVersion);
+		if (validationErr != null) {
+			logDebug(debugLog, 'auto-migrate: failed to reconcile database version: ${validationErr}');
+			return Failure(validationErr);
+		}
+		if (strictReadonly)
+			return Failure(ServerUnitOfWorkRunner.ERR_READ_ONLY);
+
+		switch readServerVersionMarkers(beadsDir, databaseName) {
+			case Failure(message):
+				logDebug(debugLog, 'auto-migrate: failed to open database: ${message}');
+				return Failure(message);
+			case Success(markers):
+				final previewPlan = planVersionReconcile(cliVersion, markers.recorded, markers.highWaterMark);
+				if (previewPlan.validationError != null) {
+					logDebug(debugLog, 'auto-migrate: failed to reconcile database version: ${previewPlan.validationError}');
+					return Failure(previewPlan.validationError);
+				}
+				if (previewPlan.noOp) {
+					logDebug(debugLog, 'auto-migrate: database already at version ${cliVersion} (ro probe)');
+					return Success(previewPlan);
+				}
+				if (previewPlan.downgrade) {
+					logDebug(debugLog, 'auto-migrate: refusing downgrade from ${previewPlan.previous} to ${cliVersion}');
+					return Success(previewPlan);
+				}
+		}
+
+		try {
+			final outcome = ServerWriteSession.run({
+				beadsDir: beadsDir,
+				selectedDatabase: databaseName,
+				readOnly: false,
+				ephemeral: true,
+				disableAutoStart: true,
+				emitWarningsOnReachable: false
+			}, tx -> reconcileVersionInTx(tx, cliVersion));
+			return switch outcome {
+				case UoWFailed(failure):
+					final msg = failure.formattedMessage();
+					logDebug(debugLog, 'auto-migrate: failed to reconcile database version: ${msg}');
+					Failure(msg);
+				case UoWCommitted(plan, _, _):
+					if (plan.downgrade) {
+						logDebug(debugLog, 'auto-migrate: refusing downgrade from ${plan.previous} to ${cliVersion}');
+					} else if (plan.migrated) {
+						logDebug(debugLog, 'auto-migrate: successfully migrated database from ${plan.previous} to version ${plan.current}');
+					} else {
+						logDebug(debugLog, 'auto-migrate: database already at version ${cliVersion}');
+					}
+					Success(plan);
+			};
+		} catch (abort:SchemaSkewAbort) {
+			logDebug(debugLog, 'auto-migrate: failed to open database: ${abort.message}');
+			return Failure(abort.message);
+		}
+	}
+
+	/**
+		Reconciles `local_metadata.bd_version` and `local_metadata.bd_version_max`
+		on the proxied-server route (`cmd/bd/version_proxied_server.go:34-56`,
+		`internal/storage/uow/version_reconciler.go:64-91`).
+
+		Probes markers read-only via `ProxiedSession.open` first, skipping any
+		write pool open on a no-op or downgrade refusal. When an update is needed
+		(and `strictReadonly` is `false`), re-reads and writes atomically inside
+		one ephemeral `ProxiedWriteSession.run` transaction so concurrent clients
+		can never lower `bd_version_max`.
+
+		@param beadsDir Active `.beads` directory path.
+		@param databaseName Optional `--database` override (empty uses configured database).
+		@param cliVersion Running CLI version (e.g. `"1.2.1"`).
+		@param strictReadonly When `true`, refuses writes without opening a write session.
+		@param debugLog Optional debug sink (receives upstream `debug.Logf` strings).
+		@return Executed `VersionReconcilePlan`, or a storage/validation error.
+	**/
+	public static function reconcileVersionProxiedServer(beadsDir:String, databaseName:String, cliVersion:String, strictReadonly:Bool = false,
+			?debugLog:String->Void):StoreResult<VersionReconcilePlan> {
+		final validationErr = validateReconcileVersion(cliVersion);
+		if (validationErr != null) {
+			logDebug(debugLog, 'reconcile-version: ${validationErr}');
+			return Failure(validationErr);
+		}
+		if (strictReadonly)
+			return Failure(ServerUnitOfWorkRunner.ERR_READ_ONLY);
+
+		switch readProxiedVersionMarkers(beadsDir, databaseName) {
+			case Failure(message):
+				logDebug(debugLog, 'reconcile-version: ${message}');
+				return Failure(message);
+			case Success(markers):
+				final previewPlan = planVersionReconcile(cliVersion, markers.recorded, markers.highWaterMark);
+				if (previewPlan.validationError != null) {
+					logDebug(debugLog, 'reconcile-version: ${previewPlan.validationError}');
+					return Failure(previewPlan.validationError);
+				}
+				if (previewPlan.noOp)
+					return Success(previewPlan);
+				if (previewPlan.downgrade) {
+					logDebug(debugLog, 'reconcile-version: refused downgrade to ${cliVersion} (db at ${previewPlan.previous})');
+					return Success(previewPlan);
+				}
+		}
+
+		try {
+			final outcome = ProxiedWriteSession.run({
+				beadsDir: beadsDir,
+				databaseOverride: databaseName,
+				readOnly: false,
+				ephemeral: true
+			}, tx -> reconcileVersionInTx(tx, cliVersion));
+			return switch outcome {
+				case UoWFailed(failure):
+					final msg = failure.formattedMessage();
+					logDebug(debugLog, 'reconcile-version: ${msg}');
+					Failure(msg);
+				case UoWCommitted(plan, _, _):
+					if (plan.downgrade) {
+						logDebug(debugLog, 'reconcile-version: refused downgrade to ${cliVersion} (db at ${plan.previous})');
+					} else if (plan.migrated) {
+						logDebug(debugLog, 'reconcile-version: migrated ${plan.previous} -> ${plan.current}');
+					}
+					Success(plan);
+			};
+		} catch (abort:SchemaSkewAbort) {
+			logDebug(debugLog, 'reconcile-version: ${abort.message}');
+			return Failure(abort.message);
+		}
 	}
 
 	/**
@@ -283,6 +464,84 @@ final class VersionTracker {
 		};
 	}
 
+	/** Loads decoded workspace metadata fields for `autoMigrateOnVersionBump` without rewriting legacy files. */
+	static function loadWorkspaceMetadataForAutoMigrate(beadsDir:String):StoreResult<Map<String, String>> {
+		return switch readMetadataFields(beadsDir) {
+			case MetadataAbsent:
+				Success(new Map<String, String>());
+			case MetadataFields(fields):
+				Success(fields);
+			case MetadataFieldsLegacyOnly:
+				final legacy = readLegacyConfigFields(beadsDir);
+				if (legacy == null)
+					return Failure("parsing legacy config");
+				Success(legacy);
+			case MetadataFieldsUndecodable(message):
+				Failure(message);
+			case MetadataFieldsUnsupported:
+				Failure("unsupported config");
+		};
+	}
+
+	/** Opens a read-only direct `ServerSession` and reads both `local_metadata` version markers. */
+	static function readServerVersionMarkers(beadsDir:String, databaseName:String):StoreResult<VersionMarkers> {
+		try {
+			final opened = ServerSession.open(beadsDir, false, databaseName);
+			return readMarkersFromOpenedSession(opened);
+		} catch (abort:SchemaSkewAbort) {
+			return Failure(abort.message);
+		}
+	}
+
+	/** Opens a read-only `ProxiedSession` and reads both `local_metadata` version markers. */
+	static function readProxiedVersionMarkers(beadsDir:String, databaseName:String):StoreResult<VersionMarkers> {
+		try {
+			final opened = ProxiedSession.open(beadsDir, databaseName);
+			return readMarkersFromOpenedSession(opened);
+		} catch (abort:SchemaSkewAbort) {
+			return Failure(abort.message);
+		}
+	}
+
+	/** Executes a read-only marker lookup on an opened `ServerSession` and closes its pool cleanly. */
+	static function readMarkersFromOpenedSession(opened:ServerSessionOpen):StoreResult<VersionMarkers> {
+		return switch opened {
+			case ServerSessionUnavailable(message, _):
+				Failure(message);
+			case ServerSessionOpened(session, _):
+				final readResult = try {
+					session.read(ContextPkg.background(), (ctx, tx) -> readVersionMarkersInReadTx(ctx, tx));
+				} catch (thrown:haxe.Exception) {
+					session.close();
+					throw thrown;
+				};
+				final closeFailures = session.close();
+				final combined:ServerRead<StoreResult<VersionMarkers>> = switch readResult {
+					case ServerReadNotStarted(message, cleanup):
+						ServerReadNotStarted(message, cleanup.concat(closeFailures));
+					case ServerReadFinished(value, cleanup):
+						ServerReadFinished(value, cleanup.concat(closeFailures));
+				};
+				ServerSession.unwrapRead(combined);
+		};
+	}
+
+	/** Reads `local_metadata.bd_version` and `local_metadata.bd_version_max` inside one read-only SQL tx. */
+	static function readVersionMarkersInReadTx(ctx:Context, tx:Tx):StoreResult<VersionMarkers> {
+		final recorded = switch SqlCustomConfigReader.readLocalMetadata(ctx, tx, METADATA_KEY_VERSION) {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		final highWaterMark = switch SqlCustomConfigReader.readLocalMetadata(ctx, tx, METADATA_KEY_VERSION_MAX) {
+			case Failure(message): return Failure(message);
+			case Success(value): value;
+		};
+		return Success({
+			recorded: recorded,
+			highWaterMark: highWaterMark
+		});
+	}
+
 	/** Runs the read-plan-write version reconciliation body inside one `UnitOfWorkTx`. */
 	static function reconcileVersionInTx(tx:UnitOfWorkTx, cliVersion:String):UnitOfWorkBodyOutcome<VersionReconcilePlan> {
 		final validationErr = validateReconcileVersion(cliVersion);
@@ -319,14 +578,16 @@ final class VersionTracker {
 
 	/** Reads one `local_metadata` key inside an active transaction (`""` when missing). */
 	static function readLocalMetadataInTx(tx:UnitOfWorkTx, key:String):StoreResult<String> {
-		final queried = tx.queryNative("SELECT value FROM local_metadata WHERE `key` = ?", key);
+		final queried = tx.queryStrings("SELECT value FROM local_metadata WHERE `key` = ?", [key]);
 		if (queried.error != null)
 			return Failure('get local metadata ${key}: ${queried.error.text()}');
 		final rows = queried.rows;
 		if (!rows.next()) {
 			final rowErr = rows.err();
 			rows.close();
-			return rowErr == null ? Success("") : Failure('get local metadata ${key}: ${rowErr.toString()}');
+			if (rowErr != null)
+				return Failure('get local metadata ${key}: ${rowErr.toString()}');
+			return Success("");
 		}
 		final value = go.NativePointer.of("");
 		final scanErr = rows.scan(value);
@@ -335,12 +596,14 @@ final class VersionTracker {
 			return Failure('get local metadata ${key}: ${scanErr.toString()}');
 		}
 		final closeErr = rows.close();
-		return closeErr == null ? Success(value.get()) : Failure('get local metadata ${key}: ${closeErr.toString()}');
+		if (closeErr != null)
+			return Failure('get local metadata ${key}: ${closeErr.toString()}');
+		return Success(value.get());
 	}
 
 	/** Upserts one `local_metadata` key inside an active transaction. */
 	static function setLocalMetadataInTx(tx:UnitOfWorkTx, key:String, value:String):Null<String> {
-		final res = tx.execNative("REPLACE INTO local_metadata (`key`, value) VALUES (?, ?)", key, value);
+		final res = tx.execStrings("REPLACE INTO local_metadata (`key`, value) VALUES (?, ?)", [key, value]);
 		if (res.error == null)
 			return null;
 		return 'set local metadata ${key}: ${res.error.text()}';

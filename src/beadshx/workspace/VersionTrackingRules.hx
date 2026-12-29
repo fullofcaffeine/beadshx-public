@@ -356,27 +356,58 @@ function renderUpgradeNotification(prevVersion:String, currentVersion:String, se
 	@return `{previousVersion, encoded}` on success, or Go-compatible parse error text.
 **/
 function updateMetadataJsonForAck(existingRaw:Null<String>, lastBdVersion:String, isAbsPath:String->Bool):StoreResult<MetadataAckUpdate> {
-	if (existingRaw == null) {
-		final defaults = new Map<String, String>();
-		defaults.set("database", "beads.db");
-		return Success({
-			previousVersion: "",
-			encoded: encodeMetadataJson(defaults, [], lastBdVersion, isAbsPath)
-		});
-	}
-
-	final fields = switch decodeGoStruct(existingRaw, METADATA_CONFIG) {
-		case GoJsonDecoded(decoded): decoded;
-		case GoJsonFailed(message): return Failure(message);
-		case GoJsonUnsupported: return Failure("invalid JSON");
+	var previousVersion = "";
+	final encoded = switch patchMetadataJson(existingRaw, fields -> {
+		final prevRaw = fields.get("last_bd_version");
+		if (prevRaw != null)
+			previousVersion = prevRaw;
+		if (lastBdVersion == "")
+			fields.remove("last_bd_version");
+		else
+			fields.set("last_bd_version", lastBdVersion);
+	}, isAbsPath) {
+		case Failure(message): return Failure(message);
+		case Success(text): text;
 	};
-	final prevRaw = fields.get("last_bd_version");
-	final previousVersion = prevRaw != null ? prevRaw : "";
-	final extraMembers = extractExtraTopLevelMembers(existingRaw);
 	return Success({
 		previousVersion: previousVersion,
-		encoded: encodeMetadataJson(fields, extraMembers, lastBdVersion, isAbsPath)
+		encoded: encoded
 	});
+}
+
+/**
+	Validates `existingRaw` against `configfile.Config` (or synthesizes
+	`DefaultConfig()` when `existingRaw == null`), applies `mutate` to the
+	decoded field map, and re-encodes `.beads/metadata.json` in exact Go struct
+	field order while preserving unknown top-level JSON keys.
+
+	Fails closed when `existingRaw != null` cannot be parsed or fails struct
+	type validation — never synthesizing defaults over corrupt metadata.
+
+	@param existingRaw Raw UTF-8 contents of `metadata.json` (or `null` when absent).
+	@param mutate Callback mutating the decoded tag->value field map in place.
+	@param isAbsPath Platform predicate reporting whether a path is absolute.
+	@return Rendered JSON document on success, or Go-compatible parse error text.
+**/
+function patchMetadataJson(existingRaw:Null<String>, mutate:Map<String, String>->Void, isAbsPath:String->Bool):StoreResult<String> {
+	final fields = new Map<String, String>();
+	var extraMembers = new Array<{key:String, raw:String}>();
+	if (existingRaw == null) {
+		fields.set("database", "beads.db");
+	} else {
+		switch decodeGoStruct(existingRaw, METADATA_CONFIG) {
+			case GoJsonDecoded(decoded):
+				for (k => v in decoded)
+					fields.set(k, v);
+			case GoJsonFailed(message):
+				return Failure(message);
+			case GoJsonUnsupported:
+				return Failure("invalid JSON");
+		}
+		extraMembers = extractExtraTopLevelMembers(existingRaw);
+	}
+	mutate(fields);
+	return Success(encodeMetadataConfigJson(fields, extraMembers, isAbsPath));
 }
 
 /**
@@ -396,23 +427,35 @@ function escapeVersionJsonHtml(json:String):String {
 }
 
 /**
-	Encodes `.beads/metadata.json` in exact `configfile.Config` struct field order
-	plus any preserved extra top-level JSON members, with `last_bd_version` set to
-	`lastBdVersion`.
+	Encodes `.beads/metadata.json` in exact `configfile.Config` struct field
+	order plus any preserved extra top-level JSON members, keeping `"database":
+	"beads.db"` when `"database"` is absent, encoding all four integer fields
+	and both boolean fields with Go `omitempty`, stripping absolute
+	`dolt_data_dir` values, and applying Go HTML escaping.
+
+	@param fields Decoded `configfile.Config` tag->value map.
+	@param extraMembers Unknown top-level JSON members to preserve.
+	@param isAbsPath Platform predicate reporting whether a path is absolute.
+	@return Pretty-printed 2-space-indented JSON matching `configfile.Config.Save`.
 **/
-private function encodeMetadataJson(fields:Map<String, String>, extraMembers:Array<{key:String, raw:String}>, lastBdVersion:String,
-		isAbsPath:String->Bool):String {
+function encodeMetadataConfigJson(fields:Map<String, String>, extraMembers:Array<{key:String, raw:String}>, isAbsPath:String->Bool):String {
 	final entries = new Array<String>();
-	final databaseVal = fields.exists("database") ? fields.get("database") : "";
-	entries.push('  "database": ${Json.stringify(databaseVal != null ? databaseVal : "")}');
+	final databaseVal = fields.get("database");
+	var effectiveDatabase = "beads.db";
+	if (databaseVal != null)
+		effectiveDatabase = databaseVal;
+	entries.push('  "database": ${Json.stringify(effectiveDatabase)}');
 
 	inline function pushString(tag:String, value:Null<String>):Void {
 		if (value != null && value != "")
 			entries.push('  "${tag}": ${Json.stringify(value)}');
 	}
 	inline function pushInt(tag:String, raw:Null<String>):Void {
-		if (raw != null && raw != "" && raw != "0")
-			entries.push('  "${tag}": ${raw}');
+		if (raw != null) {
+			final normalized = normalizeJsonIntToken(raw);
+			if (normalized != null && normalized != "0")
+				entries.push('  "${tag}": ${normalized}');
+		}
 	}
 	inline function pushBool(tag:String, raw:Null<String>):Void {
 		if (raw == "true")
@@ -442,7 +485,7 @@ private function encodeMetadataJson(fields:Map<String, String>, extraMembers:Arr
 	pushString("global_dolt_database", fields.get("global_dolt_database"));
 	pushString("global_project_id", fields.get("global_project_id"));
 	pushInt("stale_closed_issues_days", fields.get("stale_closed_issues_days"));
-	pushString("last_bd_version", lastBdVersion);
+	pushString("last_bd_version", fields.get("last_bd_version"));
 
 	for (extra in extraMembers) {
 		final formatted = JsonValue.fromValidatedNative(extra.raw).renderIndented("  ", "  ");
@@ -454,8 +497,8 @@ private function encodeMetadataJson(fields:Map<String, String>, extraMembers:Arr
 
 /**
 	Extracts top-level JSON object members whose key does not match any known
-	`configfile.Config` tag (exact or Go case-folded), preserving original member
-	order and last-wins duplicate semantics.
+	`configfile.Config` tag (exact or Go case-folded) using `JsonValue.parseTyped`,
+	preserving original member order and last-wins duplicate semantics.
 **/
 private function extractExtraTopLevelMembers(raw:String):Array<{key:String, raw:String}> {
 	final knownFolded = new Map<String, Bool>();
@@ -463,50 +506,45 @@ private function extractExtraTopLevelMembers(raw:String):Array<{key:String, raw:
 		knownFolded.set(foldAsciiKey(f.tag), true);
 
 	final result = new Array<{key:String, raw:String}>();
-	final indexByKey = new Map<String, Int>();
-	var pos = skipJsonWhitespace(raw, 0);
-	if (pos >= raw.length || raw.charAt(pos) != "{")
-		return result;
-	pos++;
-
-	while (pos < raw.length) {
-		pos = skipJsonWhitespace(raw, pos);
-		if (pos >= raw.length || raw.charAt(pos) == "}")
-			break;
-		if (raw.charAt(pos) != '"')
-			break;
-
-		final keyEnd = scanJsonStringEnd(raw, pos);
-		if (keyEnd < 0)
-			break;
-		final rawKeyToken = raw.substring(pos, keyEnd);
-		final decodedKey = decodeJsonStringLiteral(rawKeyToken);
-		pos = skipJsonWhitespace(raw, keyEnd);
-		if (pos >= raw.length || raw.charAt(pos) != ":")
-			break;
-		pos = skipJsonWhitespace(raw, pos + 1);
-		final valStart = pos;
-		final valEnd = scanJsonValueEnd(raw, valStart);
-		if (valEnd < 0)
-			break;
-		final rawValue = raw.substring(valStart, valEnd);
-		if (!knownFolded.exists(foldAsciiKey(decodedKey))) {
-			final existingIdx = indexByKey.get(decodedKey);
-			if (existingIdx != null) {
-				result[existingIdx] = {key: decodedKey, raw: rawValue};
-			} else {
-				indexByKey.set(decodedKey, result.length);
-				result.push({key: decodedKey, raw: rawValue});
-			}
+	final parsed = JsonValue.parseTyped(raw);
+	if (parsed != null) {
+		switch parsed {
+			case ObjectValue(fields):
+				for (field in fields) {
+					if (!knownFolded.exists(foldAsciiKey(field.key)))
+						result.push({key: field.key, raw: field.raw});
+				}
+			case _:
 		}
-		pos = skipJsonWhitespace(raw, valEnd);
-		if (pos < raw.length && raw.charAt(pos) == ",") {
-			pos++;
-			continue;
-		}
-		break;
 	}
 	return result;
+}
+
+/** Validates and canonicalizes a decimal integer token for JSON number emission, returning `null` if non-numeric. */
+private function normalizeJsonIntToken(raw:String):Null<String> {
+	final trimmed = goTrimSpace(raw);
+	if (trimmed == "")
+		return null;
+	var start = 0;
+	var negative = false;
+	if (StringTools.startsWith(trimmed, "-")) {
+		negative = true;
+		start = 1;
+	}
+	if (start >= trimmed.length)
+		return null;
+	for (i in start...trimmed.length) {
+		final c = StringTools.fastCodeAt(trimmed, i);
+		if (c < "0".code || c > "9".code)
+			return null;
+	}
+	var firstNonZero = start;
+	while (firstNonZero < trimmed.length && StringTools.fastCodeAt(trimmed, firstNonZero) == "0".code)
+		firstNonZero++;
+	if (firstNonZero >= trimmed.length)
+		return "0";
+	final digits = trimmed.substr(firstNonZero);
+	return negative ? '-${digits}' : digits;
 }
 
 /** Parses the leading decimal integer of `part`, matching Go's `fmt.Sscanf(part, "%d", &n)`. */
@@ -565,116 +603,4 @@ private function foldAsciiKey(name:String):String {
 			folded.add(name.charAt(i));
 	}
 	return folded.toString();
-}
-
-private function skipJsonWhitespace(source:String, start:Int):Int {
-	var i = start;
-	while (i < source.length) {
-		final c = source.charAt(i);
-		if (c == " " || c == "\t" || c == "\r" || c == "\n")
-			i++;
-		else
-			break;
-	}
-	return i;
-}
-
-private function scanJsonStringEnd(source:String, start:Int):Int {
-	if (start >= source.length || source.charAt(start) != '"')
-		return -1;
-	var i = start + 1;
-	var escaped = false;
-	while (i < source.length) {
-		final c = source.charAt(i);
-		if (escaped) {
-			escaped = false;
-		} else if (c == "\\") {
-			escaped = true;
-		} else if (c == '"') {
-			return i + 1;
-		}
-		i++;
-	}
-	return -1;
-}
-
-private function scanJsonValueEnd(source:String, start:Int):Int {
-	if (start >= source.length)
-		return -1;
-	final first = source.charAt(start);
-	if (first == '"')
-		return scanJsonStringEnd(source, start);
-	if (first == "{" || first == "[") {
-		var depth = 0;
-		var i = start;
-		while (i < source.length) {
-			final c = source.charAt(i);
-			if (c == '"') {
-				final next = scanJsonStringEnd(source, i);
-				if (next < 0)
-					return -1;
-				i = next;
-				continue;
-			}
-			if (c == "{" || c == "[") {
-				depth++;
-			} else if (c == "}" || c == "]") {
-				depth--;
-				if (depth == 0)
-					return i + 1;
-			}
-			i++;
-		}
-		return -1;
-	}
-	var i = start;
-	while (i < source.length) {
-		final c = source.charAt(i);
-		if (c == "," || c == "}" || c == "]" || c == " " || c == "\t" || c == "\r" || c == "\n")
-			break;
-		i++;
-	}
-	return i;
-}
-
-private function decodeJsonStringLiteral(rawToken:String):String {
-	if (rawToken.length < 2)
-		return rawToken;
-	final out = new StringBuf();
-	var i = 1;
-	final limit = rawToken.length - 1;
-	while (i < limit) {
-		final c = rawToken.charAt(i++);
-		if (c != "\\") {
-			out.add(c);
-			continue;
-		}
-		if (i >= limit)
-			break;
-		final esc = rawToken.charAt(i++);
-		switch esc {
-			case '"' | "\\" | "/":
-				out.add(esc);
-			case "b":
-				out.addChar(8);
-			case "f":
-				out.addChar(12);
-			case "n":
-				out.add("\n");
-			case "r":
-				out.add("\r");
-			case "t":
-				out.add("\t");
-			case "u":
-				if (i + 4 <= limit) {
-					final hex = Std.parseInt("0x" + rawToken.substr(i, 4));
-					if (hex != null)
-						out.addChar(hex);
-					i += 4;
-				}
-			case _:
-				out.add(esc);
-		}
-	}
-	return out.toString();
 }

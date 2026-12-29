@@ -58,4 +58,10 @@ typedef IssueListRequest = {
 		ReadyWorkOnly for each screen of `list --watch --ready`.
 	**/
 	final readyQuery:ReadyQuery;
+
+	/** Optional keyset cursor timestamp (RFC 3339) for `(created_at DESC, id ASC)` pagination. */
+	final ?afterCreatedAt:String;
+
+	/** Optional keyset cursor ID tie-breaker paired with `afterCreatedAt`. */
+	final ?afterId:String;
 }

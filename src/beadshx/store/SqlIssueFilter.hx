@@ -76,6 +76,13 @@ final class IssueSearchFilter {
 	public var maxRowsSource = "";
 	public var sortBy = "";
 	public var sortDesc = false;
+
+	/** Keyset cursor upper bound formatted in UTC MySQL DATETIME (`YYYY-MM-DD HH:MM:SS[.ffffff]`), or `null` when absent. */
+	public var afterCreatedAt:Null<String> = null;
+
+	/** Keyset cursor ID tie-breaker paired with `afterCreatedAt`. */
+	public var afterId = "";
+
 	public var status:Null<String> = null;
 	public var statuses = new Array<String>();
 	public var excludeStatus = new Array<String>();
@@ -145,6 +152,13 @@ final class SqlIssueFilter {
 		comments: "wisp_comments"
 	};
 	public static final DEPENDENCY_TARGET = "COALESCE(depends_on_issue_id, depends_on_wisp_id, depends_on_external)";
+
+	/**
+		Upstream `sqlbuild.KeysetCreatedAtIDPredicate` (`internal/storage/sqlbuild/filter.go:28`):
+		SARGABLE `(created_at DESC, id ASC)` keyset predicate. Leading `created_at <= ?` keeps
+		Dolt on `idx_issues_created_at`, followed by `(created_at < ?) OR (id > ?)`.
+	**/
+	public static final KEYSET_CREATED_AT_ID_PREDICATE = "(created_at <= ? AND ((created_at < ?) OR (id > ?)))";
 
 	static final DEFAULT_INFRA_TYPES = ["agent", "role", "message"];
 	static final BUILT_IN_STATUSES = ["open", "in_progress", "blocked", "deferred", "closed", "pinned", "hooked"];
@@ -220,6 +234,14 @@ final class SqlIssueFilter {
 		filter.limit = request.sortBy == "id" ? 0 : limit;
 		filter.sortBy = request.sortBy;
 		filter.sortDesc = request.reverse;
+		if (request.afterCreatedAt != null && request.afterCreatedAt != "") {
+			final parsedAfter = TimePkg.parse(GO_RFC3339_NANO, request.afterCreatedAt);
+			if (parsedAfter.value2 != null)
+				return Failure('invalid canonical cursor timestamp: ${parsedAfter.value2.text()}');
+			filter.afterCreatedAt = parsedAfter.value1.utc().format(GO_MYSQL_DATETIME_MICRO);
+			if (request.afterId != null)
+				filter.afterId = request.afterId;
+		}
 		switch request.maxRows {
 			case IntPresent(value):
 				filter.maxRows = value;
@@ -539,6 +561,12 @@ final class SqlIssueFilter {
 			clauses.push('${time.column} ${time.op} ?');
 			arguments.push(time.value);
 		}
+		if (filter.afterCreatedAt != null && filter.afterCreatedAt != "") {
+			clauses.push(KEYSET_CREATED_AT_ID_PREDICATE);
+			arguments.push(filter.afterCreatedAt);
+			arguments.push(filter.afterCreatedAt);
+			arguments.push(filter.afterId);
+		}
 		if (filter.deferred) {
 			clauses.push("(defer_until IS NOT NULL OR status = ?)");
 			arguments.push("deferred");
@@ -562,6 +590,7 @@ final class SqlIssueFilter {
 
 	static final GO_RFC3339 = "2006-01-02T15:04:05Z07:00";
 	static final GO_RFC3339_NANO = "2006-01-02T15:04:05.999999999Z07:00";
+	static final GO_MYSQL_DATETIME_MICRO = "2006-01-02 15:04:05.999999";
 
 	/**
 		Upstream workapi.ApplyStatusFilter for a selector that is not empty: its

@@ -10984,12 +10984,13 @@ final class Application {
 	/**
 		Runs best-effort `local_metadata` version reconciliation (`bd_version` /
 		`bd_version_max`) after a `.local_version` bump is detected in pre-run
-		(`cmd/bd/main.go:1420-1422`), skipped under strict read-only or preview mode.
+		(`cmd/bd/main.go:1420-1422`, `cmd/bd/main.go:1572-1574`), skipped under
+		strict read-only or preview mode and skipped for embedded workspaces.
 	**/
 	function autoMigrateOnVersionBumpIfNeeded(invocation:Invocation, location:WorkspaceLocation, config:LayeredConfig):Void {
+		final serverMode = !location.proxiedServer && (opensServerStore(location) || invocation.global || config.sharedServerMode());
 		VersionTracker.autoMigrateOnVersionBump(location.path, selectedDatabaseName(invocation, location), InfoChanges.currentVersion, upgradeState,
-			strictReadonly(invocation, config), isPreviewInvocation(invocation), opensServerStore(location) || invocation.global, location.proxiedServer,
-			line -> debugLog(line));
+			strictReadonly(invocation, config), isPreviewInvocation(invocation), serverMode, location.proxiedServer, line -> debugLog(line));
 	}
 
 	/** Prints the one-shot CLI upgrade notification on human `bd list` (flat) and `bd ready` views. */

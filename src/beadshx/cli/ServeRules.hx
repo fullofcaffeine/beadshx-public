@@ -42,9 +42,6 @@ final SERVE_MAX_TOKEN_FILE_BYTES = 1048576;
 /** Default database concurrency semaphore slots (`internal/httpapi/server.go`). */
 final SERVE_DEFAULT_CONCURRENCY = 16;
 
-/** Maximum page/scan row limit enforced on non-loopback `bd serve` binds. */
-final SERVE_MAX_LIMIT = 1000;
-
 /** Media type required on body-carrying HTTP mutations. */
 final SERVE_CONTENT_TYPE_JSON = "application/json";
 
@@ -938,6 +935,8 @@ function renderServeProblemJson(problem:ServeProblem):String {
 		fields.push('"detail":${Json.stringify(problem.detail)}');
 	if (problem.requestId != null && problem.requestId != "")
 		fields.push('"request_id":${Json.stringify(problem.requestId)}');
+	// Preserve empty-string `param` (e.g. degenerate `?=1` query key; `internal/httpapi/query.go:245-251`).
+	// Only `null` omits `param` (unparseable body with no nameable part).
 	if (problem.param != null)
 		fields.push('"param":${Json.stringify(problem.param)}');
 	if (problem.reason != null && problem.reason != "")
@@ -969,16 +968,16 @@ function problemInvalidArgument(param:Null<String>, reason:String, detail:String
 	};
 }
 
-/** Constructs a 400 `invalid_cursor` problem. */
+/** Constructs a 400 `invalid_cursor` problem (`internal/httpapi/problem.go:1271-1273`). */
 function problemInvalidCursor(requestId:String):ServeProblem {
 	return {
 		status: 400,
 		title: "Bad Request",
 		code: "invalid_cursor",
-		detail: "invalid cursor; restart paging without a cursor",
+		detail: "cursor is not valid for this server; restart paging without it",
 		requestId: requestId,
-		param: "cursor",
-		reason: "invalid_value",
+		param: null,
+		reason: null,
 		serverProjectId: null,
 		assignee: null,
 		issueStatus: null,
@@ -1005,13 +1004,13 @@ function problemUnauthenticated(requestId:String):ServeProblem {
 	};
 }
 
-/** Constructs a 404 `not_found` problem for a missing or unaddressable issue. */
+/** Constructs a 404 `not_found` problem for a missing or unaddressable issue (`internal/httpapi/problem.go:1280-1282`). */
 function problemNotFound(requestId:String):ServeProblem {
 	return {
 		status: 404,
 		title: "Not Found",
 		code: "not_found",
-		detail: "issue not found",
+		detail: "no issue or wisp with that id",
 		requestId: requestId,
 		param: null,
 		reason: null,

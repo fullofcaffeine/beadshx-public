@@ -4,12 +4,10 @@ import beadshx.cli.ServeRules.SERVE_CONTENT_TYPE_JSON;
 import beadshx.cli.ServeRules.SERVE_CONTENT_TYPE_PROBLEM;
 import beadshx.cli.ServeRules.SERVE_DEFAULT_CONCURRENCY;
 import beadshx.cli.ServeRules.SERVE_MAX_JSON_BODY_BYTES;
-import beadshx.cli.ServeRules.SERVE_MAX_LIMIT;
 import beadshx.cli.ServeRules.SERVE_MAX_TOKEN_FILE_BYTES;
 import beadshx.cli.ServeRules.SERVE_PROJECT_ID_HEADER;
 import beadshx.cli.ServeRules.SERVE_SCHEMA_VERSION;
 import beadshx.cli.ServeRules.ServeContextInfo;
-import beadshx.cli.ServeRules.ServeCursorPosition;
 import beadshx.cli.ServeRules.ServeHostPolicy;
 import beadshx.cli.ServeRules.ServeProblem;
 import beadshx.cli.ServeRules.buildHostPolicy;
@@ -90,13 +88,14 @@ import beadshx.store.SqlClaimWriter;
 import beadshx.store.SqlClaimWriter.ClaimConflictInfo;
 import beadshx.store.SqlIssueFilter;
 import beadshx.store.SqlIssueFilter.IssueListConfigLayers;
-import beadshx.store.SqlIssueListReader;
 import beadshx.store.StoreResult;
 import beadshx.store.uow.ProxiedWriteSession;
 import beadshx.store.uow.ServerWriteSession;
 import beadshx.store.uow.UnitOfWorkTypes.UnitOfWorkResult;
 import go.Go;
 import go.NativeChan;
+import go.NativeRecvChan;
+import go.NativeValue;
 import go.Select;
 import haxe.Int64;
 import haxe.Json;
@@ -279,6 +278,15 @@ final class ServeHttpServer {
 	static inline final MAX_HEADER_BYTES = 65536;
 	static inline final POOL_MAX_OPEN = 20;
 	static inline final POOL_MAX_IDLE = 16;
+	static inline final READ_HEADER_TIMEOUT = "10s";
+	static inline final READ_TIMEOUT = "30s";
+	static inline final IDLE_TIMEOUT = "120s";
+	static inline final WRITE_STALL_TIMEOUT = "30s";
+	static inline final WRITE_POST_FLUSH_TIMEOUT = "150s";
+	static inline final SEMAPHORE_ACQUIRE_TIMEOUT = "10s";
+	static inline final REQUEST_DEADLINE = "60s";
+	static inline final WRITE_CHUNK_CHARS = 65536;
+	static inline final UNKNOWN_QUERY_DETAIL = "this server does not know that parameter for this operation";
 
 	/**
 		Validates configuration, opens live MySQL read + write sessions, binds the
@@ -378,10 +386,13 @@ final class ServeHttpServer {
 		final server = new ServeHttpServerNative();
 		server.addr = boundAddr;
 		server.handler = mux;
-		server.readHeaderTimeout = TimePkg.parseDuration("5s").value1;
-		server.readTimeout = TimePkg.parseDuration("30s").value1;
-		server.writeTimeout = TimePkg.parseDuration("30s").value1;
-		server.idleTimeout = TimePkg.parseDuration("120s").value1;
+		server.readHeaderTimeout = TimePkg.parseDuration(READ_HEADER_TIMEOUT).value1;
+		server.readTimeout = TimePkg.parseDuration(READ_TIMEOUT).value1;
+		// WriteTimeout is intentionally 0 so large `limit=0` loopback reads are never
+		// truncated by a whole-response deadline; stalled writes are bounded per-write
+		// via `http.NewResponseController(w).SetWriteDeadline` (`internal/httpapi/server.go:89-109`).
+		server.writeTimeout = TimePkg.duration(0);
+		server.idleTimeout = TimePkg.parseDuration(IDLE_TIMEOUT).value1;
 		server.maxHeaderBytes = MAX_HEADER_BYTES;
 
 		// Startup stdout line (machine-readable bound address) + stderr diagnostics.
@@ -465,7 +476,7 @@ final class ServeHttpServer {
 				return;
 			if (!enforceProject(w, r, cfg.projectId, reqId))
 				return;
-			withSemaphore(w, semaphore, reqId, () -> handleReady(w, r, cfg, readSession, reqId));
+			withDbSlot(w, r, semaphore, reqId, reqCtx -> handleReady(w, r, reqCtx, cfg, readSession, reqId));
 		});
 
 		// GET /v0/beads/issues
@@ -477,7 +488,7 @@ final class ServeHttpServer {
 				return;
 			if (!enforceProject(w, r, cfg.projectId, reqId))
 				return;
-			withSemaphore(w, semaphore, reqId, () -> handleListIssues(w, r, cfg, readSession, reqId));
+			withDbSlot(w, r, semaphore, reqId, reqCtx -> handleListIssues(w, r, reqCtx, cfg, readSession, reqId));
 		});
 
 		// GET /v0/beads/issues/{id}
@@ -489,7 +500,7 @@ final class ServeHttpServer {
 				return;
 			if (!enforceProject(w, r, cfg.projectId, reqId))
 				return;
-			withSemaphore(w, semaphore, reqId, () -> handleGetIssue(w, r, readSession, reqId));
+			withDbSlot(w, r, semaphore, reqId, reqCtx -> handleGetIssue(w, r, reqCtx, readSession, reqId));
 		});
 
 		// POST /v0/beads/issues/{idop} (custom-method dispatcher; Slice 1 supports :claim)
@@ -513,7 +524,7 @@ final class ServeHttpServer {
 						return;
 					if (!enforceProject(w, r, cfg.projectId, reqId))
 						return;
-					withSemaphore(w, semaphore, reqId, () -> handleClaim(w, r, cfg, writePool, issueId, reqId));
+					withDbSlot(w, r, semaphore, reqId, reqCtx -> handleClaim(w, r, reqCtx, cfg, writePool, issueId, reqId));
 			}
 		});
 
@@ -528,7 +539,7 @@ final class ServeHttpServer {
 		return mux;
 	}
 
-	static function handleReady(w:ResponseWriter, r:Request, cfg:ServeRuntimeConfig, readSession:ServerSession, reqId:String):Void {
+	static function handleReady(w:ResponseWriter, r:Request, reqCtx:Context, cfg:ServeRuntimeConfig, readSession:ServerSession, reqId:String):Void {
 		final q = parseRawQueryString(r.url != null ? r.url.rawQuery : "");
 		final known = [
 			"assignee",
@@ -550,11 +561,8 @@ final class ServeHttpServer {
 			"limit",
 			"brief"
 		];
-		final unknown = firstUnknownQueryParam(q, known);
-		if (unknown != null) {
-			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", "unknown query parameter", reqId));
-			return;
-		}
+		// Decode known parameters in upstream `reads.go:readyFilters` + `handleReady` order
+		// BEFORE checking unknown parameters (`internal/httpapi/query.go:223-253`).
 		final assignee = switch singleStr(q, "assignee", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
@@ -585,7 +593,19 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
+		final priority = switch optInt(q, "priority", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
 		final parentId = switch singleStr(q, "parent", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final metaFields = switch parseMetaFields(q, "metadata_field", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
 				return;
@@ -609,24 +629,6 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
-		final brief = switch optBool(q, "brief", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final priority = switch optInt(q, "priority", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final limit = switch optLimit(q, reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
 		final sortRaw = switch singleStr(q, "sort", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
@@ -638,25 +640,29 @@ final class ServeHttpServer {
 			case "hybrid": ReadySort.Hybrid;
 			case "oldest": ReadySort.Oldest;
 			case other:
-				writeProblem(w, problemInvalidArgument("sort", "invalid_value", 'invalid sort policy "$other"', reqId));
+				writeProblem(w, problemInvalidArgument("sort", "invalid_value", '${StrconvPkg.quote(other)} is not one of hybrid, priority, oldest', reqId));
 				return;
 		};
-		final metaFields = switch parseMetaFields(q, "metadata_field", reqId) {
+		final limit = switch optLimit(q, reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
 				return;
 			case QueryOk(v): v;
 		};
-		if (cfg.allowNonLoopback) {
-			switch limit {
-				case IntPresent(0):
-					writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
-					return;
-				case IntPresent(v) if (v > SERVE_MAX_LIMIT):
-					writeProblem(w, problemInvalidArgument("limit", "invalid_value", 'limit exceeds maximum of $SERVE_MAX_LIMIT on non-loopback binds', reqId));
-					return;
-				case _:
-			}
+		final brief = switch optBool(q, "brief", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final unknown = firstUnknownQueryParam(q, known);
+		if (unknown != null) {
+			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", UNKNOWN_QUERY_DETAIL, reqId));
+			return;
+		}
+		if (cfg.allowNonLoopback && limit.match(IntPresent(0))) {
+			writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
+			return;
 		}
 
 		final req:ReadyRequest = {
@@ -684,7 +690,7 @@ final class ServeHttpServer {
 			maxRowsSource: ""
 		};
 
-		switch ServerReadyReader.readFromSession(readSession, r.context(), req, ReadyQuery.ReadyWorkWithCounts) {
+		switch ServerReadyReader.readFromSession(readSession, reqCtx, req, ReadyQuery.ReadyWorkWithCounts) {
 			case ReadyFailure(message):
 				writeReadFailure(w, message, reqId);
 			case ReadyRowLimitExceeded(found, _, cap):
@@ -695,7 +701,7 @@ final class ServeHttpServer {
 		}
 	}
 
-	static function handleListIssues(w:ResponseWriter, r:Request, cfg:ServeRuntimeConfig, readSession:ServerSession, reqId:String):Void {
+	static function handleListIssues(w:ResponseWriter, r:Request, reqCtx:Context, cfg:ServeRuntimeConfig, readSession:ServerSession, reqId:String):Void {
 		final q = parseRawQueryString(r.url != null ? r.url.rawQuery : "");
 		final known = [
 			"status",
@@ -718,11 +724,8 @@ final class ServeHttpServer {
 			"limit",
 			"cursor"
 		];
-		final unknown = firstUnknownQueryParam(q, known);
-		if (unknown != null) {
-			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", "unknown query parameter", reqId));
-			return;
-		}
+		// Decode known parameters in upstream `reads.go:handleListIssues` order
+		// BEFORE checking unknown parameters (`internal/httpapi/query.go:223-253`).
 		final issueType = switch singleStr(q, "type", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
@@ -736,30 +739,6 @@ final class ServeHttpServer {
 			case QueryOk(v): v;
 		};
 		final parentId = switch singleStr(q, "parent", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final hasMetaKey = switch singleStr(q, "has_metadata_key", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final createdAfter = switch singleStr(q, "created_after", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final createdBefore = switch singleStr(q, "created_before", reqId) {
-			case QueryBad(p):
-				writeProblem(w, p);
-				return;
-			case QueryOk(v): v;
-		};
-		final cursorRaw = switch singleStr(q, "cursor", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
 				return;
@@ -801,7 +780,13 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
-		final limit = switch optLimit(q, reqId) {
+		final createdBefore = switch optTimestamp(q, "created_before", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final createdAfter = switch optTimestamp(q, "created_after", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
 				return;
@@ -813,8 +798,31 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
-		var cursorPos:Null<ServeCursorPosition> = null;
-		var cursorUpperBound = "";
+		final hasMetaKey = switch singleStr(q, "has_metadata_key", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final limit = switch optLimit(q, reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final cursorRaw = switch singleStr(q, "cursor", reqId) {
+			case QueryBad(p):
+				writeProblem(w, p);
+				return;
+			case QueryOk(v): v;
+		};
+		final unknown = firstUnknownQueryParam(q, known);
+		if (unknown != null) {
+			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", UNKNOWN_QUERY_DETAIL, reqId));
+			return;
+		}
+		var afterCreatedAt:Null<String> = null;
+		var afterId:Null<String> = null;
 		if (cursorRaw != "") {
 			final decoded = decodeCursorToken(cursorRaw);
 			if (decoded == null) {
@@ -822,13 +830,12 @@ final class ServeHttpServer {
 				return;
 			}
 			final parsedCursorTime = TimePkg.parse("2006-01-02T15:04:05.999999999Z07:00", decoded.createdAt);
-			if (parsedCursorTime.value2 != null) {
+			if (parsedCursorTime.value2 != null || parsedCursorTime.value1.isZero()) {
 				writeProblem(w, problemInvalidCursor(reqId));
 				return;
 			}
-			final oneSec = TimePkg.parseDuration("1s").value1;
-			cursorUpperBound = parsedCursorTime.value1.utc().truncate(oneSec).add(oneSec).format("2006-01-02T15:04:05Z07:00");
-			cursorPos = decoded;
+			afterCreatedAt = decoded.createdAt;
+			afterId = decoded.id;
 		}
 		if (cfg.allowNonLoopback && limit.match(IntPresent(0))) {
 			writeProblem(w, problemInvalidArgument("limit", "invalid_value", "unlimited reads are loopback-only; pass an explicit limit", reqId));
@@ -838,41 +845,16 @@ final class ServeHttpServer {
 			case IntAbsent: 50;
 			case IntPresent(v): v;
 		};
-		if (cfg.allowNonLoopback && requestedLimit > SERVE_MAX_LIMIT) {
-			writeProblem(w, problemInvalidArgument("limit", "invalid_value", 'limit exceeds maximum of $SERVE_MAX_LIMIT on non-loopback binds', reqId));
-			return;
-		}
 
 		final timeFilters = new Array<IssueListTimeFilter>();
 		if (createdAfter != "")
 			timeFilters.push(CreatedAfter(createdAfter));
-		var effectiveCreatedBefore = createdBefore;
-		if (cursorUpperBound != "") {
-			if (effectiveCreatedBefore == "" || SqlIssueListReader.compareTimes(cursorUpperBound, effectiveCreatedBefore) < 0)
-				effectiveCreatedBefore = cursorUpperBound;
-		}
-		if (effectiveCreatedBefore != "")
-			timeFilters.push(CreatedBefore(effectiveCreatedBefore));
-
-		// Bound SQL fetch size even during cursor pagination so non-loopback requests
-		// can never force an unbounded full-table SQL scan into memory.
-		final queryLimit = if (cursorPos != null) {
-			if (cfg.allowNonLoopback) {
-				final bounded = requestedLimit + 256;
-				bounded < SERVE_MAX_LIMIT ? bounded : SERVE_MAX_LIMIT;
-			} else if (requestedLimit == 0) {
-				0;
-			} else {
-				final bounded = requestedLimit + 256;
-				bounded < SERVE_MAX_LIMIT ? SERVE_MAX_LIMIT : bounded;
-			}
-		} else {
-			requestedLimit > 0 ? requestedLimit : 0;
-		};
+		if (createdBefore != "")
+			timeFilters.push(CreatedBefore(createdBefore));
 
 		var excludeTypes = new Array<String>();
 		if (includeEphemeral && !includeInfra) {
-			final infraTypes = switch readSession.read(r.context(),
+			final infraTypes = switch readSession.read(reqCtx,
 				(context, transaction) -> SqlIssueFilter.loadInfraTypes(context, transaction, cfg.configLayers)) {
 				case ServerReadFinished(value, cleanup) if (cleanup.length == 0): value;
 				case ServerReadFinished(_, _) | ServerReadNotStarted(_, _): SqlIssueFilter.fallbackInfraTypes([], cfg.configLayers);
@@ -926,40 +908,33 @@ final class ServeHttpServer {
 			format: "",
 			sortBy: "created",
 			reverse: false,
-			limit: queryLimit > 0 ? IntPresent(queryLimit) : IntPresent(0),
+			limit: IntPresent(requestedLimit),
 			offset: IntAbsent,
 			maxRows: IntAbsent,
 			maxRowsSource: "",
 			skipCounts: false,
 			blockingAnnotations: false,
-			readyQuery: ReadyQuery.ReadyWorkWithCounts
+			readyQuery: ReadyQuery.ReadyWorkWithCounts,
+			afterCreatedAt: afterCreatedAt,
+			afterId: afterId
 		};
 
-		switch ServerIssueListReader.readListFromSession(readSession, r.context(), req, queryLimit, cfg.configLayers) {
+		// `SqlIssueListReader.readSqlIssueList` applies `SqlIssueFilter.KEYSET_CREATED_AT_ID_PREDICATE`
+		// with `ORDER BY i.created_at DESC, i.id ASC`, over-fetches `requestedLimit + 1` rows when
+		// `requestedLimit > 0` (`WithFetchOneExtra`), trims to `requestedLimit`, and returns exact `hasMore`.
+		switch ServerIssueListReader.readListFromSession(readSession, reqCtx, req, requestedLimit, cfg.configLayers) {
 			case ListFailure(message):
 				writeReadFailure(w, message, reqId);
 			case ListRowLimitExceeded(found, _, cap):
 				writeProblem(w, problemInvalidArgument("limit", "invalid_value", 'query returned $found rows (limit $cap)', reqId));
 			case ListSuccess(page):
-				var filtered = page.items;
-				if (cursorPos != null) {
-					final afterCursor = new Array<IssueListItem>();
-					for (item in filtered) {
-						final cmp = SqlIssueListReader.compareTimes(item.createdAt, cursorPos.createdAt);
-						if (cmp < 0 || (cmp == 0 && item.id > cursorPos.id))
-							afterCursor.push(item);
-					}
-					filtered = afterCursor;
-				}
-				var hasMore = page.hasMore;
-				if (requestedLimit > 0 && filtered.length > requestedLimit) {
-					hasMore = true;
-					filtered = filtered.slice(0, requestedLimit);
-				}
-				final itemsJson = [for (item in filtered) encodeIssueListItemJson(item)];
-				final fields = ['"items":[${itemsJson.join(",")}]', '"has_more":${hasMore ? "true" : "false"}'];
-				if (hasMore && filtered.length > 0) {
-					final last = filtered[filtered.length - 1];
+				final itemsJson = [for (item in page.items) encodeIssueListItemJson(item)];
+				final fields = [
+					'"items":[${itemsJson.join(",")}]',
+					'"has_more":${page.hasMore ? "true" : "false"}'
+				];
+				if (page.hasMore && page.items.length > 0) {
+					final last = page.items[page.items.length - 1];
 					final nextCursor = encodeCursorToken(last.createdAt, last.id);
 					if (nextCursor != "")
 						fields.push('"next_cursor":${Json.stringify(nextCursor)}');
@@ -968,14 +943,9 @@ final class ServeHttpServer {
 		}
 	}
 
-	static function handleGetIssue(w:ResponseWriter, r:Request, readSession:ServerSession, reqId:String):Void {
+	static function handleGetIssue(w:ResponseWriter, r:Request, reqCtx:Context, readSession:ServerSession, reqId:String):Void {
 		final q = parseRawQueryString(r.url != null ? r.url.rawQuery : "");
 		final known = ["include_comments", "include_dependents", "brief_deps"];
-		final unknown = firstUnknownQueryParam(q, known);
-		if (unknown != null) {
-			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", "unknown query parameter", reqId));
-			return;
-		}
 		final includeComments = switch optBool(q, "include_comments", reqId) {
 			case QueryBad(p):
 				writeProblem(w, p);
@@ -994,6 +964,11 @@ final class ServeHttpServer {
 				return;
 			case QueryOk(v): v;
 		};
+		final unknown = firstUnknownQueryParam(q, known);
+		if (unknown != null) {
+			writeProblem(w, problemInvalidArgument(unknown, "unknown_parameter", UNKNOWN_QUERY_DETAIL, reqId));
+			return;
+		}
 		final id = r.pathValue("id");
 		if (!validateIssuePathId(id)) {
 			writeProblem(w, problemNotFound(reqId));
@@ -1004,7 +979,7 @@ final class ServeHttpServer {
 			includeComments: includeComments,
 			briefDependencies: briefDeps
 		};
-		switch ServerIssueDetailsReader.readFromSession(readSession, r.context(), id, req) {
+		switch ServerIssueDetailsReader.readFromSession(readSession, reqCtx, id, req) {
 			case Failure(message):
 				writeReadFailure(w, message, reqId);
 			case Success(DetailsMissing):
@@ -1014,7 +989,8 @@ final class ServeHttpServer {
 		}
 	}
 
-	static function handleClaim(w:ResponseWriter, r:Request, cfg:ServeRuntimeConfig, writePool:ServeWritePool, issueId:String, reqId:String):Void {
+	static function handleClaim(w:ResponseWriter, r:Request, reqCtx:Context, cfg:ServeRuntimeConfig, writePool:ServeWritePool, issueId:String,
+			reqId:String):Void {
 		if (!enforceNoQuery(w, r, reqId))
 			return;
 		if (!isJsonContentType(r.header.get("Content-Type"))) {
@@ -1076,13 +1052,13 @@ final class ServeHttpServer {
 					conflictInfo = null;
 					return SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg, null, null, cfg.beadsDir,
 						info -> conflictInfo = info);
-				}, r.context());
+				}, reqCtx);
 			case ServeProxiedWrite(ws):
 				ws.runTx(tx -> {
 					conflictInfo = null;
 					return SqlClaimWriter.claimIssueInTx(tx, issueId, actor, cfg.nodeId, true, commitMsg, null, null, cfg.beadsDir,
 						info -> conflictInfo = info);
-				}, r.context());
+				}, reqCtx);
 		};
 
 		switch txResult {
@@ -1128,13 +1104,14 @@ final class ServeHttpServer {
 	static function beginResponse(w:ResponseWriter):String {
 		final reqId = UuidPkg.newString();
 		w.header().set("Cache-Control", "no-store");
+		extendWriteDeadline(w, TimePkg.parseDuration(WRITE_STALL_TIMEOUT).value1);
 		return reqId;
 	}
 
 	static function enforceHost(w:ResponseWriter, r:Request, policy:ServeHostPolicy, reqId:String):Bool {
 		if (hostPolicyAllows(policy, r.host))
 			return true;
-		writeProblem(w, problemInvalidArgument("Host", "invalid_value", "Host header is not in this server's allowlist", reqId));
+		writeProblem(w, problemInvalidArgument("Host", "invalid_value", "Host header is not one this server answers to", reqId));
 		return false;
 	}
 
@@ -1165,42 +1142,97 @@ final class ServeHttpServer {
 		return false;
 	}
 
-	static function withSemaphore(w:ResponseWriter, semaphore:NativeChan<Int>, reqId:String, body:() -> Void):Void {
+	/**
+		Wraps a database-touching handler with upstream's 60s request deadline
+		and 16-slot concurrency semaphore waiting up to 10s (or context cancellation)
+		before shedding load with `503 busy` (`internal/httpapi/server.go:56-63, 1249-1280`).
+	**/
+	static function withDbSlot(w:ResponseWriter, r:Request, semaphore:NativeChan<Int>, reqId:String, body:Context->Void):Void {
+		final deadline = ServeContextPkg.withTimeout(r.context(), TimePkg.parseDuration(REQUEST_DEADLINE).value1);
+		final reqCtx = deadline.context;
 		var acquired = false;
+		var canceled = false;
 		Select.run(send(semaphore, 1, () -> {
 			acquired = true;
 		}), onDefault(() -> {
 			acquired = false;
 		}));
 		if (!acquired) {
-			writeProblem(w, problemBusy(reqId));
+			final timer = ServeTimePkg.newTimer(TimePkg.parseDuration(SEMAPHORE_ACQUIRE_TIMEOUT).value1);
+			Select.run(send(semaphore, 1, () -> {
+				acquired = true;
+			}), recvDiscard(timer.c, () -> {
+				acquired = false;
+			}), recvDiscard(reqCtx.done(), () -> {
+				acquired = false;
+				canceled = true;
+			}));
+			timer.stop();
+		}
+		if (!acquired) {
+			deadline.cancel();
+			if (canceled) {
+				writeProblem(w, problemInternal(reqId));
+			} else {
+				writeProblem(w, problemBusy(reqId));
+			}
 			return;
 		}
 		var failed = false;
 		try {
-			body();
+			body(reqCtx);
 		} catch (e:haxe.Exception) {
 			failed = true;
 		}
 		Select.run(recvDiscard(semaphore, () -> {}), onDefault(() -> {}));
+		deadline.cancel();
 		if (failed && w.header().get("Content-Type") == "")
 			writeProblem(w, problemInternal(reqId));
 	}
 
+	static function extendWriteDeadline(w:ResponseWriter, budget:Duration):Void {
+		final rc = ServeHttpExtraPkg.newResponseController(w);
+		if (rc != null)
+			rc.setWriteDeadline(TimePkg.now().add(budget));
+	}
+
+	static function writeBodyChunked(w:ResponseWriter, body:String, stallBudget:Duration):Void {
+		if (body.length <= WRITE_CHUNK_CHARS) {
+			extendWriteDeadline(w, stallBudget);
+			w.write(BytesPkg.newBufferString(body).bytes());
+			return;
+		}
+		var offset = 0;
+		while (offset < body.length) {
+			final chunk = body.substr(offset, WRITE_CHUNK_CHARS);
+			extendWriteDeadline(w, stallBudget);
+			final wrote = w.write(BytesPkg.newBufferString(chunk).bytes());
+			if (wrote.value2 != null)
+				return;
+			offset += WRITE_CHUNK_CHARS;
+		}
+	}
+
 	static function writeJsonBody(w:ResponseWriter, status:Int, body:String):Void {
-		w.header().set("Content-Type", SERVE_CONTENT_TYPE_JSON);
+		final stallBudget = TimePkg.parseDuration(WRITE_STALL_TIMEOUT).value1;
+		w.header().set("Content-Type", '${SERVE_CONTENT_TYPE_JSON}; charset=utf-8');
+		extendWriteDeadline(w, stallBudget);
 		w.writeHeader(status);
-		w.write(BytesPkg.newBufferString(body).bytes());
+		writeBodyChunked(w, body, stallBudget);
+		extendWriteDeadline(w, TimePkg.parseDuration(WRITE_POST_FLUSH_TIMEOUT).value1);
 	}
 
 	static function writeProblem(w:ResponseWriter, problem:ServeProblem):Void {
-		w.header().set("Content-Type", SERVE_CONTENT_TYPE_PROBLEM);
+		final stallBudget = TimePkg.parseDuration(WRITE_STALL_TIMEOUT).value1;
+		w.header().set("Content-Type", '${SERVE_CONTENT_TYPE_PROBLEM}; charset=utf-8');
 		if (problem.wwwAuthenticate != null && problem.wwwAuthenticate != "")
 			w.header().set("WWW-Authenticate", problem.wwwAuthenticate);
 		if (problem.retryAfterSeconds != null && problem.retryAfterSeconds > 0)
 			w.header().set("Retry-After", Std.string(problem.retryAfterSeconds));
+		extendWriteDeadline(w, stallBudget);
 		w.writeHeader(problem.status);
-		w.write(BytesPkg.newBufferString(renderServeProblemJson(problem)).bytes());
+		writeBodyChunked(w, renderServeProblemJson(problem), stallBudget);
+		extendWriteDeadline(w, TimePkg.parseDuration(WRITE_POST_FLUSH_TIMEOUT).value1);
 	}
 
 	static function writeReadFailure(w:ResponseWriter, message:String, reqId:String):Void {
@@ -1216,7 +1248,9 @@ final class ServeHttpServer {
 			writeProblem(w, problemInvalidArgument("has_metadata_key", "invalid_value", message, reqId));
 		} else {
 			final lower = message.toLowerCase();
-			if (lower.indexOf("connection refused") >= 0
+			if (lower.indexOf("context deadline exceeded") >= 0 || lower.indexOf("context canceled") >= 0) {
+				writeProblem(w, problemInternal(reqId));
+			} else if (lower.indexOf("connection refused") >= 0
 				|| lower.indexOf("timeout") >= 0
 				|| lower.indexOf("deadlock") >= 0
 				|| lower.indexOf("bad connection") >= 0) {
@@ -1246,10 +1280,10 @@ final class ServeHttpServer {
 			case QueryBad(p): QueryBad(p);
 			case QueryOk(""): QueryOk(false);
 			case QueryOk(raw):
-				switch raw.toLowerCase() {
-					case "1" | "t" | "true": QueryOk(true);
-					case "0" | "f" | "false": QueryOk(false);
-					case _: QueryBad(problemInvalidArgument(name, "invalid_value", '${Json.stringify(raw)} is not a boolean', reqId));
+				switch raw {
+					case "1" | "t" | "T" | "TRUE" | "true" | "True": QueryOk(true);
+					case "0" | "f" | "F" | "FALSE" | "false" | "False": QueryOk(false);
+					case _: QueryBad(problemInvalidArgument(name, "invalid_value", '${StrconvPkg.quote(raw)} is not a boolean', reqId));
 				}
 		};
 	}
@@ -1259,10 +1293,10 @@ final class ServeHttpServer {
 			case QueryBad(p): QueryBad(p);
 			case QueryOk(""): QueryOk(IntAbsent);
 			case QueryOk(raw):
-				final parsed = Std.parseInt(raw);
-				if (parsed == null || Std.string(parsed) != raw)
-					return QueryBad(problemInvalidArgument(name, "invalid_value", '${Json.stringify(raw)} is not an integer', reqId));
-				QueryOk(IntPresent(parsed));
+				final parsed = StrconvPkg.atoi(raw);
+				if (parsed.value2 != null)
+					return QueryBad(problemInvalidArgument(name, "invalid_value", '${StrconvPkg.quote(raw)} is not an integer', reqId));
+				QueryOk(IntPresent(parsed.value1));
 		};
 	}
 
@@ -1276,12 +1310,24 @@ final class ServeHttpServer {
 		};
 	}
 
+	static function optTimestamp(q:Map<String, Array<String>>, name:String, reqId:String):QueryDecode<String> {
+		return switch singleStr(q, name, reqId) {
+			case QueryBad(p): QueryBad(p);
+			case QueryOk(""): QueryOk("");
+			case QueryOk(raw):
+				final parsed = TimePkg.parse("2006-01-02T15:04:05Z07:00", raw);
+				if (parsed.value2 != null)
+					return QueryBad(problemInvalidArgument(name, "invalid_value", '${StrconvPkg.quote(raw)} is not an RFC 3339 timestamp', reqId));
+				QueryOk(parsed.value1.format("2006-01-02T15:04:05.999999999Z07:00"));
+		};
+	}
+
 	static function parseMetaFields(q:Map<String, Array<String>>, name:String, reqId:String):QueryDecode<Array<IssueListMetadataFilter>> {
 		final out = new Array<IssueListMetadataFilter>();
 		for (entry in multiStr(q, name)) {
 			final eq = entry.indexOf("=");
 			if (eq <= 0)
-				return QueryBad(problemInvalidArgument(name, "invalid_value", "metadata_field must be key=value", reqId));
+				return QueryBad(problemInvalidArgument(name, "invalid_value", '${StrconvPkg.quote(entry)} is not key=value', reqId));
 			out.push({key: entry.substr(0, eq), value: entry.substr(eq + 1)});
 		}
 		return QueryOk(out);
@@ -1434,6 +1480,80 @@ private extern class ServeHttpServerNative {
 	@:go.name("Serve") public function serve(listener:Listener):Null<go.NativeError>;
 	@:go.name("Shutdown") public function shutdown(ctx:Context):Null<go.NativeError>;
 	@:go.name("Close") public function close():Null<go.NativeError>;
+}
+
+/** Package-local `net/http.ResponseController` extern for per-write stall deadlines without modifying `nativeextern/http/`. */
+@:go.import("net/http")
+@:go.package("http")
+@:go.name("ResponseController")
+@:go.struct
+@:goNative
+private extern class ServeResponseController {
+	@:go.valueArgs("0")
+	@:go.name("SetWriteDeadline")
+	public function setWriteDeadline(deadline:Time):Null<go.NativeError>;
+}
+
+/** Package-local `net/http.NewResponseController` constructor extern. */
+@:go.import("net/http")
+@:go.package("http")
+@:goNative
+private extern class ServeHttpExtraPkg {
+	@:go.name("NewResponseController")
+	public static function newResponseController(w:ResponseWriter):ServeResponseController;
+}
+
+/** Package-local `time.Timer` extern for bounded semaphore waits without modifying `nativeextern/time/`. */
+@:go.import("time")
+@:go.package("time")
+@:go.name("Timer")
+@:go.struct
+@:goNative
+private extern class ServeTimer {
+	@:go.name("C") public final c:NativeRecvChan<NativeValue<Time>>;
+	@:go.name("Stop") public function stop():Bool;
+}
+
+/** Package-local `time.NewTimer` constructor extern. */
+@:go.import("time")
+@:go.package("time")
+@:goNative
+private extern class ServeTimePkg {
+	@:go.valueArgs("0")
+	@:go.name("NewTimer")
+	public static function newTimer(duration:Duration):ServeTimer;
+}
+
+/** Package-local `context.Context` view exposing `Done()` for `Select.run` cancellation waits. */
+@:go.import("context")
+@:go.package("context")
+@:go.name("Context")
+@:goNative
+private extern interface ServeContext extends Context {
+	@:go.name("Done") function done():NativeRecvChan<Int>;
+}
+
+/** Typed carrier for `(ServeContext, context.CancelFunc)` returned by `ServeContextPkg.withTimeout`. */
+@:goNative
+private final class ServeWithTimeoutResult {
+	public final context:ServeContext;
+	public final cancel:Void->Void;
+
+	public function new(context:ServeContext, cancel:Void->Void) {
+		this.context = context;
+		this.cancel = cancel;
+	}
+}
+
+/** Package-local `context.WithTimeout` returning `ServeContext` with `Done()`. */
+@:go.import("context")
+@:go.package("context")
+@:goNative
+private extern class ServeContextPkg {
+	@:go.tupleReturn
+	@:go.valueArgs("1")
+	@:go.name("WithTimeout")
+	public static function withTimeout(parent:Context, timeout:Duration):ServeWithTimeoutResult;
 }
 
 /** Package-local `syscall.SIGHUP` extern so `bd serve` shuts down cleanly on terminal hangup without modifying `SyscallPkg.hx`. */

@@ -1,12 +1,16 @@
 package beadshx.store;
 
+import beadshx.config.ConfigShow.METADATA_CONFIG;
 import beadshx.store.CustomConfig.goTrimSpace;
+import beadshx.store.JsonValue.decodeGoStruct;
 import beadshx.store.ServerOpenRules.DEFAULT_DATABASE;
 import beadshx.store.ServerOpenRules.DEFAULT_SERVER_HOST;
 import beadshx.store.ServerOpenRules.DEFAULT_SERVER_PORT;
 import beadshx.store.ServerOpenRules.DEFAULT_SHARED_SERVER_PORT;
 import beadshx.store.ServerOpenRules.isExternalServerHost;
 import beadshx.store.ServerOpenRules.parseStrictDecimalInt;
+import beadshx.workspace.VersionTrackingRules.encodeMetadataConfigJson;
+import beadshx.workspace.VersionTrackingRules.patchMetadataJson;
 import haxe.Json;
 #if (go || go_output)
 import beadshx.cli.InitRunner;
@@ -283,58 +287,94 @@ final class DoltServerLifecycle {
 		final copy = new Map<String, String>();
 		for (k => v in existing)
 			copy.set(k, v);
-
-		switch key {
-			case "database":
-				copy.set("dolt_database", value);
-			case "host":
-				copy.set("dolt_server_host", value);
-			case "port":
-				copy.set("dolt_server_port", value);
-			case "socket":
-				if (value == "")
-					copy.remove("dolt_server_socket");
-				else
-					copy.set("dolt_server_socket", value);
-			case "user":
-				copy.set("dolt_server_user", value);
-			case "data-dir":
-				if (value == "")
-					copy.remove("dolt_data_dir");
-			// Absolute data-dir values are intentionally omitted from metadata.json (GH#2251).
-			case _:
-		}
+		applyDoltSetToMetadataInPlace(copy, key, value);
 		return copy;
 	}
 
 	/**
+		Validates `existingRaw` against `configfile.Config` (or synthesizes
+		`DefaultConfig()` when `existingRaw == null`), applies one validated
+		`bd dolt set` mutation, and renders `.beads/metadata.json` using the
+		shared `configfile.Config` serializer while preserving unknown top-level
+		JSON keys.
+
+		Fails closed on corrupt or wrong-typed `existingRaw` — never synthesizing
+		defaults over unreadable or malformed `metadata.json`.
+
+		@param existingRaw Raw UTF-8 contents of `metadata.json`, or `null` when absent.
+		@param key Validated `bd dolt set` key.
+		@param value Validated value string.
+		@param isAbs Platform predicate reporting whether a path is absolute.
+		@return Pretty-printed JSON on success, or Go-compatible parse error text.
+	**/
+	public static function patchMetadataJsonForSet(existingRaw:Null<String>, key:String, value:String, isAbs:String->Bool):StoreResult<String> {
+		return patchMetadataJson(existingRaw, fields -> applyDoltSetToMetadataInPlace(fields, key, value), isAbs);
+	}
+
+	/**
 		Renders a `metadata.json` field map as deterministic 2-space-indented JSON
-		matching upstream `configfile.Config.Save`.
+		matching upstream `configfile.Config.Save` (struct field order, `"database":
+		"beads.db"` default when absent, all four int fields and both bool fields
+		encoded with Go `omitempty`, and Go HTML escaping).
 
 		@param fields Tag->value map for `metadata.json`.
-		@return Pretty-printed JSON ending with a newline.
+		@return Pretty-printed JSON matching `configfile.Config.Save`.
 	**/
 	public static function renderMetadataJsonFromFields(fields:Map<String, String>):String {
-		final keys = [for (k in fields.keys()) k];
-		keys.sort((a, b) -> a < b ? -1 : a == b ? 1 : 0);
-		final lines = new Array<String>();
-		for (k in keys) {
-			final raw = fields.get(k);
-			if (raw == null || raw == "")
-				continue;
-			final encoded = if (k == "dolt_server_port" || k == "deletions_retention_days") {
-				final parsed = parseStrictDecimalInt(raw);
-				parsed != null ? Std.string(parsed) : Json.stringify(raw);
-			} else if (k == "dolt_server_tls" || k == "dolt_team_server") {
-				raw == "true" ? "true" : "false";
-			} else {
-				Json.stringify(raw);
-			};
-			lines.push('  ${Json.stringify(k)}: ${encoded}');
+		final knownTags = new Map<String, Bool>();
+		for (f in METADATA_CONFIG.fields)
+			knownTags.set(f.tag, true);
+		final extraKeys = new Array<String>();
+		for (k in fields.keys()) {
+			if (!knownTags.exists(k))
+				extraKeys.push(k);
 		}
-		if (lines.length == 0)
-			return "{}\n";
-		return '{\n${lines.join(",\n")}\n}\n';
+		extraKeys.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		final extraMembers = new Array<{key:String, raw:String}>();
+		for (k in extraKeys) {
+			final rawVal = fields.get(k);
+			if (rawVal != null && rawVal != "")
+				extraMembers.push({key: k, raw: Json.stringify(rawVal)});
+		}
+		return encodeMetadataConfigJson(fields, extraMembers, isAbsolutePathHeuristic);
+	}
+
+	static function applyDoltSetToMetadataInPlace(fields:Map<String, String>, key:String, value:String):Void {
+		switch key {
+			case "database":
+				fields.set("dolt_database", value);
+			case "host":
+				fields.set("dolt_server_host", value);
+			case "port":
+				fields.set("dolt_server_port", value);
+			case "socket":
+				if (value == "")
+					fields.remove("dolt_server_socket");
+				else
+					fields.set("dolt_server_socket", value);
+			case "user":
+				fields.set("dolt_server_user", value);
+			case "data-dir":
+				if (value == "")
+					fields.remove("dolt_data_dir");
+			// Absolute data-dir values are intentionally omitted from metadata.json (GH#2251).
+			case _:
+		}
+	}
+
+	static function isAbsolutePathHeuristic(path:String):Bool {
+		if (path == "")
+			return false;
+		if (StringTools.startsWith(path, "/") || StringTools.startsWith(path, "\\"))
+			return true;
+		if (path.length >= 3 && path.charAt(1) == ":") {
+			final drive = StringTools.fastCodeAt(path, 0);
+			final isLetter = (drive >= "A".code && drive <= "Z".code) || (drive >= "a".code && drive <= "z".code);
+			final sep = path.charAt(2);
+			if (isLetter && (sep == "\\" || sep == "/"))
+				return true;
+		}
+		return false;
 	}
 
 	/**
@@ -393,7 +433,7 @@ final class DoltServerLifecycle {
 				continue;
 			if (!isDoltExecutableToken(cmdSplit.field))
 				continue;
-			if (containsSqlServerArg(cmdSplit.rest))
+			if (isSqlServerSubcommand(cmdSplit.rest))
 				pids.push(pid);
 		}
 		return pids;
@@ -553,17 +593,55 @@ final class DoltServerLifecycle {
 		return base == "dolt" || base.toLowerCase() == "dolt.exe";
 	}
 
-	static function containsSqlServerArg(argsText:String):Bool {
+	/**
+		Matches `"sql-server"` ONLY as the `dolt` subcommand token — the first
+		positional token after the `dolt` executable and any top-level `dolt`
+		flags — so commit messages (`dolt commit -m "fix sql-server"`) and SQL
+		queries (`dolt sql -q "SELECT 'sql-server'"`) are never misclassified.
+	**/
+	static function isSqlServerSubcommand(argsText:String):Bool {
 		var rest = goTrimSpace(argsText);
+		var expectFlagValue = false;
+		var endOfFlags = false;
 		while (rest != "") {
 			final next = splitPsField(rest);
-			if (next == null)
-				return rest == "sql-server";
-			if (next.field == "sql-server")
-				return true;
-			rest = next.rest;
+			var token = "";
+			if (next != null) {
+				token = next.field;
+				rest = next.rest;
+			} else {
+				token = rest;
+				rest = "";
+			}
+
+			if (expectFlagValue) {
+				expectFlagValue = false;
+				continue;
+			}
+			if (!endOfFlags && token == "--") {
+				endOfFlags = true;
+				continue;
+			}
+			if (!endOfFlags && StringTools.startsWith(token, "-") && token.length > 1) {
+				if (token.indexOf("=") >= 0)
+					continue;
+				if (isTopLevelDoltValueFlag(token))
+					expectFlagValue = true;
+				continue;
+			}
+			return token == "sql-server";
 		}
 		return false;
+	}
+
+	static function isTopLevelDoltValueFlag(flag:String):Bool {
+		return switch flag {
+			case "--prof", "--prof-path", "--data-dir", "--doltcfg-dir", "--privilege-file", "--branch-control-file", "--config", "--host", "--port",
+				"--user", "-u", "--password", "-p", "--use-db", "--branch", "--profile", "--loglevel", "-l":
+				true;
+			case _:
+				false;
+		};
 	}
 
 	#if (go || go_output)
@@ -575,7 +653,10 @@ final class DoltServerLifecycle {
 		@return Directory holding `dolt-server.{pid,port,lock,log}`.
 	**/
 	public static function resolveServerDir(beadsDir:String):String {
-		final cfg = LayeredConfig.forWorkspace(beadsDir);
+		return resolveServerDirWithConfig(beadsDir, LayeredConfig.forWorkspace(beadsDir));
+	}
+
+	static function resolveServerDirWithConfig(beadsDir:String, cfg:LayeredConfig):String {
 		if (cfg.sharedServerMode()) {
 			final overrideDir = environmentValue("BEADS_SHARED_SERVER_DIR");
 			if (overrideDir != "")
@@ -585,6 +666,12 @@ final class DoltServerLifecycle {
 				return FilepathPkg.join(home.value1, ".beads", "shared-server");
 		}
 		return beadsDir;
+	}
+
+	static function resolveDoltDataDir(beadsDir:String, serverDir:String, metadata:Map<String, String>, shared:Bool):String {
+		if (shared && serverDir != beadsDir)
+			return FilepathPkg.join(serverDir, "dolt");
+		return ConfigProbes.doltDirectory(beadsDir, metadata);
 	}
 
 	/**
@@ -614,32 +701,38 @@ final class DoltServerLifecycle {
 	}
 
 	/**
-		Checks whether a managed Dolt SQL server recorded under `serverDir` is
+		Checks whether a managed Dolt SQL server for workspace `beadsDir` is
 		currently alive (`doltserver.IsRunning`).
 
-		@param serverDir Resolved server directory.
+		Reads workspace config (`config.yaml` and `metadata.json`) from
+		`beadsDir` and resolves `serverDir` once via `resolveServerDirWithConfig`
+		so shared-server mode always consults workspace settings while inspecting
+		PID/port files in the shared server directory.
+
+		@param beadsDir Resolved `.beads` workspace directory.
 		@return Running state snapshot.
 	**/
-	public static function isRunning(serverDir:String):StoreResult<DoltServerState> {
-		final metadata = loadMetadataQuiet(serverDir);
-		final dataDir = ConfigProbes.doltDirectory(serverDir, metadata);
-		final cfg = LayeredConfig.forWorkspace(serverDir);
+	public static function isRunning(beadsDir:String):StoreResult<DoltServerState> {
+		final cfg = LayeredConfig.forWorkspace(beadsDir);
+		final metadata = loadMetadataQuiet(beadsDir);
 		final shared = cfg.sharedServerMode();
+		final serverDir = resolveServerDirWithConfig(beadsDir, cfg);
+		final dataDir = resolveDoltDataDir(beadsDir, serverDir, metadata, shared);
 		final debug = isDebugMode();
 		final profDir = debugProfileDir(serverDir);
 		final pidFile = FilepathPkg.join(serverDir, PID_FILE_NAME);
 		final pidText = switch readRegularFileBoundedNative(pidFile, MAX_PID_OR_PORT_FILE_BYTES) {
 			case Success(content) if (content != null): content;
 			case Success(_) | Failure(_):
-				return Success(notRunningState(resolveConfiguredPort(serverDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
+				return Success(notRunningState(resolveConfiguredPort(beadsDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
 		};
 		final pid = parsePidFileText(pidText);
 		if (pid <= 1 || pid == OsPkg.getpid() || !isManagedDoltProcessNative(pid, dataDir)) {
-			return Success(notRunningState(resolveConfiguredPort(serverDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
+			return Success(notRunningState(resolveConfiguredPort(beadsDir, metadata, cfg), dataDir, serverDir, shared, debug, profDir));
 		}
 		var port = readPortFileNative(serverDir);
 		if (port <= 0)
-			port = resolveConfiguredPort(serverDir, metadata, cfg);
+			port = resolveConfiguredPort(beadsDir, metadata, cfg);
 		return Success({
 			running: true,
 			pid: pid,
@@ -678,7 +771,7 @@ final class DoltServerLifecycle {
 		if (hostRefusal != null)
 			return Failure(hostRefusal);
 
-		final serverDir = resolveServerDir(beadsDir);
+		final serverDir = resolveServerDirWithConfig(beadsDir, layered);
 		final mkServerErr = OsPkg.mkdirAll(serverDir, FsPkg.fileMode(0x1c0));
 		if (mkServerErr != null)
 			return Failure('creating server directory: ${mkServerErr.text()}');
@@ -689,7 +782,7 @@ final class DoltServerLifecycle {
 		};
 
 		final outcome = try {
-			startServerLocked(serverDir, metadata, layered, host);
+			startServerLocked(beadsDir, serverDir, metadata, layered, host);
 		} catch (thrown:haxe.Exception) {
 			if (lock != null)
 				lock.release();
@@ -706,7 +799,8 @@ final class DoltServerLifecycle {
 		2. If not running, removes leftover `pid`/`port` state files and returns
 		   `ERR_SERVER_NOT_RUNNING`.
 		3. Best-effort flushes uncommitted working-set changes via
-		   `ServerWriteSession.flushWorkingSet`.
+		   `ServerWriteSession.flushWorkingSet` using `ServerOpen`'s layered
+		   credential resolver.
 		4. Sends `SIGTERM`, polls up to 5 seconds, falls back to `SIGKILL`, and
 		   removes `pid`/`port` files.
 
@@ -725,8 +819,8 @@ final class DoltServerLifecycle {
 		if (hostRefusal != null)
 			return hostRefusal;
 
-		final serverDir = resolveServerDir(beadsDir);
-		final state = switch isRunning(serverDir) {
+		final serverDir = resolveServerDirWithConfig(beadsDir, layered);
+		final state = switch isRunning(beadsDir) {
 			case Failure(message): return message;
 			case Success(s): s;
 		};
@@ -736,10 +830,13 @@ final class DoltServerLifecycle {
 		}
 
 		// Best-effort flush before stopping so uncommitted writes survive shutdown.
-		final user = mapField(metadata, "dolt_server_user") != "" ? mapField(metadata, "dolt_server_user") : "root";
-		final password = environmentValue("BEADS_DOLT_PASSWORD");
-		final tls = mapField(metadata, "dolt_server_tls") == "true";
-		switch ServerWriteSession.flushWorkingSet(host, state.port, user, password, tls) {
+		final flushWarnings = new Array<String>();
+		final flushCreds = ServerOpen.resolveConnectionCredentials(beadsDir, state.port, flushWarnings);
+		if (warnSink != null) {
+			for (w in flushWarnings)
+				warnSink(w);
+		}
+		switch ServerWriteSession.flushWorkingSet(flushCreds.host, flushCreds.port, flushCreds.user, flushCreds.password, flushCreds.tls) {
 			case Success(_):
 			case Failure(flushErr):
 				if (warnSink != null)
@@ -795,7 +892,7 @@ final class DoltServerLifecycle {
 		if (ServerOpen.resolveServerMode(metadata, layered) == ServerModeExternal)
 			return Success([]);
 
-		final serverDir = resolveServerDir(beadsDir);
+		final serverDir = resolveServerDirWithConfig(beadsDir, layered);
 		final pidText = switch readRegularFileBoundedNative(FilepathPkg.join(serverDir, PID_FILE_NAME), MAX_PID_OR_PORT_FILE_BYTES) {
 			case Success(content) if (content != null): content;
 			case Success(_) | Failure(_): return Success([]);
@@ -804,7 +901,7 @@ final class DoltServerLifecycle {
 		if (canonicalPid <= 1)
 			return Success([]);
 
-		final doltDir = ConfigProbes.doltDirectory(serverDir, metadata);
+		final doltDir = resolveDoltDataDir(beadsDir, serverDir, metadata, layered.sharedServerMode());
 		final resolvedDoltDir = canonicalizeDirNative(doltDir);
 
 		final psOut = ExecPkg.command("ps", "-axo", "pid=,state=,command=").output();
@@ -861,10 +958,26 @@ final class DoltServerLifecycle {
 		@return Applied result or structured error.
 	**/
 	public static function applySetConfig(beadsDir:String, key:String, value:String, updateConfig:Bool, actor:String):DoltSetApplyOutcome {
-		final metadata = loadMetadataQuiet(beadsDir);
+		final loaded = loadMetadataForSet(beadsDir);
+		final metadata = switch loaded {
+			case MetadataSetLoadFailed(message):
+				return DoltSetFailed(message);
+			case MetadataSetLoaded(fields, _, _):
+				fields;
+		};
+		var existingRaw:Null<String> = null;
+		var fromLegacy = false;
+		switch loaded {
+			case MetadataSetLoaded(_, raw, legacy):
+				existingRaw = raw;
+				fromLegacy = legacy;
+			case MetadataSetLoadFailed(_):
+		}
+
 		final layered = LayeredConfig.forWorkspace(beadsDir);
 		final isServerMode = ServerOpen.resolveServerMode(metadata, layered) != ServerModeEmbedded;
-		final currentDb = mapField(metadata, "dolt_database") != "" ? mapField(metadata, "dolt_database") : DEFAULT_DATABASE;
+		final dbField = mapField(metadata, "dolt_database");
+		final currentDb = dbField != "" ? dbField : DEFAULT_DATABASE;
 
 		return switch validateDoltSetKeyValue(key, value, isServerMode, currentDb, FilepathPkg.isAbs) {
 			case DoltSetInvalid(message):
@@ -889,13 +1002,20 @@ final class DoltServerLifecycle {
 					});
 				}
 
+				final rendered = switch patchMetadataJsonForSet(existingRaw, key, normalizedValue, FilepathPkg.isAbs) {
+					case Failure(patchErr):
+						return DoltSetFailed('saving config: $patchErr');
+					case Success(text):
+						text;
+				};
+
 				appendConfigAuditLog(beadsDir, actor, key, normalizedValue);
 
-				final updatedFields = applyDoltSetToMetadata(metadata, key, normalizedValue);
-				final rendered = renderMetadataJsonFromFields(updatedFields);
 				final saveErr = InitRunner.writeMetadataJsonAtomic(beadsDir, rendered);
 				if (saveErr != null)
 					return DoltSetFailed('saving config: $saveErr');
+				if (fromLegacy)
+					OsPkg.remove(FilepathPkg.join(beadsDir, "config.json"));
 
 				var yamlUpdated = false;
 				var yamlWarning:Null<String> = null;
@@ -903,7 +1023,7 @@ final class DoltServerLifecycle {
 					final renderedScalar = (key == "port") ? normalizedValue : Json.stringify(normalizedValue);
 					final yamlErr = InitRunner.setConfigYamlKey(beadsDir, yamlKey, renderedScalar);
 					if (yamlErr != null) {
-						yamlWarning = 'Warning: failed to update config.yaml: $yamlErr';
+						yamlWarning = yamlErr;
 					} else {
 						yamlUpdated = true;
 					}
@@ -921,7 +1041,40 @@ final class DoltServerLifecycle {
 		};
 	}
 
-	static function startServerLocked(serverDir:String, metadata:Map<String, String>, layered:LayeredConfig, host:String):StoreResult<DoltServerState> {
+	static function loadMetadataForSet(beadsDir:String):MetadataSetLoadOutcome {
+		final metaPath = FilepathPkg.join(beadsDir, "metadata.json");
+		switch readRegularFileBoundedNative(metaPath, MAX_LIFECYCLE_FILE_BYTES) {
+			case Failure(err):
+				return MetadataSetLoadFailed('loading config: reading config: $err');
+			case Success(raw) if (raw != null):
+				return switch decodeGoStruct(raw, METADATA_CONFIG) {
+					case GoJsonDecoded(fields): MetadataSetLoaded(fields, raw, false);
+					case GoJsonFailed(msg): MetadataSetLoadFailed('loading config: parsing config: $msg');
+					case GoJsonUnsupported: MetadataSetLoadFailed("loading config: parsing config");
+				};
+			case Success(_):
+		}
+
+		final legacyPath = FilepathPkg.join(beadsDir, "config.json");
+		switch readRegularFileBoundedNative(legacyPath, MAX_LIFECYCLE_FILE_BYTES) {
+			case Failure(err):
+				return MetadataSetLoadFailed('loading config: reading legacy config: $err');
+			case Success(raw) if (raw != null):
+				return switch decodeGoStruct(raw, METADATA_CONFIG) {
+					case GoJsonDecoded(fields): MetadataSetLoaded(fields, raw, true);
+					case GoJsonFailed(msg): MetadataSetLoadFailed('loading config: parsing legacy config: $msg');
+					case GoJsonUnsupported: MetadataSetLoadFailed("loading config: parsing legacy config");
+				};
+			case Success(_):
+		}
+
+		final defaults = new Map<String, String>();
+		defaults.set("database", "beads.db");
+		return MetadataSetLoaded(defaults, null, false);
+	}
+
+	static function startServerLocked(beadsDir:String, serverDir:String, metadata:Map<String, String>, layered:LayeredConfig,
+			host:String):StoreResult<DoltServerState> {
 		final hostArgErr = validateDoltCliValue("host", host, false);
 		if (hostArgErr != null)
 			return Failure('invalid server host: ${hostArgErr}');
@@ -948,22 +1101,22 @@ final class DoltServerLifecycle {
 				return Failure('invalid server socket: ${socketErr}');
 		}
 
-		// Double-check running state under lock.
-		switch isRunning(serverDir) {
+		// Double-check running state under lock using workspace beadsDir.
+		switch isRunning(beadsDir) {
 			case Success(existing) if (existing.running):
 				return Failure('dolt server is already running (PID ${existing.pid}, port ${existing.port})');
 			case _:
 		}
 
-		// Clean up orphans inside the lock (GH#2430).
-		killStaleServers(serverDir);
+		// Clean up orphans inside the lock (GH#2430) using workspace beadsDir.
+		killStaleServers(beadsDir);
 
 		final looked = DoltExecExtra.lookPath("dolt");
 		if (looked.value2 != null)
 			return Failure("dolt is not installed (not found in PATH)\n\nInstall from: https://docs.dolthub.com/introduction/installation");
 		final doltBin = looked.value1;
 
-		final dataDir = ConfigProbes.doltDirectory(serverDir, metadata);
+		final dataDir = resolveDoltDataDir(beadsDir, serverDir, metadata, layered.sharedServerMode());
 		final mkDataErr = OsPkg.mkdirAll(dataDir, FsPkg.fileMode(0x1c0));
 		if (mkDataErr != null)
 			return Failure('creating dolt data directory: ${mkDataErr.text()}');
@@ -979,7 +1132,7 @@ final class DoltServerLifecycle {
 				return Failure('creating pprof directory ${profDir}: ${mkProfErr.text()}');
 		}
 
-		var port = resolveConfiguredPort(serverDir, metadata, layered);
+		var port = resolveConfiguredPort(beadsDir, metadata, layered);
 		final explicitPort = port > 0;
 		final attempts = explicitPort ? 1 : 5;
 		final logFilePath = logPath(serverDir);
@@ -987,8 +1140,12 @@ final class DoltServerLifecycle {
 		if (logLinkErr != null)
 			return Failure('opening log file: ${logLinkErr}');
 		final openedLog = DoltOsOpenFile.openFile(logFilePath, DoltOsOpenFile.oCreate | DoltOsOpenFile.oAppend | DoltOsOpenFile.oWronly, FsPkg.fileMode(0x180));
-		if (openedLog.value2 != null || openedLog.value1 == null)
-			return Failure('opening log file: ${openedLog.value2 != null ? openedLog.value2.text() : logFilePath}');
+		if (openedLog.value2 != null || openedLog.value1 == null) {
+			var openMsg = logFilePath;
+			if (openedLog.value2 != null)
+				openMsg = openedLog.value2.text();
+			return Failure('opening log file: ${openMsg}');
+		}
 		final logFile = openedLog.value1;
 
 		var pid = 0;
@@ -1008,6 +1165,9 @@ final class DoltServerLifecycle {
 			cmd.dir = dataDir;
 			cmd.stdoutFile = logFile;
 			cmd.stderrFile = logFile;
+			final procAttr = new DoltSysProcAttr();
+			procAttr.setpgid = true;
+			cmd.sysProcAttr = procAttr;
 			final startErr = cmd.startNative();
 			if (startErr != null) {
 				lastErr = startErr.text();
@@ -1285,6 +1445,11 @@ final class DoltServerLifecycle {
 }
 
 #if (go || go_output)
+private enum MetadataSetLoadOutcome {
+	MetadataSetLoaded(fields:Map<String, String>, raw:Null<String>, fromLegacy:Bool);
+	MetadataSetLoadFailed(message:String);
+}
+
 @:go.import("os")
 @:go.package("os")
 @:goNative
@@ -1307,6 +1472,17 @@ private extern class DoltOsProcess {
 	@:go.name("Release") public function release():Null<go.NativeError>;
 }
 
+@:go.import("syscall")
+@:go.package("syscall")
+@:go.name("SysProcAttr")
+@:go.struct
+@:goNative
+private extern class DoltSysProcAttr {
+	public function new();
+
+	@:go.name("Setpgid") public var setpgid:Bool;
+}
+
 @:go.import("os/exec")
 @:go.package("exec")
 @:go.name("Cmd")
@@ -1315,6 +1491,7 @@ private extern class DoltExecCmd {
 	@:go.name("Dir") public var dir:String;
 	@:go.name("Stdout") public var stdoutFile:File;
 	@:go.name("Stderr") public var stderrFile:File;
+	@:go.name("SysProcAttr") public var sysProcAttr:DoltSysProcAttr;
 	@:go.name("Process") public var process(default, never):DoltOsProcess;
 
 	@:go.name("Start") public function startNative():Null<go.NativeError>;

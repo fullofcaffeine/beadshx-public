@@ -50,7 +50,10 @@ import beadshx.store.DoltServerLifecycle;
 import beadshx.store.JsonValue;
 import beadshx.store.JsonValue.JsonField;
 import beadshx.store.JsonValue.ParsedJsonValue;
+import beadshx.store.Procid.ProcidVerifyResult;
 import beadshx.store.ProxiedControlClient;
+import beadshx.store.ProxiedControlClient.ForceStopRecordDecision;
+import beadshx.store.ProxiedServerRules.ProxyPidFile;
 import beadshx.store.WriteTransportAccess;
 
 private final class PlainTextStyle implements TextStyle {
@@ -555,7 +558,86 @@ final class Main {
 		assertEq(updated.get("dolt_server_port"), "3308", "metadata port updated");
 		final renderedMeta = DoltServerLifecycle.renderMetadataJsonFromFields(updated);
 		final metaObj = parseObj(renderedMeta);
+		assertEq(jsonStr(metaObj, "database"), "beads.db", "default database preserved when absent");
 		assertEq(jsonInt(metaObj, "dolt_server_port"), 3308, "metadata port serialized as int");
+
+		// [P0-1] Shared configfile.Config serializer/patcher: all 4 ints, both bools, omitempty,
+		// unknown top-level key preservation, struct field order, HTML escaping, and fail-closed on corrupt JSON.
+		final richExisting = '{\n' + '  "database": "dolt",\n' + '  "backend": "dolt",\n' + '  "deletions_retention_days": 7,\n'
+			+ '  "dolt_mode": "server",\n' + '  "dolt_server_host": "127.0.0.1",\n' + '  "dolt_server_port": 3307,\n' + '  "dolt_server_tls": true,\n'
+			+ '  "dolt_remotesapi_port": 8080,\n' + '  "dolt_team_server": false,\n' + '  "stale_closed_issues_days": 30,\n'
+			+ '  "custom_tag": "a < b & c > d",\n' + '  "custom_nested": {"keep": true, "n": 42}\n' + '}';
+		switch DoltServerLifecycle.patchMetadataJsonForSet(richExisting, "port", "3309", isAbs) {
+			case Failure(err):
+				throw 'unexpected patch failure: $err';
+			case Success(patched):
+				final obj = parseObj(patched);
+				assertEq(jsonStr(obj, "database"), "dolt", "patched database kept");
+				assertEq(jsonInt(obj, "deletions_retention_days"), 7, "deletions_retention_days serialized as JSON number");
+				assertEq(jsonInt(obj, "dolt_server_port"), 3309, "dolt_server_port updated as JSON number");
+				assertEq(jsonInt(obj, "dolt_remotesapi_port"), 8080, "dolt_remotesapi_port preserved as JSON number");
+				assertEq(jsonInt(obj, "stale_closed_issues_days"), 30, "stale_closed_issues_days preserved as JSON number");
+				assertEq(jsonBool(obj, "dolt_server_tls"), true, "dolt_server_tls true preserved as JSON bool");
+				assertTrue(JsonValue.objectField(obj, "dolt_team_server") == null, "dolt_team_server false omitted (omitempty)");
+				assertEq(jsonStr(obj, "custom_tag"), "a < b & c > d", "unknown string key preserved");
+				assertContains(patched, '"custom_tag": "a \\u003c b \\u0026 c \\u003e d"', "Go HTML escaping applied");
+				final nested = jsonObj(obj, "custom_nested");
+				assertEq(jsonBool(nested, "keep"), true, "unknown nested object bool preserved");
+				assertEq(jsonInt(nested, "n"), 42, "unknown nested object int preserved");
+				assertTrue(patched.indexOf('"database"') < patched.indexOf('"backend"'), "struct field order: database < backend");
+				assertTrue(patched.indexOf('"dolt_server_port"') < patched.indexOf('"dolt_remotesapi_port"'),
+					"struct field order: dolt_server_port < dolt_remotesapi_port");
+				assertTrue(patched.indexOf('"dolt_remotesapi_port"') < patched.indexOf('"stale_closed_issues_days"'),
+					"struct field order: dolt_remotesapi_port < stale_closed_issues_days");
+		}
+
+		// Zero ints and false bools omitted (omitempty); absent metadata synthesizes default database.
+		switch DoltServerLifecycle.patchMetadataJsonForSet(null, "host", "127.0.0.1", isAbs) {
+			case Failure(err):
+				throw 'unexpected absent metadata patch failure: $err';
+			case Success(created):
+				final obj = parseObj(created);
+				assertEq(jsonStr(obj, "database"), "beads.db", "absent metadata synthesizes beads.db default");
+				assertEq(jsonStr(obj, "dolt_server_host"), "127.0.0.1", "absent metadata sets host");
+				assertTrue(JsonValue.objectField(obj, "dolt_server_port") == null, "zero dolt_server_port omitted");
+				assertTrue(JsonValue.objectField(obj, "stale_closed_issues_days") == null, "zero stale_closed_issues_days omitted");
+				assertTrue(JsonValue.objectField(obj, "dolt_remotesapi_port") == null, "zero dolt_remotesapi_port omitted");
+				assertTrue(JsonValue.objectField(obj, "dolt_server_tls") == null, "false dolt_server_tls omitted");
+		}
+
+		final zeroFields = new Map<String, String>();
+		zeroFields.set("database", "dolt");
+		zeroFields.set("deletions_retention_days", "0");
+		zeroFields.set("dolt_server_port", "0");
+		zeroFields.set("dolt_remotesapi_port", "0");
+		zeroFields.set("stale_closed_issues_days", "0");
+		zeroFields.set("dolt_server_tls", "false");
+		zeroFields.set("dolt_team_server", "false");
+		zeroFields.set("z_extra", "last");
+		zeroFields.set("a_extra", "first");
+		final zeroRendered = DoltServerLifecycle.renderMetadataJsonFromFields(zeroFields);
+		final zeroObj = parseObj(zeroRendered);
+		assertTrue(JsonValue.objectField(zeroObj, "deletions_retention_days") == null, "render omits zero deletions_retention_days");
+		assertTrue(JsonValue.objectField(zeroObj, "dolt_server_port") == null, "render omits zero dolt_server_port");
+		assertTrue(JsonValue.objectField(zeroObj, "dolt_remotesapi_port") == null, "render omits zero dolt_remotesapi_port");
+		assertTrue(JsonValue.objectField(zeroObj, "stale_closed_issues_days") == null, "render omits zero stale_closed_issues_days");
+		assertTrue(JsonValue.objectField(zeroObj, "dolt_server_tls") == null, "render omits false dolt_server_tls");
+		assertTrue(JsonValue.objectField(zeroObj, "dolt_team_server") == null, "render omits false dolt_team_server");
+		assertTrue(zeroRendered.indexOf('"a_extra"') < zeroRendered.indexOf('"z_extra"'), "extra keys sorted in ascending order");
+
+		// Unicode line/paragraph separator escaping (\u2028 / \u2029).
+		final sepFields = new Map<String, String>();
+		sepFields.set("database", "a" + String.fromCharCode(0x2028) + "b" + String.fromCharCode(0x2029) + "c");
+		final sepRendered = DoltServerLifecycle.renderMetadataJsonFromFields(sepFields);
+		assertContains(sepRendered, "\\u2028", "U+2028 escaped");
+		assertContains(sepRendered, "\\u2029", "U+2029 escaped");
+
+		// Fail-closed refusal on corrupt or wrong-typed metadata.json.
+		assertTrue(DoltServerLifecycle.patchMetadataJsonForSet("{corrupt", "port", "3308", isAbs).match(Failure(_)), "corrupt metadata.json fails closed");
+		assertTrue(DoltServerLifecycle.patchMetadataJsonForSet("[]", "port", "3308", isAbs).match(Failure(_)), "non-object metadata.json fails closed");
+		assertTrue(DoltServerLifecycle.patchMetadataJsonForSet('{"database":"dolt","dolt_server_port":"bad"}', "host", "127.0.0.1", isAbs).match(Failure(_)),
+			"wrong-typed metadata.json fails closed");
+
 		final auditLine = DoltServerLifecycle.formatDoltConfigAuditEntry("2026-04-01T00:00:00Z", "alice\ninjected", "port", "3308\r\nforged", "/repo/.beads");
 		assertContains(auditLine, "2026-04-01T00:00:00Z", "audit timestamp");
 		assertContains(auditLine, "actor=alice", "audit actor");
@@ -570,19 +652,30 @@ final class Main {
 		assertTrue(DoltServerLifecycle.validateDoltSetKeyValue("database", "bad;db", true, "beads", isAbs).match(DoltSetInvalid(_)),
 			"invalid SQL database name rejected");
 
-		// Process table parsing & orphan PID selection
+		// Process table parsing & orphan PID selection ([P1-3] exact subcommand matching)
 		final psOut = [
 			"    1 S  dolt sql-server -H 127.0.0.1 -P 3307",
 			"  101 S  dolt sql-server -H 127.0.0.1 -P 3307",
 			"  150 S  grep dolt sql-server -H 127.0.0.1",
 			"  202 Z  dolt sql-server -H 127.0.0.1 -P 3308",
+			"  250 X  dolt sql-server -H 127.0.0.1 -P 3308",
 			"  303 S  dolt status",
-			"  404 S+ /usr/local/bin/dolt sql-server -H 127.0.0.1 -P 3309"
+			"  310 S  dolt commit -m \"fix sql-server config\"",
+			"  311 S  dolt sql -q \"SELECT 'sql-server'\"",
+			"  312 S  dolt --data-dir sql-server commit -m \"init\"",
+			"  313 S  dolt -u root sql -q \"SELECT 'sql-server'\"",
+			"  404 S+ /usr/local/bin/dolt sql-server -H 127.0.0.1 -P 3309",
+			"  505 S  dolt --prof cpu --prof-path /tmp/prof sql-server -H 127.0.0.1 -P 3310",
+			"  606 S  dolt --data-dir /var/dolt --config /etc/dolt.yaml -u root -p secret --no-tls sql-server",
+			"  707 S  dolt --data-dir=/var/dolt -- sql-server -P 3311"
 		].join("\n");
 		final pids = DoltServerLifecycle.parseDoltProcessPids(psOut);
-		assertEq(pids.length, 2, "skips pid 1, grep, zombie, and non-sql-server processes");
-		assertEq(pids[0], 101, "first live dolt sql-server pid");
-		assertEq(pids[1], 404, "second live dolt sql-server pid");
+		assertEq(pids.length, 5, "matches only real dolt sql-server subcommands (with or without top-level flags)");
+		assertEq(pids[0], 101, "plain dolt sql-server pid");
+		assertEq(pids[1], 404, "absolute path dolt sql-server pid");
+		assertEq(pids[2], 505, "top-level --prof/--prof-path dolt sql-server pid");
+		assertEq(pids[3], 606, "top-level --data-dir/--config/-u/-p/--no-tls dolt sql-server pid");
+		assertEq(pids[4], 707, "top-level --flag=val and -- dolt sql-server pid");
 
 		final orphans = DoltServerLifecycle.selectOrphanDoltPids([101, 404, 505, 606], 505, 101, pid -> pid == 404);
 		assertEq(orphans.length, 1, "only orphan in owned dir selected");
@@ -603,10 +696,101 @@ final class Main {
 		assertTrue(!ProxiedControlClient.canForceStopUnverified(ProxiedFailed("EPERM")), "generic failure not force-stop eligible");
 
 		assertEq(ProxiedControlClient.normalizeForceStopExecutable("/usr/local/bin/bd"), "bd", "normalize unix bd path");
+		assertEq(ProxiedControlClient.normalizeForceStopExecutable("/usr/local/bin/bd (deleted)"), "bd", "normalize deleted linux exe");
 		assertEq(ProxiedControlClient.normalizeForceStopExecutable("C:\\bin\\dolt.exe"), "dolt", "normalize windows dolt.exe");
 		assertTrue(ProxiedControlClient.isAllowedForceStopExecutable("bd"), "bd allowed");
 		assertTrue(ProxiedControlClient.isAllowedForceStopExecutable("dolt"), "dolt allowed");
 		assertTrue(!ProxiedControlClient.isAllowedForceStopExecutable("python3"), "python3 refused");
+
+		// [P0-2] requireUnverifiableRecord + ProcidMatched refusal + ProcidNotMatched quarantine-without-kill rules
+		final rootHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+		final otherRootHash = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+		final v2Proxy:ProxyPidFile = {
+			pid: 4242,
+			port: 3307,
+			upstreamId: "local",
+			schema: 2,
+			kind: "db-proxy",
+			birth: "darwin-v1:1700000000.123",
+			rootId: rootHash,
+			controlPort: 4407
+		};
+		final v2Backend:ProxyPidFile = {
+			pid: 4243,
+			port: 3308,
+			upstreamId: "",
+			schema: 2,
+			kind: ProxiedControlClient.KIND_BACKEND,
+			birth: "darwin-v1:1700000000.456",
+			rootId: rootHash,
+			controlPort: 0
+		};
+		final legacyV1:ProxyPidFile = {
+			pid: 4244,
+			port: 3307,
+			upstreamId: "",
+			schema: 1,
+			kind: "",
+			birth: "",
+			rootId: "",
+			controlPort: 0
+		};
+
+		// Valid v2 proxy & backend records that are verifiable and live MUST be refused (direct to proxy.Shutdown).
+		switch ProxiedControlClient.classifyForceStopRecord(v2Proxy, "db-proxy", rootHash, (_, _) -> ProcidMatched) {
+			case ForceStopRefuse(msg):
+				assertContains(msg, "use proxy.Shutdown", "live verifiable v2 proxy refuses force-stop");
+			case _:
+				throw "expected ForceStopRefuse for live verifiable v2 proxy";
+		}
+		switch ProxiedControlClient.classifyForceStopRecord(v2Backend, ProxiedControlClient.KIND_BACKEND, rootHash, (_, _) -> ProcidMatched) {
+			case ForceStopRefuse(msg):
+				assertContains(msg, "use proxy.Shutdown", "live verifiable v2 backend refuses force-stop");
+			case _:
+				throw "expected ForceStopRefuse for live verifiable v2 backend";
+		}
+
+		// Valid v2 record with ProcidNotMatched (exited or recycled PID) MUST quarantine without SIGKILL.
+		assertTrue(ProxiedControlClient.classifyForceStopRecord(v2Proxy, "db-proxy", rootHash, (_, _) -> ProcidNotMatched).match(ForceStopProcessGone),
+			"v2 record with ProcidNotMatched quarantines without SIGKILL");
+		final v2WrongRoot:ProxyPidFile = {
+			pid: 4242,
+			port: 3307,
+			upstreamId: "local",
+			schema: 2,
+			kind: "db-proxy",
+			birth: "darwin-v1:1700000000.123",
+			rootId: otherRootHash,
+			controlPort: 4407
+		};
+		assertTrue(ProxiedControlClient.classifyForceStopRecord(v2WrongRoot, "db-proxy", rootHash, (_, _) -> ProcidNotMatched).match(ForceStopProcessGone),
+			"v2 wrong-root record with ProcidNotMatched still quarantines without SIGKILL");
+
+		// Valid v2 record when Procid is unavailable proceeds to unverified ps + workspace checks.
+		assertTrue(ProxiedControlClient.classifyForceStopRecord(v2Proxy, "db-proxy", rootHash, (_, _) -> ProcidUnverifiable("unsupported"))
+			.match(ForceStopProceedUnverified),
+			"v2 record with ProcidUnverifiable proceeds to unverified checks");
+
+		// Valid v2 record when workspace root identity cannot be resolved fails closed.
+		switch ProxiedControlClient.classifyForceStopRecord(v2Proxy, "db-proxy", null, (_, _) -> ProcidMatched) {
+			case ForceStopRefuse(msg):
+				assertContains(msg, "resolve workspace identity", "unresolved workspace root fails closed");
+			case _:
+				throw "expected ForceStopRefuse when expectedRootId is null";
+		}
+
+		// Legacy v1 record proceeds to unverified checks.
+		var verifyCalledForLegacy = false;
+		assertTrue(ProxiedControlClient.classifyForceStopRecord(legacyV1, "db-proxy", rootHash,
+			(_, _) -> {
+				verifyCalledForLegacy = true;
+				return ProcidMatched;
+			}).match(ForceStopProceedUnverified), "legacy v1 record proceeds to unverified checks");
+		assertTrue(!verifyCalledForLegacy, "legacy v1 record does not require procid birth check");
+
+		// Record equality helper for on-disk match check before remove/quarantine.
+		assertTrue(ProxiedControlClient.pidFilesEqual(v2Proxy, v2Proxy), "pidFilesEqual identical");
+		assertTrue(!ProxiedControlClient.pidFilesEqual(v2Proxy, v2WrongRoot), "pidFilesEqual detects changed rootId");
 
 		final identLine = ProxiedControlClient.formatControlIdentLine("sec", "deadbeef");
 		assertEq(identLine, "IDENT sec deadbeef\n", "IDENT wire line");
@@ -727,9 +911,13 @@ final class Main {
 		final styles = TerminalStyles.plain(_ -> new PlainTextStyle());
 		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, true, styles), "✓ Connection successful", "test human pass");
 		assertContains(DoltServerCommand.renderDoltTestHuman("127.0.0.1", 3307, false, styles), "Start the server with: bd dolt start", "test human fail");
-		final testJsonObj = parseObj(DoltServerCommand.renderDoltTestJson("127.0.0.1", 3307, true));
+		final testJsonText = DoltServerCommand.renderDoltTestJson("127.0.0.1", 3307, true);
+		assertEq(testJsonText, '{\n  "connection_ok": true,\n  "host": "127.0.0.1",\n  "port": 3307,\n  "schema_version": 1\n}\n',
+			"test json exact pretty format");
+		final testJsonObj = parseObj(testJsonText);
 		assertEq(jsonBool(testJsonObj, "connection_ok"), true, "test json ok");
 		assertEq(jsonInt(testJsonObj, "port"), 3307, "test json port");
+		assertEq(jsonInt(testJsonObj, "schema_version"), 1, "test json schema_version");
 
 		final setApplied:DoltSetApplyResult = {
 			key: "port",
@@ -746,6 +934,30 @@ final class Main {
 		final setJsonObj = parseObj(DoltServerCommand.renderDoltSetJson(setApplied));
 		assertEq(jsonBool(setJsonObj, "config_yaml_updated"), true, "set json config_yaml_updated");
 		assertEq(jsonStr(setJsonObj, "location"), "metadata.json", "set json location");
+
+		// [P0-1] Single (non-duplicated) yamlWarning prefix
+		final setWarnRaw = DoltServerCommand.renderDoltSetHuman({
+			key: "port",
+			value: "3308",
+			location: "metadata.json",
+			yamlKey: "dolt.port",
+			yamlUpdated: false,
+			yamlWarning: "permission denied",
+			noteStderr: null
+		}, styles);
+		assertContains(setWarnRaw, "Warning: failed to update config.yaml: permission denied", "yamlWarning emitted with single prefix");
+		assertTrue(setWarnRaw.indexOf("Warning: failed to update config.yaml: Warning:") < 0, "yamlWarning prefix not duplicated (raw)");
+		final setWarnPrefixed = DoltServerCommand.renderDoltSetHuman({
+			key: "port",
+			value: "3308",
+			location: "metadata.json",
+			yamlKey: "dolt.port",
+			yamlUpdated: false,
+			yamlWarning: "Warning: failed to update config.yaml: permission denied",
+			noteStderr: null
+		}, styles);
+		assertContains(setWarnPrefixed, "Warning: failed to update config.yaml: permission denied", "pre-prefixed yamlWarning preserved once");
+		assertTrue(setWarnPrefixed.indexOf("Warning: failed to update config.yaml: Warning:") < 0, "yamlWarning prefix not duplicated (pre-prefixed)");
 
 		final sharedOnHuman = DoltServerCommand.renderDoltSetHuman({
 			key: "shared-server",

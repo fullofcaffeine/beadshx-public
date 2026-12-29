@@ -1,4 +1,5 @@
 import beadshx.cli.MigrateRules;
+import beadshx.cli.MigrateRules.MigrateJsonValue;
 import beadshx.cli.MigrateRules.MigrationSqlEntry;
 import beadshx.cli.MigrateView;
 import beadshx.cli.TerminalStyles;
@@ -35,6 +36,7 @@ class Main {
 		testForcedMigratePreviewConflict();
 		testInspectPlanAndWarnings();
 		testAllJsonPayloadsAndKeyOrdering();
+		testJsonHtmlEscaping();
 		testMigrateViewHelpAndHumanRenderers();
 		testEmbeddedMigrationsAndDerivedRowIdParity();
 		Sys.println('migrate_rules: $passed checks passed');
@@ -301,6 +303,49 @@ class Main {
 		// 10. Structured error JSON
 		assertEqual("{\n  \"error\": \"invalid_branch\",\n  \"message\": \"Branch name cannot be empty or contain whitespace\",\n  \"schema_version\": 1\n}\n",
 			MigrateRules.renderMigrateErrorJson("invalid_branch", "Branch name cannot be empty or contain whitespace"), "structured error JSON");
+	}
+
+	/** Verifies Go `encoding/json` HTML escaping (`<`, `>`, `&`, `U+2028`, `U+2029`) in both object keys and string values. */
+	static function testJsonHtmlEscaping():Void {
+		final lineSep = String.fromCharCode(0x2028);
+		final paraSep = String.fromCharCode(0x2029);
+
+		final rawKey = 'k<1>&2>3${lineSep}4${paraSep}5';
+		final rawVal = '<script>&${lineSep}${paraSep}</script>';
+		final encoded = MigrateRules.encodeJson(MJObj([
+			{
+				key: "z_nested",
+				value: MJObj([
+					{key: 'inner<a&b>${lineSep}${paraSep}', value: MJArr([MJStr('item<x>&y>${lineSep}${paraSep}')])}
+				])
+			},
+			{key: rawKey, value: MJStr(rawVal)}
+		]));
+
+		final expected = "{\n"
+			+ "  \"k\\u003c1\\u003e\\u00262\\u003e3\\u20284\\u20295\": \"\\u003cscript\\u003e\\u0026\\u2028\\u2029\\u003c/script\\u003e\",\n"
+			+ "  \"z_nested\": {\n"
+			+ "    \"inner\\u003ca\\u0026b\\u003e\\u2028\\u2029\": [\n"
+			+ "      \"item\\u003cx\\u003e\\u0026y\\u003e\\u2028\\u2029\"\n"
+			+ "    ]\n"
+			+ "  }\n"
+			+ "}";
+		assertEqual(expected, encoded, "encodeJson escapes <, >, &, U+2028, U+2029 in object keys and values");
+		assertTrue(encoded.indexOf("<") < 0 && encoded.indexOf(">") < 0 && encoded.indexOf("&") < 0, "no unescaped HTML chars remain");
+		assertTrue(encoded.indexOf(lineSep) < 0 && encoded.indexOf(paraSep) < 0, "no raw U+2028 or U+2029 remain");
+
+		// Public migrate JSON renderers inherit Go HTML escaping on dynamic string payloads.
+		final errJson = MigrateRules.renderMigrateErrorJson("bad<code&>", 'detail <tag> & ${lineSep}line${paraSep}para');
+		assertEqual("{\n"
+			+ "  \"error\": \"bad\\u003ccode\\u0026\\u003e\",\n"
+			+ "  \"message\": \"detail \\u003ctag\\u003e \\u0026 \\u2028line\\u2029para\",\n"
+			+ "  \"schema_version\": 1\n"
+			+ "}\n",
+			errJson, "renderMigrateErrorJson applies Go HTML escaping");
+
+		final syncJson = MigrateRules.renderMigrateSyncSuccessJson('old<&>${lineSep}', 'new<branch>&${paraSep}');
+		assertTrue(syncJson.indexOf('"previous": "old\\u003c\\u0026\\u003e\\u2028"') >= 0, "renderMigrateSyncSuccessJson escapes previous");
+		assertTrue(syncJson.indexOf('"branch": "new\\u003cbranch\\u003e\\u0026\\u2029"') >= 0, "renderMigrateSyncSuccessJson escapes branch");
 	}
 
 	/** Verifies `MigrateView` help pages (including `--json` deduplication) and human renderers. */

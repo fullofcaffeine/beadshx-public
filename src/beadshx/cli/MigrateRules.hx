@@ -2,6 +2,7 @@ package beadshx.cli;
 
 import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.StoreResult;
+import beadshx.workspace.VersionTrackingRules.escapeVersionJsonHtml;
 import haxe.Json;
 
 /** Which `bd migrate` subcommand is being dispatched. */
@@ -56,7 +57,7 @@ typedef MigrateInspectPlan = {
 }
 
 /** Ordered JSON AST used to emit Go `json.Encoder` alphabetical-key documents. */
-private enum MigrateJsonValue {
+enum MigrateJsonValue {
 	MJStr(value:String);
 	MJInt(value:Int);
 	MJBool(value:Bool);
@@ -543,12 +544,20 @@ final class MigrateRules {
 		return encodeJson(MJObj(all), "") + "\n";
 	}
 
-	/** Encodes one `MigrateJsonValue` with 2-space indent and sorted object keys (Go `json.Encoder`). */
-	static function encodeJson(value:MigrateJsonValue, indent:String):String {
+	/**
+		Encodes one `MigrateJsonValue` with 2-space indent, sorted object keys,
+		and Go `encoding/json` HTML escaping (`<`, `>`, `&`, `U+2028`, `U+2029`)
+		for both JSON string values and object keys.
+
+		@param value JSON AST value to serialize.
+		@param indent Current indentation prefix (defaults to `""`).
+		@return Pretty-printed Go-compatible JSON text.
+	**/
+	public static function encodeJson(value:MigrateJsonValue, indent:String = ""):String {
 		final inner = indent + "  ";
 		return switch value {
 			case MJStr(text):
-				Json.stringify(text);
+				escapeVersionJsonHtml(Json.stringify(text));
 			case MJInt(num):
 				Std.string(num);
 			case MJBool(flag):
@@ -568,7 +577,7 @@ final class MigrateRules {
 					sorted.sort((left, right) -> compareUtf8(left.key, right.key));
 					"{\n" + [
 						for (entry in sorted)
-							inner + Json.stringify(entry.key) + ": " + encodeJson(entry.value, inner)
+							inner + escapeVersionJsonHtml(Json.stringify(entry.key)) + ": " + encodeJson(entry.value, inner)
 					].join(",\n") + "\n" + indent + "}";
 				}
 		};

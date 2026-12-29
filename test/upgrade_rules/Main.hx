@@ -11,6 +11,8 @@ import beadshx.cli.UpgradeView.upgradeAckHelp;
 import beadshx.cli.UpgradeView.upgradeGroupHelp;
 import beadshx.cli.UpgradeView.upgradeReviewHelp;
 import beadshx.cli.UpgradeView.upgradeStatusHelp;
+import beadshx.store.WriteTransportAccess;
+import beadshx.store.WriteTransportAccess.WriteTransportMode;
 import beadshx.workspace.VersionTrackingRules.LOCAL_VERSION_FILE;
 import beadshx.workspace.VersionTrackingRules.METADATA_KEY_VERSION;
 import beadshx.workspace.VersionTrackingRules.METADATA_KEY_VERSION_MAX;
@@ -40,6 +42,7 @@ class Main {
 		compareDottedVersionsContracts();
 		validateReconcileVersionContracts();
 		planVersionReconcileContracts();
+		serverAndProxiedReconcileContracts();
 		detectLocalVersionUpgradeContracts();
 		getVersionsSinceContracts();
 		notificationAndSessionStateContracts();
@@ -215,6 +218,171 @@ class Main {
 			equal(invalid.migrated, false, "invalid not migrated");
 			equal(invalid.recordVersion, false, "invalid plans no version write");
 			equal(invalid.recordHighWaterMark, false, "invalid plans no mark write");
+		}
+	}
+
+	static function serverAndProxiedReconcileContracts():Void {
+		// 1. Mode routing matches upstream: embedded skips pre-run; direct server and proxied reconcile.
+		equal(WriteTransportAccess.classifyMode(false, false), TransportEmbedded, "embedded workspace selects TransportEmbedded");
+		equal(WriteTransportAccess.classifyMode(true, false), TransportDirectServer, "direct server selects TransportDirectServer");
+		equal(WriteTransportAccess.classifyMode(false, true), TransportProxiedServer, "proxied server selects TransportProxiedServer");
+		equal(WriteTransportAccess.classifyMode(true, true), TransportProxiedServer, "proxied takes precedence over serverMode");
+
+		// Helper modeling the pure pre-run reconciliation transition across embedded, direct server, and proxied server.
+		final simulatePreRun = function(serverMode:Bool, proxiedServer:Bool, strictReadonly:Bool, previewMode:Bool, lastLocalVersion:String,
+				cliVersion:String, dbVersion:String, dbVersionMax:String, ?txDbVersion:String, ?txDbVersionMax:String) {
+			final state = new UpgradeSessionState();
+			var wroteLocalVersion = false;
+			if (!strictReadonly) {
+				final signal = detectLocalVersionUpgrade(cliVersion, lastLocalVersion);
+				state.applySignal(signal);
+				if (!previewMode && signal.shouldWriteLocalVersion)
+					wroteLocalVersion = true;
+			}
+
+			final mode = WriteTransportAccess.classifyMode(serverMode, proxiedServer);
+			final shouldRunReconcile = state.upgraded && !strictReadonly && !previewMode && WriteTransportAccess.usesSqlServer(mode);
+			if (!shouldRunReconcile) {
+				return {
+					mode: mode,
+					upgraded: state.upgraded,
+					wroteLocalVersion: wroteLocalVersion,
+					probed: false,
+					openedWriteTx: false,
+					downgrade: false,
+					migrated: false,
+					finalVersion: dbVersion,
+					finalHighWaterMark: dbVersionMax
+				};
+			}
+
+			// Step 1: read-only probe via ServerSession / ProxiedSession.
+			final probePlan = planVersionReconcile(cliVersion, dbVersion, dbVersionMax);
+			if (probePlan.validationError != null || probePlan.noOp || probePlan.downgrade) {
+				return {
+					mode: mode,
+					upgraded: state.upgraded,
+					wroteLocalVersion: wroteLocalVersion,
+					probed: true,
+					openedWriteTx: false,
+					downgrade: probePlan.downgrade,
+					migrated: false,
+					finalVersion: dbVersion,
+					finalHighWaterMark: dbVersionMax
+				};
+			}
+
+			// Step 2: atomic re-read + re-plan inside ServerWriteSession / ProxiedWriteSession tx.
+			var curRecorded = dbVersion;
+			if (txDbVersion != null)
+				curRecorded = txDbVersion;
+			var curMax = dbVersionMax;
+			if (txDbVersionMax != null)
+				curMax = txDbVersionMax;
+			final txPlan = planVersionReconcile(cliVersion, curRecorded, curMax);
+			var nextVersion = curRecorded;
+			var nextMax = curMax;
+			if (txPlan.validationError == null) {
+				if (txPlan.recordVersion)
+					nextVersion = txPlan.current;
+				if (txPlan.recordHighWaterMark)
+					nextMax = txPlan.current;
+			}
+			return {
+				mode: mode,
+				upgraded: state.upgraded,
+				wroteLocalVersion: wroteLocalVersion,
+				probed: true,
+				openedWriteTx: true,
+				downgrade: txPlan.downgrade,
+				migrated: txPlan.migrated,
+				finalVersion: nextVersion,
+				finalHighWaterMark: nextMax
+			};
+		};
+
+		// 2. Embedded mode never touches local_metadata during pre-run even on a version bump.
+		final emb = simulatePreRun(false, false, false, false, "1.1.0", "1.2.1", "1.1.0", "1.1.0");
+		equal(emb.mode, TransportEmbedded, "embedded mode");
+		equal(emb.upgraded, true, "embedded detects upgrade");
+		equal(emb.wroteLocalVersion, true, "embedded updates .local_version");
+		equal(emb.probed, false, "embedded skips pre-run DB probe");
+		equal(emb.openedWriteTx, false, "embedded skips pre-run DB write");
+		equal(emb.finalVersion, "1.1.0", "embedded preserves bd_version");
+		equal(emb.finalHighWaterMark, "1.1.0", "embedded preserves bd_version_max");
+
+		// 3. Direct server & proxied server: version bump advances both markers, then next run is a no-op.
+		for (isProxied in [false, true]) {
+			final label = isProxied ? "proxied" : "server";
+			final bump = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.1.0", "1.1.0");
+			equal(bump.probed, true, '${label} bump probes markers');
+			equal(bump.openedWriteTx, true, '${label} bump opens write tx');
+			equal(bump.migrated, true, '${label} bump migrated');
+			equal(bump.downgrade, false, '${label} bump not downgrade');
+			equal(bump.finalVersion, "1.2.1", '${label} bump updates bd_version');
+			equal(bump.finalHighWaterMark, "1.2.1", '${label} bump updates bd_version_max');
+
+			// Fresh markers ("", "") on version bump seed both markers.
+			final fresh = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "", "");
+			equal(fresh.openedWriteTx, true, '${label} fresh bump opens write tx');
+			equal(fresh.finalVersion, "1.2.1", '${label} fresh bump sets bd_version');
+			equal(fresh.finalHighWaterMark, "1.2.1", '${label} fresh bump sets bd_version_max');
+
+			// Already-current DB short-circuits at read-only probe without opening a write tx.
+			final alreadyCurrent = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.2.1", "1.2.1");
+			equal(alreadyCurrent.probed, true, '${label} already-current probes markers');
+			equal(alreadyCurrent.openedWriteTx, false, '${label} already-current skips write tx');
+			equal(alreadyCurrent.migrated, false, '${label} already-current not migrated');
+
+			// Catch-up to high-water mark updates bd_version without altering bd_version_max.
+			final catchUp = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.1.0", "1.2.1");
+			equal(catchUp.openedWriteTx, true, '${label} catch-up opens write tx');
+			equal(catchUp.finalVersion, "1.2.1", '${label} catch-up updates bd_version');
+			equal(catchUp.finalHighWaterMark, "1.2.1", '${label} catch-up preserves bd_version_max');
+
+			// Downgrade refusal by bd_version_max skips write tx and preserves both markers.
+			final downMark = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.1.0", "2.0.0");
+			equal(downMark.probed, true, '${label} downgrade-mark probes markers');
+			equal(downMark.openedWriteTx, false, '${label} downgrade-mark skips write tx');
+			equal(downMark.downgrade, true, '${label} downgrade-mark flags downgrade');
+			equal(downMark.finalVersion, "1.1.0", '${label} downgrade-mark keeps bd_version');
+			equal(downMark.finalHighWaterMark, "2.0.0", '${label} downgrade-mark keeps bd_version_max');
+
+			// Downgrade refusal by bd_version skips write tx and preserves both markers.
+			final downRecorded = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.5.0", "1.5.0");
+			equal(downRecorded.openedWriteTx, false, '${label} downgrade-recorded skips write tx');
+			equal(downRecorded.downgrade, true, '${label} downgrade-recorded flags downgrade');
+			equal(downRecorded.finalVersion, "1.5.0", '${label} downgrade-recorded keeps bd_version');
+
+			// Concurrent peer raising high-water mark before write tx triggers in-tx downgrade refusal with zero writes.
+			final raced = simulatePreRun(!isProxied, isProxied, false, false, "1.1.0", "1.2.1", "1.1.0", "1.1.0", "1.1.0", "2.0.0");
+			equal(raced.openedWriteTx, true, '${label} raced write tx runs atomic re-check');
+			equal(raced.downgrade, true, '${label} raced in-tx re-check refuses downgrade');
+			equal(raced.migrated, false, '${label} raced in-tx re-check does not migrate');
+			equal(raced.finalVersion, "1.1.0", '${label} raced in-tx keeps bd_version');
+			equal(raced.finalHighWaterMark, "2.0.0", '${label} raced in-tx preserves peer bd_version_max');
+
+			// Strict --readonly skips both .local_version write and DB reconciliation.
+			final ro = simulatePreRun(!isProxied, isProxied, true, false, "1.1.0", "1.2.1", "1.1.0", "1.1.0");
+			equal(ro.upgraded, false, '${label} --readonly leaves upgrade state false');
+			equal(ro.wroteLocalVersion, false, '${label} --readonly skips .local_version write');
+			equal(ro.probed, false, '${label} --readonly skips DB probe');
+			equal(ro.openedWriteTx, false, '${label} --readonly skips DB write');
+			equal(ro.finalVersion, "1.1.0", '${label} --readonly keeps bd_version');
+
+			// Preview mode (--dry-run/--inspect) detects upgrade without consuming .local_version or touching DB.
+			final preview = simulatePreRun(!isProxied, isProxied, false, true, "1.1.0", "1.2.1", "1.1.0", "1.1.0");
+			equal(preview.upgraded, true, '${label} preview still detects upgrade');
+			equal(preview.wroteLocalVersion, false, '${label} preview does not consume .local_version');
+			equal(preview.probed, false, '${label} preview skips DB probe');
+			equal(preview.openedWriteTx, false, '${label} preview skips DB write');
+			equal(preview.finalVersion, "1.1.0", '${label} preview keeps bd_version');
+
+			// Same version (.local_version == cliVersion) skips DB probe and write completely.
+			final sameVer = simulatePreRun(!isProxied, isProxied, false, false, "1.2.1", "1.2.1", "1.1.0", "1.1.0");
+			equal(sameVer.upgraded, false, '${label} same version not upgraded');
+			equal(sameVer.probed, false, '${label} same version skips DB probe');
+			equal(sameVer.openedWriteTx, false, '${label} same version skips DB write');
 		}
 	}
 

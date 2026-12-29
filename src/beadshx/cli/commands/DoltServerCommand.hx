@@ -16,6 +16,7 @@ import beadshx.store.DoltServerLifecycle.DoltServerState;
 import beadshx.store.DoltServerLifecycle.DoltSetApplyResult;
 import beadshx.store.ProxiedControlClient;
 import beadshx.store.ProxiedControlClient.ProxiedForceStopReport;
+import beadshx.workspace.VersionTrackingRules.escapeVersionJsonHtml;
 import haxe.Json as HaxeJson;
 #if (go || go_output)
 import beadshx.cli.Invocation;
@@ -261,46 +262,44 @@ final class DoltServerCommand {
 		return lines.join("\n") + "\n";
 	}
 
-	/** Renders JSON stdout for `bd dolt stop [--force] --json` matching `omitempty` tags. */
+	/** Renders JSON stdout for `bd dolt stop [--force] --json` matching Go `outputJSON` (`cmd/bd/dolt.go:975-979`). */
 	public static function renderDoltStopJson(result:DoltStopJsonResult, envelope:Bool = false):String {
-		final fields = [
-			'"stopped":${result.stopped ? "true" : "false"}',
-			'"force":${result.force ? "true" : "false"}'
-		];
+		final entries = new Array<{final key:String; final rendered:String;}>();
+		entries.push({key: "stopped", rendered: result.stopped ? "true" : "false"});
+		entries.push({key: "force", rendered: result.force ? "true" : "false"});
 		if (result.forcedRecovery)
-			fields.push('"forced_recovery":true');
+			entries.push({key: "forced_recovery", rendered: "true"});
 		if (result.verified != null)
-			fields.push('"verified":${result.verified ? "true" : "false"}');
+			entries.push({key: "verified", rendered: result.verified ? "true" : "false"});
 		if (result.verifiedShutdownError != "")
-			fields.push('"verified_shutdown_error":${HaxeJson.stringify(result.verifiedShutdownError)}');
+			entries.push({key: "verified_shutdown_error", rendered: escapeJsonString(result.verifiedShutdownError)});
 		if (result.recordFound)
-			fields.push('"record_found":true');
+			entries.push({key: "record_found", rendered: "true"});
 		if (result.recordPath != "")
-			fields.push('"record_path":${HaxeJson.stringify(result.recordPath)}');
+			entries.push({key: "record_path", rendered: escapeJsonString(result.recordPath)});
 		if (result.recordLeftAlone)
-			fields.push('"record_left_alone":true');
+			entries.push({key: "record_left_alone", rendered: "true"});
 		if (result.lockWasHeld)
-			fields.push('"lock_was_held":true');
+			entries.push({key: "lock_was_held", rendered: "true"});
 		if (result.pid != 0)
-			fields.push('"pid":${result.pid}');
+			entries.push({key: "pid", rendered: Std.string(result.pid)});
 		if (result.executable != "")
-			fields.push('"executable":${HaxeJson.stringify(result.executable)}');
+			entries.push({key: "executable", rendered: escapeJsonString(result.executable)});
 		if (result.executableVerified != null)
-			fields.push('"executable_verified":${result.executableVerified ? "true" : "false"}');
+			entries.push({key: "executable_verified", rendered: result.executableVerified ? "true" : "false"});
 		if (result.processWasGone)
-			fields.push('"process_was_gone":true');
+			entries.push({key: "process_was_gone", rendered: "true"});
 		if (result.signalSent)
-			fields.push('"signal_sent":true');
+			entries.push({key: "signal_sent", rendered: "true"});
 		if (result.processLeftAlone)
-			fields.push('"process_left_alone":true');
+			entries.push({key: "process_left_alone", rendered: "true"});
 		if (result.quarantinedPath != "")
-			fields.push('"quarantined_path":${HaxeJson.stringify(result.quarantinedPath)}');
+			entries.push({key: "quarantined_path", rendered: escapeJsonString(result.quarantinedPath)});
 		if (result.backend != null)
-			fields.push('"backend":${renderStopBackendJson(result.backend)}');
+			entries.push({key: "backend", rendered: renderStopBackendJson(result.backend, envelope ? "    " : "  ")});
 		if (result.error != "")
-			fields.push('"error":${HaxeJson.stringify(result.error)}');
-		final core = fields.join(",");
-		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
+			entries.push({key: "error", rendered: escapeJsonString(result.error)});
+		return formatOutputJsonObject(entries, envelope);
 	}
 
 	/** Renders human stdout for `bd dolt test` (`cmd/bd/dolt.go:2199-2207`). */
@@ -316,10 +315,14 @@ final class DoltServerCommand {
 		return buf.toString();
 	}
 
-	/** Renders JSON stdout for `bd dolt test --json` (`cmd/bd/dolt.go:2186-2190`). */
+	/** Renders JSON stdout for `bd dolt test --json` matching Go `outputJSON` (`cmd/bd/dolt.go:2186-2190`). */
 	public static function renderDoltTestJson(host:String, port:Int, ok:Bool, envelope:Bool = false):String {
-		final core = '"connection_ok":${ok ? "true" : "false"},"host":${HaxeJson.stringify(host)},"port":$port';
-		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
+		final entries = [
+			{key: "connection_ok", rendered: ok ? "true" : "false"},
+			{key: "host", rendered: escapeJsonString(host)},
+			{key: "port", rendered: Std.string(port)}
+		];
+		return formatOutputJsonObject(entries, envelope);
 	}
 
 	/** Renders human stdout for `bd dolt set <key> <value> [--update-config]` (`cmd/bd/dolt.go:2118-2165`). */
@@ -335,24 +338,28 @@ final class DoltServerCommand {
 			return "Shared server mode disabled. Each project will use its own Dolt server.\n";
 		}
 		final lines = ['Set ${applied.key} = ${applied.value} (in ${applied.location})'];
-		if (applied.yamlWarning != null && applied.yamlWarning != "") {
-			lines.push(styles.renderWarn('Warning: failed to update config.yaml: ${applied.yamlWarning}'));
+		final yamlWarning = applied.yamlWarning;
+		if (yamlWarning != null && yamlWarning != "") {
+			final prefix = "Warning: failed to update config.yaml: ";
+			var warnLine = '${prefix}${yamlWarning}';
+			if (StringTools.startsWith(yamlWarning, prefix))
+				warnLine = yamlWarning;
+			lines.push(styles.renderWarn(warnLine));
 		} else if (applied.yamlUpdated && applied.yamlKey != "") {
 			lines.push('Set ${applied.yamlKey} = ${applied.value} (in config.yaml)');
 		}
 		return lines.join("\n") + "\n";
 	}
 
-	/** Renders JSON stdout for `bd dolt set <key> <value> --json` (`cmd/bd/dolt.go:2109-2150`). */
+	/** Renders JSON stdout for `bd dolt set <key> <value> --json` matching Go `outputJSON` (`cmd/bd/dolt.go:2109-2150`). */
 	public static function renderDoltSetJson(applied:DoltSetApplyResult, envelope:Bool = false):String {
-		final fields = new Array<String>();
+		final entries = new Array<{final key:String; final rendered:String;}>();
 		if (applied.yamlUpdated && applied.location == "metadata.json")
-			fields.push('"config_yaml_updated":true');
-		fields.push('"key":${HaxeJson.stringify(applied.key)}');
-		fields.push('"location":${HaxeJson.stringify(applied.location)}');
-		fields.push('"value":${HaxeJson.stringify(applied.value)}');
-		final core = fields.join(",");
-		return envelope ? '{"data":{$core},"schema_version":1}\n' : '{$core}\n';
+			entries.push({key: "config_yaml_updated", rendered: "true"});
+		entries.push({key: "key", rendered: escapeJsonString(applied.key)});
+		entries.push({key: "location", rendered: escapeJsonString(applied.location)});
+		entries.push({key: "value", rendered: escapeJsonString(applied.value)});
+		return formatOutputJsonObject(entries, envelope);
 	}
 
 	/** Renders human stdout for `bd dolt killall` (`cmd/bd/dolt.go:1372-1376`). */
@@ -363,25 +370,47 @@ final class DoltServerCommand {
 		return 'Killed ${killed.length} orphan dolt server(s): [$pidText]\n';
 	}
 
-	static function renderStopBackendJson(b:DoltStopBackendJsonResult):String {
-		final fields = new Array<String>();
+	static function escapeJsonString(value:String):String {
+		return escapeVersionJsonHtml(HaxeJson.stringify(value));
+	}
+
+	static function formatOutputJsonObject(entries:Array<{final key:String; final rendered:String;}>, envelope:Bool):String {
+		final sorted = entries.copy();
+		if (!envelope)
+			sorted.push({key: "schema_version", rendered: "1"});
+		sorted.sort((a, b) -> a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+		if (envelope) {
+			final innerLines = [for (e in sorted) '    ${escapeJsonString(e.key)}: ${e.rendered}'];
+			return '{\n  "data": {\n${innerLines.join(",\n")}\n  },\n  "schema_version": 1\n}\n';
+		}
+		final lines = [for (e in sorted) '  ${escapeJsonString(e.key)}: ${e.rendered}'];
+		return '{\n${lines.join(",\n")}\n}\n';
+	}
+
+	static function renderStopBackendJson(b:DoltStopBackendJsonResult, indent:String):String {
+		final entries = new Array<{final key:String; final rendered:String;}>();
 		if (b.recordFound)
-			fields.push('"record_found":true');
+			entries.push({key: "record_found", rendered: "true"});
 		if (b.recordPath != "")
-			fields.push('"record_path":${HaxeJson.stringify(b.recordPath)}');
+			entries.push({key: "record_path", rendered: escapeJsonString(b.recordPath)});
 		if (b.lockWasHeld)
-			fields.push('"lock_was_held":true');
+			entries.push({key: "lock_was_held", rendered: "true"});
 		if (b.pid != 0)
-			fields.push('"pid":${b.pid}');
+			entries.push({key: "pid", rendered: Std.string(b.pid)});
 		if (b.executable != "")
-			fields.push('"executable":${HaxeJson.stringify(b.executable)}');
+			entries.push({key: "executable", rendered: escapeJsonString(b.executable)});
 		if (b.processWasGone)
-			fields.push('"process_was_gone":true');
+			entries.push({key: "process_was_gone", rendered: "true"});
 		if (b.signalSent)
-			fields.push('"signal_sent":true');
+			entries.push({key: "signal_sent", rendered: "true"});
 		if (b.quarantinedPath != "")
-			fields.push('"quarantined_path":${HaxeJson.stringify(b.quarantinedPath)}');
-		return '{${fields.join(",")}}';
+			entries.push({key: "quarantined_path", rendered: escapeJsonString(b.quarantinedPath)});
+		entries.sort((a, b) -> a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+		if (entries.length == 0)
+			return "{}";
+		final childIndent = indent + "  ";
+		final lines = [for (e in entries) '${childIndent}${escapeJsonString(e.key)}: ${e.rendered}'];
+		return '{\n${lines.join(",\n")}\n${indent}}';
 	}
 
 	#if (go || go_output)
@@ -537,7 +566,7 @@ final class DoltServerCommand {
 
 	static function emitStopResult(ctx:CommandContext, result:DoltStopJsonResult, jsonMode:Bool, envelope:Bool):Int {
 		if (jsonMode) {
-			ctx.output.writeStdout(renderDoltStopJson(result, envelope));
+			ctx.writeRenderedJsonStdout(Success(renderDoltStopJson(result, false)));
 			return result.error != "" ? 1 : 0;
 		}
 		ctx.output.writeStdout(renderDoltStopHuman(result));
@@ -554,7 +583,7 @@ final class DoltServerCommand {
 		};
 		final ok = DoltServerLifecycle.testConnection(host, port);
 		if (invocation.output == Json) {
-			ctx.output.writeStdout(renderDoltTestJson(host, port, ok, ctx.output.usesJsonEnvelope()));
+			ctx.writeRenderedJsonStdout(Success(renderDoltTestJson(host, port, ok, false)));
 			return ok ? 0 : 1;
 		}
 		ctx.output.writeStdout(renderDoltTestHuman(host, port, ok, ctx.terminalStyles()));
@@ -573,7 +602,7 @@ final class DoltServerCommand {
 				if (applied.noteStderr != null && applied.noteStderr != "")
 					ctx.output.writeStderr(applied.noteStderr);
 				if (invocation.output == Json) {
-					ctx.output.writeStdout(renderDoltSetJson(applied, ctx.output.usesJsonEnvelope()));
+					ctx.writeRenderedJsonStdout(Success(renderDoltSetJson(applied, false)));
 					return 0;
 				}
 				ctx.output.writeStdout(renderDoltSetHuman(applied, ctx.terminalStyles()));
