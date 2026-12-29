@@ -12,6 +12,7 @@ import beadshx.cli.ServeRules.ServeHostPolicy;
 import beadshx.cli.ServeRules.ServeProblem;
 import beadshx.cli.ServeRules.buildHostPolicy;
 import beadshx.cli.ServeRules.checkProjectStamp;
+import beadshx.cli.ServeRules.classifyServeStorageFailure;
 import beadshx.cli.ServeRules.decodeCursorToken;
 import beadshx.cli.ServeRules.encodeCursorToken;
 import beadshx.cli.ServeRules.extractBearerCredential;
@@ -43,6 +44,7 @@ import beadshx.cli.ServeRules.validateBindAddr;
 import beadshx.cli.ServeRules.validateClaimActorProblem;
 import beadshx.cli.ServeRules.validateIssuePathId;
 import beadshx.cli.ServeRules.verifyBearerTokenAgainstDigests;
+import beadshx.workspace.VersionTrackingRules.escapeVersionJsonHtml;
 import beadshx.nativeextern.bytes.BytesPkg;
 import beadshx.nativeextern.context.Context;
 import beadshx.nativeextern.context.ContextPkg;
@@ -1081,20 +1083,28 @@ final class ServeHttpServer {
 								var assigneeOpt:Null<String> = null;
 								if (conflictInfo.assignee != "")
 									assigneeOpt = conflictInfo.assignee;
-								writeProblem(w, problemAlreadyClaimed(conflictInfo.message, assigneeOpt, reqId, statusOpt));
+								writeProblem(w, problemAlreadyClaimed(assigneeOpt, reqId, statusOpt));
 							} else {
-								writeProblem(w, problemNotClaimable(conflictInfo.message, statusOpt, reqId));
+								writeProblem(w, problemNotClaimable(statusOpt, reqId));
 							}
 						} else {
 							final lower = failure.message.toLowerCase();
 							if (lower.indexOf("already claimed") >= 0 || lower.indexOf("already assigned") >= 0) {
-								writeProblem(w, problemAlreadyClaimed(failure.message, null, reqId));
+								writeProblem(w, problemAlreadyClaimed(null, reqId));
 							} else {
-								writeProblem(w, problemNotClaimable(failure.message, null, reqId));
+								writeProblem(w, problemNotClaimable(null, reqId));
 							}
 						}
-					case StorageError | StoreClosed | Cancelled:
+					case Cancelled:
+						writeProblem(w, problemInternal(reqId));
+					case StoreClosed:
 						writeProblem(w, problemDbUnavailable(reqId));
+					case StorageError:
+						if (failure.retryable) {
+							writeProblem(w, problemBusy(reqId, 5));
+						} else {
+							writeProblem(w, classifyServeStorageFailure(failure.message, reqId));
+						}
 					case _:
 						writeProblem(w, problemInternal(reqId));
 				}
@@ -1218,7 +1228,7 @@ final class ServeHttpServer {
 		w.header().set("Content-Type", '${SERVE_CONTENT_TYPE_JSON}; charset=utf-8');
 		extendWriteDeadline(w, stallBudget);
 		w.writeHeader(status);
-		writeBodyChunked(w, body, stallBudget);
+		writeBodyChunked(w, escapeVersionJsonHtml(body), stallBudget);
 		extendWriteDeadline(w, TimePkg.parseDuration(WRITE_POST_FLUSH_TIMEOUT).value1);
 	}
 
@@ -1247,17 +1257,7 @@ final class ServeHttpServer {
 		} else if (StringTools.startsWith(message, "invalid metadata key filter")) {
 			writeProblem(w, problemInvalidArgument("has_metadata_key", "invalid_value", message, reqId));
 		} else {
-			final lower = message.toLowerCase();
-			if (lower.indexOf("context deadline exceeded") >= 0 || lower.indexOf("context canceled") >= 0) {
-				writeProblem(w, problemInternal(reqId));
-			} else if (lower.indexOf("connection refused") >= 0
-				|| lower.indexOf("timeout") >= 0
-				|| lower.indexOf("deadlock") >= 0
-				|| lower.indexOf("bad connection") >= 0) {
-				writeProblem(w, problemDbUnavailable(reqId));
-			} else {
-				writeProblem(w, problemInternal(reqId));
-			}
+			writeProblem(w, classifyServeStorageFailure(message, reqId));
 		}
 	}
 

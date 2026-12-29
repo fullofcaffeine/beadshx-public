@@ -771,7 +771,7 @@ st, _, body = req("POST", f"/v0/beads/issues/{target_id}:claim", headers={**auth
 assert st == 200 and body.get("already_claimed") is True and body["issue"]["assignee"] == "worker-alpha", f"idempotent reclaim: {st} {body}"
 
 st, _, body = req("POST", f"/v0/beads/issues/{target_id}:claim", headers={**auth_beta, "Content-Type": "application/json"}, body='{"actor":"worker-beta"}')
-assert st == 409 and body.get("code") == "already_claimed" and body.get("assignee") == "worker-alpha", f"conflicting claim: {st} {body}"
+assert st == 409 and body.get("code") == "already_claimed" and body.get("assignee") == "worker-alpha" and body.get("detail") == "issue is claimed by another actor", f"conflicting claim: {st} {body}"
 PY
 
 stop_serve_and_assert_clean_exit "$serve_loop_pid" "$fixture_root/serve-loop.err" "bdhx serve (loopback)"

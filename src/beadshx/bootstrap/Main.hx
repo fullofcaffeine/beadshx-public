@@ -7,6 +7,8 @@ import beadshx.store.EmbeddedStoreAccess;
 import beadshx.store.WriteTransportAccess;
 import beadshx.store.uow.EmbeddedInitDriver;
 import beadshx.store.LinuxProcid;
+import beadshx.store.UnixDoltServerProcess;
+import beadshx.store.WindowsDoltServerProcess;
 import beadshx.store.WindowsProcid;
 import beadshx.store.uow.EmbeddedBackupDriver;
 import beadshx.store.uow.EmbeddedDoltRemoteDriver;

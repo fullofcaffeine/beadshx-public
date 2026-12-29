@@ -12,6 +12,7 @@ import beadshx.cli.ServeRules.decodeCursorToken;
 import beadshx.cli.ServeRules.doltKillallHelp;
 import beadshx.cli.ServeRules.doltSetHelp;
 import beadshx.cli.ServeRules.doltStartHelp;
+import beadshx.cli.ServeRules.classifyServeStorageFailure;
 import beadshx.cli.ServeRules.doltStopHelp;
 import beadshx.cli.ServeRules.doltTestHelp;
 import beadshx.cli.ServeRules.encodeCursorToken;
@@ -29,6 +30,8 @@ import beadshx.cli.ServeRules.parseTokenLines;
 import beadshx.cli.ServeRules.problemAlreadyClaimed;
 import beadshx.cli.ServeRules.problemBusy;
 import beadshx.cli.ServeRules.problemDbUnavailable;
+import beadshx.cli.ServeRules.problemInvalidArgument;
+import beadshx.cli.ServeRules.problemNotClaimable;
 import beadshx.cli.ServeRules.problemUnauthenticated;
 import beadshx.cli.ServeRules.renderContextJson;
 import beadshx.cli.ServeRules.renderHealthJson;
@@ -444,11 +447,63 @@ final class Main {
 		final dbDown = problemDbUnavailable("req-d");
 		assertEq(dbDown.retryAfterSeconds, 5, "503 db_unavailable Retry-After");
 
-		final claimed = problemAlreadyClaimed("already claimed by alice", "alice", "req-c");
-		final claimedObj = parseObj(renderServeProblemJson(claimed));
+		final claimed = problemAlreadyClaimed("alice", "req-c", "in_progress");
+		final claimedJson = renderServeProblemJson(claimed);
+		final claimedObj = parseObj(claimedJson);
 		assertEq(jsonInt(claimedObj, "status"), 409, "409 status");
 		assertEq(jsonStr(claimedObj, "code"), "already_claimed", "409 code");
+		assertEq(jsonStr(claimedObj, "detail"), "issue is claimed by another actor", "409 already_claimed static detail");
 		assertEq(jsonStr(claimedObj, "assignee"), "alice", "409 assignee");
+		assertEq(jsonStr(claimedObj, "issue_status"), "in_progress", "409 issue_status");
+
+		final notClaimable = problemNotClaimable("closed", "req-nc");
+		final notClaimableObj = parseObj(renderServeProblemJson(notClaimable));
+		assertEq(jsonInt(notClaimableObj, "status"), 409, "409 not_claimable status");
+		assertEq(jsonStr(notClaimableObj, "code"), "not_claimable", "409 not_claimable code");
+		assertEq(jsonStr(notClaimableObj, "detail"), "issue is not in a claimable state", "409 not_claimable static detail");
+		assertEq(jsonStr(notClaimableObj, "issue_status"), "closed", "409 not_claimable issue_status");
+
+		// [P2-1] 5xx storage error classification matches upstream internal/httpapi/problem.go.
+		final canceledProb = classifyServeStorageFailure("context canceled", "req-cancel");
+		assertEq(canceledProb.status, 500, "context canceled -> 500");
+		assertEq(canceledProb.code, "internal", "context canceled -> internal");
+		final deadlineProb = classifyServeStorageFailure("context deadline exceeded", "req-dl");
+		assertEq(deadlineProb.status, 500, "context deadline exceeded -> 500");
+		assertEq(deadlineProb.code, "internal", "context deadline exceeded -> internal");
+		final deadlockProb = classifyServeStorageFailure("Error 1213 (40001): Deadlock found when trying to get lock", "req-ser");
+		assertEq(deadlockProb.status, 503, "deadlock -> 503");
+		assertEq(deadlockProb.code, "busy", "deadlock -> busy");
+		assertEq(deadlockProb.retryAfterSeconds, 5, "deadlock -> Retry-After 5");
+		final lockWaitProb = classifyServeStorageFailure("Error 1205: Lock wait timeout exceeded", "req-lw");
+		assertEq(lockWaitProb.status, 503, "lock wait -> 503");
+		assertEq(lockWaitProb.code, "busy", "lock wait -> busy");
+		assertEq(lockWaitProb.retryAfterSeconds, 5, "lock wait -> Retry-After 5");
+		final connRefusedProb = classifyServeStorageFailure("dial tcp 127.0.0.1:3307: connect: connection refused", "req-conn");
+		assertEq(connRefusedProb.status, 503, "connection refused -> 503");
+		assertEq(connRefusedProb.code, "db_unavailable", "connection refused -> db_unavailable");
+		assertEq(connRefusedProb.retryAfterSeconds, 5, "connection refused -> Retry-After 5");
+		final syntaxProb = classifyServeStorageFailure("Error 1064: You have an error in your SQL syntax", "req-sql");
+		assertEq(syntaxProb.status, 500, "non-connectivity SQL error -> 500");
+		assertEq(syntaxProb.code, "internal", "non-connectivity SQL error -> internal");
+
+		// [P2-1] Go encoding/json HTML escaping in problem+json and context JSON.
+		final htmlProb = problemInvalidArgument("q<1>&", "invalid_value", "a < b & c > d", "req-html");
+		final htmlProbJson = renderServeProblemJson(htmlProb);
+		assertContains(htmlProbJson, "\\u003c", "problem+json escapes <");
+		assertContains(htmlProbJson, "\\u003e", "problem+json escapes >");
+		assertContains(htmlProbJson, "\\u0026", "problem+json escapes &");
+		final htmlCtxJson = renderContextJson({
+			schemaVersion: 1,
+			capabilities: slice1Capabilities(),
+			bdVersion: "1.2.1",
+			backend: "dolt",
+			doltMode: "server",
+			database: "db<1>&2",
+			beadsDir: "/tmp/.beads",
+			repoRoot: "/tmp",
+			projectId: "p<1>"
+		});
+		assertContains(htmlCtxJson, "db\\u003c1\\u003e\\u00262", "context JSON escapes HTML chars");
 
 		assertTrue(renderPostureWarning("127.0.0.1:8080", false, false, false) == null, "loopback has no warning");
 		assertContains(renderPostureWarning("0.0.0.0:8080", true, true, false), "NO TLS", "non-loopback bearer warning");

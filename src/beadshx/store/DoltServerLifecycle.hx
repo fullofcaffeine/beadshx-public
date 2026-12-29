@@ -31,6 +31,7 @@ import beadshx.nativeextern.os.OsPkg;
 import beadshx.nativeextern.strconv.StrconvPkg;
 import beadshx.nativeextern.syscall.SyscallPkg;
 import beadshx.nativeextern.time.TimePkg;
+import beadshx.store.DoltServerProcess.DoltServerProcessAccess;
 import beadshx.store.uow.ServerWriteSession;
 import beadshx.workspace.GateLocks.GateLock;
 import beadshx.workspace.GateLocks.GateLockAccess;
@@ -1161,20 +1162,13 @@ final class DoltServerLifecycle {
 				actualPort = allocated;
 			}
 			final args = buildDoltServerArgs(host, actualPort, debug, profDir);
-			final cmd = DoltExecExtra.command(doltBin, ...args);
-			cmd.dir = dataDir;
-			cmd.stdoutFile = logFile;
-			cmd.stderrFile = logFile;
-			final procAttr = new DoltSysProcAttr();
-			procAttr.setpgid = true;
-			cmd.sysProcAttr = procAttr;
-			final startErr = cmd.startNative();
-			if (startErr != null) {
-				lastErr = startErr.text();
-				continue;
+			switch DoltServerProcessAccess.startDetached(doltBin, args, dataDir, logFile) {
+				case Failure(startMsg):
+					lastErr = startMsg;
+					continue;
+				case Success(startedPid):
+					pid = startedPid;
 			}
-			pid = cmd.process.pid;
-			cmd.process.release();
 
 			Sys.sleep(0.2);
 			if (!isProcessAlive(pid)) {
@@ -1463,47 +1457,11 @@ private extern class DoltOsOpenFile {
 	@:go.name("OpenFile") public static function openFile(name:String, flag:Int, perm:FileMode):beadshx.nativeextern.os.CreateResult;
 }
 
-@:go.import("os")
-@:go.package("os")
-@:go.name("Process")
-@:goNative
-private extern class DoltOsProcess {
-	@:go.name("Pid") public var pid(default, never):Int;
-	@:go.name("Release") public function release():Null<go.NativeError>;
-}
-
-@:go.import("syscall")
-@:go.package("syscall")
-@:go.name("SysProcAttr")
-@:go.struct
-@:goNative
-private extern class DoltSysProcAttr {
-	public function new();
-
-	@:go.name("Setpgid") public var setpgid:Bool;
-}
-
-@:go.import("os/exec")
-@:go.package("exec")
-@:go.name("Cmd")
-@:goNative
-private extern class DoltExecCmd {
-	@:go.name("Dir") public var dir:String;
-	@:go.name("Stdout") public var stdoutFile:File;
-	@:go.name("Stderr") public var stderrFile:File;
-	@:go.name("SysProcAttr") public var sysProcAttr:DoltSysProcAttr;
-	@:go.name("Process") public var process(default, never):DoltOsProcess;
-
-	@:go.name("Start") public function startNative():Null<go.NativeError>;
-}
-
 @:go.import("os/exec")
 @:go.package("exec")
 @:goNative
 private extern class DoltExecExtra {
 	@:go.tupleReturn
 	@:go.name("LookPath") public static function lookPath(file:String):beadshx.nativeextern.os.PathResult;
-
-	@:go.name("Command") public static function command(name:String, arguments:haxe.Rest<String>):DoltExecCmd;
 }
 #end

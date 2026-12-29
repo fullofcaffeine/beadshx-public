@@ -4,6 +4,7 @@ import beadshx.store.CustomConfig.goTrimSpace;
 import beadshx.store.JsonValue;
 import beadshx.store.JsonValue.ParsedJsonValue;
 import beadshx.store.StoreResult;
+import beadshx.workspace.VersionTrackingRules.escapeVersionJsonHtml;
 import haxe.Json;
 import haxe.crypto.Base64;
 import haxe.crypto.Sha256;
@@ -921,7 +922,7 @@ function renderContextJson(info:ServeContextInfo):String {
 		'"repo_root":${Json.stringify(info.repoRoot)}',
 		'"project_id":${Json.stringify(info.projectId)}'
 	];
-	return '{${fields.join(",")}}\n';
+	return escapeVersionJsonHtml('{${fields.join(",")}}\n');
 }
 
 /** Renders an RFC 9457 `application/problem+json` response body (`internal/httpapi/problem.go`). */
@@ -947,7 +948,7 @@ function renderServeProblemJson(problem:ServeProblem):String {
 		fields.push('"assignee":${Json.stringify(problem.assignee)}');
 	if (problem.issueStatus != null && problem.issueStatus != "")
 		fields.push('"issue_status":${Json.stringify(problem.issueStatus)}');
-	return '{${fields.join(",")}}\n';
+	return escapeVersionJsonHtml('{${fields.join(",")}}\n');
 }
 
 /** Constructs a 400 `invalid_argument` problem. */
@@ -1058,13 +1059,19 @@ function problemProjectMismatch(gotProjectId:String, serverProjectId:String, req
 	};
 }
 
-/** Constructs a 409 `already_claimed` problem carrying the current assignee and status if known. */
-function problemAlreadyClaimed(detail:String, assignee:Null<String>, requestId:String, ?issueStatus:Null<String>):ServeProblem {
+/** Exact static upstream detail for 409 `already_claimed` (`internal/httpapi/problem.go:1381`). */
+final SERVE_DETAIL_ALREADY_CLAIMED = "issue is claimed by another actor";
+
+/** Exact static upstream detail for 409 `not_claimable` (`internal/httpapi/problem.go:1384`). */
+final SERVE_DETAIL_NOT_CLAIMABLE = "issue is not in a claimable state";
+
+/** Constructs a 409 `already_claimed` problem with fixed upstream static detail (`internal/httpapi/problem.go:1380-1382`). */
+function problemAlreadyClaimed(assignee:Null<String>, requestId:String, ?issueStatus:Null<String>):ServeProblem {
 	return {
 		status: 409,
 		title: "Conflict",
 		code: "already_claimed",
-		detail: detail,
+		detail: SERVE_DETAIL_ALREADY_CLAIMED,
 		requestId: requestId,
 		param: null,
 		reason: null,
@@ -1076,13 +1083,13 @@ function problemAlreadyClaimed(detail:String, assignee:Null<String>, requestId:S
 	};
 }
 
-/** Constructs a 409 `not_claimable` problem carrying the issue's current status if known. */
-function problemNotClaimable(detail:String, issueStatus:Null<String>, requestId:String):ServeProblem {
+/** Constructs a 409 `not_claimable` problem with fixed upstream static detail (`internal/httpapi/problem.go:1383-1385`). */
+function problemNotClaimable(issueStatus:Null<String>, requestId:String):ServeProblem {
 	return {
 		status: 409,
 		title: "Conflict",
 		code: "not_claimable",
-		detail: detail,
+		detail: SERVE_DETAIL_NOT_CLAIMABLE,
 		requestId: requestId,
 		param: null,
 		reason: null,
@@ -1146,6 +1153,46 @@ function problemInternal(requestId:String):ServeProblem {
 		retryAfterSeconds: null,
 		wwwAuthenticate: null
 	};
+}
+
+/**
+	Classifies a storage/SQL failure message into upstream's exact 5xx RFC 9457
+	problem contract (`internal/httpapi/problem.go:1397-1442`,
+	`internal/storage/uow/errors.go:20-34`):
+	- `context.Canceled` / `context.DeadlineExceeded` -> `500 internal` (never `db_unavailable`)
+	- Retryable serialization / deadlock / lock-wait-timeout (MySQL 1213/1205, SQLSTATE 40001/40P01) -> `503 busy` (`Retry-After: 5`)
+	- Database connectivity failures (`connection refused`, `connection reset`, `broken pipe`, `bad connection`, `invalid connection`, `i/o timeout`, `dial tcp`, `server has gone away`, `store closed`) -> `503 db_unavailable` (`Retry-After: 5`)
+	- Any other SQL/storage failure -> `500 internal`
+**/
+function classifyServeStorageFailure(message:String, requestId:String):ServeProblem {
+	final lower = message == null ? "" : message.toLowerCase();
+	if (lower.indexOf("context deadline exceeded") >= 0 || lower.indexOf("context canceled") >= 0)
+		return problemInternal(requestId);
+	if (lower.indexOf("error 1213") >= 0
+		|| lower.indexOf("error 1205") >= 0
+		|| lower.indexOf("er_lock_deadlock") >= 0
+		|| lower.indexOf("er_lock_wait_timeout") >= 0
+		|| lower.indexOf("sqlstate 40001") >= 0
+		|| lower.indexOf("40001") >= 0
+		|| lower.indexOf("40p01") >= 0
+		|| lower.indexOf("deadlock") >= 0
+		|| lower.indexOf("lock wait timeout") >= 0
+		|| lower.indexOf("serialization failure") >= 0
+		|| lower.indexOf("could not serialize") >= 0)
+		return problemBusy(requestId, 5);
+	if (lower.indexOf("connection refused") >= 0
+		|| lower.indexOf("connection reset") >= 0
+		|| lower.indexOf("broken pipe") >= 0
+		|| lower.indexOf("bad connection") >= 0
+		|| lower.indexOf("invalid connection") >= 0
+		|| lower.indexOf("i/o timeout") >= 0
+		|| lower.indexOf("dial tcp") >= 0
+		|| lower.indexOf("server has gone away") >= 0
+		|| lower.indexOf("unexpected eof") >= 0
+		|| lower.indexOf("store closed") >= 0
+		|| lower.indexOf("database is closed") >= 0)
+		return problemDbUnavailable(requestId);
+	return problemInternal(requestId);
 }
 
 /** Exact upstream `bd serve --help` text (`cmd/bd/serve.go`). */
